@@ -1,0 +1,104 @@
+//! Custom theme wrapper adapted from `engine-ui`'s `DesignTokens` and single embedded Noto Sans font setup for `egui`.
+
+use std::sync::Arc;
+
+use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, ThemePreference, Visuals};
+use photon_cz_engine::{DesignTokens, Rgba8, UiThemeMode};
+use photon_cz_ui_kit::resolve_input_style;
+
+/// Single embedded Noto Sans font (`NotoSans-Regular.ttf`) — identical across all GUIs.
+pub const NOTO_SANS_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
+
+/// Converts toolkit-agnostic [`Rgba8`] into an unmultiplied `egui::Color32` (matching `iced::Color`).
+pub fn to_color32(c: Rgba8) -> Color32 {
+    if c.a == 255 { Color32::from_rgb(c.r, c.g, c.b) } else { Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a) }
+}
+
+/// Shared visual tokens mapped from [`DesignTokens`] so all GUIs render identically across OS themes.
+#[derive(Clone, Copy, Debug)]
+pub struct ThemeTokens {
+    pub raw: DesignTokens,
+    pub mode: UiThemeMode,
+    pub background: Color32,
+    pub surface: Color32,
+    pub surface_alt: Color32,
+    pub border: Color32,
+    pub text: Color32,
+    pub text_muted: Color32,
+    pub accent: Color32,
+    pub danger: Color32,
+    pub success: Color32,
+    pub backdrop: Color32,
+}
+
+impl ThemeTokens {
+    pub fn from_mode(mode: UiThemeMode) -> Self {
+        let raw = DesignTokens::from_mode(mode);
+        Self {
+            raw,
+            mode,
+            background: to_color32(raw.background),
+            surface: to_color32(raw.surface),
+            surface_alt: to_color32(raw.surface_alt),
+            border: to_color32(raw.border),
+            text: to_color32(raw.text),
+            text_muted: to_color32(raw.text_muted),
+            accent: to_color32(raw.accent),
+            danger: to_color32(raw.danger),
+            success: to_color32(raw.success),
+            backdrop: to_color32(raw.backdrop),
+        }
+    }
+
+    pub fn apply(self, ctx: &egui::Context) {
+        let mut visuals = match self.mode {
+            UiThemeMode::Light => Visuals::light(),
+            UiThemeMode::Dark | UiThemeMode::HighContrast => Visuals::dark(),
+        };
+        let input_idle = resolve_input_style(&self.raw, false);
+        let input_focus = resolve_input_style(&self.raw, true);
+        let radius = CornerRadius::same(self.raw.radius_sm as u8);
+
+        visuals.panel_fill = self.background;
+        visuals.window_fill = self.surface_alt;
+        visuals.extreme_bg_color = to_color32(input_idle.background);
+        visuals.faint_bg_color = self.surface;
+        visuals.override_text_color = Some(self.text);
+        visuals.selection.bg_fill = self.accent.gamma_multiply(0.35);
+        visuals.selection.stroke = Stroke::new(input_focus.border_width, to_color32(input_focus.border_color));
+        visuals.widgets.noninteractive.bg_fill = self.surface;
+        visuals.widgets.noninteractive.bg_stroke = Stroke::new(self.raw.border_width, self.border);
+        visuals.widgets.inactive.bg_fill = self.surface_alt;
+        visuals.widgets.inactive.bg_stroke = Stroke::new(input_idle.border_width, to_color32(input_idle.border_color));
+        visuals.widgets.inactive.corner_radius = radius;
+        visuals.widgets.hovered.bg_fill = self.surface_alt;
+        visuals.widgets.hovered.bg_stroke = Stroke::new(input_focus.border_width, to_color32(input_focus.border_color));
+        visuals.widgets.hovered.corner_radius = radius;
+        visuals.widgets.active.bg_fill = self.accent;
+        visuals.widgets.active.corner_radius = radius;
+
+        let theme_pref = match self.mode {
+            UiThemeMode::Light => ThemePreference::Light,
+            UiThemeMode::Dark | UiThemeMode::HighContrast => ThemePreference::Dark,
+        };
+        let active_theme = match theme_pref {
+            ThemePreference::Light => egui::Theme::Light,
+            _ => egui::Theme::Dark,
+        };
+        ctx.options_mut(|o| o.theme_preference = theme_pref);
+        ctx.style_mut_of(active_theme, |s| {
+            s.spacing.item_spacing = egui::Vec2::splat(self.raw.button_spacing);
+            s.visuals = visuals.clone();
+        });
+        ctx.set_visuals(visuals);
+    }
+}
+
+/// Installs ONLY our embedded `NotoSans-Regular.ttf` into `egui` (no default_fonts, no system fonts).
+pub fn install_noto_sans_only(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::empty();
+    fonts.font_data.insert("noto_sans".to_owned(), Arc::new(FontData::from_static(NOTO_SANS_REGULAR)));
+    fonts.families.entry(FontFamily::Proportional).or_default().push("noto_sans".to_owned());
+    fonts.families.entry(FontFamily::Monospace).or_default().push("noto_sans".to_owned());
+    ctx.set_fonts(fonts);
+}

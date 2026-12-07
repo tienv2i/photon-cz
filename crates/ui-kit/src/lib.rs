@@ -1,0 +1,70 @@
+//! Shared pure UI-Kit models, tokens, button styles, and modal dialog specs (`L4`, zero GUI).
+//!
+//! Consumed identically by `ui-iced` (Viewer iced+wgpu & future Editor) and `ui-egui` (Viewer egui+glow)
+//! so buttons, inputs, toolbars, and modal dialogs share unified visuals and layout rules.
+
+pub mod button;
+pub mod dialog;
+pub mod icons;
+pub mod menu;
+pub mod shortcuts;
+pub mod toolbar;
+
+use photon_cz_engine_ui::{DesignTokens, Rgba8};
+
+pub use button::{
+    ButtonInteractState, ButtonModel, ButtonSize, ButtonStyle, SegmentEdge, ToggleSwitchMetrics, resolve_button_style,
+    segment_edge,
+};
+pub use dialog::{DialogButtonModel, DialogFieldModel, DialogMetrics, DialogViewModel};
+pub use icons::{ALL_ICONS, IconPrimitive, icon_primitives, rasterize_icon_rgba};
+pub use menu::{ContextMenuEntry, ContextMenuMetrics, build_canvas_context_menu};
+pub use shortcuts::{ShortcutAction, ShortcutKey, ShortcutModifiers, resolve_viewer_shortcut};
+pub use toolbar::{PillActionItem, PillBarLayout, PillBarMetrics, PillBarSpec, ToolbarMetrics, ViewerPillMetrics};
+
+/// Resolved text input colors shared across UI kits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InputStyle {
+    pub background: Rgba8,
+    pub text_color: Rgba8,
+    pub placeholder_color: Rgba8,
+    pub border_color: Rgba8,
+    pub border_width: f32,
+    pub radius: f32,
+}
+
+pub const fn resolve_input_style(tokens: &DesignTokens, focused: bool) -> InputStyle {
+    InputStyle {
+        background: tokens.background,
+        text_color: tokens.text,
+        placeholder_color: tokens.text_muted,
+        border_color: if focused { tokens.accent } else { tokens.border },
+        border_width: tokens.border_width,
+        radius: tokens.radius_sm,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use photon_cz_engine_ui::{ButtonVariant, UiThemeMode};
+
+    #[test]
+    fn primary_button_uses_accessible_contrast_on_all_themes() {
+        for mode in [UiThemeMode::Dark, UiThemeMode::Light, UiThemeMode::HighContrast] {
+            let tokens = DesignTokens::from_mode(mode);
+            let style = resolve_button_style(&tokens, ButtonVariant::Primary, false, ButtonInteractState::Normal);
+            assert_ne!(style.background, style.text_color);
+            assert_eq!(style.border_color, tokens.accent);
+        }
+    }
+
+    #[test]
+    fn all_icons_rasterize_non_empty_coverage() {
+        for &icon in ALL_ICONS {
+            let rgba = rasterize_icon_rgba(icon, 24, Rgba8::rgb(240, 244, 248));
+            assert_eq!(rgba.len(), 24 * 24 * 4);
+            assert!(rgba.as_chunks::<4>().0.iter().any(|px| px[3] > 0), "icon {icon:?} produced blank bitmap");
+        }
+    }
+}

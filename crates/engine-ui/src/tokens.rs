@@ -1,0 +1,115 @@
+//! Toolkit-agnostic design tokens (`L1`, zero GUI) shared across all UI shells.
+
+use serde::{Deserialize, Serialize};
+
+use crate::UiThemeMode;
+
+/// Pure RGBA8 color value independent of any GUI toolkit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rgba8 {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl Rgba8 {
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b, a: 255 }
+    }
+
+    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self { r, g, b, a }
+    }
+}
+
+/// Shared visual & layout tokens guaranteeing consistent rendering across `ui-iced` and `ui-egui`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DesignTokens {
+    pub mode: UiThemeMode,
+    pub background: Rgba8,
+    pub surface: Rgba8,
+    pub surface_alt: Rgba8,
+    pub border: Rgba8,
+    pub text: Rgba8,
+    pub text_muted: Rgba8,
+    pub accent: Rgba8,
+    pub danger: Rgba8,
+    pub success: Rgba8,
+    pub backdrop: Rgba8,
+    pub toolbar_padding: [u16; 2],
+    pub button_padding: [u16; 2],
+    pub button_spacing: f32,
+    pub radius_sm: f32,
+    pub radius_md: f32,
+    pub border_width: f32,
+    pub dialog_min_width: f32,
+    pub dialog_max_width: f32,
+    pub font_size_sm: f32,
+    pub font_size_md: f32,
+    pub font_size_lg: f32,
+}
+
+impl DesignTokens {
+    pub const fn from_mode(mode: UiThemeMode) -> Self {
+        let (background, surface, surface_alt, border, text, text_muted, accent, danger, success) = match mode {
+            UiThemeMode::Dark => (
+                Rgba8::rgb(23, 25, 31),
+                Rgba8::rgb(36, 38, 46),
+                Rgba8::rgb(48, 53, 64),
+                Rgba8::rgb(71, 76, 92),
+                Rgba8::rgb(237, 240, 245),
+                Rgba8::rgb(163, 173, 191),
+                Rgba8::rgb(61, 133, 245),
+                Rgba8::rgb(219, 71, 71),
+                Rgba8::rgb(56, 184, 115),
+            ),
+            UiThemeMode::Light => (
+                Rgba8::rgb(242, 245, 247),
+                Rgba8::rgb(255, 255, 255),
+                Rgba8::rgb(232, 237, 242),
+                Rgba8::rgb(199, 207, 219),
+                Rgba8::rgb(26, 31, 38),
+                Rgba8::rgb(107, 117, 133),
+                Rgba8::rgb(41, 112, 224),
+                Rgba8::rgb(199, 46, 46),
+                Rgba8::rgb(31, 143, 87),
+            ),
+            UiThemeMode::HighContrast => (
+                Rgba8::rgb(0, 0, 0),
+                Rgba8::rgb(15, 15, 15),
+                Rgba8::rgb(31, 31, 31),
+                Rgba8::rgb(255, 255, 255),
+                Rgba8::rgb(255, 255, 255),
+                Rgba8::rgb(217, 217, 217),
+                Rgba8::rgb(255, 214, 0),
+                Rgba8::rgb(255, 77, 77),
+                Rgba8::rgb(51, 242, 128),
+            ),
+        };
+        Self {
+            mode,
+            background,
+            surface,
+            surface_alt,
+            border,
+            text,
+            text_muted,
+            accent,
+            danger,
+            success,
+            backdrop: Rgba8::rgba(0, 0, 0, 140),
+            toolbar_padding: [10, 6],
+            button_padding: [10, 5],
+            button_spacing: 6.0,
+            radius_sm: 5.0,
+            radius_md: 8.0,
+            border_width: 1.0,
+            dialog_min_width: 360.0,
+            dialog_max_width: 920.0,
+            font_size_sm: 12.0,
+            font_size_md: 13.0,
+            font_size_lg: 15.0,
+        }
+    }
+}

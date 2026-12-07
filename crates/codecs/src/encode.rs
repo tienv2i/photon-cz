@@ -1,0 +1,80 @@
+//! RGBA8 image encoding and 90-degree rotation helpers (`L1`, zero GUI).
+
+use std::io::Cursor;
+
+use image::codecs::bmp::BmpEncoder;
+use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::PngEncoder;
+use image::codecs::tiff::TiffEncoder;
+use image::codecs::webp::WebPEncoder;
+use image::imageops::{rotate90, rotate180, rotate270};
+use image::{ExtendedColorType, ImageEncoder, RgbaImage};
+use photon_cz_engine_core::{EngineError, Result};
+
+pub const EXPORT_FORMATS: &[&str] = &["png", "jpeg", "webp", "bmp", "tiff"];
+
+/// Rotates an [`RgbaImage`] clockwise by `quadrant * 90` degrees (`quadrant % 4`).
+pub fn rotate_rgba_quadrant(img: RgbaImage, quadrant: u32) -> RgbaImage {
+    match quadrant % 4 {
+        1 => rotate90(&img),
+        2 => rotate180(&img),
+        3 => rotate270(&img),
+        _ => img,
+    }
+}
+
+/// Rotates a raw RGBA8 buffer by `quadrant * 90` degrees and encodes it into `fmt`, returning `(w, h, encoded_bytes)`.
+pub fn rotate_and_encode_rgba(
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+    quadrant: u32,
+    fmt: &str,
+    quality: u8,
+) -> Result<(u32, u32, Vec<u8>)> {
+    let mut img = RgbaImage::from_raw(width, height, rgba)
+        .ok_or_else(|| EngineError::Failed("invalid image buffer dimensions".to_string()))?;
+    img = rotate_rgba_quadrant(img, quadrant);
+    let (w, h) = img.dimensions();
+    let encoded = encode_rgba_image(&img, fmt, quality)?;
+    Ok((w, h, encoded))
+}
+
+/// Encodes an [`RgbaImage`] to `png`, `jpeg`, `webp`, `bmp`, or `tiff` bytes.
+pub fn encode_rgba_image(img: &RgbaImage, fmt: &str, quality: u8) -> Result<Vec<u8>> {
+    let mut out = Cursor::new(Vec::new());
+    let (w, h) = (img.width(), img.height());
+    match fmt {
+        "png" => {
+            PngEncoder::new(&mut out)
+                .write_image(img.as_raw(), w, h, ExtendedColorType::Rgba8)
+                .map_err(|e| EngineError::Failed(format!("PNG encode failed: {e}")))?;
+        }
+        "jpeg" => {
+            let mut rgb = Vec::with_capacity((w as usize).saturating_mul(h as usize).saturating_mul(3));
+            for px in img.pixels() {
+                rgb.extend_from_slice(&[px[0], px[1], px[2]]);
+            }
+            JpegEncoder::new_with_quality(&mut out, quality)
+                .write_image(&rgb, w, h, ExtendedColorType::Rgb8)
+                .map_err(|e| EngineError::Failed(format!("JPEG encode failed: {e}")))?;
+        }
+        "webp" => {
+            WebPEncoder::new_lossless(&mut out)
+                .write_image(img.as_raw(), w, h, ExtendedColorType::Rgba8)
+                .map_err(|e| EngineError::Failed(format!("WebP encode failed: {e}")))?;
+        }
+        "bmp" => {
+            BmpEncoder::new(&mut out)
+                .write_image(img.as_raw(), w, h, ExtendedColorType::Rgba8)
+                .map_err(|e| EngineError::Failed(format!("BMP encode failed: {e}")))?;
+        }
+        "tiff" => {
+            TiffEncoder::new(&mut out)
+                .write_image(img.as_raw(), w, h, ExtendedColorType::Rgba8)
+                .map_err(|e| EngineError::Failed(format!("TIFF encode failed: {e}")))?;
+        }
+        other => return Err(EngineError::Failed(format!("unsupported export format `{other}`"))),
+    }
+    Ok(out.into_inner())
+}

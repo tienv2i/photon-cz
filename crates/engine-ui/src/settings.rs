@@ -1,0 +1,620 @@
+//! Persistent user settings (`L1`, zero GUI) for backend selection, theme, and locale.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use photon_cz_engine_core::registry::{CommandSpec, Table, always_enabled, parse_params};
+use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, Locale, UiState, UiThemeMode,
+};
+
+/// Selectable GUI rendering backend for `PhotonCZ Viewer`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ViewerBackend {
+    #[default]
+    #[serde(rename = "egui-glow")]
+    EguiGlow,
+    #[serde(rename = "iced-wgpu")]
+    IcedWgpu,
+}
+
+impl ViewerBackend {
+    pub const ALL_IDS: &'static [&'static str] = &["egui-glow", "iced-wgpu"];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EguiGlow => "egui-glow",
+            Self::IcedWgpu => "iced-wgpu",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "egui-glow" | "egui" => Some(Self::EguiGlow),
+            "iced-wgpu" | "iced" => Some(Self::IcedWgpu),
+            _ => None,
+        }
+    }
+
+    /// Executable binary name launched by `photoncz-viewer-launcher`.
+    pub const fn viewer_executable(self) -> &'static str {
+        match self {
+            Self::EguiGlow => "photoncz-viewer-egui-glow",
+            Self::IcedWgpu => "photoncz-viewer-iced-wgpu",
+        }
+    }
+}
+
+/// Startup window sizing behavior when an initial image is passed at launch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartupWindowFit {
+    #[default]
+    AutoFit,
+    FixedSize,
+}
+
+impl StartupWindowFit {
+    pub const ALL_IDS: &'static [&'static str] = &["auto_fit", "fixed_size"];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AutoFit => "auto_fit",
+            Self::FixedSize => "fixed_size",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto_fit" | "autofit" | "auto" => Some(Self::AutoFit),
+            "fixed_size" | "fixed" => Some(Self::FixedSize),
+            _ => None,
+        }
+    }
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// Persisted user preferences shared across launcher, viewer backends, and future editor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppSettings {
+    #[serde(default)]
+    pub viewer_backend: ViewerBackend,
+    #[serde(default)]
+    pub startup_fit: StartupWindowFit,
+    #[serde(default)]
+    pub theme: UiThemeMode,
+    #[serde(default)]
+    pub locale: Locale,
+    #[serde(default)]
+    pub auto_hide_toolbar: bool,
+    #[serde(default = "default_true")]
+    pub show_viewer_controls: bool,
+    #[serde(default)]
+    pub show_status_bar: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            viewer_backend: ViewerBackend::default(),
+            startup_fit: StartupWindowFit::default(),
+            theme: UiThemeMode::default(),
+            locale: Locale::default(),
+            auto_hide_toolbar: false,
+            show_viewer_controls: true,
+            show_status_bar: false,
+        }
+    }
+}
+
+impl AppSettings {
+    /// Resolves the default user config file path (`$XDG_CONFIG_HOME/photon-cz/settings.json`).
+    pub fn default_path() -> Option<PathBuf> {
+        if let Ok(custom) = std::env::var("PHOTON_CZ_SETTINGS")
+            && !custom.trim().is_empty()
+        {
+            return Some(PathBuf::from(custom));
+        }
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+            && !xdg.trim().is_empty()
+        {
+            return Some(PathBuf::from(xdg).join("photon-cz/settings.json"));
+        }
+        if let Ok(home) = std::env::var("HOME")
+            && !home.trim().is_empty()
+        {
+            return Some(PathBuf::from(home).join(".config/photon-cz/settings.json"));
+        }
+        std::env::var("APPDATA")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(|a| PathBuf::from(a).join("photon-cz/settings.json"))
+    }
+
+    /// Reads settings from `path`, returning defaults if missing or malformed.
+    pub fn load_from(path: &Path) -> Self {
+        let Ok(raw) = fs::read_to_string(path) else {
+            return Self::default();
+        };
+        serde_json::from_str(&raw).unwrap_or_default()
+    }
+
+    /// Reads settings from [`AppSettings::default_path`].
+    pub fn load_default() -> Self {
+        Self::default_path().map_or_else(Self::default, |p| Self::load_from(&p))
+    }
+
+    /// Atomically writes settings JSON to `path`, creating parent directories when needed.
+    pub fn save_to(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)
+                .map_err(|e| EngineError::Failed(format!("failed to create config dir `{}`: {e}", parent.display())))?;
+        }
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|e| EngineError::Failed(format!("failed to serialize settings: {e}")))?;
+        fs::write(path, format!("{json}\n"))
+            .map_err(|e| EngineError::Failed(format!("failed to write `{}`: {e}", path.display())))?;
+        Ok(())
+    }
+}
+
+/// Session slot holding active settings and optional disk storage path.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SettingsSlot {
+    pub settings: AppSettings,
+    pub storage_path: Option<PathBuf>,
+    pub boot_backend: Option<ViewerBackend>,
+    pub pending_restart_backend: Option<ViewerBackend>,
+}
+
+/// Loads persisted settings from `path` into an initialized [`Session`] and enables saving on update.
+pub fn attach_storage(session: &mut Session, path: Option<PathBuf>, boot_backend: Option<ViewerBackend>) -> Result<()> {
+    let loaded = path.as_deref().map_or_else(AppSettings::default, AppSettings::load_from);
+    {
+        let slot = session.slot_mut::<SettingsSlot>()?;
+        slot.settings = loaded.clone();
+        slot.storage_path = path;
+        slot.boot_backend = boot_backend;
+        slot.pending_restart_backend =
+            boot_backend.filter(|b| *b != loaded.viewer_backend).map(|_| loaded.viewer_backend);
+    }
+    if let Ok(ui) = session.slot_mut::<UiState>() {
+        ui.theme = loaded.theme;
+        ui.locale = loaded.locale;
+        ui.auto_hide_toolbar = loaded.auto_hide_toolbar;
+        ui.show_viewer_controls = loaded.show_viewer_controls;
+        ui.show_status_bar = loaded.show_status_bar;
+        ui.bump_revision();
+    }
+    Ok(())
+}
+
+pub(crate) fn persist_if_attached(session: &Session) -> Result<()> {
+    let slot = session.slot::<SettingsSlot>()?;
+    if let Some(path) = &slot.storage_path {
+        slot.settings.save_to(path)?;
+    }
+    Ok(())
+}
+
+pub fn settings_table() -> Table {
+    ("engine-settings", || {
+        vec![
+            CommandSpec {
+                id: "settings.get",
+                label: "Get Settings",
+                summary: "Return persisted viewer backend, theme, and locale settings",
+                params_schema: json!({ "type": "object" }),
+                enabled: always_enabled,
+                run: cmd_settings_get,
+                journal: false,
+                undoable: false,
+            },
+            CommandSpec {
+                id: "settings.open",
+                label: "Open Settings",
+                summary: "Open the unified Settings dialog (renderer backend, theme, language)",
+                params_schema: json!({ "type": "object" }),
+                enabled: always_enabled,
+                run: cmd_settings_open,
+                journal: true,
+                undoable: false,
+            },
+            CommandSpec {
+                id: "settings.apply",
+                label: "Apply Settings",
+                summary: "Apply and persist renderer backend, theme, and locale settings",
+                params_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "viewer_backend": { "type": "string", "enum": ["egui-glow", "iced-wgpu"] },
+                        "startup_fit": { "type": "string", "enum": ["auto_fit", "fixed_size"] },
+                        "theme": { "type": "string", "enum": ["dark", "light", "high_contrast"] },
+                        "locale": { "type": "string", "enum": ["en", "vi"] },
+                        "auto_hide_toolbar": { "type": "boolean" },
+                        "show_viewer_controls": { "type": "boolean" },
+                        "show_status_bar": { "type": "boolean" }
+                    }
+                }),
+                enabled: always_enabled,
+                run: cmd_settings_apply,
+                journal: true,
+                undoable: false,
+            },
+            CommandSpec {
+                id: "settings.preview",
+                label: "Preview Settings",
+                summary: "Live-preview theme and locale changes while Settings dialog is open",
+                params_schema: json!({
+                    "type": "object",
+                "properties": {
+                    "theme": { "type": "string", "enum": ["dark", "light", "high_contrast"] },
+                    "locale": { "type": "string", "enum": ["en", "vi"] },
+                    "auto_hide_toolbar": { "type": "boolean" },
+                    "show_viewer_controls": { "type": "boolean" },
+                    "show_status_bar": { "type": "boolean" }
+                }
+                }),
+                enabled: always_enabled,
+                run: cmd_settings_preview,
+                journal: false,
+                undoable: false,
+            },
+            CommandSpec {
+                id: "settings.cancel",
+                label: "Restore Settings Preview",
+                summary: "Restore UI theme and locale back to persisted settings",
+                params_schema: json!({ "type": "object" }),
+                enabled: always_enabled,
+                run: cmd_settings_cancel,
+                journal: false,
+                undoable: false,
+            },
+        ]
+    })
+}
+
+fn cmd_settings_get(s: &mut Session, _: &Value) -> Result<Value> {
+    let slot = s.slot::<SettingsSlot>()?;
+    Ok(json!({
+        "settings": slot.settings,
+        "storage_path": slot.storage_path,
+        "boot_backend": slot.boot_backend,
+        "pending_restart_backend": slot.pending_restart_backend,
+    }))
+}
+
+fn cmd_settings_open(s: &mut Session, _: &Value) -> Result<Value> {
+    let (settings, note_text) = {
+        let slot = s.slot::<SettingsSlot>()?;
+        let ui = s.slot::<UiState>()?;
+        let cur = SettingsSlotSnapshot::from_slot(slot, ui);
+        (cur.settings, cur.restart_note)
+    };
+    let field_specs = vec![
+        DialogFieldSpec {
+            key: "viewer_backend".to_string(),
+            label: "Renderer Backend".to_string(),
+            label_key: Some("ui.settings.backend".to_string()),
+            kind: DialogFieldKind::Select {
+                options: ViewerBackend::ALL_IDS.iter().map(|s| (*s).to_string()).collect(),
+            },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "restart_note".to_string(),
+            label: String::new(),
+            label_key: None,
+            kind: DialogFieldKind::Info,
+            disabled: true,
+        },
+        DialogFieldSpec {
+            key: "startup_fit".to_string(),
+            label: "Startup Window".to_string(),
+            label_key: Some("ui.settings.startup_fit".to_string()),
+            kind: DialogFieldKind::Select {
+                options: StartupWindowFit::ALL_IDS.iter().map(|s| (*s).to_string()).collect(),
+            },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "theme".to_string(),
+            label: "Theme".to_string(),
+            label_key: Some("ui.settings.theme".to_string()),
+            kind: DialogFieldKind::Select {
+                options: vec!["dark".to_string(), "light".to_string(), "high_contrast".to_string()],
+            },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "locale".to_string(),
+            label: "Language".to_string(),
+            label_key: Some("ui.settings.locale".to_string()),
+            kind: DialogFieldKind::Select { options: Locale::ALL.iter().map(|l| l.code().to_string()).collect() },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "auto_hide_toolbar".to_string(),
+            label: "Auto-hide Top Toolbar".to_string(),
+            label_key: Some("ui.settings.auto_hide_toolbar".to_string()),
+            kind: DialogFieldKind::Toggle,
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "show_viewer_controls".to_string(),
+            label: "Show Viewer Controls".to_string(),
+            label_key: Some("ui.settings.show_viewer_controls".to_string()),
+            kind: DialogFieldKind::Toggle,
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "show_status_bar".to_string(),
+            label: "Show Status Bar".to_string(),
+            label_key: Some("ui.settings.show_status_bar".to_string()),
+            kind: DialogFieldKind::Toggle,
+            disabled: false,
+        },
+    ];
+    let mut fields = BTreeMap::new();
+    fields.insert("viewer_backend".to_string(), json!(settings.viewer_backend.as_str()));
+    fields.insert("restart_note".to_string(), json!(note_text));
+    fields.insert("startup_fit".to_string(), json!(settings.startup_fit.as_str()));
+    fields.insert("theme".to_string(), serde_json::to_value(settings.theme).unwrap_or(json!("dark")));
+    fields.insert("locale".to_string(), json!(settings.locale.code()));
+    fields.insert("auto_hide_toolbar".to_string(), json!(settings.auto_hide_toolbar));
+    fields.insert("show_viewer_controls".to_string(), json!(settings.show_viewer_controls));
+    fields.insert("show_status_bar".to_string(), json!(settings.show_status_bar));
+
+    let defaults = AppSettings::default();
+    let default_note = s.slot::<UiState>()?.i18n.tr(defaults.locale, "ui.settings.restart_note");
+    let mut reset_fields = BTreeMap::new();
+    reset_fields.insert("viewer_backend".to_string(), json!(defaults.viewer_backend.as_str()));
+    reset_fields.insert("restart_note".to_string(), json!(default_note));
+    reset_fields.insert("startup_fit".to_string(), json!(defaults.startup_fit.as_str()));
+    reset_fields.insert("theme".to_string(), serde_json::to_value(defaults.theme).unwrap_or(json!("dark")));
+    reset_fields.insert("locale".to_string(), json!(defaults.locale.code()));
+    reset_fields.insert("auto_hide_toolbar".to_string(), json!(defaults.auto_hide_toolbar));
+    reset_fields.insert("show_viewer_controls".to_string(), json!(defaults.show_viewer_controls));
+    reset_fields.insert("show_status_bar".to_string(), json!(defaults.show_status_bar));
+
+    let buttons = vec![
+        DialogButton {
+            id: "reset".to_string(),
+            label: "Reset".to_string(),
+            label_key: Some("ui.button.reset".to_string()),
+            command_id: "ui.dialog.reset".to_string(),
+            params: Value::Null,
+            use_dialog_fields: false,
+            close_on_success: false,
+            variant: ButtonVariant::Secondary,
+            slot: DialogButtonSlot::Left,
+        },
+        DialogButton {
+            id: "confirm".to_string(),
+            label: "OK".to_string(),
+            label_key: Some("ui.button.ok".to_string()),
+            command_id: "settings.apply".to_string(),
+            params: Value::Null,
+            use_dialog_fields: true,
+            close_on_success: true,
+            variant: ButtonVariant::Primary,
+            slot: DialogButtonSlot::Right,
+        },
+        DialogButton {
+            id: "cancel".to_string(),
+            label: "Cancel".to_string(),
+            label_key: Some("ui.button.cancel".to_string()),
+            command_id: "ui.dialog.cancel".to_string(),
+            params: Value::Null,
+            use_dialog_fields: false,
+            close_on_success: false,
+            variant: ButtonVariant::Secondary,
+            slot: DialogButtonSlot::Right,
+        },
+    ];
+
+    let out = s.execute(CommandInvocation::new(
+        "ui.dialog.open",
+        json!({
+            "kind": "app_settings",
+            "title": "Settings",
+            "title_key": "ui.settings.title",
+            "confirm_command": "settings.apply",
+            "fields": fields,
+            "reset_fields": reset_fields,
+            "field_specs": field_specs,
+            "show_live_preview": true,
+            "live_preview": true,
+            "preview_command": "settings.preview",
+            "cancel_command": "settings.cancel",
+            "buttons": buttons,
+        }),
+    ))?;
+    Ok(out.data)
+}
+
+struct SettingsSlotSnapshot {
+    settings: AppSettings,
+    restart_note: String,
+}
+
+impl SettingsSlotSnapshot {
+    fn from_slot(slot: &SettingsSlot, ui: &UiState) -> Self {
+        let mut settings = slot.settings.clone();
+        settings.theme = ui.theme;
+        settings.locale = ui.locale;
+        settings.auto_hide_toolbar = ui.auto_hide_toolbar;
+        settings.show_viewer_controls = ui.show_viewer_controls;
+        settings.show_status_bar = ui.show_status_bar;
+        Self { settings, restart_note: ui.tr("ui.settings.restart_note") }
+    }
+}
+
+fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        viewer_backend: Option<String>,
+        startup_fit: Option<String>,
+        theme: Option<UiThemeMode>,
+        locale: Option<Locale>,
+        auto_hide_toolbar: Option<bool>,
+        show_viewer_controls: Option<bool>,
+        show_status_bar: Option<bool>,
+    }
+    let p: P = parse_params("settings.apply", params)?;
+
+    let prev_backend = s.slot::<SettingsSlot>()?.settings.viewer_backend;
+    let boot_backend = s.slot::<SettingsSlot>()?.boot_backend;
+    let next_backend = match p.viewer_backend {
+        Some(raw) => ViewerBackend::from_id(&raw).ok_or_else(|| EngineError::InvalidParams {
+            command: "settings.apply".to_string(),
+            message: format!("unknown viewer_backend `{raw}`"),
+        })?,
+        None => prev_backend,
+    };
+    let prev_startup_fit = s.slot::<SettingsSlot>()?.settings.startup_fit;
+    let next_startup_fit = match p.startup_fit {
+        Some(raw) => StartupWindowFit::from_id(&raw).ok_or_else(|| EngineError::InvalidParams {
+            command: "settings.apply".to_string(),
+            message: format!("unknown startup_fit `{raw}`"),
+        })?,
+        None => prev_startup_fit,
+    };
+
+    let (next_theme, next_locale, auto_hide_tb, show_vc, show_sb) = {
+        let ui = s.slot_mut::<UiState>()?;
+        if let Some(t) = p.theme {
+            ui.theme = t;
+        }
+        if let Some(l) = p.locale {
+            ui.locale = l;
+        }
+        if let Some(v) = p.auto_hide_toolbar {
+            ui.auto_hide_toolbar = v;
+        }
+        if let Some(v) = p.show_viewer_controls {
+            ui.show_viewer_controls = v;
+        }
+        if let Some(v) = p.show_status_bar {
+            ui.show_status_bar = v;
+        }
+        ui.bump_revision();
+        (ui.theme, ui.locale, ui.auto_hide_toolbar, ui.show_viewer_controls, ui.show_status_bar)
+    };
+
+    let restart_required = boot_backend.map_or(next_backend != prev_backend, |b| b != next_backend);
+    {
+        let slot = s.slot_mut::<SettingsSlot>()?;
+        slot.settings.viewer_backend = next_backend;
+        slot.settings.startup_fit = next_startup_fit;
+        slot.settings.theme = next_theme;
+        slot.settings.locale = next_locale;
+        slot.settings.auto_hide_toolbar = auto_hide_tb;
+        slot.settings.show_viewer_controls = show_vc;
+        slot.settings.show_status_bar = show_sb;
+        slot.pending_restart_backend = restart_required.then_some(next_backend);
+    }
+    persist_if_attached(s)?;
+
+    let notice_msg = if restart_required {
+        let tpl = s.slot::<UiState>()?.tr("ui.settings.saved_restart");
+        tpl.replace("{backend}", next_backend.as_str())
+    } else {
+        s.slot::<UiState>()?.tr("ui.settings.saved")
+    };
+    let _ = s.execute(CommandInvocation::new("ui.notice.push", json!({ "message": notice_msg })));
+
+    let slot = s.slot::<SettingsSlot>()?;
+    Ok(json!({
+        "settings": slot.settings,
+        "restart_required": restart_required,
+    }))
+}
+
+fn cmd_settings_preview(s: &mut Session, params: &Value) -> Result<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        theme: Option<UiThemeMode>,
+        locale: Option<Locale>,
+        auto_hide_toolbar: Option<bool>,
+        show_viewer_controls: Option<bool>,
+        show_status_bar: Option<bool>,
+    }
+    let p: P = parse_params("settings.preview", params)?;
+    let ui = s.slot_mut::<UiState>()?;
+    if let Some(t) = p.theme {
+        ui.theme = t;
+    }
+    if let Some(l) = p.locale {
+        ui.locale = l;
+    }
+    if let Some(v) = p.auto_hide_toolbar {
+        ui.auto_hide_toolbar = v;
+    }
+    if let Some(v) = p.show_viewer_controls {
+        ui.show_viewer_controls = v;
+    }
+    if let Some(v) = p.show_status_bar {
+        ui.show_status_bar = v;
+    }
+    let note = ui.tr("ui.settings.restart_note");
+    if let Some(d) = ui.dialogs.iter_mut().rev().find(|d| d.kind == "app_settings") {
+        d.fields.insert("restart_note".to_string(), json!(note));
+    }
+    ui.bump_revision();
+    Ok(json!({ "theme": ui.theme, "locale": ui.locale, "revision": ui.revision }))
+}
+
+fn cmd_settings_cancel(s: &mut Session, _: &Value) -> Result<Value> {
+    let saved = s.slot::<SettingsSlot>()?.settings.clone();
+    let ui = s.slot_mut::<UiState>()?;
+    ui.theme = saved.theme;
+    ui.locale = saved.locale;
+    ui.auto_hide_toolbar = saved.auto_hide_toolbar;
+    ui.show_viewer_controls = saved.show_viewer_controls;
+    ui.show_status_bar = saved.show_status_bar;
+    ui.bump_revision();
+    Ok(json!({ "restored": true, "theme": ui.theme, "locale": ui.locale }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_round_trip_and_backend_lookup() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("photon_cz_settings_test_{}", std::process::id()));
+        let path = dir.join("settings.json");
+
+        let cfg = AppSettings {
+            viewer_backend: ViewerBackend::EguiGlow,
+            startup_fit: StartupWindowFit::AutoFit,
+            theme: UiThemeMode::Light,
+            locale: Locale::Vi,
+            auto_hide_toolbar: false,
+            show_viewer_controls: true,
+            show_status_bar: false,
+        };
+        cfg.save_to(&path)?;
+        let loaded = AppSettings::load_from(&path);
+        assert_eq!(loaded, cfg);
+        assert!(!AppSettings::default().show_status_bar);
+        assert_eq!(ViewerBackend::from_id("egui-glow"), Some(ViewerBackend::EguiGlow));
+        assert_eq!(AppSettings::default().viewer_backend, ViewerBackend::EguiGlow);
+        assert_eq!(ViewerBackend::EguiGlow.viewer_executable(), "photoncz-viewer-egui-glow");
+        assert_eq!(ViewerBackend::IcedWgpu.viewer_executable(), "photoncz-viewer-iced-wgpu");
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+}

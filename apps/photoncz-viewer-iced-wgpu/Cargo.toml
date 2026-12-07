@@ -1,0 +1,13 @@
+[package]
+name = "photoncz-viewer-iced-wgpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { workspace = true }
+photon-cz-ui-iced = { workspace = true }

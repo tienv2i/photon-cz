@@ -1,0 +1,15 @@
+[package]
+name = "photon-cz-codecs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+image = { workspace = true }
+png = { workspace = true }
+tiff = { workspace = true }
+photon-cz-engine-core = { workspace = true }
