@@ -57,15 +57,17 @@ pub enum StartupWindowFit {
     #[default]
     AutoFit,
     FixedSize,
+    Maximized,
 }
 
 impl StartupWindowFit {
-    pub const ALL_IDS: &'static [&'static str] = &["auto_fit", "fixed_size"];
+    pub const ALL_IDS: &'static [&'static str] = &["auto_fit", "fixed_size", "maximized"];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::AutoFit => "auto_fit",
             Self::FixedSize => "fixed_size",
+            Self::Maximized => "maximized",
         }
     }
 
@@ -73,6 +75,7 @@ impl StartupWindowFit {
         match raw.trim().to_ascii_lowercase().as_str() {
             "auto_fit" | "autofit" | "auto" => Some(Self::AutoFit),
             "fixed_size" | "fixed" => Some(Self::FixedSize),
+            "maximized" | "max" => Some(Self::Maximized),
             _ => None,
         }
     }

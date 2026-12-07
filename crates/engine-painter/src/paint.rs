@@ -1,0 +1,635 @@
+//! Interactive CPU brush, eraser, flood-fill, and eyedropper engine (`L2`, zero GUI).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use photon_cz_engine_ui::Rgba8;
+use serde::{Deserialize, Serialize};
+
+use crate::color::BlendMode;
+use crate::compose::{composite_u8, sample_document_pixel};
+use crate::doc::PainterDocument;
+use crate::geom::{PixelRect, PixelSize};
+use crate::selection::SelectionMask;
+use crate::surface::{TILE_BYTES, TILE_SIZE, TiledSurface};
+use crate::tools::PainterTool;
+
+const COV_TILE: i32 = 64;
+const COV_LEN: usize = (COV_TILE * COV_TILE) as usize;
+const SUBPIXEL: [f32; 4] = [-0.375, -0.125, 0.125, 0.375];
+
+/// Single pointer/stylus input sample in document pixel coordinates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StrokePoint {
+    pub x: f64,
+    pub y: f64,
+    #[serde(default = "default_pressure")]
+    pub pressure: f32,
+    #[serde(default)]
+    pub pressure_present: bool,
+}
+
+fn default_pressure() -> f32 {
+    1.0
+}
+
+impl StrokePoint {
+    pub fn from_mouse(x: f64, y: f64) -> Self {
+        Self { x, y, pressure: 1.0, pressure_present: false }
+    }
+}
+
+/// Normalized brush/eraser configuration (`opacity`/`flow`/`hardness` in `0.0..=1.0`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BrushParams {
+    pub size: f32,
+    pub hardness: f32,
+    pub opacity: f32,
+    pub flow: f32,
+    pub spacing: f32,
+    pub color: Rgba8,
+    pub erase: bool,
+}
+
+impl BrushParams {
+    pub fn clamped(self) -> Self {
+        Self {
+            size: if self.size.is_finite() { self.size.clamp(1.0, 1000.0) } else { 24.0 },
+            hardness: if self.hardness.is_finite() { self.hardness.clamp(0.0, 1.0) } else { 0.8 },
+            opacity: if self.opacity.is_finite() { self.opacity.clamp(0.0, 1.0) } else { 1.0 },
+            flow: if self.flow.is_finite() { self.flow.clamp(0.01, 1.0) } else { 1.0 },
+            spacing: if self.spacing.is_finite() { self.spacing.clamp(0.05, 5.0) } else { 0.25 },
+            color: self.color,
+            erase: self.erase,
+        }
+    }
+}
+
+/// Incremental distance walker emitting evenly spaced dabs along input segments.
+#[derive(Clone, Debug, PartialEq)]
+struct DabWalker {
+    last: StrokePoint,
+    residual: f64,
+    step_px: f64,
+    started: bool,
+}
+
+impl DabWalker {
+    fn new(step_px: f64) -> Self {
+        Self { last: StrokePoint::default(), residual: 0.0, step_px: step_px.max(0.5), started: false }
+    }
+
+    fn push(&mut self, pt: StrokePoint) -> Vec<StrokePoint> {
+        if !self.started {
+            self.started = true;
+            self.last = pt;
+            self.residual = 0.0;
+            return vec![pt];
+        }
+        let dx = pt.x - self.last.x;
+        let dy = pt.y - self.last.y;
+        let seg_len = (dx * dx + dy * dy).sqrt();
+        if seg_len < 1e-6 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut d = self.step_px - self.residual;
+        while d <= seg_len && out.len() < 4096 {
+            let t = (d / seg_len).clamp(0.0, 1.0);
+            out.push(lerp_point(&self.last, &pt, t));
+            d += self.step_px;
+        }
+        let consumed = d - self.step_px;
+        self.residual = (seg_len - consumed).max(0.0);
+        self.last = pt;
+        out
+    }
+}
+
+fn lerp_point(a: &StrokePoint, b: &StrokePoint, t: f64) -> StrokePoint {
+    let tf = t as f32;
+    StrokePoint {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+        pressure: a.pressure + (b.pressure - a.pressure) * tf,
+        pressure_present: a.pressure_present || b.pressure_present,
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct CoverageBuffer {
+    tiles: BTreeMap<(i32, i32), Vec<f32>>,
+}
+
+impl CoverageBuffer {
+    fn get(&self, x: i32, y: i32) -> f32 {
+        let tx = x.div_euclid(COV_TILE);
+        let ty = y.div_euclid(COV_TILE);
+        let Some(tile) = self.tiles.get(&(tx, ty)) else {
+            return 0.0;
+        };
+        let lx = x.rem_euclid(COV_TILE) as usize;
+        let ly = y.rem_euclid(COV_TILE) as usize;
+        tile[ly * COV_TILE as usize + lx]
+    }
+
+    fn accumulate_dab(&mut self, pt: StrokePoint, params: BrushParams, bounds: PixelSize) -> PixelRect {
+        let press_scale = if pt.pressure_present { 0.25 + 0.75 * pt.pressure.clamp(0.0, 1.0) } else { 1.0 };
+        let radius = (params.size * 0.5 * press_scale).max(0.5);
+        let reach = radius + 1.0;
+        let x0 = ((pt.x - f64::from(reach)).floor() as i32).max(0);
+        let y0 = ((pt.y - f64::from(reach)).floor() as i32).max(0);
+        let x1 = ((pt.x + f64::from(reach)).ceil() as i32 + 1).min(bounds.width as i32);
+        let y1 = ((pt.y + f64::from(reach)).ceil() as i32 + 1).min(bounds.height as i32);
+        if x0 >= x1 || y0 >= y1 {
+            return PixelRect::EMPTY;
+        }
+
+        let flow = params.flow.clamp(0.01, 1.0);
+        let small = radius < 3.0;
+        let (cx, cy) = (pt.x as f32, pt.y as f32);
+
+        for wy in y0..y1 {
+            let py = wy as f32 + 0.5;
+            let ty = wy.div_euclid(COV_TILE);
+            let ly = wy.rem_euclid(COV_TILE) as usize;
+            let mut cur_tx = i32::MIN;
+            let mut cur_row_off = 0usize;
+            for wx in x0..x1 {
+                let tx = wx.div_euclid(COV_TILE);
+                if tx != cur_tx {
+                    cur_tx = tx;
+                    cur_row_off = ly * COV_TILE as usize;
+                }
+                let px = wx as f32 + 0.5;
+                let alpha = dab_alpha(px - cx, py - cy, radius, params.hardness, small);
+                if alpha <= 1e-4 {
+                    continue;
+                }
+                let lx = wx.rem_euclid(COV_TILE) as usize;
+                let tile = self.tiles.entry((tx, ty)).or_insert_with(|| vec![0.0; COV_LEN]);
+                let cell = &mut tile[cur_row_off + lx];
+                let dab_val = alpha * flow;
+                *cell = (*cell + dab_val * (1.0 - *cell)).min(1.0);
+            }
+        }
+        PixelRect { x0, y0, x1, y1 }
+    }
+}
+
+fn dab_alpha(dx: f32, dy: f32, radius: f32, hardness: f32, small: bool) -> f32 {
+    if !small {
+        return radial_profile((dx * dx + dy * dy).sqrt(), radius, hardness);
+    }
+    let mut sum = 0.0f32;
+    for oy in SUBPIXEL {
+        let sdy = dy + oy;
+        for ox in SUBPIXEL {
+            let sdx = dx + ox;
+            sum += radial_profile((sdx * sdx + sdy * sdy).sqrt(), radius, hardness);
+        }
+    }
+    sum * (1.0 / 16.0)
+}
+
+fn radial_profile(dist: f32, radius: f32, hardness: f32) -> f32 {
+    if dist >= radius + 0.5 {
+        return 0.0;
+    }
+    if hardness >= 0.99 {
+        return (radius + 0.5 - dist).clamp(0.0, 1.0);
+    }
+    let norm = (dist / radius.max(0.5)).clamp(0.0, 1.0);
+    if norm >= 1.0 {
+        return 0.0;
+    }
+    let core = hardness.clamp(0.0, 0.99);
+    if norm <= core {
+        return 1.0;
+    }
+    let t = (norm - core) / (1.0 - core);
+    0.5 * (1.0 + (t * std::f32::consts::PI).cos())
+}
+
+/// Live in-progress stroke stored outside undoable `PainterDocumentSlot` until `stroke.end`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActiveStrokeSession {
+    pub doc_id: u64,
+    pub layer_id: u64,
+    pub tool: PainterTool,
+    pub params: BrushParams,
+    pub doc_size: PixelSize,
+    selection: Option<SelectionMask>,
+    walker: DabWalker,
+    coverage: CoverageBuffer,
+    pre_tiles: BTreeMap<(i32, i32), Option<Arc<Vec<u8>>>>,
+    pub dab_count: u64,
+    pub dirty_bounds: PixelRect,
+}
+
+impl ActiveStrokeSession {
+    pub fn begin(
+        doc_id: u64,
+        layer_id: u64,
+        tool: PainterTool,
+        params: BrushParams,
+        doc_size: PixelSize,
+        selection: Option<SelectionMask>,
+    ) -> Self {
+        let params = params.clamped();
+        let step = (f64::from(params.size) * f64::from(params.spacing)).max(0.5);
+        Self {
+            doc_id,
+            layer_id,
+            tool,
+            params,
+            doc_size,
+            selection,
+            walker: DabWalker::new(step),
+            coverage: CoverageBuffer::default(),
+            pre_tiles: BTreeMap::new(),
+            dab_count: 0,
+            dirty_bounds: PixelRect::EMPTY,
+        }
+    }
+
+    /// Stamps `points` into coverage buffer and composites only touched tiles onto `target`.
+    pub fn push_points(&mut self, points: &[StrokePoint], target: &mut TiledSurface) -> PixelRect {
+        let mut step_dirty = PixelRect::EMPTY;
+        for &pt in points {
+            for dab in self.walker.push(pt) {
+                self.dab_count = self.dab_count.saturating_add(1);
+                let rect = self.coverage.accumulate_dab(dab, self.params, self.doc_size);
+                step_dirty = step_dirty.union(&rect);
+            }
+        }
+        if !step_dirty.is_empty() {
+            self.dirty_bounds = self.dirty_bounds.union(&step_dirty);
+            self.composite_rect(target, step_dirty);
+        }
+        step_dirty
+    }
+
+    /// Restores pre-stroke `Arc` tile snapshots in `O(touched tiles)` (for stroke cancel).
+    pub fn restore_pre_tiles(&self, target: &mut TiledSurface) {
+        for (&(tx, ty), snap) in &self.pre_tiles {
+            target.set_tile(tx, ty, snap.clone());
+        }
+    }
+
+    fn composite_rect(&mut self, target: &mut TiledSurface, rect: PixelRect) {
+        let side = TILE_SIZE as i32;
+        let tx0 = rect.x0.div_euclid(side);
+        let ty0 = rect.y0.div_euclid(side);
+        let tx1 = (rect.x1 - 1).div_euclid(side);
+        let ty1 = (rect.y1 - 1).div_euclid(side);
+
+        let src_ref =
+            StrokeCompositeRef { coverage: &self.coverage, params: self.params, selection: self.selection.as_ref() };
+        for ty in ty0..=ty1 {
+            for tx in tx0..=tx1 {
+                let pre = self.pre_tiles.entry((tx, ty)).or_insert_with(|| target.tile(tx, ty).cloned()).clone();
+                composite_single_tile((tx, ty), rect, src_ref, pre.as_ref(), target);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct StrokeCompositeRef<'a> {
+    coverage: &'a CoverageBuffer,
+    params: BrushParams,
+    selection: Option<&'a SelectionMask>,
+}
+
+fn composite_single_tile(
+    coord: (i32, i32),
+    dirty: PixelRect,
+    src: StrokeCompositeRef<'_>,
+    pre_tile: Option<&Arc<Vec<u8>>>,
+    target: &mut TiledSurface,
+) {
+    let (tx, ty) = coord;
+    let params = src.params;
+    let side = TILE_SIZE as i32;
+    let tile_left = tx * side;
+    let tile_top = ty * side;
+    let ix0 = dirty.x0.max(tile_left);
+    let iy0 = dirty.y0.max(tile_top);
+    let ix1 = dirty.x1.min(tile_left + side);
+    let iy1 = dirty.y1.min(tile_top + side);
+    if ix0 >= ix1 || iy0 >= iy1 {
+        return;
+    }
+
+    if params.erase && pre_tile.is_none() {
+        return;
+    }
+
+    let opacity = params.opacity.clamp(0.0, 1.0);
+    if opacity <= 0.0 {
+        return;
+    }
+
+    // Clone base bytes once for this tile and re-composite touched pixels from `pre_tile`.
+    let mut tile_buf = pre_tile.map_or_else(|| vec![0u8; TILE_BYTES], |s| s.as_ref().clone());
+    let mut any_written = false;
+    let src_rgb = [params.color.r, params.color.g, params.color.b, 255];
+
+    for wy in iy0..iy1 {
+        let ly = (wy - tile_top) as usize;
+        for wx in ix0..ix1 {
+            let sel_cov = src.selection.map_or(1.0, |m| m.coverage_at(wx, wy));
+            if sel_cov <= 1e-4 {
+                continue;
+            }
+            let cov = src.coverage.get(wx, wy) * sel_cov;
+            if cov <= 1e-4 {
+                continue;
+            }
+            let lx = (wx - tile_left) as usize;
+            let off = (ly * TILE_SIZE + lx) * 4;
+            if params.erase {
+                let a = tile_buf[off + 3];
+                if a == 0 {
+                    continue;
+                }
+                let keep = (1.0 - cov * opacity).clamp(0.0, 1.0);
+                let next_a = (f32::from(a) * keep).round().clamp(0.0, 255.0) as u8;
+                tile_buf[off + 3] = next_a;
+                if next_a == 0 {
+                    tile_buf[off] = 0;
+                    tile_buf[off + 1] = 0;
+                    tile_buf[off + 2] = 0;
+                }
+                any_written = true;
+            } else {
+                let dst = [tile_buf[off], tile_buf[off + 1], tile_buf[off + 2], tile_buf[off + 3]];
+                let k = (cov * opacity * (f32::from(params.color.a) / 255.0)).clamp(0.0, 1.0);
+                let blended = composite_u8(BlendMode::Normal, dst, src_rgb, k, wx as u32, wy as u32);
+                tile_buf[off..off + 4].copy_from_slice(&blended);
+                any_written = true;
+            }
+        }
+    }
+
+    if any_written {
+        target.set_tile(tx, ty, Some(Arc::new(tile_buf)));
+        target.prune_if_empty(tx, ty);
+    }
+}
+
+struct BitSet {
+    words: Vec<u64>,
+}
+
+impl BitSet {
+    fn new(bits: usize) -> Self {
+        Self { words: vec![0u64; bits.div_ceil(64)] }
+    }
+
+    fn is_set(&self, idx: usize) -> bool {
+        (self.words[idx >> 6] & (1u64 << (idx & 63))) != 0
+    }
+
+    fn set(&mut self, idx: usize) {
+        self.words[idx >> 6] |= 1u64 << (idx & 63);
+    }
+}
+
+fn color_within_tolerance(a: [u8; 4], b: [u8; 4], tol: u8) -> bool {
+    a[0].abs_diff(b[0]) <= tol && a[1].abs_diff(b[1]) <= tol && a[2].abs_diff(b[2]) <= tol && a[3].abs_diff(b[3]) <= tol
+}
+
+fn can_fill_at(
+    surface: &TiledSurface,
+    x: i32,
+    y: i32,
+    target_px: [u8; 4],
+    tolerance: u8,
+    selection: Option<&SelectionMask>,
+) -> bool {
+    selection.is_none_or(|m| m.byte_at(x, y) > 0)
+        && color_within_tolerance(surface.read_pixel(x, y), target_px, tolerance)
+}
+
+/// Configuration for [`flood_fill_surface`].
+#[derive(Clone, Copy, Debug)]
+pub struct FillConfig {
+    pub color: Rgba8,
+    pub opacity: f32,
+    pub tolerance: u8,
+}
+
+/// Iterative flood fill on `surface` bounded to `size` (and optional `selection`), returning `(filled_px, dirty_rect)`.
+pub fn flood_fill_surface(
+    surface: &mut TiledSurface,
+    size: PixelSize,
+    seed: (i32, i32),
+    cfg: FillConfig,
+    selection: Option<&SelectionMask>,
+) -> (u64, PixelRect) {
+    let (seed_x, seed_y) = seed;
+    let w = size.width as i32;
+    let h = size.height as i32;
+    if seed_x < 0
+        || seed_y < 0
+        || seed_x >= w
+        || seed_y >= h
+        || cfg.opacity <= 0.0
+        || selection.is_some_and(|m| m.byte_at(seed_x, seed_y) == 0)
+    {
+        return (0, PixelRect::EMPTY);
+    }
+    let target_px = surface.read_pixel(seed_x, seed_y);
+    let fill_px = [cfg.color.r, cfg.color.g, cfg.color.b, cfg.color.a];
+    if cfg.tolerance == 0 && (cfg.opacity - 1.0).abs() < 1e-4 && target_px == fill_px {
+        return (0, PixelRect::EMPTY);
+    }
+
+    let total = (w as usize).saturating_mul(h as usize);
+    let mut visited = BitSet::new(total);
+    let mut stack = vec![(seed_x, seed_y)];
+    let mut filled = 0u64;
+    let mut dirty = PixelRect::EMPTY;
+    let base_alpha = (cfg.opacity.clamp(0.0, 1.0) * (f32::from(cfg.color.a) / 255.0)).clamp(0.0, 1.0);
+    let src_opaque = [cfg.color.r, cfg.color.g, cfg.color.b, 255];
+
+    while let Some((sx, sy)) = stack.pop() {
+        let row_off = sy as usize * w as usize;
+        if visited.is_set(row_off + sx as usize) || !can_fill_at(surface, sx, sy, target_px, cfg.tolerance, selection) {
+            continue;
+        }
+        let mut lx = sx;
+        while lx > 0
+            && !visited.is_set(row_off + (lx - 1) as usize)
+            && can_fill_at(surface, lx - 1, sy, target_px, cfg.tolerance, selection)
+        {
+            lx -= 1;
+        }
+        let mut rx = sx;
+        while rx + 1 < w
+            && !visited.is_set(row_off + (rx + 1) as usize)
+            && can_fill_at(surface, rx + 1, sy, target_px, cfg.tolerance, selection)
+        {
+            rx += 1;
+        }
+
+        let mut up_span = false;
+        let mut down_span = false;
+        for px in lx..=rx {
+            visited.set(row_off + px as usize);
+            let sel_cov = selection.map_or(1.0, |m| m.coverage_at(px, sy));
+            let cur = surface.read_pixel(px, sy);
+            let out = composite_u8(
+                BlendMode::Normal,
+                cur,
+                src_opaque,
+                (base_alpha * sel_cov).clamp(0.0, 1.0),
+                px as u32,
+                sy as u32,
+            );
+            surface.write_pixel(px, sy, out);
+            filled = filled.saturating_add(1);
+
+            if sy > 0 {
+                let can_up = !visited.is_set((sy - 1) as usize * w as usize + px as usize)
+                    && can_fill_at(surface, px, sy - 1, target_px, cfg.tolerance, selection);
+                if can_up && !up_span {
+                    stack.push((px, sy - 1));
+                }
+                up_span = can_up;
+            }
+            if sy + 1 < h {
+                let can_down = !visited.is_set((sy + 1) as usize * w as usize + px as usize)
+                    && can_fill_at(surface, px, sy + 1, target_px, cfg.tolerance, selection);
+                if can_down && !down_span {
+                    stack.push((px, sy + 1));
+                }
+                down_span = can_down;
+            }
+        }
+        dirty = dirty.union(&PixelRect { x0: lx, y0: sy, x1: rx + 1, y1: sy + 1 });
+    }
+
+    (filled, dirty)
+}
+
+/// Samples a pixel color from `doc` either globally (composited) or from the active raster layer.
+pub fn eyedrop_document_pixel(doc: &PainterDocument, x: i32, y: i32, sample_all_layers: bool) -> Option<Rgba8> {
+    if x < 0 || y < 0 || x >= doc.size.width as i32 || y >= doc.size.height as i32 {
+        return None;
+    }
+    let px = if sample_all_layers {
+        sample_document_pixel(doc, x, y)
+    } else {
+        match doc.active_layer() {
+            Some(layer) => match &layer.kind {
+                crate::doc::LayerKind::Raster(surf) => surf.read_pixel(x, y),
+                crate::doc::LayerKind::SolidFill { color } => [color.r, color.g, color.b, color.a],
+                _ => [0, 0, 0, 0],
+            },
+            None => [0, 0, 0, 0],
+        }
+    };
+    Some(Rgba8::rgba(px[0], px[1], px[2], px[3]))
+}
+
+#[cfg(test)]
+mod tests {
+    use photon_cz_engine_ui::Rgba8;
+
+    use crate::doc::PainterDocument;
+    use crate::geom::{PixelRect, PixelSize};
+    use crate::paint::{BrushParams, FillConfig, StrokePoint, eyedrop_document_pixel, flood_fill_surface};
+    use crate::selection::SelectionMask;
+    use crate::surface::TiledSurface;
+    use crate::tools::PainterTool;
+
+    use super::ActiveStrokeSession;
+
+    #[test]
+    fn brush_stroke_paints_pixels_and_cancel_restores_cleanly() {
+        let mut surf = TiledSurface::empty();
+        let params = BrushParams {
+            size: 16.0,
+            hardness: 1.0,
+            opacity: 1.0,
+            flow: 1.0,
+            spacing: 0.25,
+            color: Rgba8::rgb(220, 40, 20),
+            erase: false,
+        };
+        let mut session =
+            ActiveStrokeSession::begin(1, 1, PainterTool::Brush, params, PixelSize { width: 128, height: 128 }, None);
+        let dirty =
+            session.push_points(&[StrokePoint::from_mouse(32.0, 32.0), StrokePoint::from_mouse(64.0, 32.0)], &mut surf);
+        assert!(!dirty.is_empty());
+        assert_eq!(surf.read_pixel(48, 32), [220, 40, 20, 255]);
+
+        session.restore_pre_tiles(&mut surf);
+        assert_eq!(surf.read_pixel(48, 32), [0, 0, 0, 0]);
+        assert_eq!(surf.tile_count(), 0);
+    }
+
+    #[test]
+    fn brush_stroke_respects_selection_mask_bounds() {
+        let mut surf = TiledSurface::empty();
+        let size = PixelSize { width: 64, height: 64 };
+        let sel = SelectionMask::rect(PixelRect::new(20, 20, 40, 40), size);
+        let params = BrushParams {
+            size: 32.0,
+            hardness: 1.0,
+            opacity: 1.0,
+            flow: 1.0,
+            spacing: 0.25,
+            color: Rgba8::rgb(30, 180, 90),
+            erase: false,
+        };
+        let mut session = ActiveStrokeSession::begin(1, 1, PainterTool::Brush, params, size, Some(sel));
+        let _ = session.push_points(&[StrokePoint::from_mouse(20.0, 30.0)], &mut surf);
+        assert_eq!(surf.read_pixel(25, 30), [30, 180, 90, 255]);
+        assert_eq!(surf.read_pixel(15, 30), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn eraser_stroke_removes_alpha_without_touching_outside() {
+        let mut doc =
+            PainterDocument::new(1, "E", PixelSize { width: 128, height: 128 }, 72, Rgba8::rgb(255, 255, 255));
+        let crate::doc::LayerKind::Raster(mut surf) = doc.layers[0].kind.clone() else {
+            return;
+        };
+        let params = BrushParams {
+            size: 12.0,
+            hardness: 1.0,
+            opacity: 1.0,
+            flow: 1.0,
+            spacing: 0.25,
+            color: Rgba8::rgb(0, 0, 0),
+            erase: true,
+        };
+        let mut session = ActiveStrokeSession::begin(1, 1, PainterTool::Eraser, params, doc.size, None);
+        let _ = session.push_points(&[StrokePoint::from_mouse(40.0, 40.0)], &mut surf);
+        assert_eq!(surf.read_pixel(40, 40)[3], 0);
+        assert_eq!(surf.read_pixel(10, 10), [255, 255, 255, 255]);
+        doc.layers[0].kind = crate::doc::LayerKind::Raster(surf);
+    }
+
+    #[test]
+    fn flood_fill_respects_boundaries_and_eyedrop_samples_composite() {
+        let mut doc = PainterDocument::new(1, "F", PixelSize { width: 64, height: 64 }, 72, Rgba8::rgb(255, 255, 255));
+        if let Some(crate::doc::LayerKind::Raster(surf)) = doc.layers.get_mut(0).map(|l| &mut l.kind) {
+            for x in 0..64 {
+                surf.write_pixel(x, 32, [0, 0, 0, 255]);
+            }
+            let cfg = FillConfig { color: Rgba8::rgb(25, 140, 240), opacity: 1.0, tolerance: 0 };
+            let (filled, dirty) = flood_fill_surface(surf, doc.size, (10, 10), cfg, None);
+            assert_eq!(filled, 64 * 32);
+            assert_eq!(dirty.y1, 32);
+            assert_eq!(surf.read_pixel(10, 10), [25, 140, 240, 255]);
+            assert_eq!(surf.read_pixel(10, 40), [255, 255, 255, 255]);
+        }
+        assert_eq!(eyedrop_document_pixel(&doc, 10, 10, true), Some(Rgba8::rgb(25, 140, 240)));
+        assert_eq!(eyedrop_document_pixel(&doc, 10, 40, true), Some(Rgba8::rgb(255, 255, 255)));
+    }
+}

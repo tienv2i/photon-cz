@@ -7,7 +7,9 @@ pub mod button;
 pub mod dialog;
 pub mod icons;
 pub mod menu;
+pub mod menu_bar;
 pub mod shortcuts;
+pub mod studio;
 pub mod toolbar;
 
 use photon_cz_engine_ui::{DesignTokens, Rgba8};
@@ -19,7 +21,14 @@ pub use button::{
 pub use dialog::{DialogButtonModel, DialogFieldModel, DialogMetrics, DialogViewModel};
 pub use icons::{ALL_ICONS, IconPrimitive, icon_primitives, rasterize_icon_rgba};
 pub use menu::{ContextMenuEntry, ContextMenuMetrics, build_canvas_context_menu};
+pub use menu_bar::{MenuBarMetrics, MenuBarModel, MenuNode, TopMenuSpec};
 pub use shortcuts::{ShortcutAction, ShortcutKey, ShortcutModifiers, resolve_viewer_shortcut};
+pub use studio::{
+    ColorPanelSpec, LayerRowSpec, LayersPanelSpec, OptionControlSpec, OptionsBarSpec, RecentFileItem, RightSidebarSpec,
+    SidebarGroupSpec, SidebarPanelTab, SplashPresetSpec, SplashSpec, StudioChromeMetrics, SwatchEntrySpec,
+    SwatchesPanelSpec, ToolItemSpec, ToolRailSpec, ToolSectionSpec, ToolSlotSpec, format_hex_rgb, hsv_to_rgb,
+    parse_hex_color, rgb_to_hsv,
+};
 pub use toolbar::{PillActionItem, PillBarLayout, PillBarMetrics, PillBarSpec, ToolbarMetrics, ViewerPillMetrics};
 
 /// Resolved text input colors shared across UI kits.

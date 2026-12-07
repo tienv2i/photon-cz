@@ -3,15 +3,26 @@
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use photon_cz_automation::{HeadlessRunner, RpcClient};
-use photon_cz_engine::{CommandInvocation, CommandSource};
+use photon_cz_engine::{CommandInvocation, CommandSource, Session};
 use serde_json::{Value, json};
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+enum Profile {
+    #[default]
+    Viewer,
+    Painter,
+}
 
 #[derive(Parser)]
 #[command(name = "photon-cz-cli", about = "Headless command-driven engine CLI for photon-cz")]
 struct Cli {
+    /// Engine profile to run when running standalone (`viewer` or `painter`)
+    #[arg(long, value_enum, default_value_t = Profile::Viewer, global = true)]
+    profile: Profile,
     /// Attach to a running GUI/daemon control server (e.g. 127.0.0.1:7878) instead of running isolated
     #[arg(long, global = true)]
     attach: Option<String>,
@@ -57,19 +68,28 @@ where
         }
     };
 
-    if let Err(msg) = dispatch(cli.attach, cli.command, reader, out) {
+    if let Err(msg) = dispatch(cli.profile, cli.attach, cli.command, reader, out) {
         let _ = writeln!(err, "error: {msg}");
         return 1;
     }
     0
 }
 
-fn dispatch<R: BufRead, W: Write>(attach: Option<String>, cmd: SubCmd, reader: R, out: &mut W) -> Result<(), String> {
+fn dispatch<R: BufRead, W: Write>(
+    profile: Profile,
+    attach: Option<String>,
+    cmd: SubCmd,
+    reader: R,
+    out: &mut W,
+) -> Result<(), String> {
     if let Some(addr) = attach {
         return dispatch_remote(&addr, cmd, reader, out);
     }
 
-    let runner = HeadlessRunner::new();
+    let runner = match profile {
+        Profile::Viewer => HeadlessRunner::new(),
+        Profile::Painter => HeadlessRunner::from_shared(Arc::new(Mutex::new(Session::painter()))),
+    };
     match cmd {
         SubCmd::Commands => {
             let shared = runner.shared();

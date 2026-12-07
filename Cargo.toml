@@ -30,11 +30,13 @@ photon-cz-codecs = { path = "crates/codecs" }
 photon-cz-engine-core = { path = "crates/engine-core" }
 photon-cz-engine-ui = { path = "crates/engine-ui" }
 photon-cz-engine-viewer = { path = "crates/engine-viewer" }
+photon-cz-engine-painter = { path = "crates/engine-painter" }
 photon-cz-engine = { path = "crates/engine" }
 photon-cz-automation = { path = "crates/automation" }
 photon-cz-ui-kit = { path = "crates/ui-kit" }
 photon-cz-ui-iced-kit = { path = "crates/ui-iced-kit" }
 photon-cz-ui-iced = { path = "crates/ui-iced" }
+photon-cz-ui-iced-painter = { path = "crates/ui-iced-painter" }
 photon-cz-ui-egui = { path = "crates/ui-egui" }
 
 [workspace.lints.rust]

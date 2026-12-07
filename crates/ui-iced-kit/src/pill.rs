@@ -359,30 +359,5 @@ fn pack_rgba(c: Rgba8) -> u32 {
 }
 
 const fn icon_tag(icon: IconId) -> u8 {
-    match icon {
-        IconId::Open => 1,
-        IconId::Export => 2,
-        IconId::Print => 3,
-        IconId::Help => 4,
-        IconId::ZoomIn => 5,
-        IconId::ZoomOut => 6,
-        IconId::ZoomActual => 7,
-        IconId::ZoomFit => 8,
-        IconId::Prev => 9,
-        IconId::Play => 10,
-        IconId::Pause => 11,
-        IconId::Next => 12,
-        IconId::RotateRight => 13,
-        IconId::RotateLeft => 14,
-        IconId::RotateReset => 15,
-        IconId::Filmstrip => 16,
-        IconId::Fullscreen => 17,
-        IconId::Settings => 18,
-        IconId::ChevronLeft => 19,
-        IconId::ChevronRight => 20,
-        IconId::Minimize => 21,
-        IconId::Maximize => 22,
-        IconId::Close => 23,
-        IconId::Trash => 24,
-    }
+    icon.stable_key() as u8
 }

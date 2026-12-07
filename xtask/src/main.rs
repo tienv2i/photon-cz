@@ -58,6 +58,13 @@ const TARGETS: &[InstallTarget] = &[
         desktop: false,
     },
     InstallTarget {
+        key: "painter",
+        path: "apps/photoncz-painter",
+        bin: "photoncz-painter",
+        label: "PhotonCZ Painter",
+        desktop: true,
+    },
+    InstallTarget {
         key: "cli",
         path: "apps/photon-cz-cli",
         bin: "photon-cz-cli",
@@ -123,6 +130,7 @@ fn check_ui_kit_rules() -> Result<Vec<String>, String> {
 
     for (dir, patterns) in [
         ("crates/ui-iced/src/components", forbidden_iced.as_slice()),
+        ("crates/ui-iced-painter/src/components", forbidden_iced.as_slice()),
         ("crates/ui-egui/src/components", forbidden_egui.as_slice()),
     ] {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -246,7 +254,7 @@ fn parse_targets<'a>(args: &'a [String], flags: &[&str]) -> Result<Vec<&'a str>,
 fn find_target(key: &str) -> Result<&'static InstallTarget, String> {
     TARGETS.iter().find(|t| t.key == key).ok_or_else(|| {
         format!(
-            "unknown target `{key}` (expected: viewer, viewer-iced, viewer-egui, iced, egui-wgpu, egui-glow, cli, all)"
+            "unknown target `{key}` (expected: viewer, viewer-iced, viewer-egui, painter, iced, egui-wgpu, egui-glow, cli, all)"
         )
     })
 }

@@ -1,0 +1,352 @@
+//! Command handlers for brush/eraser strokes, flood fill, eyedropper, and brush options (`L2`, zero GUI).
+
+use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_cz_engine_ui::Rgba8;
+use serde_json::{Value, json};
+
+use crate::doc::PainterDocumentSlot;
+use crate::geom::PixelRect;
+use crate::paint::{
+    ActiveStrokeSession, BrushParams, FillConfig, StrokePoint, eyedrop_document_pixel, flood_fill_surface,
+};
+use crate::tools::{PainterState, PainterTool};
+
+fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
+    EngineError::InvalidParams { command: command.to_string(), message: msg.into() }
+}
+
+fn active_doc_and_layer(session: &Session) -> Result<(u64, u64)> {
+    let slot = session.slot::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let layer_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer selected".to_string()))?;
+    Ok((doc.id, layer_id))
+}
+
+fn record_dirty(ws: &mut PainterState, doc_id: u64, revision: u64, dirty: PixelRect) {
+    ws.last_dirty_doc_id = doc_id;
+    ws.last_dirty_revision = revision;
+    ws.last_dirty_rect = (!dirty.is_empty()).then_some(dirty);
+}
+
+fn parse_point_value(v: &Value, cmd: &str) -> Result<StrokePoint> {
+    let x = v.get("x").and_then(Value::as_f64).ok_or_else(|| invalid(cmd, "missing numeric `x`"))?;
+    let y = v.get("y").and_then(Value::as_f64).ok_or_else(|| invalid(cmd, "missing numeric `y`"))?;
+    let pressure_val = v.get("pressure").and_then(Value::as_f64);
+    Ok(StrokePoint {
+        x,
+        y,
+        pressure: pressure_val.map_or(1.0, |p| (p as f32).clamp(0.0, 1.0)),
+        pressure_present: pressure_val.is_some(),
+    })
+}
+
+fn parse_points_arg(args: &Value, cmd: &str) -> Result<Vec<StrokePoint>> {
+    if let Some(arr) = args.get("points").and_then(Value::as_array) {
+        let mut pts = Vec::with_capacity(arr.len());
+        for item in arr {
+            pts.push(parse_point_value(item, cmd)?);
+        }
+        return Ok(pts);
+    }
+    Ok(vec![parse_point_value(args, cmd)?])
+}
+
+pub(crate) fn parse_rgba(val: &Value) -> Option<Rgba8> {
+    if let Some(hex) = val.as_str() {
+        let s = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
+        if s.len() == 6 {
+            let r = u8::from_str_radix(&s[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&s[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&s[4..6], 16).ok()?;
+            return Some(Rgba8::rgb(r, g, b));
+        }
+        return None;
+    }
+    let arr = val.as_array()?;
+    let r = arr.first()?.as_u64()? as u8;
+    let g = arr.get(1)?.as_u64()? as u8;
+    let b = arr.get(2)?.as_u64()? as u8;
+    let a = arr.get(3).and_then(Value::as_u64).unwrap_or(255) as u8;
+    Some(Rgba8::rgba(r, g, b, a))
+}
+
+fn resolve_brush_params(ws: &PainterState, args: &Value) -> BrushParams {
+    let erase_override = args.get("erase").and_then(Value::as_bool).or_else(|| {
+        args.get("tool").and_then(Value::as_str).and_then(PainterTool::from_id).map(|t| t == PainterTool::Eraser)
+    });
+    BrushParams {
+        size: args.get("size").and_then(Value::as_f64).map_or(ws.brush_size, |v| v as f32),
+        hardness: args.get("hardness").and_then(Value::as_f64).map_or(ws.brush_hardness / 100.0, |v| v as f32),
+        opacity: args.get("opacity").and_then(Value::as_f64).map_or(ws.brush_opacity / 100.0, |v| v as f32),
+        flow: args.get("flow").and_then(Value::as_f64).map_or(ws.brush_flow / 100.0, |v| v as f32),
+        spacing: args.get("spacing").and_then(Value::as_f64).map_or(ws.brush_spacing, |v| v as f32),
+        color: args.get("color").and_then(parse_rgba).unwrap_or(ws.fg_color),
+        erase: erase_override.unwrap_or(ws.active_tool == PainterTool::Eraser),
+    }
+    .clamped()
+}
+
+fn dirty_json(rect: PixelRect) -> Value {
+    json!({ "x0": rect.x0, "y0": rect.y0, "x1": rect.x1, "y1": rect.y1 })
+}
+
+pub fn handle_stroke_begin(session: &mut Session, args: &Value) -> Result<Value> {
+    let pt = parse_point_value(args, "painter.stroke.begin")?;
+    let (doc_id, layer_id) = active_doc_and_layer(session)?;
+
+    // Restore any orphaned mid-stroke state cleanly before starting a new stroke.
+    cancel_orphaned_stroke(session);
+
+    let (params, tool) = {
+        let ws = session.slot::<PainterState>()?;
+        let p = resolve_brush_params(ws, args);
+        let t = if p.erase { PainterTool::Eraser } else { PainterTool::Brush };
+        (p, t)
+    };
+
+    let (mut stroke_session, doc_size) = {
+        let docs = session.slot::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        (ActiveStrokeSession::begin(doc_id, layer_id, tool, params, doc.size, doc.selection.clone()), doc.size)
+    };
+
+    let (dirty, revision) = {
+        let docs = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
+        let d = stroke_session.push_points(&[pt], surf);
+        doc.touch();
+        (d, doc.revision)
+    };
+
+    let ws = session.slot_mut::<PainterState>()?;
+    ws.last_dirty_doc_id = doc_id;
+    ws.last_dirty_revision = revision;
+    ws.last_dirty_rect = (!dirty.is_empty()).then_some(dirty);
+    let dab_count = stroke_session.dab_count;
+    ws.active_stroke = Some(stroke_session);
+
+    Ok(json!({ "layer_id": layer_id, "dabs": dab_count, "width": doc_size.width, "dirty": dirty_json(dirty) }))
+}
+
+pub fn handle_stroke_move(session: &mut Session, args: &Value) -> Result<Value> {
+    let pts = parse_points_arg(args, "painter.stroke.move")?;
+    let mut active = session
+        .slot_mut::<PainterState>()?
+        .active_stroke
+        .take()
+        .ok_or_else(|| EngineError::Failed("no active stroke in progress".to_string()))?;
+
+    let result = {
+        let docs = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = docs
+            .active_doc_mut()
+            .filter(|d| d.id == active.doc_id)
+            .ok_or_else(|| EngineError::Failed("active stroke document closed".to_string()))?;
+        let surf = doc.raster_surface_mut(active.layer_id).map_err(EngineError::Failed)?;
+        let dirty = active.push_points(&pts, surf);
+        if !dirty.is_empty() {
+            doc.touch();
+        }
+        Ok((dirty, doc.id, doc.revision))
+    };
+
+    match result {
+        Ok((dirty, doc_id, revision)) => {
+            let dabs = active.dab_count;
+            let ws = session.slot_mut::<PainterState>()?;
+            ws.last_dirty_doc_id = doc_id;
+            ws.last_dirty_revision = revision;
+            ws.last_dirty_rect = (!dirty.is_empty()).then_some(dirty);
+            ws.active_stroke = Some(active);
+            Ok(json!({ "dabs": dabs, "dirty": dirty_json(dirty) }))
+        }
+        Err(err) => {
+            session.slot_mut::<PainterState>()?.active_stroke = Some(active);
+            Err(err)
+        }
+    }
+}
+
+pub fn handle_stroke_end(session: &mut Session, _args: &Value) -> Result<Value> {
+    let active = session
+        .slot_mut::<PainterState>()?
+        .active_stroke
+        .take()
+        .ok_or_else(|| EngineError::Failed("no active stroke to commit".to_string()))?;
+    Ok(json!({
+        "doc_id": active.doc_id,
+        "layer_id": active.layer_id,
+        "tool": active.tool.id(),
+        "dabs": active.dab_count,
+        "dirty": dirty_json(active.dirty_bounds),
+    }))
+}
+
+pub fn handle_stroke_cancel(session: &mut Session, _args: &Value) -> Result<Value> {
+    let restored = cancel_orphaned_stroke(session);
+    Ok(json!({ "cancelled": restored }))
+}
+
+fn cancel_orphaned_stroke(session: &mut Session) -> bool {
+    let Ok(ws) = session.slot_mut::<PainterState>() else {
+        return false;
+    };
+    let Some(active) = ws.active_stroke.take() else {
+        return false;
+    };
+    let restored = if let Ok(docs) = session.slot_mut::<PainterDocumentSlot>()
+        && let Some(doc) = docs.active_doc_mut().filter(|d| d.id == active.doc_id)
+    {
+        if let Ok(surf) = doc.raster_surface_mut(active.layer_id) {
+            active.restore_pre_tiles(surf);
+            doc.touch();
+            Some((doc.id, doc.revision))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some((doc_id, rev)) = restored {
+        if let Ok(ws_after) = session.slot_mut::<PainterState>() {
+            record_dirty(ws_after, doc_id, rev, active.dirty_bounds);
+        }
+        return true;
+    }
+    false
+}
+
+pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value> {
+    let pts = parse_points_arg(args, "painter.stroke.apply")?;
+    if pts.is_empty() {
+        return Err(invalid("painter.stroke.apply", "`points` must contain at least one point"));
+    }
+    let (doc_id, layer_id) = active_doc_and_layer(session)?;
+    let (params, tool) = {
+        let ws = session.slot::<PainterState>()?;
+        let p = resolve_brush_params(ws, args);
+        let t = if p.erase { PainterTool::Eraser } else { PainterTool::Brush };
+        (p, t)
+    };
+
+    let (dirty, dab_count, revision) = {
+        let docs = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let doc_size = doc.size;
+        let sel = doc.selection.clone();
+        let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
+        let mut stroke = ActiveStrokeSession::begin(doc_id, layer_id, tool, params, doc_size, sel);
+        let dirty = stroke.push_points(&pts, surf);
+        doc.touch();
+        (dirty, stroke.dab_count, doc.revision)
+    };
+
+    let ws = session.slot_mut::<PainterState>()?;
+    ws.last_dirty_doc_id = doc_id;
+    ws.last_dirty_revision = revision;
+    ws.last_dirty_rect = (!dirty.is_empty()).then_some(dirty);
+
+    Ok(json!({
+        "layer_id": layer_id,
+        "tool": tool.id(),
+        "dabs": dab_count,
+        "dirty": dirty_json(dirty),
+    }))
+}
+
+pub fn handle_tool_fill(session: &mut Session, args: &Value) -> Result<Value> {
+    let pt = parse_point_value(args, "painter.tool.fill")?;
+    let tolerance = args.get("tolerance").and_then(Value::as_u64).unwrap_or(24).min(255) as u8;
+    let (doc_id, layer_id) = active_doc_and_layer(session)?;
+
+    let (color, opacity) = {
+        let ws = session.slot::<PainterState>()?;
+        let c = args.get("color").and_then(parse_rgba).unwrap_or(ws.fg_color);
+        let o =
+            args.get("opacity").and_then(Value::as_f64).map_or(ws.brush_opacity / 100.0, |v| v as f32).clamp(0.0, 1.0);
+        (c, o)
+    };
+
+    let (filled, dirty, revision) = {
+        let docs = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let doc_size = doc.size;
+        let sel = doc.selection.clone();
+        let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
+        let cfg = FillConfig { color, opacity, tolerance };
+        let (count, rect) =
+            flood_fill_surface(surf, doc_size, (pt.x.floor() as i32, pt.y.floor() as i32), cfg, sel.as_ref());
+        if count > 0 {
+            doc.touch();
+        }
+        (count, rect, doc.revision)
+    };
+
+    let ws = session.slot_mut::<PainterState>()?;
+    ws.last_dirty_doc_id = doc_id;
+    ws.last_dirty_revision = revision;
+    ws.last_dirty_rect = (!dirty.is_empty()).then_some(dirty);
+
+    Ok(json!({
+        "layer_id": layer_id,
+        "filled_pixels": filled,
+        "dirty": dirty_json(dirty),
+    }))
+}
+
+pub fn handle_tool_eyedrop(session: &mut Session, args: &Value) -> Result<Value> {
+    let pt = parse_point_value(args, "painter.tool.eyedrop")?;
+    let sample_all = args.get("sample_all_layers").and_then(Value::as_bool).unwrap_or(true);
+    let sampled = {
+        let docs = session.slot::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        eyedrop_document_pixel(doc, pt.x.floor() as i32, pt.y.floor() as i32, sample_all)
+    };
+
+    let Some(color) = sampled else {
+        return Ok(json!({ "sampled": false }));
+    };
+    let ws = session.slot_mut::<PainterState>()?;
+    ws.fg_color = color;
+    Ok(json!({
+        "sampled": true,
+        "color": [color.r, color.g, color.b, color.a],
+    }))
+}
+
+pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    if let Some(size) = args.get("size").and_then(Value::as_f64) {
+        ws.brush_size = (size as f32).clamp(1.0, 1000.0);
+    }
+    if let Some(delta) = args.get("delta_size").and_then(Value::as_f64) {
+        ws.brush_size = (ws.brush_size + delta as f32).clamp(1.0, 1000.0);
+    }
+    if let Some(hardness) = args.get("hardness").and_then(Value::as_f64) {
+        ws.brush_hardness = (hardness as f32).clamp(0.0, 100.0);
+    }
+    if let Some(opacity) = args.get("opacity").and_then(Value::as_f64) {
+        ws.brush_opacity = (opacity as f32).clamp(0.0, 100.0);
+    }
+    if let Some(delta_op) = args.get("delta_opacity").and_then(Value::as_f64) {
+        ws.brush_opacity = (ws.brush_opacity + delta_op as f32).clamp(0.0, 100.0);
+    }
+    if let Some(flow) = args.get("flow").and_then(Value::as_f64) {
+        ws.brush_flow = (flow as f32).clamp(1.0, 100.0);
+    }
+    if let Some(spacing) = args.get("spacing").and_then(Value::as_f64) {
+        ws.brush_spacing = (spacing as f32).clamp(0.05, 5.0);
+    }
+    if let Some(fg) = args.get("color").and_then(parse_rgba) {
+        ws.fg_color = fg;
+    }
+    Ok(json!({
+        "size": ws.brush_size,
+        "hardness": ws.brush_hardness,
+        "opacity": ws.brush_opacity,
+        "flow": ws.brush_flow,
+        "spacing": ws.brush_spacing,
+        "fg_color": [ws.fg_color.r, ws.fg_color.g, ws.fg_color.b, ws.fg_color.a],
+    }))
+}

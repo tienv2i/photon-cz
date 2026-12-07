@@ -4,6 +4,7 @@
 //! per-session state [`Slot`](registry::SlotInit)s, generic snapshot-based undo/redo history,
 //! debug execution logging with [`CommandSource`], and a deterministic [`JournalEntry`] log.
 
+pub mod apischema;
 pub mod registry;
 pub mod session;
 

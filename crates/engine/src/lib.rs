@@ -10,6 +10,12 @@ pub use photon_cz_engine_core::{
     CommandInvocation, CommandOutput, CommandSource, DebugLogEntry, EngineError, EngineEvent, HistoryEntryInfo,
     JournalEntry, Result, Session as CoreSession,
 };
+pub use photon_cz_engine_painter::{
+    self as painter, BlendMode, ColorMode, CompositeOutput, DocumentPreset, LayerKind, LayerNode, LazyFontCatalog,
+    PainterDocument, PainterDocumentSlot, PainterState, PainterTool, PixelRect, ScreenMode, SelectOp, SelectionMask,
+    SwatchColor, TOOL_SECTIONS, TiledSurface, WorkspacePreset, build_document_composite, built_in_presets,
+    flatten_document, flatten_document_region,
+};
 pub use photon_cz_engine_ui::{
     AppSettings, ButtonVariant, ControlSpec, ControlStatus, DesignTokens, DialogButton, DialogButtonSlot,
     DialogFieldKind, DialogFieldSpec, DialogState, I18nCatalog, IconId, Locale, LogicalWindow, Notice, Rgba8,
@@ -38,6 +44,16 @@ pub fn viewer_install() -> Install {
     let mut install = Install::new();
     photon_cz_engine_ui::register(&mut install);
     photon_cz_engine_viewer::register(&mut install);
+    install.add_undoable_slot::<AppConfig>();
+    install.add_table(config_table());
+    install
+}
+
+/// Assembles all modules required by the `photoncz-painter` profile into an [`Install`].
+pub fn painter_install() -> Install {
+    let mut install = Install::new();
+    photon_cz_engine_ui::register(&mut install);
+    photon_cz_engine_painter::register(&mut install);
     install.add_undoable_slot::<AppConfig>();
     install.add_table(config_table());
     install
@@ -117,6 +133,18 @@ impl Session {
         session
     }
 
+    /// Builds an in-memory session configured for the `PhotonCZ Painter` profile (no disk side effects).
+    pub fn painter() -> Self {
+        Self(CoreSession::from_install(painter_install()))
+    }
+
+    /// Builds a desktop painter session loaded from and persisted to [`AppSettings::default_path`].
+    pub fn painter_desktop() -> Self {
+        let mut session = Self::painter();
+        let _ = attach_storage(&mut session, AppSettings::default_path(), None);
+        session
+    }
+
     pub fn new() -> Self {
         Self::viewer()
     }
@@ -144,11 +172,17 @@ impl std::ops::DerefMut for Session {
 
 #[cfg(test)]
 mod tests {
-    use super::{CommandRegistry, viewer_install};
+    use super::{CommandRegistry, painter_install, viewer_install};
 
     #[test]
     fn viewer_profile_has_no_duplicate_command_ids() {
         let install = viewer_install();
+        assert!(CommandRegistry::find_duplicate_ids(&install).is_empty());
+    }
+
+    #[test]
+    fn painter_profile_has_no_duplicate_command_ids() {
+        let install = painter_install();
         assert!(CommandRegistry::find_duplicate_ids(&install).is_empty());
     }
 }

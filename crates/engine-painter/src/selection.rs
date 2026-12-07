@@ -1,0 +1,329 @@
+//! Sparse tile-backed 8-bit selection coverage mask & scanline polygon rasterizer (`L2`, zero GUI).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::geom::{PixelRect, PixelSize};
+use crate::surface::TILE_SIZE;
+
+const MASK_TILE_LEN: usize = TILE_SIZE * TILE_SIZE;
+
+/// Boolean combination mode for sequential marquee/lasso operations.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectOp {
+    #[default]
+    Replace,
+    Add,
+    Subtract,
+}
+
+impl SelectOp {
+    pub fn parse(raw: Option<&str>) -> Self {
+        match raw.map(str::trim) {
+            Some("add" | "union") => Self::Add,
+            Some("subtract" | "diff") => Self::Subtract,
+            _ => Self::Replace,
+        }
+    }
+}
+
+/// Sparse `256x256` 8-bit coverage mask (`255` = fully selected, `0` = unselected).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelectionMask {
+    tiles: BTreeMap<(i32, i32), Arc<Vec<u8>>>,
+    bounds: Option<PixelRect>,
+}
+
+impl SelectionMask {
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tiles.is_empty()
+    }
+
+    pub fn bounds(&self) -> Option<PixelRect> {
+        self.bounds
+    }
+
+    /// Reads 8-bit selection coverage `[0..=255]` at document coordinate `(x, y)`.
+    pub fn byte_at(&self, x: i32, y: i32) -> u8 {
+        if x < 0 || y < 0 {
+            return 0;
+        }
+        let tx = x.div_euclid(TILE_SIZE as i32);
+        let ty = y.div_euclid(TILE_SIZE as i32);
+        let Some(tile) = self.tiles.get(&(tx, ty)) else {
+            return 0;
+        };
+        let lx = x.rem_euclid(TILE_SIZE as i32) as usize;
+        let ly = y.rem_euclid(TILE_SIZE as i32) as usize;
+        tile[ly * TILE_SIZE + lx]
+    }
+
+    /// Normalized coverage `0.0..=1.0` at document coordinate `(x, y)`.
+    #[inline]
+    pub fn coverage_at(&self, x: i32, y: i32) -> f32 {
+        f32::from(self.byte_at(x, y)) / 255.0
+    }
+
+    /// Selects the entire canvas (`0..width x 0..height`).
+    pub fn select_all(size: PixelSize) -> Self {
+        Self::rect(PixelRect::from_size(size), size)
+    }
+
+    /// Rectangular selection clipped to canvas bounds `size`.
+    pub fn rect(rect: PixelRect, size: PixelSize) -> Self {
+        let clipped = rect.intersect(&PixelRect::from_size(size));
+        if clipped.is_empty() {
+            return Self::empty();
+        }
+        let side = TILE_SIZE as i32;
+        let tx0 = clipped.x0.div_euclid(side);
+        let ty0 = clipped.y0.div_euclid(side);
+        let tx1 = (clipped.x1 - 1).div_euclid(side);
+        let ty1 = (clipped.y1 - 1).div_euclid(side);
+
+        let mut full_tile: Option<Arc<Vec<u8>>> = None;
+        let mut tiles = BTreeMap::new();
+        for ty in ty0..=ty1 {
+            for tx in tx0..=tx1 {
+                let left = tx * side;
+                let top = ty * side;
+                let ix0 = (clipped.x0.max(left) - left) as usize;
+                let iy0 = (clipped.y0.max(top) - top) as usize;
+                let ix1 = (clipped.x1.min(left + side) - left) as usize;
+                let iy1 = (clipped.y1.min(top + side) - top) as usize;
+                if ix0 == 0 && iy0 == 0 && ix1 == TILE_SIZE && iy1 == TILE_SIZE {
+                    let shared = full_tile.get_or_insert_with(|| Arc::new(vec![255u8; MASK_TILE_LEN]));
+                    tiles.insert((tx, ty), Arc::clone(shared));
+                } else {
+                    let mut buf = vec![0u8; MASK_TILE_LEN];
+                    for y in iy0..iy1 {
+                        buf[y * TILE_SIZE + ix0..y * TILE_SIZE + ix1].fill(255);
+                    }
+                    tiles.insert((tx, ty), Arc::new(buf));
+                }
+            }
+        }
+        Self { tiles, bounds: Some(clipped) }
+    }
+
+    /// Scanline-rasterizes a closed polygon lasso (`[[x, y], ...]`) clipped to `size`.
+    pub fn polygon(points: &[[f64; 2]], size: PixelSize) -> Self {
+        if points.len() < 3 || size.width == 0 || size.height == 0 {
+            return Self::empty();
+        }
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        for &[px, py] in points {
+            min_x = min_x.min(px);
+            min_y = min_y.min(py);
+            max_x = max_x.max(px);
+            max_y = max_y.max(py);
+        }
+        let y0 = (min_y.floor() as i32).max(0);
+        let y1 = (max_y.ceil() as i32 + 1).min(size.height as i32);
+        let x_limit = size.width as i32;
+        if y0 >= y1 || min_x >= f64::from(x_limit) || max_x < 0.0 {
+            return Self::empty();
+        }
+
+        let mut tiles = BTreeMap::new();
+        let mut xs = Vec::new();
+        let mut tight = PixelRect::EMPTY;
+
+        for wy in y0..y1 {
+            let sy = f64::from(wy) + 0.5;
+            xs.clear();
+            for i in 0..points.len() {
+                let [ax, ay] = points[i];
+                let [bx, by] = points[(i + 1) % points.len()];
+                if (ay <= sy && by > sy) || (by <= sy && ay > sy) {
+                    let t = (sy - ay) / (by - ay);
+                    xs.push(ax + t * (bx - ax));
+                }
+            }
+            xs.sort_by(f64::total_cmp);
+            for pair in xs.as_chunks::<2>().0 {
+                let sx0 = (pair[0].floor() as i32).max(0);
+                let sx1 = (pair[1].ceil() as i32).min(x_limit);
+                if sx0 >= sx1 {
+                    continue;
+                }
+                tight = tight.union(&PixelRect::new(sx0, wy, sx1, wy + 1));
+                write_mask_span(&mut tiles, wy, sx0, sx1, 255);
+            }
+        }
+
+        Self { tiles, bounds: (!tight.is_empty()).then_some(tight) }
+    }
+
+    /// Inverts selection coverage across `0..size.width x 0..size.height`.
+    pub fn invert(&self, size: PixelSize) -> Self {
+        let w = size.width as i32;
+        let h = size.height as i32;
+        let side = TILE_SIZE as i32;
+        let tx1 = (w - 1).max(0).div_euclid(side);
+        let ty1 = (h - 1).max(0).div_euclid(side);
+
+        let mut out_tiles = BTreeMap::new();
+        let mut tight = PixelRect::EMPTY;
+        for ty in 0..=ty1 {
+            for tx in 0..=tx1 {
+                let left = tx * side;
+                let top = ty * side;
+                let ix1 = (left + side).min(w);
+                let iy1 = (top + side).min(h);
+                if left >= ix1 || top >= iy1 {
+                    continue;
+                }
+                let src_tile = self.tiles.get(&(tx, ty));
+                let mut buf = vec![0u8; MASK_TILE_LEN];
+                let mut tile_rect = PixelRect::EMPTY;
+                for wy in top..iy1 {
+                    let ly = (wy - top) as usize;
+                    for wx in left..ix1 {
+                        let lx = (wx - left) as usize;
+                        let cur = src_tile.map_or(0, |t| t[ly * TILE_SIZE + lx]);
+                        let inv = 255u8.saturating_sub(cur);
+                        if inv > 0 {
+                            buf[ly * TILE_SIZE + lx] = inv;
+                            tile_rect = tile_rect.union(&PixelRect::new(wx, wy, wx + 1, wy + 1));
+                        }
+                    }
+                }
+                if !tile_rect.is_empty() {
+                    tight = tight.union(&tile_rect);
+                    out_tiles.insert((tx, ty), Arc::new(buf));
+                }
+            }
+        }
+        Self { tiles: out_tiles, bounds: (!tight.is_empty()).then_some(tight) }
+    }
+
+    /// Combines two masks using `op` (`Replace`, `Add`, `Subtract`).
+    pub fn combine(&self, incoming: &Self, op: SelectOp, size: PixelSize) -> Self {
+        match op {
+            SelectOp::Replace => incoming.clone(),
+            SelectOp::Add => combine_masks(self, incoming, size, false),
+            SelectOp::Subtract => combine_masks(self, incoming, size, true),
+        }
+    }
+
+    /// Builds an alternating light/dark border contour overlay (`width x height` RGBA8) for GUI preview.
+    pub fn build_outline_rgba8(&self, size: PixelSize) -> Option<Vec<u8>> {
+        let bounds = self.bounds?.intersect(&PixelRect::from_size(size));
+        if bounds.is_empty() {
+            return None;
+        }
+        let w = size.width as usize;
+        let h = size.height as usize;
+        let mut rgba = vec![0u8; w.saturating_mul(h).saturating_mul(4)];
+        let y0 = (bounds.y0 - 1).max(0);
+        let y1 = (bounds.y1 + 1).min(size.height as i32);
+        let x0 = (bounds.x0 - 1).max(0);
+        let x1 = (bounds.x1 + 1).min(size.width as i32);
+
+        for wy in y0..y1 {
+            for wx in x0..x1 {
+                let inside = self.byte_at(wx, wy) > 0;
+                if !inside {
+                    continue;
+                }
+                let is_edge = wx == 0
+                    || wy == 0
+                    || wx + 1 == size.width as i32
+                    || wy + 1 == size.height as i32
+                    || self.byte_at(wx - 1, wy) == 0
+                    || self.byte_at(wx + 1, wy) == 0
+                    || self.byte_at(wx, wy - 1) == 0
+                    || self.byte_at(wx, wy + 1) == 0;
+                if is_edge {
+                    let stripe = ((wx + wy).div_euclid(4) & 1) == 0;
+                    let px = if stripe { [255, 255, 255, 240] } else { [18, 20, 26, 240] };
+                    let off = (wy as usize * w + wx as usize) * 4;
+                    rgba[off..off + 4].copy_from_slice(&px);
+                }
+            }
+        }
+        Some(rgba)
+    }
+}
+
+fn write_mask_span(tiles: &mut BTreeMap<(i32, i32), Arc<Vec<u8>>>, wy: i32, x0: i32, x1: i32, val: u8) {
+    let side = TILE_SIZE as i32;
+    let ty = wy.div_euclid(side);
+    let ly = wy.rem_euclid(side) as usize;
+    let tx0 = x0.div_euclid(side);
+    let tx1 = (x1 - 1).div_euclid(side);
+    for tx in tx0..=tx1 {
+        let left = tx * side;
+        let ix0 = (x0.max(left) - left) as usize;
+        let ix1 = (x1.min(left + side) - left) as usize;
+        let entry = tiles.entry((tx, ty)).or_insert_with(|| Arc::new(vec![0u8; MASK_TILE_LEN]));
+        let buf = Arc::make_mut(entry);
+        buf[ly * TILE_SIZE + ix0..ly * TILE_SIZE + ix1].fill(val);
+    }
+}
+
+fn combine_masks(a: &SelectionMask, b: &SelectionMask, size: PixelSize, subtract: bool) -> SelectionMask {
+    let domain = match (a.bounds, b.bounds) {
+        (Some(ba), Some(bb)) if !subtract => ba.union(&bb),
+        (Some(ba), _) => ba,
+        (None, Some(bb)) if !subtract => bb,
+        _ => return SelectionMask::empty(),
+    }
+    .intersect(&PixelRect::from_size(size));
+
+    if domain.is_empty() {
+        return SelectionMask::empty();
+    }
+    let mut tiles = BTreeMap::new();
+    let mut tight = PixelRect::EMPTY;
+    for wy in domain.y0..domain.y1 {
+        for wx in domain.x0..domain.x1 {
+            let va = a.byte_at(wx, wy);
+            let vb = b.byte_at(wx, wy);
+            let next = if subtract { va.saturating_sub(vb) } else { va.max(vb) };
+            if next > 0 {
+                write_mask_span(&mut tiles, wy, wx, wx + 1, next);
+                tight = tight.union(&PixelRect::new(wx, wy, wx + 1, wy + 1));
+            }
+        }
+    }
+    SelectionMask { tiles, bounds: (!tight.is_empty()).then_some(tight) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PixelRect, PixelSize, SelectOp, SelectionMask};
+
+    #[test]
+    fn selection_rect_invert_polygon_and_outline_work() {
+        let size = PixelSize { width: 64, height: 64 };
+        let rect = SelectionMask::rect(PixelRect::new(10, 10, 30, 30), size);
+        assert_eq!(rect.byte_at(15, 15), 255);
+        assert_eq!(rect.byte_at(5, 5), 0);
+
+        let inv = rect.invert(size);
+        assert_eq!(inv.byte_at(15, 15), 0);
+        assert_eq!(inv.byte_at(5, 5), 255);
+
+        let extra = SelectionMask::rect(PixelRect::new(25, 25, 45, 45), size);
+        let added = rect.combine(&extra, SelectOp::Add, size);
+        assert_eq!(added.byte_at(40, 40), 255);
+        assert_eq!(added.byte_at(15, 15), 255);
+
+        let tri = SelectionMask::polygon(&[[8.0, 8.0], [50.0, 8.0], [30.0, 48.0]], size);
+        assert_eq!(tri.byte_at(28, 16), 255);
+        assert_eq!(tri.byte_at(4, 4), 0);
+        assert!(tri.build_outline_rgba8(size).is_some());
+    }
+}

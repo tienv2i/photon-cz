@@ -49,6 +49,7 @@ pub fn run_gui(
             compute_startup_window_size(initial_file.as_deref(), [720.0, 480.0], [1400.0, 920.0])
         }
         StartupWindowFit::FixedSize => [1080.0, 720.0],
+        StartupWindowFit::Maximized => [1280.0, 800.0],
     };
 
     // Start async image decode immediately so decoding runs concurrently with wgpu/window setup.

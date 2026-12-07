@@ -1,0 +1,406 @@
+//! Painter tool definitions, workspace presets, screen modes, and undoable UI workspace state (`L2`).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use photon_cz_engine_ui::{IconId, Rgba8};
+use serde::{Deserialize, Serialize};
+
+use crate::geom::PixelRect;
+use crate::paint::ActiveStrokeSession;
+use crate::surface::TiledSurface;
+
+/// Canonical tool identifiers matching PhotoCraft's `TOOL_SECTIONS` grouping.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PainterTool {
+    Move,
+    MarqueeRect,
+    Lasso,
+    QuickSelect,
+    Crop,
+    Eyedropper,
+    SpotHealing,
+    #[default]
+    Brush,
+    Eraser,
+    FillBucket,
+    Gradient,
+    CloneStamp,
+    Blur,
+    Dodge,
+    Pen,
+    Type,
+    PathSelect,
+    Shape,
+    Hand,
+    RotateView,
+    Zoom,
+}
+
+impl PainterTool {
+    pub const ALL: &'static [Self] = &[
+        Self::Move,
+        Self::MarqueeRect,
+        Self::Lasso,
+        Self::QuickSelect,
+        Self::Crop,
+        Self::Eyedropper,
+        Self::SpotHealing,
+        Self::Brush,
+        Self::Eraser,
+        Self::FillBucket,
+        Self::Gradient,
+        Self::CloneStamp,
+        Self::Blur,
+        Self::Dodge,
+        Self::Pen,
+        Self::Type,
+        Self::PathSelect,
+        Self::Shape,
+        Self::Hand,
+        Self::RotateView,
+        Self::Zoom,
+    ];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Move => "move",
+            Self::MarqueeRect => "marquee_rect",
+            Self::Lasso => "lasso",
+            Self::QuickSelect => "quick_select",
+            Self::Crop => "crop",
+            Self::Eyedropper => "eyedropper",
+            Self::SpotHealing => "spot_healing",
+            Self::Brush => "brush",
+            Self::Eraser => "eraser",
+            Self::FillBucket => "fill_bucket",
+            Self::Gradient => "gradient",
+            Self::CloneStamp => "clone_stamp",
+            Self::Blur => "blur",
+            Self::Dodge => "dodge",
+            Self::Pen => "pen",
+            Self::Type => "type",
+            Self::PathSelect => "path_select",
+            Self::Shape => "shape",
+            Self::Hand => "hand",
+            Self::RotateView => "rotate_view",
+            Self::Zoom => "zoom",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|t| t.id() == raw.trim())
+    }
+
+    pub const fn icon(self) -> IconId {
+        match self {
+            Self::Move | Self::PathSelect => IconId::Move,
+            Self::MarqueeRect => IconId::Marquee,
+            Self::Lasso => IconId::Lasso,
+            Self::QuickSelect => IconId::Wand,
+            Self::Crop => IconId::Crop,
+            Self::Eyedropper => IconId::Eyedropper,
+            Self::SpotHealing => IconId::Healing,
+            Self::Brush => IconId::Brush,
+            Self::Eraser => IconId::Eraser,
+            Self::FillBucket => IconId::Fill,
+            Self::Gradient => IconId::Gradient,
+            Self::CloneStamp => IconId::CloneStamp,
+            Self::Blur => IconId::Blur,
+            Self::Dodge => IconId::Dodge,
+            Self::Pen => IconId::Pen,
+            Self::Type => IconId::Text,
+            Self::Shape => IconId::Shape,
+            Self::Hand => IconId::Hand,
+            Self::RotateView => IconId::RotateView,
+            Self::Zoom => IconId::ZoomIn,
+        }
+    }
+
+    pub const fn shortcut(self) -> &'static str {
+        match self {
+            Self::Move => "V",
+            Self::MarqueeRect => "M",
+            Self::Lasso => "L",
+            Self::QuickSelect => "W",
+            Self::Crop => "C",
+            Self::Eyedropper => "I",
+            Self::SpotHealing => "J",
+            Self::Brush => "B",
+            Self::Eraser => "E",
+            Self::FillBucket | Self::Gradient => "G",
+            Self::CloneStamp => "S",
+            Self::Blur => "",
+            Self::Dodge => "O",
+            Self::Pen => "P",
+            Self::Type => "T",
+            Self::PathSelect => "A",
+            Self::Shape => "U",
+            Self::Hand => "H",
+            Self::RotateView => "R",
+            Self::Zoom => "Z",
+        }
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Move => "painter.tool.move",
+            Self::MarqueeRect => "painter.tool.marquee",
+            Self::Lasso => "painter.tool.lasso",
+            Self::QuickSelect => "painter.tool.quick_select",
+            Self::Crop => "painter.tool.crop",
+            Self::Eyedropper => "painter.tool.eyedropper",
+            Self::SpotHealing => "painter.tool.spot_healing",
+            Self::Brush => "painter.tool.brush",
+            Self::Eraser => "painter.tool.eraser",
+            Self::FillBucket => "painter.tool.fill",
+            Self::Gradient => "painter.tool.gradient",
+            Self::CloneStamp => "painter.tool.clone",
+            Self::Blur => "painter.tool.blur",
+            Self::Dodge => "painter.tool.dodge",
+            Self::Pen => "painter.tool.pen",
+            Self::Type => "painter.tool.type",
+            Self::PathSelect => "painter.tool.path_select",
+            Self::Shape => "painter.tool.shape",
+            Self::Hand => "painter.tool.hand",
+            Self::RotateView => "painter.tool.rotate",
+            Self::Zoom => "painter.tool.zoom",
+        }
+    }
+}
+
+/// PhotoCraft tool-rail divider grouping (`TOOL_SECTIONS` parity).
+pub const TOOL_SECTIONS: &[&[PainterTool]] = &[
+    &[PainterTool::Move],
+    &[
+        PainterTool::MarqueeRect,
+        PainterTool::Lasso,
+        PainterTool::QuickSelect,
+        PainterTool::Crop,
+        PainterTool::Eyedropper,
+    ],
+    &[
+        PainterTool::SpotHealing,
+        PainterTool::Brush,
+        PainterTool::Eraser,
+        PainterTool::FillBucket,
+        PainterTool::Gradient,
+        PainterTool::CloneStamp,
+        PainterTool::Blur,
+        PainterTool::Dodge,
+    ],
+    &[PainterTool::Pen, PainterTool::Type, PainterTool::PathSelect, PainterTool::Shape],
+    &[PainterTool::Hand, PainterTool::RotateView, PainterTool::Zoom],
+];
+
+/// Workspace dock arrangement presets (`Window -> Workspace` parity).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspacePreset {
+    #[default]
+    Essentials,
+    Painting,
+    Photography,
+    GraphicAndWeb,
+    PixelArt,
+}
+
+impl WorkspacePreset {
+    pub const ALL: &'static [Self] =
+        &[Self::Essentials, Self::Painting, Self::Photography, Self::GraphicAndWeb, Self::PixelArt];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Essentials => "essentials",
+            Self::Painting => "painting",
+            Self::Photography => "photography",
+            Self::GraphicAndWeb => "graphic_and_web",
+            Self::PixelArt => "pixel_art",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|w| w.id() == raw.trim())
+    }
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Essentials => "Essentials",
+            Self::Painting => "Painting",
+            Self::Photography => "Photography",
+            Self::GraphicAndWeb => "Graphic and Web",
+            Self::PixelArt => "Pixel Art",
+        }
+    }
+}
+
+/// Window screen mode cycling via ToolRail footer (`Standard -> Menu FullScreen -> FullScreen`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenMode {
+    #[default]
+    Standard,
+    FullScreenWithMenu,
+    FullScreen,
+}
+
+impl ScreenMode {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Standard => Self::FullScreenWithMenu,
+            Self::FullScreenWithMenu => Self::FullScreen,
+            Self::FullScreen => Self::Standard,
+        }
+    }
+}
+
+/// Single curated or user-saved palette entry in Studio Swatches.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwatchColor {
+    pub name: String,
+    pub color: Rgba8,
+}
+
+/// Curated 24-swatch starter palette shared by Studio panels.
+pub fn default_studio_swatches() -> Vec<SwatchColor> {
+    [
+        ("Black", (0, 0, 0)),
+        ("Charcoal", (44, 46, 54)),
+        ("Gray 50%", (128, 128, 128)),
+        ("Silver", (196, 200, 208)),
+        ("White", (255, 255, 255)),
+        ("Crimson", (214, 40, 40)),
+        ("Coral", (242, 92, 84)),
+        ("Orange", (247, 127, 0)),
+        ("Amber", (252, 191, 73)),
+        ("Lemon", (255, 230, 80)),
+        ("Lime", (138, 201, 38)),
+        ("Emerald", (42, 157, 143)),
+        ("Teal", (0, 180, 216)),
+        ("Sky Blue", (72, 202, 228)),
+        ("Cobalt", (36, 114, 232)),
+        ("Indigo", (67, 56, 202)),
+        ("Violet", (131, 56, 236)),
+        ("Magenta", (224, 64, 150)),
+        ("Rose", (255, 135, 171)),
+        ("Peach", (255, 196, 155)),
+        ("Tan", (212, 163, 115)),
+        ("Umber", (127, 79, 36)),
+        ("Forest", (45, 106, 79)),
+        ("Navy", (29, 53, 87)),
+    ]
+    .into_iter()
+    .map(|(name, (r, g, b))| SwatchColor { name: name.to_string(), color: Rgba8::rgb(r, g, b) })
+    .collect()
+}
+
+/// In-memory RGBA8 raster clipboard payload retained across open documents.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClipboardBuffer {
+    pub width: u32,
+    pub height: u32,
+    pub offset_x: i32,
+    pub offset_y: i32,
+    pub rgba: Arc<Vec<u8>>,
+}
+
+/// Live in-progress layer drag state committed as one atomic Undo step on release.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActiveMoveSession {
+    pub doc_id: u64,
+    pub layer_id: u64,
+    pub start_surface: TiledSurface,
+    pub total_dx: f64,
+    pub total_dy: f64,
+}
+
+/// Undoable workspace & tool settings state owned by `Session::painter()`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PainterState {
+    pub active_tool: PainterTool,
+    pub tool_rail_two_columns: bool,
+    pub show_tool_rail: bool,
+    pub show_options_bar: bool,
+    pub show_right_sidebar: bool,
+    pub splash_visible: bool,
+    pub brush_size: f32,
+    pub brush_opacity: f32,
+    pub brush_flow: f32,
+    pub brush_hardness: f32,
+    pub brush_spacing: f32,
+    pub fg_color: Rgba8,
+    pub bg_color: Rgba8,
+    pub picker_hue_deg: f32,
+    pub swatches: Vec<SwatchColor>,
+    pub quick_mask: bool,
+    pub screen_mode: ScreenMode,
+    pub workspace: WorkspacePreset,
+    pub active_flyout: Option<String>,
+    pub group_tabs: BTreeMap<String, usize>,
+    pub show_rulers: bool,
+    pub show_grid: bool,
+    pub show_guides: bool,
+    pub snap_enabled: bool,
+    pub zoom: f32,
+    pub pan: [f32; 2],
+    pub session_pending: bool,
+    pub recent_files: Vec<String>,
+    #[serde(skip)]
+    pub active_stroke: Option<ActiveStrokeSession>,
+    #[serde(skip)]
+    pub active_move: Option<ActiveMoveSession>,
+    #[serde(skip)]
+    pub clipboard: Option<ClipboardBuffer>,
+    #[serde(skip)]
+    pub last_dirty_doc_id: u64,
+    #[serde(skip)]
+    pub last_dirty_revision: u64,
+    #[serde(skip)]
+    pub last_dirty_rect: Option<PixelRect>,
+}
+
+impl Default for PainterState {
+    fn default() -> Self {
+        let mut group_tabs = BTreeMap::new();
+        group_tabs.insert("color".to_string(), 0);
+        group_tabs.insert("properties".to_string(), 0);
+        group_tabs.insert("layers".to_string(), 0);
+        Self {
+            active_tool: PainterTool::Brush,
+            tool_rail_two_columns: false,
+            show_tool_rail: true,
+            show_options_bar: true,
+            show_right_sidebar: true,
+            splash_visible: true,
+            brush_size: 24.0,
+            brush_opacity: 100.0,
+            brush_flow: 100.0,
+            brush_hardness: 80.0,
+            brush_spacing: 0.25,
+            fg_color: Rgba8::rgb(24, 24, 28),
+            bg_color: Rgba8::rgb(255, 255, 255),
+            picker_hue_deg: 240.0,
+            swatches: default_studio_swatches(),
+            quick_mask: false,
+            screen_mode: ScreenMode::Standard,
+            workspace: WorkspacePreset::Essentials,
+            active_flyout: None,
+            group_tabs,
+            show_rulers: false,
+            show_grid: false,
+            show_guides: true,
+            snap_enabled: true,
+            zoom: 1.0,
+            pan: [0.0, 0.0],
+            session_pending: false,
+            recent_files: Vec::new(),
+            active_stroke: None,
+            active_move: None,
+            clipboard: None,
+            last_dirty_doc_id: 0,
+            last_dirty_revision: 0,
+            last_dirty_rect: None,
+        }
+    }
+}

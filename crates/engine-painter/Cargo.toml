@@ -1,0 +1,21 @@
+[package]
+name = "photon-cz-engine-painter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+kurbo = "0.13"
+fontdb = "0.23"
+image = { workspace = true }
+zip = { version = "2.6", default-features = false, features = ["flate2", "deflate-flate2"] }
+roxmltree = "0.21"
+photon-cz-engine-core = { workspace = true }
+photon-cz-engine-ui = { workspace = true }
+photon-cz-codecs = { workspace = true }

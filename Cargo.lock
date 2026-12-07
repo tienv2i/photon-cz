@@ -237,6 +237,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
+dependencies = [
+ "derive_arbitrary",
+]
+
+[[package]]
 name = "arboard"
 version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1015,6 +1024,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "derive_arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1770,7 +1790,7 @@ dependencies = [
  "log",
  "presser",
  "thiserror 2.0.21",
- "windows 0.58.0",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -3208,6 +3228,7 @@ version = "1.0.0"
 dependencies = [
  "image",
  "photon-cz-engine-core",
+ "photon-cz-engine-painter",
  "photon-cz-engine-ui",
  "photon-cz-engine-viewer",
  "serde",
@@ -3221,6 +3242,22 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "photon-cz-engine-painter"
+version = "1.0.0"
+dependencies = [
+ "fontdb",
+ "image",
+ "kurbo 0.13.1",
+ "photon-cz-codecs",
+ "photon-cz-engine-core",
+ "photon-cz-engine-ui",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "zip",
 ]
 
 [[package]]
@@ -3291,12 +3328,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "photon-cz-ui-iced-painter"
+version = "1.0.0"
+dependencies = [
+ "iced",
+ "photon-cz-automation",
+ "photon-cz-engine",
+ "photon-cz-ui-iced-kit",
+ "photon-cz-ui-kit",
+ "rfd",
+ "serde_json",
+]
+
+[[package]]
 name = "photon-cz-ui-kit"
 version = "1.0.0"
 dependencies = [
  "photon-cz-engine-core",
  "photon-cz-engine-ui",
+ "serde",
  "serde_json",
+]
+
+[[package]]
+name = "photoncz-painter"
+version = "1.0.0"
+dependencies = [
+ "clap",
+ "photon-cz-ui-iced-painter",
 ]
 
 [[package]]
@@ -5686,6 +5745,20 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "synstructure",
+]
+
+[[package]]
+name = "zip"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1dcb24d0152526ae49b9b96c1dcf71850ca1e0b882e4e28ed898a93c41334744"
+dependencies = [
+ "arbitrary",
+ "crc32fast",
+ "crossbeam-utils",
+ "flate2",
+ "indexmap",
+ "memchr",
 ]
 
 [[package]]
