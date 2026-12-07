@@ -5,11 +5,12 @@ use iced::widget::image::Handle;
 use photon_cz_engine::painter::RetouchState;
 use photon_cz_engine::{
     CoreSession, DesignTokens, IconId, LayerKind, PainterDocumentSlot, PainterState, PainterTool, SelectedPathNode,
-    UiState, UiThemeMode,
+    TransformParams, UiState, UiThemeMode,
 };
 use photon_cz_ui_kit::{
     DialogViewModel, DocumentTabBarSpec, DocumentTabSpec, MenuBarModel, MenuNode, NewDocumentDialogSpec,
-    OptionsBarSpec, RightSidebarSpec, SplashSpec, TabContextLabels, ToolRailSpec, build_tab_context_menu,
+    OptionsBarSpec, RightSidebarSpec, SplashSpec, TabContextLabels, ToolRailSpec, TransformOverlaySpec,
+    build_tab_context_menu,
 };
 
 use crate::menus::{MenuEnableFlags, build_painter_menu_bar};
@@ -45,6 +46,18 @@ pub struct VectorOverlayKnot {
     pub in_ctrl: [f64; 2],
     pub out_ctrl: [f64; 2],
     pub selected: bool,
+}
+
+/// Projected Free Transform overlay geometry & parameters for canvas interaction.
+#[derive(Clone, Copy, Debug)]
+pub struct TransformOverlaySnapshot {
+    pub src_bounds: [f64; 4],
+    pub corners_doc: [[f64; 2]; 4],
+    pub handles_doc: [[f64; 2]; 8],
+    pub rotate_doc: [f64; 2],
+    pub pivot_doc: [f64; 2],
+    pub params: TransformParams,
+    pub overlay_uv: TransformOverlaySpec,
 }
 
 /// Complete view-model rendered each frame by `PainterApp`.
@@ -83,6 +96,7 @@ pub struct PainterSnapshot {
     pub selection_edges_uv: Vec<([f32; 2], [f32; 2])>,
     pub quick_mask_overlay: Option<Handle>,
     pub clone_source_uv: Option<[f32; 2]>,
+    pub transform_overlay: Option<TransformOverlaySnapshot>,
 }
 
 impl Default for PainterSnapshot {
@@ -172,6 +186,7 @@ impl Default for PainterSnapshot {
             selection_edges_uv: Vec::new(),
             quick_mask_overlay: None,
             clone_source_uv: None,
+            transform_overlay: None,
         }
     }
 }
@@ -276,6 +291,53 @@ impl PainterSnapshot {
         } else {
             None
         };
+        let transform_overlay = if doc_visible {
+            match (active_doc.as_ref(), ws.active_transform.as_ref()) {
+                (Some(d), Some(sess)) if sess.doc_id == d.id => {
+                    let dw = f64::from(d.width.max(1));
+                    let dh = f64::from(d.height.max(1));
+                    let zoom = d.zoom_override.unwrap_or(1.0).max(0.1);
+                    let rot_offset = (24.0 / f64::from(zoom)).clamp(12.0, 96.0);
+                    let corners_doc = sess.transformed_corners();
+                    let handles_doc = sess.transformed_handles();
+                    let rotate_doc = sess.rotation_handle_pos(rot_offset);
+                    let pivot_doc = sess.params.pivot_world();
+                    let to_uv = |p: [f64; 2]| [(p[0] / dw) as f32, (p[1] / dh) as f32];
+                    let overlay_uv = TransformOverlaySpec {
+                        corners_uv: [
+                            to_uv(corners_doc[0]),
+                            to_uv(corners_doc[1]),
+                            to_uv(corners_doc[2]),
+                            to_uv(corners_doc[3]),
+                        ],
+                        handles_uv: [
+                            to_uv(handles_doc[0]),
+                            to_uv(handles_doc[1]),
+                            to_uv(handles_doc[2]),
+                            to_uv(handles_doc[3]),
+                            to_uv(handles_doc[4]),
+                            to_uv(handles_doc[5]),
+                            to_uv(handles_doc[6]),
+                            to_uv(handles_doc[7]),
+                        ],
+                        rotate_handle_uv: to_uv(rotate_doc),
+                        pivot_uv: to_uv(pivot_doc),
+                    };
+                    Some(TransformOverlaySnapshot {
+                        src_bounds: sess.src_bounds,
+                        corners_doc,
+                        handles_doc,
+                        rotate_doc,
+                        pivot_doc,
+                        params: sess.params,
+                        overlay_uv,
+                    })
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         let pen_points = ws
             .active_pen
             .as_ref()
@@ -371,6 +433,7 @@ impl PainterSnapshot {
             selection_edges_uv: Vec::new(),
             quick_mask_overlay: None,
             clone_source_uv,
+            transform_overlay,
         }
     }
 

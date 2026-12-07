@@ -12,6 +12,7 @@ pub mod menu_bar;
 pub mod shortcuts;
 pub mod studio;
 pub mod toolbar;
+pub mod transform_overlay;
 
 use photon_cz_engine_ui::{DesignTokens, Rgba8};
 
@@ -38,6 +39,7 @@ pub use studio::{
     truncate_filename_preserving_ext, truncate_path_middle,
 };
 pub use toolbar::{PillActionItem, PillBarLayout, PillBarMetrics, PillBarSpec, ToolbarMetrics, ViewerPillMetrics};
+pub use transform_overlay::{TransformHandle, TransformOverlaySpec, hit_test_transform_handle};
 
 /// Resolved text input colors shared across UI kits.
 #[derive(Clone, Copy, Debug, PartialEq)]

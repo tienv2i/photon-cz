@@ -1,6 +1,7 @@
 use crate::{
     PainterDocumentSlot, effects_handlers, filter_handlers, handlers, mask_handlers, new_doc_handlers, paint_handlers,
-    path_edit_handlers, retouch_handlers, selection_extra_handlers, selection_handlers, vector_handlers,
+    path_edit_handlers, retouch_handlers, selection_extra_handlers, selection_handlers, transform_handlers,
+    vector_handlers,
 };
 use photon_cz_engine_core::Session;
 use photon_cz_engine_core::registry::{CommandSpec, EnabledFn, RunFn, always_enabled};
@@ -1338,6 +1339,88 @@ fn selection_and_view_commands() -> Vec<CommandSpec> {
             json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
             has_active_doc,
             effects_handlers::handle_effects_dialog_open,
+            false,
+        ),
+        // ── Step 3.1: Free Transform (Ctrl+T) ──
+        cmd_schema(
+            "painter.transform.begin",
+            "Free Transform",
+            "Start an interactive Free Transform session on the active layer or selection",
+            json!({
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "enum": ["layer", "selection"] },
+                    "resample": { "type": "string", "enum": ["bilinear", "bicubic"] }
+                }
+            }),
+            has_active_doc,
+            transform_handlers::handle_transform_begin,
+            false,
+        ),
+        cmd_schema(
+            "painter.transform.update",
+            "Update Free Transform",
+            "Update live Free Transform parameters (scale, rotate, skew, translate, pivot, resample)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "tx": { "type": "number" },
+                    "ty": { "type": "number" },
+                    "delta_tx": { "type": "number" },
+                    "delta_ty": { "type": "number" },
+                    "scale_x": { "type": "number" },
+                    "scale_y": { "type": "number" },
+                    "rotation_deg": { "type": "number" },
+                    "delta_rotation_deg": { "type": "number" },
+                    "skew_x_deg": { "type": "number" },
+                    "skew_y_deg": { "type": "number" },
+                    "flip_h": { "type": "boolean" },
+                    "flip_v": { "type": "boolean" },
+                    "pivot_x": { "type": "number" },
+                    "pivot_y": { "type": "number" },
+                    "resample": { "type": "string", "enum": ["bilinear", "bicubic"] },
+                    "reset": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            transform_handlers::handle_transform_update,
+            false,
+        ),
+        cmd_schema(
+            "painter.transform.flip",
+            "Flip Free Transform",
+            "Flip the active Free Transform horizontally or vertically around its pivot",
+            json!({
+                "type": "object",
+                "properties": {
+                    "axis": { "type": "string", "enum": ["horizontal", "vertical", "h", "v"] }
+                },
+                "required": ["axis"]
+            }),
+            has_active_doc,
+            transform_handlers::handle_transform_flip,
+            false,
+        ),
+        cmd_schema(
+            "painter.transform.commit",
+            "Commit Free Transform",
+            "Commit the active Free Transform session as one atomic Undo step",
+            json!({
+                "type": "object",
+                "properties": {
+                    "resample": { "type": "string", "enum": ["bilinear", "bicubic"] }
+                }
+            }),
+            has_active_doc,
+            transform_handlers::handle_transform_commit,
+            true,
+        ),
+        cmd(
+            "painter.transform.cancel",
+            "Cancel Free Transform",
+            "Cancel the active Free Transform session and restore the original content",
+            has_active_doc,
+            transform_handlers::handle_transform_cancel,
             false,
         ),
     ]

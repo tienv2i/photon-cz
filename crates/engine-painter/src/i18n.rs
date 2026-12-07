@@ -360,6 +360,22 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.fx.blur", "Blur (px)", "Độ mờ (px)"),
     ("painter.fx.spread", "Spread (px)", "Độ lan (px)"),
     ("painter.fx.position", "Position", "Vị trí"),
+    // Step 3.1: Free Transform (Ctrl+T)
+    ("painter.menu.edit.free_transform", "Free Transform", "Biến đổi tự do"),
+    ("painter.menu.edit.transform_selection", "Transform Selection", "Biến đổi vùng chọn"),
+    ("painter.transform.label", "Transform", "Biến đổi"),
+    ("painter.transform.scale_x", "W", "Rộng"),
+    ("painter.transform.scale_y", "H", "Cao"),
+    ("painter.transform.rotate", "Rot", "Xoay"),
+    ("painter.transform.skew_x", "Skew X", "Nghiêng X"),
+    ("painter.transform.flip_h", "Flip H", "Lật ngang"),
+    ("painter.transform.flip_v", "Flip V", "Lật dọc"),
+    ("painter.transform.resample", "Resample", "Nội suy"),
+    ("painter.transform.bilinear", "Bilinear", "Bilinear"),
+    ("painter.transform.bicubic", "Bicubic", "Bicubic"),
+    ("painter.transform.reset", "Reset", "Đặt lại"),
+    ("painter.transform.commit", "Commit", "Áp dụng"),
+    ("painter.transform.cancel", "Cancel", "Hủy"),
 ];
 
 #[cfg(test)]

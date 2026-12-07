@@ -61,6 +61,14 @@ impl PainterApp {
                     return self.open_system_file_dialog(SystemDialogKind::SaveFile);
                 }
                 if command_id == "painter.session.commit" {
+                    if self.snapshot.transform_overlay.is_some() {
+                        self.transform_drag = None;
+                        self.exec(
+                            "transform.commit",
+                            CommandInvocation::new("painter.transform.commit", serde_json::json!({})),
+                        );
+                        return Task::none();
+                    }
                     if let Some([x0, y0, x1, y1]) = self.crop_draft.take() {
                         self.exec(
                             "crop.commit",
@@ -78,6 +86,14 @@ impl PainterApp {
                     return Task::none();
                 }
                 if command_id == "painter.session.cancel" {
+                    if self.snapshot.transform_overlay.is_some() {
+                        self.transform_drag = None;
+                        self.exec(
+                            "transform.cancel",
+                            CommandInvocation::new("painter.transform.cancel", serde_json::json!({})),
+                        );
+                        return Task::none();
+                    }
                     self.crop_draft = None;
                     self.drag_box = None;
                     self.lasso_pts.clear();

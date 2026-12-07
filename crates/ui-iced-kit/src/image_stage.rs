@@ -200,6 +200,8 @@ pub struct StageOverlay {
     pub quick_mask_overlay: Option<Handle>,
     /// Clone Stamp source anchor in normalized image UVs (crosshair + ring reticle).
     pub clone_source_uv: Option<[f32; 2]>,
+    /// Free Transform (`Ctrl+T`) bounding box with 8 scale handles, rotation handle & pivot.
+    pub transform_box: Option<photon_cz_ui_kit::TransformOverlaySpec>,
 }
 
 #[derive(Default)]
@@ -495,6 +497,9 @@ fn draw_stage_overlay<Renderer>(
         if let Some(uv) = overlay.clone_source_uv {
             draw_clone_reticle(renderer, &m, uv);
         }
+        if let Some(tbox) = &overlay.transform_box {
+            draw_transform_box(renderer, &m, tbox, border_col);
+        }
     });
 }
 
@@ -626,6 +631,70 @@ fn draw_selection_edge<Renderer: CoreRenderer>(
             .fill_quad(Quad { bounds: drect, border: Border::default(), shadow: Shadow::default(), snap: true }, light);
         pos += period;
         count += 1;
+    }
+}
+
+fn draw_transform_box<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    m: &UvMap,
+    tbox: &photon_cz_ui_kit::TransformOverlaySpec,
+    accent: Color,
+) {
+    let dark = Color::from_rgba8(18, 20, 26, 0.95);
+    let corners = tbox.corners_uv;
+    for i in 0..4 {
+        draw_uv_segment(renderer, m, corners[i], corners[(i + 1) % 4], accent);
+    }
+    // Stem from top-center handle to rotation handle.
+    draw_uv_segment(renderer, m, tbox.handles_uv[1], tbox.rotate_handle_uv, accent);
+
+    // 8 scale handles (TL, T, TR, R, BR, B, BL, L).
+    for &h_uv in &tbox.handles_uv {
+        let (px, py) = m.map(h_uv);
+        let size = 8.0_f32;
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle::new(Point::new(px - size * 0.5, py - size * 0.5), Size::new(size, size)),
+                border: Border { color: accent, width: 1.5, radius: 1.0.into() },
+                shadow: Shadow::default(),
+                snap: true,
+            },
+            Color::WHITE,
+        );
+    }
+
+    // Rotation handle (circular knob).
+    let (rx, ry) = m.map(tbox.rotate_handle_uv);
+    let r = 5.0_f32;
+    renderer.fill_quad(
+        Quad {
+            bounds: Rectangle::new(Point::new(rx - r, ry - r), Size::new(r * 2.0, r * 2.0)),
+            border: Border { color: Color::WHITE, width: 1.5, radius: r.into() },
+            shadow: Shadow::default(),
+            snap: false,
+        },
+        accent,
+    );
+
+    // Pivot reticle (ring + crosshair).
+    let (px, py) = m.map(tbox.pivot_uv);
+    let pr = 5.0_f32;
+    renderer.fill_quad(
+        Quad {
+            bounds: Rectangle::new(Point::new(px - pr, py - pr), Size::new(pr * 2.0, pr * 2.0)),
+            border: Border { color: dark, width: 2.0, radius: pr.into() },
+            shadow: Shadow::default(),
+            snap: false,
+        },
+        Color::from_rgba(1.0, 1.0, 1.0, 0.85),
+    );
+    for i in -8_i32..=8 {
+        if i.abs() <= 2 {
+            continue;
+        }
+        let t = i as f32;
+        dot(renderer, px + t, py, 1.5, dark);
+        dot(renderer, px, py + t, 1.5, dark);
     }
 }
 

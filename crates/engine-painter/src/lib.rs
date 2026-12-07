@@ -44,6 +44,10 @@ pub mod svg;
 mod tests;
 pub mod text;
 pub mod tools;
+pub mod transform;
+pub mod transform_handlers;
+#[cfg(test)]
+mod transform_tests;
 pub mod vector;
 pub mod vector_handlers;
 
@@ -85,6 +89,7 @@ pub use tools::{
     BrushPreset, PainterState, PainterTool, PathHandleKind, ScreenMode, SelectedPathNode, SwatchColor, TOOL_SECTIONS,
     WorkspacePreset, default_brush_presets,
 };
+pub use transform::{ActiveTransformSession, TransformParams, TransformResample, TransformTarget, TransformTargetKind};
 pub use vector::{FillRule, PathOp, Rasterizer};
 
 /// Attaches disk persistence (`painter_history.json`) for Painter open history and custom presets,

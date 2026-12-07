@@ -2,9 +2,9 @@
 
 use photon_cz_engine::painter::{BlurBrushMode, HealMode, RetouchState, ToneMode, ToneRange};
 use photon_cz_engine::{
-    AdjustmentData, BlendMode, GradientKind, GradientPreset, IconId, LayerEditTarget, LayerKind, LayerNode,
-    PainterDocument, PainterDocumentSlot, PainterState, PainterTool, PathOp, RgbHistogram256, ScreenMode, ShapeKind,
-    TOOL_SECTIONS, TextAlign, flatten_document,
+    ActiveTransformSession, AdjustmentData, BlendMode, GradientKind, GradientPreset, IconId, LayerEditTarget,
+    LayerKind, LayerNode, PainterDocument, PainterDocumentSlot, PainterState, PainterTool, PathOp, RgbHistogram256,
+    ScreenMode, ShapeKind, TOOL_SECTIONS, TextAlign, TransformResample, flatten_document,
 };
 use photon_cz_ui_kit::{
     BrushPresetEntrySpec, BrushesPanelSpec, ColorPanelSpec, LayerRowSpec, LayersPanelSpec, OptionControlSpec,
@@ -23,6 +23,11 @@ pub(crate) fn build_options_bar(
     tr: &dyn Fn(&str) -> String,
 ) -> OptionsBarSpec {
     let has_doc = doc.is_some();
+    if let Some(sess) = ws.active_transform.as_ref()
+        && doc.is_some_and(|d| d.id == sess.doc_id)
+    {
+        return build_transform_options_bar(sess, tr);
+    }
     let has_vector = doc.is_some_and(|d| d.has_vector_layer);
     let can_rasterize = doc.is_some_and(|d| d.can_rasterize);
     let zoom_label = match doc.and_then(|d| d.zoom_override) {
@@ -217,6 +222,110 @@ pub(crate) fn build_options_bar(
         show_commit_cancel: matches!(ws.active_tool, PainterTool::Crop) || ws.active_pen.is_some(),
         commit_label: "Commit".to_string(),
         cancel_label: "Cancel".to_string(),
+    }
+}
+
+fn build_transform_options_bar(sess: &ActiveTransformSession, tr: &dyn Fn(&str) -> String) -> OptionsBarSpec {
+    let p = sess.params;
+    let next_resample = match p.resample {
+        TransformResample::Bilinear => TransformResample::Bicubic,
+        TransformResample::Bicubic => TransformResample::Bilinear,
+    };
+    let resample_label = match p.resample {
+        TransformResample::Bilinear => tr("painter.transform.bilinear"),
+        TransformResample::Bicubic => tr("painter.transform.bicubic"),
+    };
+    let controls = vec![
+        OptionControlSpec::Slider {
+            id: "transform.scale_x".to_string(),
+            label: tr("painter.transform.scale_x"),
+            value_text: format!("{:.0}%", p.scale_x * 100.0),
+            value: p.scale_x as f32,
+            min: 0.1,
+            max: 4.0,
+            step: 0.05,
+            command_id: "painter.transform.update".to_string(),
+            param_key: "scale_x".to_string(),
+            enabled: true,
+        },
+        OptionControlSpec::Slider {
+            id: "transform.scale_y".to_string(),
+            label: tr("painter.transform.scale_y"),
+            value_text: format!("{:.0}%", p.scale_y * 100.0),
+            value: p.scale_y as f32,
+            min: 0.1,
+            max: 4.0,
+            step: 0.05,
+            command_id: "painter.transform.update".to_string(),
+            param_key: "scale_y".to_string(),
+            enabled: true,
+        },
+        OptionControlSpec::Slider {
+            id: "transform.rotate".to_string(),
+            label: tr("painter.transform.rotate"),
+            value_text: format!("{:.0}°", p.rotation_deg),
+            value: p.rotation_deg as f32,
+            min: -180.0,
+            max: 180.0,
+            step: 1.0,
+            command_id: "painter.transform.update".to_string(),
+            param_key: "rotation_deg".to_string(),
+            enabled: true,
+        },
+        OptionControlSpec::Slider {
+            id: "transform.skew_x".to_string(),
+            label: tr("painter.transform.skew_x"),
+            value_text: format!("{:.0}°", p.skew_x_deg),
+            value: p.skew_x_deg as f32,
+            min: -60.0,
+            max: 60.0,
+            step: 1.0,
+            command_id: "painter.transform.update".to_string(),
+            param_key: "skew_x_deg".to_string(),
+            enabled: true,
+        },
+        OptionControlSpec::Divider,
+        OptionControlSpec::Action {
+            id: "transform.flip_h".to_string(),
+            label: tr("painter.transform.flip_h"),
+            command_id: "painter.transform.flip".to_string(),
+            params: json!({ "axis": "horizontal" }),
+            active: p.flip_h,
+            enabled: true,
+        },
+        OptionControlSpec::Action {
+            id: "transform.flip_v".to_string(),
+            label: tr("painter.transform.flip_v"),
+            command_id: "painter.transform.flip".to_string(),
+            params: json!({ "axis": "vertical" }),
+            active: p.flip_v,
+            enabled: true,
+        },
+        OptionControlSpec::Action {
+            id: "transform.resample".to_string(),
+            label: resample_label,
+            command_id: "painter.transform.update".to_string(),
+            params: json!({ "resample": next_resample.id() }),
+            active: p.resample == TransformResample::Bicubic,
+            enabled: true,
+        },
+        OptionControlSpec::Action {
+            id: "transform.reset".to_string(),
+            label: tr("painter.transform.reset"),
+            command_id: "painter.transform.update".to_string(),
+            params: json!({ "reset": true }),
+            active: false,
+            enabled: !p.is_identity(),
+        },
+    ];
+    OptionsBarSpec {
+        home_tooltip: tr("painter.splash.home"),
+        active_tool_icon: IconId::Crop,
+        active_tool_label: tr("painter.transform.label"),
+        controls,
+        show_commit_cancel: true,
+        commit_label: tr("painter.transform.commit"),
+        cancel_label: tr("painter.transform.cancel"),
     }
 }
 

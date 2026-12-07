@@ -15,6 +15,7 @@ use crate::quick_mask::ActiveMaskStroke;
 use crate::shapes::{ShapeKind, VectorLayerData};
 use crate::surface::TiledSurface;
 use crate::text::TextAlign;
+use crate::transform::ActiveTransformSession;
 use crate::vector::PathOp;
 
 /// Canonical tool identifiers matching PhotoCraft's `TOOL_SECTIONS` grouping.
@@ -510,6 +511,8 @@ pub struct PainterState {
     #[serde(skip)]
     pub active_pen: Option<ActivePenSession>,
     #[serde(skip)]
+    pub active_transform: Option<ActiveTransformSession>,
+    #[serde(skip)]
     pub clipboard: Option<ClipboardBuffer>,
     #[serde(skip)]
     pub last_dirty_doc_id: u64,
@@ -615,6 +618,7 @@ impl Default for PainterState {
             active_move: None,
             active_filter: None,
             active_pen: None,
+            active_transform: None,
             clipboard: None,
             last_dirty_doc_id: 0,
             last_dirty_revision: 0,

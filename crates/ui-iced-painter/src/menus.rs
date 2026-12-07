@@ -139,6 +139,23 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         has_doc && flags.has_clipboard,
                     ),
                     MenuNode::Separator,
+                    act(
+                        "edit.free_transform",
+                        "painter.menu.edit.free_transform",
+                        "Ctrl+T",
+                        "painter.transform.begin",
+                        json!({}),
+                        has_doc,
+                    ),
+                    act(
+                        "edit.transform_selection",
+                        "painter.menu.edit.transform_selection",
+                        "",
+                        "painter.transform.begin",
+                        json!({ "target": "selection" }),
+                        has_doc && flags.has_selection,
+                    ),
+                    MenuNode::Separator,
                     act("edit.swap", "painter.menu.edit.swap_colors", "X", "painter.colors.swap", json!({}), true),
                     act(
                         "edit.reset_colors",
