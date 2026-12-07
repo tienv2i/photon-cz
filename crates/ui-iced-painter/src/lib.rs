@@ -117,6 +117,8 @@ struct PainterApp {
     modifiers: keyboard::Modifiers,
     new_doc_inputs: NewDocDraftInputs,
     last_new_doc_sync: u64,
+    inline_text_content: widget::text_editor::Content,
+    inline_text_layer_id: Option<u64>,
     last_preset_click: Option<(String, Instant)>,
     active_screenshot_id: Option<u64>,
 }
@@ -171,6 +173,8 @@ impl PainterApp {
             modifiers: keyboard::Modifiers::empty(),
             new_doc_inputs: NewDocDraftInputs::default(),
             last_new_doc_sync: 0,
+            inline_text_content: widget::text_editor::Content::new(),
+            inline_text_layer_id: None,
             last_preset_click: None,
             active_screenshot_id: None,
         };
@@ -241,6 +245,7 @@ impl PainterApp {
             vector_lines_uv,
             vector_markers_uv,
             new_doc_inputs: &self.new_doc_inputs,
+            inline_text_content: &self.inline_text_content,
         };
         let top_inset = self.chrome.active_top_inset(false);
         let workspace_size = Size::new(self.window_size.width, (self.window_size.height - top_inset).max(100.0));
@@ -268,6 +273,37 @@ impl PainterApp {
                 Task::none()
             }
             PainterMsg::StagePointer(ev) => self.handle_stage_pointer(ev),
+            PainterMsg::InlineTextAction(action) => {
+                let is_edit = action.is_edit();
+                self.inline_text_content.perform(action);
+                if is_edit && self.snapshot.inline_text.is_some() {
+                    let body = self.inline_text_content.text();
+                    self.exec(
+                        "inline_text.update",
+                        CommandInvocation::new("painter.text.inline.update", serde_json::json!({ "body": body })),
+                    );
+                }
+                Task::none()
+            }
+            PainterMsg::InlineTextCommit => {
+                if self.snapshot.inline_text.is_some() {
+                    let body = self.inline_text_content.text();
+                    self.exec(
+                        "inline_text.commit",
+                        CommandInvocation::new("painter.text.inline.commit", serde_json::json!({ "body": body })),
+                    );
+                }
+                Task::none()
+            }
+            PainterMsg::InlineTextCancel => {
+                if self.snapshot.inline_text.is_some() {
+                    self.exec(
+                        "inline_text.cancel",
+                        CommandInvocation::new("painter.text.inline.cancel", serde_json::json!({})),
+                    );
+                }
+                Task::none()
+            }
             PainterMsg::PointerMoved(pos) => {
                 self.window_pointer = Some(pos);
                 Task::none()

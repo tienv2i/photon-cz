@@ -59,6 +59,14 @@ impl PainterApp {
                     return self.open_system_file_dialog(SystemDialogKind::SaveFile);
                 }
                 if command_id == "painter.session.commit" {
+                    if self.snapshot.inline_text.is_some() {
+                        let body = self.inline_text_content.text();
+                        self.exec(
+                            "inline_text.commit",
+                            CommandInvocation::new("painter.text.inline.commit", serde_json::json!({ "body": body })),
+                        );
+                        return Task::none();
+                    }
                     if self.snapshot.transform_overlay.is_some() {
                         self.transform_drag = None;
                         self.exec(
@@ -84,6 +92,13 @@ impl PainterApp {
                     return Task::none();
                 }
                 if command_id == "painter.session.cancel" {
+                    if self.snapshot.inline_text.is_some() {
+                        self.exec(
+                            "inline_text.cancel",
+                            CommandInvocation::new("painter.text.inline.cancel", serde_json::json!({})),
+                        );
+                        return Task::none();
+                    }
                     if self.snapshot.transform_overlay.is_some() {
                         self.transform_drag = None;
                         self.exec(
@@ -114,6 +129,13 @@ impl PainterApp {
             StudioEvent::SelectTool(id) => {
                 self.open_menu_id = None;
                 self.open_tool_flyout_id = None;
+                if self.snapshot.inline_text.is_some() {
+                    let body = self.inline_text_content.text();
+                    self.exec(
+                        "tool_rail.inline_text_commit",
+                        CommandInvocation::new("painter.text.inline.commit", serde_json::json!({ "body": body })),
+                    );
+                }
                 if self.painting {
                     self.painting = false;
                     self.exec(

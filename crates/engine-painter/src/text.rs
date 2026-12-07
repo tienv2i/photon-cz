@@ -67,6 +67,9 @@ pub struct TextLayerData {
     pub origin: [f64; 2],
     pub align: TextAlign,
     pub line_height_mul: f32,
+    /// Extra horizontal letter spacing (tracking) in pixels between consecutive glyphs.
+    #[serde(default)]
+    pub tracking: f32,
     #[serde(default)]
     pub cache: TiledSurface,
 }
@@ -156,8 +159,9 @@ pub fn rasterize_text_surface(
     let gap = f64::from(face.line_gap().max(0)) * scale;
     let line_height = (ascent + descent + gap).max(px_per_em * 1.15) * f64::from(data.line_height_mul.clamp(0.5, 4.0));
 
+    let tracking = f64::from(data.tracking.clamp(-50.0, 200.0));
     let lines: Vec<&str> = data.body.split('\n').collect();
-    let widths: Vec<f64> = lines.iter().map(|line| measure_line_width(&face, line, scale)).collect();
+    let widths: Vec<f64> = lines.iter().map(|line| measure_line_width(&face, line, scale, tracking)).collect();
 
     let mut polys = Vec::new();
     for (line_idx, (line, &line_w)) in lines.iter().zip(widths.iter()).enumerate() {
@@ -167,10 +171,9 @@ pub fn rasterize_text_surface(
             TextAlign::Right => data.origin[0] - line_w,
         };
         let baseline_y = data.origin[1] + ascent + (line_idx as f64) * line_height;
-        for ch in line.chars() {
-            if ch == '\r' {
-                continue;
-            }
+        let visible_chars: Vec<char> = line.chars().filter(|&ch| ch != '\r').collect();
+        let last_idx = visible_chars.len().saturating_sub(1);
+        for (char_idx, ch) in visible_chars.into_iter().enumerate() {
             let gid = face.glyph_index(ch).or_else(|| face.glyph_index('?'));
             if let Some(id) = gid {
                 let mut collector = GlyphOutlineCollector::new(pen_x, baseline_y, scale);
@@ -180,6 +183,9 @@ pub fn rasterize_text_surface(
                 pen_x += f64::from(adv) * scale;
             } else {
                 pen_x += px_per_em * 0.5;
+            }
+            if char_idx < last_idx {
+                pen_x += tracking;
             }
         }
     }
@@ -191,8 +197,9 @@ pub fn rasterize_text_surface(
     rast.render_to_surface(doc_bounds, data.color)
 }
 
-fn measure_line_width(face: &Face<'_>, line: &str, scale: f64) -> f64 {
+fn measure_line_width(face: &Face<'_>, line: &str, scale: f64, tracking: f64) -> f64 {
     let mut width = 0.0f64;
+    let mut count = 0usize;
     let fallback_adv = f64::from(face.units_per_em() / 2);
     for ch in line.chars() {
         if ch == '\r' {
@@ -200,8 +207,12 @@ fn measure_line_width(face: &Face<'_>, line: &str, scale: f64) -> f64 {
         }
         let adv = face.glyph_index(ch).and_then(|id| face.glyph_hor_advance(id)).map_or(fallback_adv, f64::from);
         width += adv * scale;
+        count += 1;
     }
-    width
+    if count > 1 {
+        width += tracking * (count - 1) as f64;
+    }
+    width.max(0.0)
 }
 
 struct GlyphOutlineCollector {

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::doc::LayerKind;
 use crate::geom::PixelRect;
 use crate::gradient::{GradientKind, GradientPreset};
+use crate::inline_text::ActiveInlineTextSession;
 use crate::mask::ActiveLayerMaskStroke;
 use crate::paint::ActiveStrokeSession;
 use crate::quick_mask::ActiveMaskStroke;
@@ -490,6 +491,8 @@ pub struct PainterState {
     pub type_align: TextAlign,
     #[serde(default = "default_type_line_height")]
     pub type_line_height: f32,
+    #[serde(default)]
+    pub type_tracking: f32,
     #[serde(default = "default_brush_presets")]
     pub brush_presets: Vec<BrushPreset>,
     #[serde(default)]
@@ -528,6 +531,8 @@ pub struct PainterState {
     pub active_pen: Option<ActivePenSession>,
     #[serde(skip)]
     pub active_transform: Option<ActiveTransformSession>,
+    #[serde(skip)]
+    pub active_inline_text: Option<ActiveInlineTextSession>,
     #[serde(skip)]
     pub clipboard: Option<ClipboardBuffer>,
     #[serde(skip)]
@@ -628,6 +633,7 @@ impl Default for PainterState {
             type_size_pt: default_type_size_pt(),
             type_align: TextAlign::Left,
             type_line_height: default_type_line_height(),
+            type_tracking: 0.0,
             brush_presets: default_brush_presets(),
             active_brush_preset_id: Some("hard_round".to_string()),
             gradient_kind: GradientKind::Linear,
@@ -647,6 +653,7 @@ impl Default for PainterState {
             active_filter: None,
             active_pen: None,
             active_transform: None,
+            active_inline_text: None,
             clipboard: None,
             last_dirty_doc_id: 0,
             last_dirty_revision: 0,

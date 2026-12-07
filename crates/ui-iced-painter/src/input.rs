@@ -156,10 +156,17 @@ impl PainterApp {
                 }
             }
             PainterTool::Type => {
+                if self.snapshot.inline_text.is_some() {
+                    let body = self.inline_text_content.text();
+                    self.exec(
+                        "canvas.type.commit_prev",
+                        CommandInvocation::new("painter.text.inline.commit", serde_json::json!({ "body": body })),
+                    );
+                }
                 self.exec(
-                    "canvas.type",
+                    "canvas.type.inline_begin",
                     CommandInvocation::new(
-                        "painter.dialog.type",
+                        "painter.text.inline.begin",
                         serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
                     ),
                 );

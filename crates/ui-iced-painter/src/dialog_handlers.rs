@@ -269,6 +269,20 @@ impl PainterApp {
         self.tab_context_menu = self.snapshot.tab_context_menu;
         self.snapshot.system_dialog_open = self.system_dialogs.is_open();
         self.sync_new_doc_text_buffers();
+        self.sync_inline_text_buffer();
+    }
+
+    fn sync_inline_text_buffer(&mut self) {
+        if let Some(spec) = self.snapshot.inline_text.as_ref() {
+            if self.inline_text_layer_id != Some(spec.layer_id) {
+                let body = self.snapshot.inline_text_body.as_deref().unwrap_or("");
+                self.inline_text_content = iced::widget::text_editor::Content::with_text(body);
+                self.inline_text_layer_id = Some(spec.layer_id);
+            }
+        } else if self.inline_text_layer_id.is_some() {
+            self.inline_text_layer_id = None;
+            self.inline_text_content = iced::widget::text_editor::Content::new();
+        }
     }
 
     pub(crate) fn open_system_file_dialog(&mut self, kind: SystemDialogKind) -> Task<PainterMsg> {

@@ -2,7 +2,7 @@ use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
 use serde_json::json;
 
 use super::{cmd, cmd_schema, has_active_doc};
-use crate::{path_edit_handlers, sidebar_ops_handlers, vector_handlers};
+use crate::{inline_text_handlers, path_edit_handlers, sidebar_ops_handlers, vector_handlers};
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
@@ -84,6 +84,65 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             "Open modal Type dialog to compose and place a Text layer",
             has_active_doc,
             vector_handlers::handle_dialog_type,
+            false,
+        ),
+        cmd_schema(
+            "painter.text.inline.begin",
+            "Begin Inline Text Edit",
+            "Start live on-canvas inline text editing on an existing Text layer or new Text layer",
+            json!({
+                "type": "object",
+                "properties": {
+                    "layer_id": { "type": "integer" },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "body": { "type": "string" }
+                }
+            }),
+            has_active_doc,
+            inline_text_handlers::handle_inline_text_begin,
+            false,
+        ),
+        cmd_schema(
+            "painter.text.inline.update",
+            "Update Inline Text",
+            "Live-update body, font family, size, leading, tracking, alignment, or color of the active inline text session",
+            json!({
+                "type": "object",
+                "properties": {
+                    "body": { "type": "string" },
+                    "family": { "type": "string" },
+                    "size_pt": { "type": "number" },
+                    "line_height_mul": { "type": "number" },
+                    "tracking": { "type": "number" },
+                    "align": { "type": "string" },
+                    "color": {}
+                }
+            }),
+            has_active_doc,
+            inline_text_handlers::handle_inline_text_update,
+            false,
+        ),
+        cmd_schema(
+            "painter.text.inline.commit",
+            "Commit Inline Text",
+            "Commit the active inline text editing session as one atomic Undo step",
+            json!({
+                "type": "object",
+                "properties": {
+                    "body": { "type": "string" }
+                }
+            }),
+            has_active_doc,
+            inline_text_handlers::handle_inline_text_commit,
+            true,
+        ),
+        cmd(
+            "painter.text.inline.cancel",
+            "Cancel Inline Text",
+            "Discard the active inline text editing session and restore pre-session state",
+            always_enabled,
+            inline_text_handlers::handle_inline_text_cancel,
             false,
         ),
         cmd(

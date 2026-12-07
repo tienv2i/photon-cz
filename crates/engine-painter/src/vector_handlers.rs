@@ -247,7 +247,11 @@ pub fn handle_path_to_selection(session: &mut Session, _args: &Value) -> Result<
 pub fn handle_text_set_style(session: &mut Session, args: &Value) -> Result<Value> {
     let family = args.get("family").and_then(Value::as_str).map(|s| s.trim().to_string());
     let size_pt = num_arg(args, "size_pt").map(|v| (v as f32).clamp(6.0, 400.0));
-    let line_height = num_arg(args, "line_height").map(|v| (v as f32).clamp(0.5, 4.0));
+    let line_height = num_arg(args, "line_height")
+        .or_else(|| num_arg(args, "line_height_mul"))
+        .or_else(|| num_arg(args, "leading"))
+        .map(|v| (v as f32).clamp(0.5, 4.0));
+    let tracking = num_arg(args, "tracking").map(|v| (v as f32).clamp(-50.0, 200.0));
     let align = args
         .get("align")
         .and_then(Value::as_str)
@@ -260,6 +264,9 @@ pub fn handle_text_set_style(session: &mut Session, args: &Value) -> Result<Valu
     if let Some(lh) = line_height {
         session.slot_mut::<PainterState>()?.type_line_height = lh;
     }
+    if let Some(tr) = tracking {
+        session.slot_mut::<PainterState>()?.type_tracking = tr;
+    }
     if let Some(al) = align {
         session.slot_mut::<PainterState>()?.type_align = al;
     }
@@ -270,9 +277,16 @@ pub fn handle_text_set_style(session: &mut Session, args: &Value) -> Result<Valu
         }
         docs.fonts.active_family = fam;
     }
+    crate::inline_text_handlers::sync_active_inline_text_from_ws(session)?;
     let ws = session.slot::<PainterState>()?;
     let active_family = session.slot::<PainterDocumentSlot>()?.fonts.active_family.clone();
-    Ok(json!({ "family": active_family, "size_pt": ws.type_size_pt, "align": ws.type_align.id() }))
+    Ok(json!({
+        "family": active_family,
+        "size_pt": ws.type_size_pt,
+        "line_height": ws.type_line_height,
+        "tracking": ws.type_tracking,
+        "align": ws.type_align.id(),
+    }))
 }
 
 pub fn handle_text_create(session: &mut Session, args: &Value) -> Result<Value> {
@@ -298,7 +312,11 @@ pub fn handle_text_create(session: &mut Session, args: &Value) -> Result<Value> 
     let size_pt = num_arg(args, "size_pt").map_or(ws.type_size_pt, |v| (v as f32).clamp(6.0, 400.0));
     let align = args.get("align").and_then(Value::as_str).and_then(TextAlign::from_id).unwrap_or(ws.type_align);
     let color = args.get("color").and_then(parse_rgba).unwrap_or(ws.fg_color);
-    let line_height_mul = num_arg(args, "line_height").map_or(ws.type_line_height, |v| (v as f32).clamp(0.5, 4.0));
+    let line_height_mul = num_arg(args, "line_height")
+        .or_else(|| num_arg(args, "line_height_mul"))
+        .or_else(|| num_arg(args, "leading"))
+        .map_or(ws.type_line_height, |v| (v as f32).clamp(0.5, 4.0));
+    let tracking = num_arg(args, "tracking").map_or(ws.type_tracking, |v| (v as f32).clamp(-50.0, 200.0));
 
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let system_loaded = slot.fonts.system_loaded;
@@ -315,6 +333,7 @@ pub fn handle_text_create(session: &mut Session, args: &Value) -> Result<Value> 
         origin: [x, y],
         align,
         line_height_mul,
+        tracking,
         cache: crate::surface::TiledSurface::empty(),
     };
     let bounds = PixelRect::from_size(doc.size);

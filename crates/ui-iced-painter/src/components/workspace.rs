@@ -2,14 +2,14 @@
 
 use std::collections::BTreeMap;
 
-use iced::widget::{column, container, mouse_area, opaque, responsive, row, space, stack, text};
+use iced::widget::{column, container, mouse_area, opaque, pin, responsive, row, space, stack, text, text_editor};
 use iced::{Alignment, Background, Element, Length, Point, Size, keyboard, mouse};
 use photon_cz_engine::{MipLevel, PainterTool, TILE_CONTENT_PX, choose_lod};
 use photon_cz_system_dialog::SystemDialogResult;
 use photon_cz_ui_iced_kit::{
     DebugScreenshotOutcome, ImageStage, InteractiveImageStage, KitEvent, NewDocDraftInputs, StageAnchorMarker,
-    StageOverlay, StagePointerEvent, StudioEvent, ThemeTokens, TileQuad, kit::dialog_model_overlay, kit::divider,
-    new_document_dialog_overlay, studio,
+    StageOverlay, StagePointerEvent, StudioEvent, ThemeTokens, TileQuad, inline_text_editor_card,
+    kit::dialog_model_overlay, kit::divider, new_document_dialog_overlay, studio,
 };
 
 use crate::snapshot::{ActiveDocSummary, PainterSnapshot};
@@ -20,6 +20,9 @@ pub enum PainterMsg {
     Studio(StudioEvent),
     Kit(KitEvent),
     StagePointer(StagePointerEvent),
+    InlineTextAction(text_editor::Action),
+    InlineTextCommit,
+    InlineTextCancel,
     PointerMoved(Point),
     KeyPressed { key: keyboard::Key, modifiers: keyboard::Modifiers },
     ModifiersChanged(keyboard::Modifiers),
@@ -46,6 +49,7 @@ pub struct CanvasGpuView<'a> {
     pub vector_lines_uv: Vec<([f32; 2], [f32; 2])>,
     pub vector_markers_uv: Vec<StageAnchorMarker>,
     pub new_doc_inputs: &'a NewDocDraftInputs,
+    pub inline_text_content: &'a text_editor::Content,
 }
 
 /// Renders the maximized Photoshop/PhotoCraft Studio workspace or centered Splash screen.
@@ -160,6 +164,8 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let vector_markers_uv = gpu.vector_markers_uv;
             let mips = gpu.mip_levels;
             let tiles_map = gpu.tile_handles;
+            let inline_spec = snap.inline_text.clone();
+            let inline_content = gpu.inline_text_content;
 
             responsive(move |bounds| {
                 let ov = StageOverlay {
@@ -183,7 +189,22 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     doc_width: doc_owned.width,
                     doc_height: doc_owned.height,
                 };
-                render_pixel_stage(&doc_owned, active_tool, &handle_clone, Some(ov), mips, tiles_map, bounds)
+                let stage_el =
+                    render_pixel_stage(&doc_owned, active_tool, &handle_clone, Some(ov), mips, tiles_map, bounds);
+                if let Some(spec) = inline_spec.as_ref() {
+                    let [px, py] = project_doc_to_stage_clamped(&doc_owned, spec.origin_doc, bounds);
+                    let card = inline_text_editor_card(
+                        tokens,
+                        spec,
+                        inline_content,
+                        PainterMsg::InlineTextAction,
+                        PainterMsg::InlineTextCommit,
+                        PainterMsg::InlineTextCancel,
+                    );
+                    stack![stage_el, pin(card).x(px).y(py)].width(Length::Fill).height(Length::Fill).into()
+                } else {
+                    stage_el
+                }
             })
             .width(Length::Fill)
             .height(Length::Fill)
@@ -325,6 +346,27 @@ fn render_pixel_stage<'a>(
         on_pointer: Box::new(PainterMsg::StagePointer),
     }
     .into()
+}
+
+fn project_doc_to_stage_clamped(doc: &ActiveDocSummary, origin_doc: [f64; 2], bounds: Size) -> [f32; 2] {
+    let w = doc.width.max(1) as f32;
+    let h = doc.height.max(1) as f32;
+    let pad_w = (bounds.width - 32.0).max(64.0);
+    let pad_h = (bounds.height - 32.0).max(64.0);
+    let fit_zoom = (pad_w / w).min(pad_h / h).min(4.0);
+    let zoom = doc.zoom_override.unwrap_or(fit_zoom).max(0.05);
+    let draw_w = w * zoom;
+    let draw_h = h * zoom;
+    let img_cx = (bounds.width - draw_w) * 0.5 + doc.pan[0] + draw_w * 0.5;
+    let img_cy = (bounds.height - draw_h) * 0.5 + doc.pan[1] + draw_h * 0.5;
+    let (sin, cos) = doc.view_rotation_rad.sin_cos();
+    let local_x = (origin_doc[0] as f32 / w - 0.5) * draw_w;
+    let local_y = (origin_doc[1] as f32 / h - 0.5) * draw_h;
+    let sx = img_cx + local_x * cos - local_y * sin;
+    let sy = img_cy + local_x * sin + local_y * cos;
+    let max_x = (bounds.width - 312.0).max(8.0);
+    let max_y = (bounds.height - 152.0).max(8.0);
+    [sx.clamp(8.0, max_x), sy.clamp(8.0, max_y)]
 }
 
 fn cursor_interaction(tool: PainterTool) -> mouse::Interaction {

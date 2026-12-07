@@ -179,9 +179,11 @@ pub(crate) fn build_options_bar(
         active_tool_icon: ws.active_tool.icon(),
         active_tool_label: tr(ws.active_tool.label_key()),
         controls,
-        show_commit_cancel: matches!(ws.active_tool, PainterTool::Crop) || ws.active_pen.is_some(),
-        commit_label: "Commit".to_string(),
-        cancel_label: "Cancel".to_string(),
+        show_commit_cancel: matches!(ws.active_tool, PainterTool::Crop)
+            || ws.active_pen.is_some()
+            || ws.active_inline_text.is_some(),
+        commit_label: tr("painter.options.commit"),
+        cancel_label: tr("painter.options.cancel"),
     }
 }
 
@@ -873,6 +875,30 @@ pub(crate) fn build_type_options(
             step: 1.0,
             command_id: "painter.text.setStyle".to_string(),
             param_key: "size_pt".to_string(),
+            enabled: true,
+        },
+        OptionControlSpec::Slider {
+            id: "type.leading".to_string(),
+            label: tr("painter.type.leading"),
+            value_text: format!("{:.2}x", ws.type_line_height),
+            value: ws.type_line_height,
+            min: 0.5,
+            max: 4.0,
+            step: 0.05,
+            command_id: "painter.text.setStyle".to_string(),
+            param_key: "line_height".to_string(),
+            enabled: true,
+        },
+        OptionControlSpec::Slider {
+            id: "type.tracking".to_string(),
+            label: tr("painter.type.tracking"),
+            value_text: format!("{:.0} px", ws.type_tracking),
+            value: ws.type_tracking,
+            min: -20.0,
+            max: 100.0,
+            step: 1.0,
+            command_id: "painter.text.setStyle".to_string(),
+            param_key: "tracking".to_string(),
             enabled: true,
         },
         OptionControlSpec::Divider,

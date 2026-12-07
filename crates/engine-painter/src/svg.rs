@@ -637,6 +637,7 @@ impl SvgImportCtx {
             origin: [pt.x, pt.y],
             align,
             line_height_mul,
+            tracking: 0.0,
             cache: TiledSurface::empty(),
         };
         text_data.rebuild_cache(self.bounds, self.dpi, false);
@@ -1124,6 +1125,7 @@ mod tests {
             origin: [12.0, 40.0],
             align: TextAlign::Left,
             line_height_mul: 1.2,
+            tracking: 0.0,
             cache: TiledSurface::empty(),
         };
         text_data.rebuild_cache(PixelRect::from_size(size), 72, false);

@@ -8,6 +8,7 @@ pub mod button;
 pub mod desktop;
 pub mod dialog;
 pub mod icons;
+pub mod inline_text_overlay;
 pub mod menu;
 pub mod menu_bar;
 pub mod shortcuts;
@@ -29,6 +30,7 @@ pub use desktop::{
 };
 pub use dialog::{DialogButtonModel, DialogFieldModel, DialogMetrics, DialogTabModel, DialogViewModel};
 pub use icons::{ALL_ICONS, IconPrimitive, icon_primitives, rasterize_icon_rgba};
+pub use inline_text_overlay::InlineTextOverlaySpec;
 pub use menu::{ContextMenuEntry, ContextMenuMetrics, build_canvas_context_menu};
 pub use menu_bar::{MenuBarMetrics, MenuBarModel, MenuNode, TopMenuSpec};
 pub use shortcuts::{ShortcutAction, ShortcutKey, ShortcutModifiers, resolve_viewer_shortcut};

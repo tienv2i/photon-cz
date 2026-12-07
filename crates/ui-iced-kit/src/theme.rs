@@ -1,6 +1,6 @@
 //! Centralized theme tokens adapted from `engine-ui` `DesignTokens` and `photon-cz-ui-kit`.
 
-use iced::widget::{button, container, overlay::menu, pick_list, text_input, toggler};
+use iced::widget::{button, container, overlay::menu, pick_list, text_editor, text_input, toggler};
 use iced::{Border, Color, Theme, border::Radius, theme::Palette};
 use photon_cz_engine_ui::{ButtonVariant, DesignTokens, Rgba8, UiThemeMode};
 use photon_cz_ui_kit::{ButtonInteractState, DialogMetrics, SegmentEdge, resolve_button_style, resolve_input_style};
@@ -280,6 +280,22 @@ impl ThemeTokens {
                 radius: resolved.radius.into(),
             },
             icon: to_iced_color(resolved.placeholder_color),
+            placeholder: to_iced_color(resolved.placeholder_color),
+            value: to_iced_color(resolved.text_color),
+            selection: Color { a: 0.35, ..self.accent },
+        }
+    }
+
+    pub fn text_editor_style(self, status: text_editor::Status) -> text_editor::Style {
+        let focused = matches!(status, text_editor::Status::Focused { .. });
+        let resolved = resolve_input_style(&self.raw, focused);
+        text_editor::Style {
+            background: to_iced_color(resolved.background).into(),
+            border: Border {
+                color: to_iced_color(resolved.border_color),
+                width: resolved.border_width,
+                radius: resolved.radius.into(),
+            },
             placeholder: to_iced_color(resolved.placeholder_color),
             value: to_iced_color(resolved.text_color),
             selection: Color { a: 0.35, ..self.accent },

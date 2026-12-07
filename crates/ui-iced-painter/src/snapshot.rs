@@ -9,7 +9,8 @@ use photon_cz_engine::{
 };
 use photon_cz_ui_iced_kit::StageGuide;
 use photon_cz_ui_kit::{
-    BrushCursorSpec, DialogViewModel, DocumentTabBarSpec, DocumentTabSpec, MenuBarModel, MenuNode,
+    BrushCursorSpec, DialogViewModel, DocumentTabBarSpec, DocumentTabSpec, InlineTextOverlaySpec, MenuBarModel,
+    MenuNode,
     NewDocumentDialogSpec, OptionsBarSpec, RightSidebarSpec, SplashSpec, TabContextLabels, ToolRailSpec,
     TransformOverlaySpec, build_tab_context_menu,
 };
@@ -103,6 +104,8 @@ pub struct PainterSnapshot {
     pub brush_cursor: Option<BrushCursorSpec>,
     pub symmetry_lines_uv: Vec<([f32; 2], [f32; 2])>,
     pub symmetry_center_uv: Option<[f32; 2]>,
+    pub inline_text: Option<InlineTextOverlaySpec>,
+    pub inline_text_body: Option<String>,
     pub show_rulers: bool,
     pub show_guides: bool,
     pub guides: Vec<StageGuide>,
@@ -199,6 +202,8 @@ impl Default for PainterSnapshot {
             brush_cursor: None,
             symmetry_lines_uv: Vec::new(),
             symmetry_center_uv: None,
+            inline_text: None,
+            inline_text_body: None,
             show_rulers: false,
             show_guides: true,
             guides: Vec::new(),
@@ -300,6 +305,13 @@ impl PainterSnapshot {
                 active_in_group,
                 can_move_into_group,
                 type_align: ws.type_align,
+                type_line_height: ws.type_line_height,
+                type_tracking: ws.type_tracking,
+                inline_text_active: doc_visible
+                    && ws
+                        .active_inline_text
+                        .as_ref()
+                        .is_some_and(|s| active_doc.as_ref().is_some_and(|d| d.id == s.doc_id)),
                 tool_rail_two_columns: ws.tool_rail_two_columns,
                 quick_mask: ws.quick_mask,
                 show_rulers: ws.show_rulers,
@@ -409,6 +421,28 @@ impl PainterSnapshot {
             (lines, Some(c_uv))
         } else {
             (Vec::new(), None)
+        };
+        let (inline_text, inline_text_body) = if doc_visible {
+            match (active_doc.as_ref(), ws.active_inline_text.as_ref()) {
+                (Some(d), Some(sess)) if sess.doc_id == d.id => (
+                    Some(InlineTextOverlaySpec {
+                        layer_id: sess.layer_id,
+                        origin_doc: sess.draft.origin,
+                        font_size_pt: sess.draft.size_pt,
+                        line_height_mul: sess.draft.line_height_mul,
+                        tracking: sess.draft.tracking,
+                        color: sess.draft.color,
+                        placeholder: tr("painter.type.inline_placeholder"),
+                        commit_label: tr("painter.options.commit"),
+                        cancel_label: tr("painter.options.cancel"),
+                        hint_label: tr("painter.type.inline_hint"),
+                    }),
+                    Some(sess.draft.body.clone()),
+                ),
+                _ => (None, None),
+            }
+        } else {
+            (None, None)
         };
         let pen_points = ws
             .active_pen
@@ -539,6 +573,8 @@ impl PainterSnapshot {
             brush_cursor,
             symmetry_lines_uv,
             symmetry_center_uv,
+            inline_text,
+            inline_text_body,
             show_rulers: ws.show_rulers,
             show_guides: ws.show_guides,
             guides,

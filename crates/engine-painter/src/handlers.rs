@@ -366,16 +366,23 @@ pub fn handle_tool_toggle_two_col(session: &mut Session, _args: &Value) -> Resul
 }
 
 pub fn handle_colors_swap(session: &mut Session, _args: &Value) -> Result<Value> {
-    let ws = session.slot_mut::<PainterState>()?;
-    std::mem::swap(&mut ws.fg_color, &mut ws.bg_color);
-    sync_chromatic_hue(ws.fg_color, &mut ws.picker_hue_deg);
-    Ok(json!({ "fg_color": [ws.fg_color.r, ws.fg_color.g, ws.fg_color.b, ws.fg_color.a] }))
+    let fg = {
+        let ws = session.slot_mut::<PainterState>()?;
+        std::mem::swap(&mut ws.fg_color, &mut ws.bg_color);
+        sync_chromatic_hue(ws.fg_color, &mut ws.picker_hue_deg);
+        ws.fg_color
+    };
+    crate::inline_text_handlers::sync_active_inline_text_from_ws(session)?;
+    Ok(json!({ "fg_color": [fg.r, fg.g, fg.b, fg.a] }))
 }
 
 pub fn handle_colors_reset(session: &mut Session, _args: &Value) -> Result<Value> {
-    let ws = session.slot_mut::<PainterState>()?;
-    ws.fg_color = Rgba8::rgb(0, 0, 0);
-    ws.bg_color = Rgba8::rgb(255, 255, 255);
+    {
+        let ws = session.slot_mut::<PainterState>()?;
+        ws.fg_color = Rgba8::rgb(0, 0, 0);
+        ws.bg_color = Rgba8::rgb(255, 255, 255);
+    }
+    crate::inline_text_handlers::sync_active_inline_text_from_ws(session)?;
     Ok(json!({}))
 }
 
@@ -387,21 +394,27 @@ pub fn handle_colors_set(session: &mut Session, args: &Value) -> Result<Value> {
     let target_bg = args.get("target").and_then(Value::as_str) == Some("bg");
     let explicit_hue = args.get("hue_deg").and_then(Value::as_f64).map(|h| (h as f32).rem_euclid(360.0));
 
-    let ws = session.slot_mut::<PainterState>()?;
-    if target_bg {
-        ws.bg_color = color;
-    } else {
-        ws.fg_color = color;
-        if let Some(h) = explicit_hue {
-            ws.picker_hue_deg = h;
+    let hue_deg = {
+        let ws = session.slot_mut::<PainterState>()?;
+        if target_bg {
+            ws.bg_color = color;
         } else {
-            sync_chromatic_hue(color, &mut ws.picker_hue_deg);
+            ws.fg_color = color;
+            if let Some(h) = explicit_hue {
+                ws.picker_hue_deg = h;
+            } else {
+                sync_chromatic_hue(color, &mut ws.picker_hue_deg);
+            }
         }
+        ws.picker_hue_deg
+    };
+    if !target_bg {
+        crate::inline_text_handlers::sync_active_inline_text_from_ws(session)?;
     }
     Ok(json!({
         "target": if target_bg { "bg" } else { "fg" },
         "color": [color.r, color.g, color.b, color.a],
-        "hue_deg": ws.picker_hue_deg,
+        "hue_deg": hue_deg,
     }))
 }
 

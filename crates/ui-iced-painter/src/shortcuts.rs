@@ -46,6 +46,27 @@ impl PainterApp {
             }
             return Task::none();
         }
+        if self.snapshot.inline_text.is_some() {
+            if let keyboard::Key::Named(named) = key {
+                match named {
+                    keyboard::key::Named::Escape => {
+                        self.exec(
+                            "inline_text.esc",
+                            CommandInvocation::new("painter.text.inline.cancel", serde_json::json!({})),
+                        );
+                    }
+                    keyboard::key::Named::Enter if modifiers.command() => {
+                        let body = self.inline_text_content.text();
+                        self.exec(
+                            "inline_text.commit",
+                            CommandInvocation::new("painter.text.inline.commit", serde_json::json!({ "body": body })),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            return Task::none();
+        }
         if let keyboard::Key::Named(named) = key {
             match named {
                 keyboard::key::Named::Escape => {

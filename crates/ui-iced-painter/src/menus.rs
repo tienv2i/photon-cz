@@ -29,6 +29,9 @@ pub struct MenuEnableFlags {
     pub active_in_group: bool,
     pub can_move_into_group: bool,
     pub type_align: TextAlign,
+    pub type_line_height: f32,
+    pub type_tracking: f32,
+    pub inline_text_active: bool,
     pub tool_rail_two_columns: bool,
     pub quick_mask: bool,
     pub show_rulers: bool,
@@ -643,6 +646,31 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                 label: tr("painter.menu.type"),
                 items: vec![
                     act("type.tool", "painter.tool.type", "T", "painter.tool.select", json!({ "tool": "type" }), true),
+                    act(
+                        "type.inline_begin",
+                        "painter.menu.type.inline_begin",
+                        "",
+                        "painter.text.inline.begin",
+                        json!({}),
+                        has_doc,
+                    ),
+                    act(
+                        "type.inline_commit",
+                        "painter.menu.type.inline_commit",
+                        "Ctrl+Enter",
+                        "painter.text.inline.commit",
+                        json!({}),
+                        has_doc && flags.inline_text_active,
+                    ),
+                    act(
+                        "type.inline_cancel",
+                        "painter.menu.type.inline_cancel",
+                        "Esc",
+                        "painter.text.inline.cancel",
+                        json!({}),
+                        flags.inline_text_active,
+                    ),
+                    MenuNode::Separator,
                     act("type.create", "painter.menu.type.create", "", "painter.dialog.type", json!({}), has_doc),
                     act(
                         "type.load_fonts",
@@ -672,6 +700,45 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                             })
                             .collect(),
                     },
+                    MenuNode::Submenu {
+                        id: "type.leading".to_string(),
+                        label: tr("painter.type.leading"),
+                        enabled: true,
+                        children: [0.8f32, 1.0, 1.2, 1.5, 2.0]
+                            .into_iter()
+                            .map(|lh| {
+                                MenuBarModel::check(
+                                    format!("type.leading.{lh:.1}"),
+                                    format!("{lh:.1}x"),
+                                    "",
+                                    "painter.text.setStyle",
+                                    json!({ "line_height": lh }),
+                                    true,
+                                    (flags.type_line_height - lh).abs() < 0.05,
+                                )
+                            })
+                            .collect(),
+                    },
+                    MenuNode::Submenu {
+                        id: "type.tracking".to_string(),
+                        label: tr("painter.type.tracking"),
+                        enabled: true,
+                        children: [-4.0f32, 0.0, 2.0, 5.0, 10.0, 20.0]
+                            .into_iter()
+                            .map(|trk| {
+                                MenuBarModel::check(
+                                    format!("type.tracking.{trk:.0}"),
+                                    format!("{trk:.0} px"),
+                                    "",
+                                    "painter.text.setStyle",
+                                    json!({ "tracking": trk }),
+                                    true,
+                                    (flags.type_tracking - trk).abs() < 0.5,
+                                )
+                            })
+                            .collect(),
+                    },
+                    MenuNode::Separator,
                     act(
                         "type.rasterize",
                         "painter.menu.layer.rasterize",
