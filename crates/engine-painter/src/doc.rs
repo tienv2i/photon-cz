@@ -107,6 +107,8 @@ pub struct LayerNode {
     pub name: String,
     pub visible: bool,
     pub locked: bool,
+    #[serde(default)]
+    pub lock_alpha: bool,
     pub opacity: f32,
     pub blend: BlendMode,
     pub kind: LayerKind,
@@ -126,6 +128,7 @@ impl LayerNode {
             name: name.into(),
             visible: true,
             locked: false,
+            lock_alpha: false,
             opacity: 1.0,
             blend: BlendMode::Normal,
             kind,

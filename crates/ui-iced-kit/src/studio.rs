@@ -1284,9 +1284,13 @@ fn layers_panel_body<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> El
     .spacing(4)
     .align_y(Alignment::Center);
 
-    let header_controls = container(row![blend_bar, op_bar].spacing(6).align_y(Alignment::Center))
-        .padding(tokens.raw.panel_padding())
-        .width(Length::Fill);
+    let header_controls = container(
+        column![row![blend_bar, op_bar].spacing(6).align_y(Alignment::Center), layers_action_strip(tokens, layers),]
+            .spacing(4)
+            .width(Length::Fill),
+    )
+    .padding(tokens.raw.panel_padding())
+    .width(Length::Fill);
 
     let mut rows_col = column![].spacing(2).padding([4, 6]).width(Length::Fill);
     for layer_row in &layers.rows {
@@ -1436,10 +1440,50 @@ fn layer_row_widget<'a>(
         });
 
     let mut row_items = row![vis_btn].spacing(4).align_y(Alignment::Center).width(Length::Fill);
+    if item.depth > 0 {
+        row_items = row_items.push(space::horizontal().width(Length::Fixed(f32::from(item.depth) * 10.0)));
+    }
     if item.clip_to_below {
         row_items = row_items.push(text("↳").size(12.0).color(tokens.accent).wrapping(text::Wrapping::None));
     }
+    if item.is_group {
+        row_items = row_items.push(vector_icon_widget(IconId::Layers, 11.0, tokens.accent));
+    }
     row_items = row_items.push(select_btn);
+    if item.lock_alpha {
+        let la_btn = with_tip(
+            tokens,
+            layer_mini_badge(
+                tokens,
+                "α",
+                true,
+                true,
+                StudioEvent::RunCommand {
+                    command_id: "painter.layer.toggleLockAlpha".to_string(),
+                    params: serde_json::json!({ "id": lid }),
+                },
+            ),
+            &layers.lock_alpha_tooltip,
+        );
+        row_items = row_items.push(la_btn);
+    }
+    if item.locked {
+        let lk_btn = with_tip(
+            tokens,
+            layer_mini_badge(
+                tokens,
+                "L",
+                true,
+                true,
+                StudioEvent::RunCommand {
+                    command_id: "painter.layer.toggleLock".to_string(),
+                    params: serde_json::json!({ "id": lid }),
+                },
+            ),
+            &layers.lock_tooltip,
+        );
+        row_items = row_items.push(lk_btn);
+    }
     if item.has_mask {
         let mask_focused = item.active && item.editing_mask;
         let mask_col = if item.mask_enabled { tokens.text } else { tokens.text_muted };
@@ -1472,6 +1516,120 @@ fn layer_row_widget<'a>(
         row_items = row_items.push(fx_badge);
     }
     row_items.into()
+}
+
+fn layers_action_strip<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Element<'a, StudioEvent> {
+    let has_active = layers.active_layer_id.is_some();
+    let lock_alpha_btn = with_tip(
+        tokens,
+        layer_mini_badge(
+            tokens,
+            "α",
+            layers.active_lock_alpha,
+            has_active,
+            StudioEvent::RunCommand {
+                command_id: "painter.layer.toggleLockAlpha".to_string(),
+                params: serde_json::json!({}),
+            },
+        ),
+        &layers.lock_alpha_tooltip,
+    );
+    let lock_btn = with_tip(
+        tokens,
+        layer_mini_badge(
+            tokens,
+            "L",
+            layers.active_locked,
+            has_active,
+            StudioEvent::RunCommand {
+                command_id: "painter.layer.toggleLock".to_string(),
+                params: serde_json::json!({}),
+            },
+        ),
+        &layers.lock_tooltip,
+    );
+    let up_btn = with_tip(
+        tokens,
+        layer_mini_badge(
+            tokens,
+            "↑",
+            false,
+            has_active,
+            StudioEvent::RunCommand {
+                command_id: "painter.layer.reorder".to_string(),
+                params: serde_json::json!({ "direction": "up" }),
+            },
+        ),
+        &layers.move_up_tooltip,
+    );
+    let down_btn = with_tip(
+        tokens,
+        layer_mini_badge(
+            tokens,
+            "↓",
+            false,
+            has_active,
+            StudioEvent::RunCommand {
+                command_id: "painter.layer.reorder".to_string(),
+                params: serde_json::json!({ "direction": "down" }),
+            },
+        ),
+        &layers.move_down_tooltip,
+    );
+    let grp_btn = with_tip(
+        tokens,
+        layer_mini_badge(
+            tokens,
+            "G+",
+            false,
+            has_active,
+            StudioEvent::RunCommand { command_id: "painter.layer.group".to_string(), params: serde_json::json!({}) },
+        ),
+        &layers.group_tooltip,
+    );
+    let ungrp_btn = with_tip(
+        tokens,
+        layer_mini_badge(
+            tokens,
+            "G-",
+            false,
+            has_active && layers.active_can_ungroup,
+            StudioEvent::RunCommand { command_id: "painter.layer.ungroup".to_string(), params: serde_json::json!({}) },
+        ),
+        &layers.ungroup_tooltip,
+    );
+
+    row![lock_alpha_btn, lock_btn, space::horizontal(), up_btn, down_btn, grp_btn, ungrp_btn]
+        .spacing(4)
+        .align_y(Alignment::Center)
+        .width(Length::Fill)
+        .into()
+}
+
+fn layer_mini_badge<'a>(
+    tokens: ThemeTokens,
+    label: &'static str,
+    active: bool,
+    enabled: bool,
+    event: StudioEvent,
+) -> Element<'a, StudioEvent> {
+    let fg = if !enabled {
+        tokens.text_muted
+    } else if active {
+        tokens.accent
+    } else {
+        tokens.text
+    };
+    button(center(text(label).size(10.0).color(fg).wrapping(text::Wrapping::None)))
+        .width(Length::Fixed(24.0))
+        .height(Length::Fixed(22.0))
+        .padding(0)
+        .style(move |_, st| {
+            let v = if active { ButtonVariant::Primary } else { ButtonVariant::Secondary };
+            tokens.button_style(st, v, active)
+        })
+        .on_press_maybe(enabled.then_some(event))
+        .into()
 }
 
 fn with_tip<'a>(

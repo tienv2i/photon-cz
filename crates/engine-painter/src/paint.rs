@@ -219,6 +219,7 @@ pub struct ActiveStrokeSession {
     pub tool: PainterTool,
     pub params: BrushParams,
     pub doc_size: PixelSize,
+    pub lock_alpha: bool,
     selection: Option<SelectionMask>,
     walker: DabWalker,
     coverage: CoverageBuffer,
@@ -244,6 +245,7 @@ impl ActiveStrokeSession {
             tool,
             params,
             doc_size,
+            lock_alpha: false,
             selection,
             walker: DabWalker::new(step),
             coverage: CoverageBuffer::default(),
@@ -284,8 +286,12 @@ impl ActiveStrokeSession {
         let tx1 = (rect.x1 - 1).div_euclid(side);
         let ty1 = (rect.y1 - 1).div_euclid(side);
 
-        let src_ref =
-            StrokeCompositeRef { coverage: &self.coverage, params: self.params, selection: self.selection.as_ref() };
+        let src_ref = StrokeCompositeRef {
+            coverage: &self.coverage,
+            params: self.params,
+            selection: self.selection.as_ref(),
+            lock_alpha: self.lock_alpha,
+        };
         for ty in ty0..=ty1 {
             for tx in tx0..=tx1 {
                 let pre = self.pre_tiles.entry((tx, ty)).or_insert_with(|| target.tile(tx, ty).cloned()).clone();
@@ -300,6 +306,7 @@ struct StrokeCompositeRef<'a> {
     coverage: &'a CoverageBuffer,
     params: BrushParams,
     selection: Option<&'a SelectionMask>,
+    lock_alpha: bool,
 }
 
 fn composite_single_tile(
@@ -350,6 +357,9 @@ fn composite_single_tile(
             let lx = (wx - tile_left) as usize;
             let off = (ly * TILE_SIZE + lx) * 4;
             if params.erase {
+                if src.lock_alpha {
+                    continue;
+                }
                 let a = tile_buf[off + 3];
                 if a == 0 {
                     continue;
@@ -365,8 +375,14 @@ fn composite_single_tile(
                 any_written = true;
             } else {
                 let dst = [tile_buf[off], tile_buf[off + 1], tile_buf[off + 2], tile_buf[off + 3]];
+                if src.lock_alpha && dst[3] == 0 {
+                    continue;
+                }
                 let k = (cov * opacity * (f32::from(params.color.a) / 255.0)).clamp(0.0, 1.0);
-                let blended = composite_u8(BlendMode::Normal, dst, src_rgb, k, wx as u32, wy as u32);
+                let mut blended = composite_u8(BlendMode::Normal, dst, src_rgb, k, wx as u32, wy as u32);
+                if src.lock_alpha {
+                    blended[3] = dst[3];
+                }
                 tile_buf[off..off + 4].copy_from_slice(&blended);
                 any_written = true;
             }
@@ -419,6 +435,7 @@ pub struct FillConfig {
     pub color: Rgba8,
     pub opacity: f32,
     pub tolerance: u8,
+    pub lock_alpha: bool,
 }
 
 /// Iterative flood fill on `surface` bounded to `size` (and optional `selection`), returning `(filled_px, dirty_rect)`.
@@ -481,16 +498,21 @@ pub fn flood_fill_surface(
             visited.set(row_off + px as usize);
             let sel_cov = selection.map_or(1.0, |m| m.coverage_at(px, sy));
             let cur = surface.read_pixel(px, sy);
-            let out = composite_u8(
-                BlendMode::Normal,
-                cur,
-                src_opaque,
-                (base_alpha * sel_cov).clamp(0.0, 1.0),
-                px as u32,
-                sy as u32,
-            );
-            surface.write_pixel(px, sy, out);
-            filled = filled.saturating_add(1);
+            if !(cfg.lock_alpha && cur[3] == 0) {
+                let mut out = composite_u8(
+                    BlendMode::Normal,
+                    cur,
+                    src_opaque,
+                    (base_alpha * sel_cov).clamp(0.0, 1.0),
+                    px as u32,
+                    sy as u32,
+                );
+                if cfg.lock_alpha {
+                    out[3] = cur[3];
+                }
+                surface.write_pixel(px, sy, out);
+                filled = filled.saturating_add(1);
+            }
 
             if sy > 0 {
                 let can_up = !visited.is_set((sy - 1) as usize * w as usize + px as usize)
@@ -624,7 +646,7 @@ mod tests {
             for x in 0..64 {
                 surf.write_pixel(x, 32, [0, 0, 0, 255]);
             }
-            let cfg = FillConfig { color: Rgba8::rgb(25, 140, 240), opacity: 1.0, tolerance: 0 };
+            let cfg = FillConfig { color: Rgba8::rgb(25, 140, 240), opacity: 1.0, tolerance: 0, lock_alpha: false };
             let (filled, dirty) = flood_fill_surface(surf, doc.size, (10, 10), cfg, None);
             assert_eq!(filled, 64 * 32);
             assert_eq!(dirty.y1, 32);

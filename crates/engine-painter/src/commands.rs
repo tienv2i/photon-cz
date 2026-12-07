@@ -1,7 +1,7 @@
 use crate::{
-    PainterDocumentSlot, effects_handlers, filter_handlers, handlers, mask_handlers, new_doc_handlers, paint_handlers,
-    path_edit_handlers, retouch_handlers, selection_extra_handlers, selection_handlers, transform_handlers,
-    vector_handlers,
+    PainterDocumentSlot, effects_handlers, filter_handlers, handlers, layer_ops_handlers, mask_handlers,
+    new_doc_handlers, paint_handlers, path_edit_handlers, retouch_handlers, selection_extra_handlers,
+    selection_handlers, transform_handlers, vector_handlers,
 };
 use photon_cz_engine_core::Session;
 use photon_cz_engine_core::registry::{CommandSpec, EnabledFn, RunFn, always_enabled};
@@ -1422,6 +1422,119 @@ fn selection_and_view_commands() -> Vec<CommandSpec> {
             has_active_doc,
             transform_handlers::handle_transform_cancel,
             false,
+        ),
+        // ── Step 3.2: Full Layer Management ──
+        cmd_schema(
+            "painter.layer.duplicate",
+            "Duplicate Layer",
+            "Duplicate the active or specified layer directly above itself",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_duplicate,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.mergeDown",
+            "Merge Down",
+            "Merge the active or specified layer into the layer directly below it",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_merge_down,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.mergeVisible",
+            "Merge Visible",
+            "Merge all visible layers into one raster layer while keeping hidden layers",
+            json!({ "type": "object", "properties": {} }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_merge_visible,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.flattenImage",
+            "Flatten Image",
+            "Flatten all layers into a single Background raster layer",
+            json!({ "type": "object", "properties": {} }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_flatten_image,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.group",
+            "Group Layers",
+            "Wrap the active or specified layers into a new layer group",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "ids": { "type": "array", "items": { "type": "integer" } },
+                    "name": { "type": "string" }
+                }
+            }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_group,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.ungroup",
+            "Ungroup Layers",
+            "Dissolve a layer group and move its children into the parent stack",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_ungroup,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.toggleLock",
+            "Lock Layer",
+            "Lock or unlock the active or specified layer against edits",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "locked": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_toggle_lock,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.toggleLockAlpha",
+            "Lock Alpha",
+            "Lock or unlock transparent pixels on the active or specified layer",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "lock_alpha": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_toggle_lock_alpha,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.reorder",
+            "Reorder Layer",
+            "Move a layer up, down, to front/back, or into/out of a layer group",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "direction": {
+                        "type": "string",
+                        "enum": ["up", "down", "top", "bottom", "into_group", "out_of_group"]
+                    },
+                    "target_group_id": { "type": "integer" },
+                    "parent_id": { "type": ["integer", "null"] },
+                    "index": { "type": "integer" }
+                }
+            }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_reorder,
+            true,
         ),
     ]
 }

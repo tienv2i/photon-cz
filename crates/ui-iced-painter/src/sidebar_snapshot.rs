@@ -908,8 +908,17 @@ pub(crate) fn build_layers_panel(doc: Option<&PainterDocument>, tr: &dyn Fn(&str
             toggle_clip_tooltip: tr("painter.menu.layer.clipping_mask"),
             add_adjustment_tooltip: tr("painter.menu.layer.new_adjustment"),
             effects_tooltip: tr("painter.menu.layer.style"),
+            lock_tooltip: tr("painter.layers.lock_tip"),
+            lock_alpha_tooltip: tr("painter.layers.lock_alpha_tip"),
+            move_up_tooltip: tr("painter.layers.move_up_tip"),
+            move_down_tooltip: tr("painter.layers.move_down_tip"),
+            group_tooltip: tr("painter.layers.group_tip"),
+            ungroup_tooltip: tr("painter.layers.ungroup_tip"),
             active_has_mask: false,
             active_clipped: false,
+            active_locked: false,
+            active_lock_alpha: false,
+            active_can_ungroup: false,
             active_blend_label: BlendMode::Normal.label().to_string(),
             active_opacity_pct: 100,
             active_layer_id: None,
@@ -922,6 +931,8 @@ pub(crate) fn build_layers_panel(doc: Option<&PainterDocument>, tr: &dyn Fn(&str
     let active_blend_label = active_layer.map_or("Normal", |l| l.blend.label()).to_string();
     let active_opacity_pct = active_layer.map_or(100, |l| (l.opacity * 100.0).round().clamp(0.0, 100.0) as u8);
     let editing_mask = doc.edit_target == LayerEditTarget::Mask;
+    let active_can_ungroup = active_layer.is_some_and(|l| matches!(l.kind, LayerKind::Group { .. }))
+        || doc.active_layer_id.is_some_and(|id| photon_cz_engine::painter::is_layer_in_group(doc, id));
     let mut rows = Vec::new();
     collect_layer_rows(&doc.layers, doc.active_layer_id, editing_mask, 0, &mut rows);
 
@@ -937,12 +948,21 @@ pub(crate) fn build_layers_panel(doc: Option<&PainterDocument>, tr: &dyn Fn(&str
         toggle_clip_tooltip: tr("painter.menu.layer.clipping_mask"),
         add_adjustment_tooltip: tr("painter.menu.layer.new_adjustment"),
         effects_tooltip: tr("painter.menu.layer.style"),
+        lock_tooltip: tr("painter.layers.lock_tip"),
+        lock_alpha_tooltip: tr("painter.layers.lock_alpha_tip"),
+        move_up_tooltip: tr("painter.layers.move_up_tip"),
+        move_down_tooltip: tr("painter.layers.move_down_tip"),
+        group_tooltip: tr("painter.layers.group_tip"),
+        ungroup_tooltip: tr("painter.layers.ungroup_tip"),
         active_has_mask: active_layer.is_some_and(|l| l.mask.is_some()),
         active_clipped: active_layer.is_some_and(|l| l.clip_to_below),
+        active_locked: active_layer.is_some_and(|l| l.locked),
+        active_lock_alpha: active_layer.is_some_and(|l| l.lock_alpha),
+        active_can_ungroup,
         active_blend_label,
         active_opacity_pct,
         active_layer_id: doc.active_layer_id,
-        can_delete: doc.layers.len() > 1 && doc.active_layer_id.is_some(),
+        can_delete: doc.layers.len() > 1 && doc.active_layer_id.is_some() && !active_layer.is_some_and(|l| l.locked),
         rows,
     }
 }
@@ -954,17 +974,20 @@ pub(crate) fn collect_layer_rows(
     depth: usize,
     out: &mut Vec<LayerRowSpec>,
 ) {
-    let prefix = if depth > 0 { "  ".repeat(depth) } else { String::new() };
     for l in layers.iter().rev() {
         let is_active = Some(l.id) == active_id;
         out.push(LayerRowSpec {
             id: l.id,
-            name: format!("{prefix}{}", l.name),
+            name: l.name.clone(),
             kind_label: l.kind.kind_name().to_string(),
             blend_label: l.blend.label().to_string(),
             opacity_pct: (l.opacity * 100.0).round().clamp(0.0, 100.0) as u8,
             visible: l.visible,
             active: is_active,
+            locked: l.locked,
+            lock_alpha: l.lock_alpha,
+            is_group: matches!(l.kind, LayerKind::Group { .. }),
+            depth: depth.min(255) as u8,
             has_mask: l.mask.is_some(),
             mask_enabled: l.mask.as_ref().is_some_and(|m| m.enabled),
             editing_mask: is_active && editing_mask && l.mask.is_some(),

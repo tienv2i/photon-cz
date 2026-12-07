@@ -1,0 +1,120 @@
+//! Command handlers for full layer management (`L2`, zero GUI):
+//! duplicate, merge down/visible, flatten, group/ungroup, lock layer/alpha, and reorder/reparent.
+
+use photon_cz_engine_core::{EngineError, Result, Session};
+use serde_json::{Value, json};
+
+use crate::doc::PainterDocumentSlot;
+use crate::layer_ops::{
+    ReorderAction, duplicate_layer, flatten_image, group_layers, merge_down, merge_visible, reorder_layer,
+    set_layer_lock, set_layer_lock_alpha, ungroup_layer,
+};
+
+fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
+    EngineError::InvalidParams { command: command.to_string(), message: msg.into() }
+}
+
+fn resolve_target_id(args: &Value, active_id: Option<u64>) -> Result<u64> {
+    args.get("id").and_then(Value::as_u64).or(active_id).ok_or_else(|| EngineError::Failed("no layer selected".into()))
+}
+
+pub fn handle_layer_duplicate(session: &mut Session, args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
+    let id = resolve_target_id(args, doc.active_layer_id)?;
+    let new_id = duplicate_layer(doc, id).map_err(EngineError::Failed)?;
+    Ok(json!({ "layer_id": new_id, "source_id": id, "layer_count": doc.layers.len() }))
+}
+
+pub fn handle_layer_merge_down(session: &mut Session, args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
+    let id = resolve_target_id(args, doc.active_layer_id)?;
+    let merged_id = merge_down(doc, id).map_err(EngineError::Failed)?;
+    Ok(json!({ "layer_id": merged_id, "layer_count": doc.layers.len() }))
+}
+
+pub fn handle_layer_merge_visible(session: &mut Session, _args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
+    let merged_id = merge_visible(doc).map_err(EngineError::Failed)?;
+    Ok(json!({ "layer_id": merged_id, "layer_count": doc.layers.len() }))
+}
+
+pub fn handle_layer_flatten_image(session: &mut Session, _args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
+    let bg_id = flatten_image(doc);
+    Ok(json!({ "layer_id": bg_id, "layer_count": doc.layers.len() }))
+}
+
+pub fn handle_layer_group(session: &mut Session, args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
+    let name = args.get("name").and_then(Value::as_str).map(str::to_string);
+    let ids: Vec<u64> = if let Some(arr) = args.get("ids").and_then(Value::as_array) {
+        arr.iter().filter_map(Value::as_u64).collect()
+    } else {
+        vec![resolve_target_id(args, doc.active_layer_id)?]
+    };
+    let group_id = group_layers(doc, &ids, name).map_err(EngineError::Failed)?;
+    Ok(json!({ "group_id": group_id, "layer_count": doc.layers.len() }))
+}
+
+pub fn handle_layer_ungroup(session: &mut Session, args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
+    let id = resolve_target_id(args, doc.active_layer_id)?;
+    let active_id = ungroup_layer(doc, id).map_err(EngineError::Failed)?;
+    Ok(json!({ "active_layer_id": active_id, "layer_count": doc.layers.len() }))
+}
+
+pub fn handle_layer_toggle_lock(session: &mut Session, args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
+    let id = resolve_target_id(args, doc.active_layer_id)?;
+    let locked = args.get("locked").and_then(Value::as_bool);
+    let next = set_layer_lock(doc, id, locked).map_err(EngineError::Failed)?;
+    Ok(json!({ "layer_id": id, "locked": next }))
+}
+
+pub fn handle_layer_toggle_lock_alpha(session: &mut Session, args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
+    let id = resolve_target_id(args, doc.active_layer_id)?;
+    let lock_alpha = args.get("lock_alpha").and_then(Value::as_bool);
+    let next = set_layer_lock_alpha(doc, id, lock_alpha).map_err(EngineError::Failed)?;
+    Ok(json!({ "layer_id": id, "lock_alpha": next }))
+}
+
+pub fn handle_layer_reorder(session: &mut Session, args: &Value) -> Result<Value> {
+    let action = parse_reorder_action(args)?;
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
+    let id = resolve_target_id(args, doc.active_layer_id)?;
+    let moved = reorder_layer(doc, id, action).map_err(EngineError::Failed)?;
+    Ok(json!({ "layer_id": id, "moved": moved }))
+}
+
+fn parse_reorder_action(args: &Value) -> Result<ReorderAction> {
+    if let Some(dir) = args.get("direction").and_then(Value::as_str) {
+        return match dir.trim().to_ascii_lowercase().as_str() {
+            "up" | "forward" => Ok(ReorderAction::Up),
+            "down" | "backward" => Ok(ReorderAction::Down),
+            "top" | "front" => Ok(ReorderAction::Top),
+            "bottom" | "back" => Ok(ReorderAction::Bottom),
+            "into_group" | "in" => Ok(ReorderAction::IntoGroup(args.get("target_group_id").and_then(Value::as_u64))),
+            "out_of_group" | "out" => Ok(ReorderAction::OutOfGroup),
+            other => Err(invalid("painter.layer.reorder", format!("unknown reorder direction `{other}`"))),
+        };
+    }
+    if let Some(target_gid) = args.get("target_group_id").and_then(Value::as_u64) {
+        return Ok(ReorderAction::IntoGroup(Some(target_gid)));
+    }
+    if args.get("parent_id").is_some() || args.get("index").is_some() {
+        let parent_id = args.get("parent_id").and_then(Value::as_u64);
+        let index = args.get("index").and_then(Value::as_u64).map(|v| v as usize);
+        return Ok(ReorderAction::MoveTo { parent_id, index });
+    }
+    Err(invalid("painter.layer.reorder", "missing `direction`, `target_group_id`, or `parent_id`/`index`"))
+}

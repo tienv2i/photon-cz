@@ -241,6 +241,20 @@ impl PainterSnapshot {
             doc_visible && docs.active_doc().is_some_and(photon_cz_engine::PainterDocument::is_editing_mask);
         let active_clipped = active_layer_ref.is_some_and(|l| l.clip_to_below);
         let active_has_effects = active_layer_ref.is_some_and(|l| l.effects.has_any_enabled());
+        let active_locked = active_layer_ref.is_some_and(|l| l.locked);
+        let active_lock_alpha = active_layer_ref.is_some_and(|l| l.lock_alpha);
+        let active_doc_ref = doc_visible.then(|| docs.active_doc()).flatten();
+        let active_id_opt = active_doc_ref.and_then(|d| d.active_layer_id);
+        let can_merge_down =
+            active_doc_ref.zip(active_id_opt).is_some_and(|(d, id)| photon_cz_engine::painter::can_merge_down(d, id));
+        let active_in_group = active_doc_ref
+            .zip(active_id_opt)
+            .is_some_and(|(d, id)| photon_cz_engine::painter::is_layer_in_group(d, id));
+        let can_ungroup =
+            active_layer_ref.is_some_and(|l| matches!(l.kind, LayerKind::Group { .. })) || active_in_group;
+        let can_move_into_group = active_doc_ref
+            .zip(active_id_opt)
+            .is_some_and(|(d, id)| photon_cz_engine::painter::can_move_into_group(d, id));
         let menu_bar = build_painter_menu_bar(
             &ui.i18n,
             ui.locale,
@@ -259,6 +273,12 @@ impl PainterSnapshot {
                 active_editing_mask,
                 active_clipped,
                 active_has_effects,
+                active_locked,
+                active_lock_alpha,
+                can_merge_down,
+                can_ungroup,
+                active_in_group,
+                can_move_into_group,
                 type_align: ws.type_align,
                 tool_rail_two_columns: ws.tool_rail_two_columns,
                 quick_mask: ws.quick_mask,

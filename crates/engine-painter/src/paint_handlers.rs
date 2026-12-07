@@ -125,7 +125,10 @@ pub fn handle_stroke_begin(session: &mut Session, args: &Value) -> Result<Value>
     let (mut stroke_session, doc_size) = {
         let docs = session.slot::<PainterDocumentSlot>()?;
         let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-        (ActiveStrokeSession::begin(doc_id, layer_id, tool, params, doc.size, doc.selection.clone()), doc.size)
+        let lock_alpha = doc.layer(layer_id).is_some_and(|l| l.lock_alpha);
+        let mut s = ActiveStrokeSession::begin(doc_id, layer_id, tool, params, doc.size, doc.selection.clone());
+        s.lock_alpha = lock_alpha;
+        (s, doc.size)
     };
 
     let (dirty, revision) = {
@@ -277,8 +280,10 @@ pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value>
         let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let doc_size = doc.size;
         let sel = doc.selection.clone();
+        let lock_alpha = doc.layer(layer_id).is_some_and(|l| l.lock_alpha);
         let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
         let mut stroke = ActiveStrokeSession::begin(doc_id, layer_id, tool, params, doc_size, sel);
+        stroke.lock_alpha = lock_alpha;
         let dirty = stroke.push_points(&pts, surf);
         doc.touch();
         (dirty, stroke.dab_count, doc.revision)
@@ -332,8 +337,9 @@ pub fn handle_tool_fill(session: &mut Session, args: &Value) -> Result<Value> {
             }
             (count, rect, doc.revision)
         } else {
+            let lock_alpha = doc.layer(layer_id).is_some_and(|l| l.lock_alpha);
             let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
-            let cfg = FillConfig { color, opacity, tolerance };
+            let cfg = FillConfig { color, opacity, tolerance, lock_alpha };
             let (count, rect) =
                 flood_fill_surface(surf, doc_size, (pt.x.floor() as i32, pt.y.floor() as i32), cfg, sel.as_ref());
             if count > 0 {
@@ -472,7 +478,8 @@ pub fn handle_tool_gradient(session: &mut Session, args: &Value) -> Result<Value
         let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let doc_size = doc.size;
         let mask = doc.selection.clone();
-        let grad_params = GradientParams { x0, y0, x1, y1, kind, start, end, reverse, opacity };
+        let lock_alpha = doc.layer(layer_id).is_some_and(|l| l.lock_alpha);
+        let grad_params = GradientParams { x0, y0, x1, y1, kind, start, end, reverse, opacity, lock_alpha };
         let rect = if doc.is_editing_mask() {
             let layer =
                 doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed(format!("layer {layer_id} not found")))?;

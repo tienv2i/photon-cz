@@ -342,6 +342,14 @@ pub struct LayerRowSpec {
     pub visible: bool,
     pub active: bool,
     #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub lock_alpha: bool,
+    #[serde(default)]
+    pub is_group: bool,
+    #[serde(default)]
+    pub depth: u8,
+    #[serde(default)]
     pub has_mask: bool,
     #[serde(default)]
     pub mask_enabled: bool,
@@ -377,9 +385,27 @@ pub struct LayersPanelSpec {
     #[serde(default)]
     pub effects_tooltip: String,
     #[serde(default)]
+    pub lock_tooltip: String,
+    #[serde(default)]
+    pub lock_alpha_tooltip: String,
+    #[serde(default)]
+    pub move_up_tooltip: String,
+    #[serde(default)]
+    pub move_down_tooltip: String,
+    #[serde(default)]
+    pub group_tooltip: String,
+    #[serde(default)]
+    pub ungroup_tooltip: String,
+    #[serde(default)]
     pub active_has_mask: bool,
     #[serde(default)]
     pub active_clipped: bool,
+    #[serde(default)]
+    pub active_locked: bool,
+    #[serde(default)]
+    pub active_lock_alpha: bool,
+    #[serde(default)]
+    pub active_can_ungroup: bool,
     pub active_blend_label: String,
     pub active_opacity_pct: u8,
     pub active_layer_id: Option<u64>,

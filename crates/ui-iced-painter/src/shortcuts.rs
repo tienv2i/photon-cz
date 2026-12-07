@@ -243,45 +243,56 @@ pub(crate) fn command_modifier_shortcut(
 ) -> Option<CommandInvocation> {
     let shift = mods.shift();
     let alt = mods.alt();
-    let (id, params) = match ch {
-        "n" if has_doc && shift => ("painter.layer.add", serde_json::json!({})),
-        "n" => ("painter.newDocDialog.open", serde_json::json!({})),
-        "o" => ("painter.dialog.open", serde_json::json!({})),
-        "k" => ("settings.open", serde_json::json!({})),
-        "z" if shift => ("engine.history.redo", serde_json::json!({})),
-        "z" => ("engine.history.undo", serde_json::json!({})),
-        "y" => ("engine.history.redo", serde_json::json!({})),
-        _ if has_doc => return doc_command_shortcut(ch, shift, alt),
-        _ => return None,
+    let global = match ch {
+        "n" if !has_doc || !shift => Some(("painter.newDocDialog.open", serde_json::json!({}))),
+        "o" => Some(("painter.dialog.open", serde_json::json!({}))),
+        "k" => Some(("settings.open", serde_json::json!({}))),
+        "z" if shift => Some(("engine.history.redo", serde_json::json!({}))),
+        "z" => Some(("engine.history.undo", serde_json::json!({}))),
+        "y" => Some(("engine.history.redo", serde_json::json!({}))),
+        _ => None,
+    };
+    let (id, params) = if let Some(pair) = global {
+        pair
+    } else if has_doc {
+        doc_modifier_shortcut(ch, shift, alt)?
+    } else {
+        return None;
     };
     Some(CommandInvocation::new(id, params))
 }
 
-fn doc_command_shortcut(ch: &str, shift: bool, alt: bool) -> Option<CommandInvocation> {
-    let (id, params) = match ch {
-        "w" if alt => ("painter.doc.closeAll", serde_json::json!({})),
-        "w" => ("painter.doc.close", serde_json::json!({})),
-        "s" if shift => ("painter.dialog.export", serde_json::json!({})),
-        "s" => ("painter.menu.saveStub", serde_json::json!({})),
-        "+" | "=" => ("painter.view.zoomStep", serde_json::json!({ "delta": 120.0 })),
-        "-" => ("painter.view.zoomStep", serde_json::json!({ "delta": -120.0 })),
-        "0" => ("painter.view.zoomReset", serde_json::json!({ "fit": true })),
-        "1" => ("painter.view.zoomReset", serde_json::json!({ "fit": false })),
-        "a" => ("painter.select.all", serde_json::json!({})),
-        "d" => ("painter.select.deselect", serde_json::json!({})),
-        "g" if alt => ("painter.layer.toggleClippingMask", serde_json::json!({})),
-        "i" if alt => ("painter.dialog.imageSize", serde_json::json!({})),
-        "i" if shift => ("painter.select.invert", serde_json::json!({})),
-        "i" => ("painter.adjust.invert", serde_json::json!({})),
-        "l" => ("painter.dialog.levels", serde_json::json!({})),
-        "u" if shift => ("painter.adjust.desaturate", serde_json::json!({})),
-        "u" => ("painter.dialog.hueSaturation", serde_json::json!({})),
-        "c" if alt => ("painter.dialog.canvasSize", serde_json::json!({})),
-        "c" => ("painter.edit.copy", serde_json::json!({})),
-        "x" => ("painter.edit.cut", serde_json::json!({})),
-        "v" => ("painter.edit.paste", serde_json::json!({})),
-        "t" => ("painter.transform.begin", serde_json::json!({})),
+fn doc_modifier_shortcut(ch: &str, shift: bool, alt: bool) -> Option<(&'static str, serde_json::Value)> {
+    let pair = match (ch, shift, alt) {
+        ("n", true, _) => ("painter.layer.add", serde_json::json!({})),
+        ("w", _, true) => ("painter.doc.closeAll", serde_json::json!({})),
+        ("w", _, _) => ("painter.doc.close", serde_json::json!({})),
+        ("s", true, _) => ("painter.dialog.export", serde_json::json!({})),
+        ("s", _, _) => ("painter.menu.saveStub", serde_json::json!({})),
+        ("+" | "=", _, _) => ("painter.view.zoomStep", serde_json::json!({ "delta": 120.0 })),
+        ("-", _, _) => ("painter.view.zoomStep", serde_json::json!({ "delta": -120.0 })),
+        ("0", _, _) => ("painter.view.zoomReset", serde_json::json!({ "fit": true })),
+        ("1", _, _) => ("painter.view.zoomReset", serde_json::json!({ "fit": false })),
+        ("a", _, _) => ("painter.select.all", serde_json::json!({})),
+        ("d", _, _) => ("painter.select.deselect", serde_json::json!({})),
+        ("j", _, _) => ("painter.layer.duplicate", serde_json::json!({})),
+        ("e", true, _) => ("painter.layer.mergeVisible", serde_json::json!({})),
+        ("e", _, _) => ("painter.layer.mergeDown", serde_json::json!({})),
+        ("g", _, true) => ("painter.layer.toggleClippingMask", serde_json::json!({})),
+        ("g", true, _) => ("painter.layer.ungroup", serde_json::json!({})),
+        ("g", _, _) => ("painter.layer.group", serde_json::json!({})),
+        ("i", _, true) => ("painter.dialog.imageSize", serde_json::json!({})),
+        ("i", true, _) => ("painter.select.invert", serde_json::json!({})),
+        ("i", _, _) => ("painter.adjust.invert", serde_json::json!({})),
+        ("l", _, _) => ("painter.dialog.levels", serde_json::json!({})),
+        ("u", true, _) => ("painter.adjust.desaturate", serde_json::json!({})),
+        ("u", _, _) => ("painter.dialog.hueSaturation", serde_json::json!({})),
+        ("c", _, true) => ("painter.dialog.canvasSize", serde_json::json!({})),
+        ("c", _, _) => ("painter.edit.copy", serde_json::json!({})),
+        ("x", _, _) => ("painter.edit.cut", serde_json::json!({})),
+        ("v", _, _) => ("painter.edit.paste", serde_json::json!({})),
+        ("t", _, _) => ("painter.transform.begin", serde_json::json!({})),
         _ => return None,
     };
-    Some(CommandInvocation::new(id, params))
+    Some(pair)
 }

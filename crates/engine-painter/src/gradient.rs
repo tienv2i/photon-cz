@@ -114,6 +114,7 @@ pub struct GradientParams {
     pub end: Rgba8,
     pub reverse: bool,
     pub opacity: f32,
+    pub lock_alpha: bool,
 }
 
 /// Composites a gradient across `doc_size` (clipped to `mask` if present) and returns the dirty rectangle.
@@ -173,6 +174,9 @@ pub fn apply_gradient_surface(
                 continue;
             }
             let dst = surface.read_pixel(px, py);
+            if params.lock_alpha && dst[3] == 0 {
+                continue;
+            }
             let dst_f = [
                 f32::from(dst[0]) / 255.0,
                 f32::from(dst[1]) / 255.0,
@@ -186,6 +190,7 @@ pub fn apply_gradient_surface(
                 f32::from(sample.a) / 255.0,
             ];
             let blended = composite_pixel(BlendMode::Normal, dst_f, src_f, 1.0, px as u32, py as u32);
+            let out_alpha = if params.lock_alpha { dst[3] } else { (blended[3] * 255.0).round() as u8 };
             surface.write_pixel(
                 px,
                 py,
@@ -193,7 +198,7 @@ pub fn apply_gradient_surface(
                     (blended[0] * 255.0).round() as u8,
                     (blended[1] * 255.0).round() as u8,
                     (blended[2] * 255.0).round() as u8,
-                    (blended[3] * 255.0).round() as u8,
+                    out_alpha,
                 ],
             );
         }
@@ -242,6 +247,7 @@ mod tests {
                 end: Rgba8::rgb(0, 0, 255),
                 reverse: false,
                 opacity: 1.0,
+                lock_alpha: false,
             },
         );
         assert_eq!(dirty, PixelRect::new(4, 4, 12, 12));

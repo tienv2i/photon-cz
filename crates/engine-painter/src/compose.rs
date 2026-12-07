@@ -50,15 +50,20 @@ impl<'a> RegionCtx<'a> {
     }
 }
 
-/// Flattens `doc` layers bottom-to-top into straight-alpha `width x height` RGBA8 bytes.
-pub fn flatten_document(doc: &PainterDocument) -> Vec<u8> {
-    let w = doc.size.width;
-    let h = doc.size.height;
+/// Flattens an arbitrary slice of layers bottom-to-top into straight-alpha `size` RGBA8 bytes.
+pub(crate) fn flatten_slice(size: crate::geom::PixelSize, layers: &[LayerNode]) -> Vec<u8> {
+    let w = size.width;
+    let h = size.height;
     let mut canvas = vec![0u8; (w as usize).saturating_mul(h as usize).saturating_mul(4)];
     let full = PixelRect { x0: 0, y0: 0, x1: w as i32, y1: h as i32 };
     let ctx = RegionCtx { doc_width: w, doc_height: h, region: full, clip_alpha: None };
-    composite_stack_region(&doc.layers, ctx, &mut canvas);
+    composite_stack_region(layers, ctx, &mut canvas);
     canvas
+}
+
+/// Flattens `doc` layers bottom-to-top into straight-alpha `width x height` RGBA8 bytes.
+pub fn flatten_document(doc: &PainterDocument) -> Vec<u8> {
+    flatten_slice(doc.size, &doc.layers)
 }
 
 /// Re-composites ONLY `region` into an existing full-canvas `backdrop` (`width x height` RGBA8).

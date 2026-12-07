@@ -328,6 +328,11 @@ pub fn handle_layer_delete(session: &mut Session, args: &Value) -> Result<Value>
         .and_then(Value::as_u64)
         .or(doc.active_layer_id)
         .ok_or_else(|| EngineError::Failed("no layer selected".to_string()))?;
+    if let Some(layer) = doc.layer(id)
+        && layer.locked
+    {
+        return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+    }
     let deleted = doc.remove_layer(id);
     Ok(json!({ "deleted": deleted, "layer_count": doc.layers.len(), "active_layer_id": doc.active_layer_id }))
 }

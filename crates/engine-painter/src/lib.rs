@@ -15,6 +15,10 @@ pub mod gradient;
 pub mod handlers;
 pub mod i18n;
 pub mod io;
+pub mod layer_ops;
+pub mod layer_ops_handlers;
+#[cfg(test)]
+mod layer_ops_tests;
 pub mod mask;
 pub mod mask_handlers;
 pub mod new_doc;
@@ -68,6 +72,7 @@ pub use filters::RgbHistogram256;
 pub use geom::{PixelRect, PixelSize};
 pub use gradient::{GradientKind, GradientParams, GradientPreset};
 pub use io::{ExportDocumentReport, ImportDocumentReport, open_document_from_path, save_document_to_path};
+pub use layer_ops::{ReorderAction, can_merge_down, can_move_into_group, is_layer_in_group};
 pub use mask::{ActiveLayerMaskStroke, LayerEditTarget, LayerMask};
 pub use new_doc::{
     DocBgMode, DocBgPreset, DocUnit, DocumentPreset, NewDocumentDraft, NewDocumentModalState, PresetCategory,
