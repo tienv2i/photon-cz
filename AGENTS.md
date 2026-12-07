@@ -83,3 +83,4 @@ Mọi ứng dụng đều nhúng duy nhất font `assets/fonts/NotoSans-Regular.
   cargo xtask ci
   ```
   (bao gồm `cargo fmt --all -- --check`, `cargo xtask layers`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`).
+- **Quy tắc Commit tham chiếu `photocraft`**: Mỗi commit có port hoặc tham chiếu tính năng/module từ `/home/huynhat/Projects/photocraft` **phải** ghi chú rõ phiên bản & commit SHA của `photocraft` trong nội dung commit message (ví dụ trailer: `Based-on: photocraft v0.24.2 (921d1e60721e)`).

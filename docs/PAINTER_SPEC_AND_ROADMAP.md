@@ -1,6 +1,8 @@
 # PhotonCZ Painter — Technical Specification & Porting Roadmap
 
 > Tài liệu đặc tả kiến trúc, các phân hệ đã triển khai và lộ trình port tiếp theo cho ứng dụng **`photoncz-painter`** trong workspace `photon-cz`.
+> **Bản tham chiếu nguồn (`photocraft`)**: `photocraft v0.24.2` — commit `921d1e60721e083a208eed38a8dc457ba61dcc98` (`Merge pull request #21556`).
+> **Quy ước commit**: Mọi commit port/tham chiếu từ `photocraft` ghi kèm `Based-on: photocraft v<ver> (<short-sha>)`.
 
 ---
 
