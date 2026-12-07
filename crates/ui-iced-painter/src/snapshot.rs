@@ -15,7 +15,8 @@ use photon_cz_ui_kit::{
 };
 
 use crate::menus::{MenuEnableFlags, build_painter_menu_bar};
-use crate::sidebar_snapshot::{build_options_bar, build_right_sidebar, build_tool_rail};
+use crate::options_snapshot::build_options_bar;
+use crate::sidebar_snapshot::{build_right_sidebar, build_tool_rail};
 use crate::splash_snapshot::{build_new_doc_dialog_spec, build_splash_spec};
 
 /// Metadata projected for the active painting canvas without cloning layer pixels.

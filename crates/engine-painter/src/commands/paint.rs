@@ -1,0 +1,251 @@
+use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
+use serde_json::json;
+
+use super::{cmd, cmd_schema, has_active_doc};
+use crate::{handlers, paint_handlers, transform_handlers};
+
+pub(super) fn commands() -> Vec<CommandSpec> {
+    vec![
+        cmd(
+            "painter.tool.select",
+            "Select Tool",
+            "Select active painter tool",
+            always_enabled,
+            handlers::handle_tool_select,
+            false,
+        ),
+        cmd(
+            "painter.tool.toggleTwoColumn",
+            "Toggle Tool Columns",
+            "Toggle 1-col / 2-col tool rail",
+            always_enabled,
+            handlers::handle_tool_toggle_two_col,
+            false,
+        ),
+        cmd(
+            "painter.colors.swap",
+            "Swap FG/BG",
+            "Swap foreground and background colors",
+            always_enabled,
+            handlers::handle_colors_swap,
+            false,
+        ),
+        cmd(
+            "painter.colors.reset",
+            "Reset Colors",
+            "Reset foreground/background colors to black/white",
+            always_enabled,
+            handlers::handle_colors_reset,
+            false,
+        ),
+        cmd(
+            "painter.colors.set",
+            "Set Color",
+            "Set foreground or background RGBA/hex color",
+            always_enabled,
+            handlers::handle_colors_set,
+            false,
+        ),
+        cmd(
+            "painter.swatches.add",
+            "Add Swatch",
+            "Save foreground or explicit color into Studio Swatches",
+            always_enabled,
+            handlers::handle_swatches_add,
+            false,
+        ),
+        cmd(
+            "painter.stroke.begin",
+            "Begin Stroke",
+            "Start an interactive paint/eraser stroke on active raster layer",
+            has_active_doc,
+            paint_handlers::handle_stroke_begin,
+            false,
+        ),
+        cmd(
+            "painter.stroke.move",
+            "Continue Stroke",
+            "Extend active stroke across pointer points",
+            has_active_doc,
+            paint_handlers::handle_stroke_move,
+            false,
+        ),
+        cmd(
+            "painter.stroke.end",
+            "Paint Stroke",
+            "Commit active stroke as a single Undo step",
+            has_active_doc,
+            paint_handlers::handle_stroke_end,
+            true,
+        ),
+        cmd(
+            "painter.stroke.cancel",
+            "Cancel Stroke",
+            "Restore pre-stroke tiles without recording history",
+            has_active_doc,
+            paint_handlers::handle_stroke_cancel,
+            false,
+        ),
+        cmd(
+            "painter.stroke.apply",
+            "Apply Stroke",
+            "Execute a complete stroke from a point array in one undoable step",
+            has_active_doc,
+            paint_handlers::handle_stroke_apply,
+            true,
+        ),
+        cmd(
+            "painter.tool.fill",
+            "Paint Bucket Fill",
+            "Flood fill contiguous pixels on the active raster layer",
+            has_active_doc,
+            paint_handlers::handle_tool_fill,
+            true,
+        ),
+        cmd(
+            "painter.tool.eyedrop",
+            "Eyedropper",
+            "Sample document pixel color into Foreground Color",
+            has_active_doc,
+            paint_handlers::handle_tool_eyedrop,
+            false,
+        ),
+        cmd(
+            "painter.brush.set",
+            "Set Brush Options",
+            "Update brush size, hardness, opacity, flow, spacing, or FG color",
+            always_enabled,
+            paint_handlers::handle_brush_set,
+            false,
+        ),
+        cmd(
+            "painter.brushes.select",
+            "Select Brush Preset",
+            "Apply a named brush preset to active brush settings",
+            always_enabled,
+            paint_handlers::handle_brushes_select,
+            false,
+        ),
+        cmd(
+            "painter.brushes.add",
+            "Save Brush Preset",
+            "Save current brush settings as a custom preset",
+            always_enabled,
+            paint_handlers::handle_brushes_add,
+            false,
+        ),
+        cmd(
+            "painter.brushes.delete",
+            "Delete Brush Preset",
+            "Remove a custom brush preset",
+            always_enabled,
+            paint_handlers::handle_brushes_delete,
+            false,
+        ),
+        cmd(
+            "painter.brushes.reset",
+            "Reset Brush Presets",
+            "Restore default built-in brush presets",
+            always_enabled,
+            paint_handlers::handle_brushes_reset,
+            false,
+        ),
+        cmd(
+            "painter.gradient.set",
+            "Set Gradient Options",
+            "Update gradient kind, preset, reverse, or opacity",
+            always_enabled,
+            paint_handlers::handle_gradient_set,
+            false,
+        ),
+        cmd(
+            "painter.tool.gradient",
+            "Gradient Fill",
+            "Apply a linear, radial, angle, reflected, or diamond gradient on active raster layer",
+            has_active_doc,
+            paint_handlers::handle_tool_gradient,
+            true,
+        ),
+        cmd_schema(
+            "painter.transform.begin",
+            "Free Transform",
+            "Start an interactive Free Transform session on the active layer or selection",
+            json!({
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "enum": ["layer", "selection"] },
+                    "resample": { "type": "string", "enum": ["bilinear", "bicubic"] }
+                }
+            }),
+            has_active_doc,
+            transform_handlers::handle_transform_begin,
+            false,
+        ),
+        cmd_schema(
+            "painter.transform.update",
+            "Update Free Transform",
+            "Update live Free Transform parameters (scale, rotate, skew, translate, pivot, resample)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "tx": { "type": "number" },
+                    "ty": { "type": "number" },
+                    "delta_tx": { "type": "number" },
+                    "delta_ty": { "type": "number" },
+                    "scale_x": { "type": "number" },
+                    "scale_y": { "type": "number" },
+                    "rotation_deg": { "type": "number" },
+                    "delta_rotation_deg": { "type": "number" },
+                    "skew_x_deg": { "type": "number" },
+                    "skew_y_deg": { "type": "number" },
+                    "flip_h": { "type": "boolean" },
+                    "flip_v": { "type": "boolean" },
+                    "pivot_x": { "type": "number" },
+                    "pivot_y": { "type": "number" },
+                    "resample": { "type": "string", "enum": ["bilinear", "bicubic"] },
+                    "reset": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            transform_handlers::handle_transform_update,
+            false,
+        ),
+        cmd_schema(
+            "painter.transform.flip",
+            "Flip Free Transform",
+            "Flip the active Free Transform horizontally or vertically around its pivot",
+            json!({
+                "type": "object",
+                "properties": {
+                    "axis": { "type": "string", "enum": ["horizontal", "vertical", "h", "v"] }
+                },
+                "required": ["axis"]
+            }),
+            has_active_doc,
+            transform_handlers::handle_transform_flip,
+            false,
+        ),
+        cmd_schema(
+            "painter.transform.commit",
+            "Commit Free Transform",
+            "Commit the active Free Transform session as one atomic Undo step",
+            json!({
+                "type": "object",
+                "properties": {
+                    "resample": { "type": "string", "enum": ["bilinear", "bicubic"] }
+                }
+            }),
+            has_active_doc,
+            transform_handlers::handle_transform_commit,
+            true,
+        ),
+        cmd(
+            "painter.transform.cancel",
+            "Cancel Free Transform",
+            "Cancel the active Free Transform session and restore the original content",
+            has_active_doc,
+            transform_handlers::handle_transform_cancel,
+            false,
+        ),
+    ]
+}

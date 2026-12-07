@@ -1,0 +1,316 @@
+//! New-document modal, system file dialog, kit dialog, and session refresh handlers.
+
+use std::time::Instant;
+
+use iced::Task;
+use photon_cz_engine::{BlendMode, CommandInvocation, CommandSource, PainterDocumentSlot, format_unit_dim, unit_to_px};
+use photon_cz_system_dialog::{SystemDialogKind, SystemDialogSpec, run_open_file_async, run_save_file_async};
+use photon_cz_ui_iced_kit::{KitEvent, NewDocDraftInputs, StudioEvent};
+
+use crate::PainterApp;
+use crate::components::workspace::PainterMsg;
+use crate::gpu_cache::sync_snapshot_with_cache;
+
+impl PainterApp {
+    pub(crate) fn handle_new_doc_studio_event(&mut self, ev: StudioEvent) {
+        match ev {
+            StudioEvent::NewDocClose => {
+                self.exec("new_doc.close", CommandInvocation::new("painter.newDocDialog.close", serde_json::json!({})));
+            }
+            StudioEvent::NewDocReset => {
+                self.exec("new_doc.reset", CommandInvocation::new("painter.newDocDialog.reset", serde_json::json!({})));
+            }
+            StudioEvent::NewDocConfirm => {
+                self.exec(
+                    "new_doc.confirm",
+                    CommandInvocation::new("painter.newDocDialog.confirm", serde_json::json!({})),
+                );
+            }
+            StudioEvent::NewDocSearchChanged(q) => {
+                self.exec(
+                    "new_doc.search",
+                    CommandInvocation::new("painter.newDocDialog.update", serde_json::json!({ "search": q })),
+                );
+            }
+            StudioEvent::NewDocSelectCategory(cat) => {
+                self.exec(
+                    "new_doc.cat",
+                    CommandInvocation::new(
+                        "painter.newDocDialog.selectCategory",
+                        serde_json::json!({ "category": cat }),
+                    ),
+                );
+            }
+            StudioEvent::NewDocSelectPreset(id) => {
+                let now = Instant::now();
+                let dbl = self
+                    .last_preset_click
+                    .as_ref()
+                    .is_some_and(|(prev, t)| prev == &id && now.duration_since(*t).as_millis() <= 400);
+                self.last_preset_click = Some((id.clone(), now));
+                self.exec(
+                    "new_doc.preset",
+                    CommandInvocation::new("painter.newDocDialog.selectPreset", serde_json::json!({ "id": id })),
+                );
+                if dbl {
+                    self.exec(
+                        "new_doc.preset_confirm",
+                        CommandInvocation::new("painter.newDocDialog.confirm", serde_json::json!({})),
+                    );
+                }
+            }
+            StudioEvent::NewDocNameChanged(name) => {
+                self.exec(
+                    "new_doc.name",
+                    CommandInvocation::new("painter.newDocDialog.update", serde_json::json!({ "name": name })),
+                );
+            }
+            StudioEvent::NewDocWidthTextChanged(txt) => {
+                self.new_doc_inputs.width_text = txt.clone();
+                self.update_numeric_dim("width_px", &txt);
+            }
+            StudioEvent::NewDocHeightTextChanged(txt) => {
+                self.new_doc_inputs.height_text = txt.clone();
+                self.update_numeric_dim("height_px", &txt);
+            }
+            StudioEvent::NewDocPpiTextChanged(txt) => {
+                self.new_doc_inputs.ppi_text = txt.clone();
+                if let Ok(ppi) = txt.trim().parse::<u64>()
+                    && (36..=1200).contains(&ppi)
+                {
+                    self.exec(
+                        "new_doc.ppi",
+                        CommandInvocation::new("painter.newDocDialog.update", serde_json::json!({ "ppi": ppi })),
+                    );
+                }
+            }
+            StudioEvent::NewDocUnitChanged(unit) => {
+                self.exec(
+                    "new_doc.unit",
+                    CommandInvocation::new("painter.newDocDialog.update", serde_json::json!({ "unit": unit })),
+                );
+            }
+            StudioEvent::NewDocSwapOrientation => {
+                self.exec(
+                    "new_doc.swap",
+                    CommandInvocation::new(
+                        "painter.newDocDialog.update",
+                        serde_json::json!({ "swap_orientation": true }),
+                    ),
+                );
+            }
+            StudioEvent::NewDocColorModelChanged(cm) => {
+                self.exec(
+                    "new_doc.color_mode",
+                    CommandInvocation::new("painter.newDocDialog.update", serde_json::json!({ "color_mode": cm })),
+                );
+            }
+            StudioEvent::NewDocBgPresetChanged(bg) => {
+                self.exec(
+                    "new_doc.bg",
+                    CommandInvocation::new("painter.newDocDialog.update", serde_json::json!({ "bg_preset": bg })),
+                );
+            }
+            StudioEvent::NewDocBgModeChanged(mode) => {
+                self.exec(
+                    "new_doc.bg_mode",
+                    CommandInvocation::new("painter.newDocDialog.update", serde_json::json!({ "bg_mode": mode })),
+                );
+            }
+            StudioEvent::NewDocToggleEmptyLayer(v) => {
+                self.exec(
+                    "new_doc.empty_layer",
+                    CommandInvocation::new("painter.newDocDialog.update", serde_json::json!({ "add_empty_layer": v })),
+                );
+            }
+            StudioEvent::NewDocSavePreset => {
+                self.exec(
+                    "new_doc.save_preset",
+                    CommandInvocation::new("painter.newDocDialog.savePreset", serde_json::json!({})),
+                );
+            }
+            StudioEvent::NewDocDeletePreset => {
+                self.exec(
+                    "new_doc.del_preset",
+                    CommandInvocation::new("painter.newDocDialog.deletePreset", serde_json::json!({})),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn update_numeric_dim(&mut self, key: &str, txt: &str) {
+        let Ok(val) = txt.trim().parse::<f64>() else {
+            return;
+        };
+        if val <= 0.0 {
+            return;
+        }
+        let px_opt = if let Ok(guard) = self.session.lock()
+            && let Ok(docs) = guard.slot::<PainterDocumentSlot>()
+            && let Some(modal) = docs.new_doc_modal.as_ref()
+        {
+            Some(unit_to_px(val, modal.draft.ppi, modal.draft.unit))
+        } else {
+            None
+        };
+        if let Some(px) = px_opt {
+            self.exec(
+                "new_doc.dim",
+                CommandInvocation::new("painter.newDocDialog.update", serde_json::json!({ key: px })),
+            );
+        }
+    }
+
+    pub(crate) fn active_doc_has_no_path(&self) -> bool {
+        self.snapshot.active_doc.as_ref().is_some_and(|d| d.file_path.is_none())
+    }
+
+    pub(crate) fn cycle_active_layer_blend(&mut self, delta: i8) {
+        let next_key = if let Ok(g) = self.session.lock()
+            && let Ok(docs) = g.slot::<PainterDocumentSlot>()
+            && let Some(doc) = docs.active_doc()
+            && let Some(layer) = doc.active_layer()
+        {
+            let modes = BlendMode::all();
+            let cur_idx = modes.iter().position(|&m| m == layer.blend).unwrap_or(0) as isize;
+            let len = modes.len() as isize;
+            let next_idx = ((cur_idx + isize::from(delta)).rem_euclid(len)) as usize;
+            Some(modes[next_idx].key().to_string())
+        } else {
+            None
+        };
+        if let Some(blend) = next_key {
+            self.exec(
+                "layers.blend",
+                CommandInvocation::new("painter.layer.setBlend", serde_json::json!({ "blend": blend })),
+            );
+        }
+    }
+
+    pub(crate) fn step_active_layer_opacity(&mut self, delta: f32) {
+        let next_op = if let Ok(g) = self.session.lock()
+            && let Ok(docs) = g.slot::<PainterDocumentSlot>()
+            && let Some(doc) = docs.active_doc()
+            && let Some(layer) = doc.active_layer()
+        {
+            Some((layer.opacity + delta).clamp(0.0, 1.0))
+        } else {
+            None
+        };
+        if let Some(opacity) = next_op {
+            self.exec(
+                "layers.opacity",
+                CommandInvocation::new("painter.layer.setOpacity", serde_json::json!({ "opacity": opacity })),
+            );
+        }
+    }
+
+    pub(crate) fn handle_kit_event(&mut self, ev: KitEvent) {
+        match ev {
+            KitEvent::DialogFieldChanged { dialog_id, field, value, .. } => {
+                self.exec(
+                    "ui_dialog.field",
+                    CommandInvocation::new(
+                        "ui.dialog.setField",
+                        serde_json::json!({ "dialog_id": dialog_id, "field": field, "value": value }),
+                    ),
+                );
+            }
+            KitEvent::DialogLivePreviewToggled { dialog_id, enabled, .. } => {
+                self.exec(
+                    "ui_dialog.live_preview",
+                    CommandInvocation::new(
+                        "ui.dialog.setLivePreview",
+                        serde_json::json!({ "dialog_id": dialog_id, "enabled": enabled }),
+                    ),
+                );
+            }
+            KitEvent::DialogButtonPressed { dialog_id, button_id, .. } => {
+                self.exec(
+                    "ui_dialog.button",
+                    CommandInvocation::new(
+                        "ui.dialog.pressButton",
+                        serde_json::json!({ "dialog_id": dialog_id, "button_id": button_id }),
+                    ),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn exec(&mut self, control_id: &str, cmd: CommandInvocation) {
+        if let Ok(mut guard) = self.session.lock() {
+            let src = CommandSource::Gui { window_id: "win:1".to_string(), control_id: control_id.to_string() };
+            if let Err(err) = guard.execute_from(src, cmd) {
+                self.status_message = Some(err.to_string());
+            } else {
+                self.status_message = None;
+            }
+        }
+        self.refresh_snapshot();
+    }
+
+    pub(crate) fn refresh_snapshot(&mut self) {
+        let prev_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
+        self.snapshot = sync_snapshot_with_cache(
+            &self.session,
+            &mut self.gpu_cache,
+            self.open_menu_id.clone(),
+            self.hovered_submenu_id.clone(),
+            self.open_tool_flyout_id.clone(),
+            self.status_message.clone(),
+        );
+        let next_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
+        if prev_active != next_active {
+            self.tab_context_menu = None;
+        }
+        self.snapshot.apply_tab_context(self.tab_context_menu);
+        self.tab_context_menu = self.snapshot.tab_context_menu;
+        self.snapshot.system_dialog_open = self.system_dialogs.is_open();
+        self.sync_new_doc_text_buffers();
+    }
+
+    pub(crate) fn open_system_file_dialog(&mut self, kind: SystemDialogKind) -> Task<PainterMsg> {
+        self.open_menu_id = None;
+        self.hovered_submenu_id = None;
+        self.tab_context_menu = None;
+        self.open_tool_flyout_id = None;
+        let Some(id) = self.system_dialogs.begin(kind) else {
+            self.refresh_snapshot();
+            return Task::none();
+        };
+        self.refresh_snapshot();
+        match kind {
+            SystemDialogKind::OpenFile => Task::perform(
+                run_open_file_async(id, SystemDialogSpec::painter_open()),
+                PainterMsg::SystemDialogFinished,
+            ),
+            SystemDialogKind::SaveFile => Task::perform(
+                run_save_file_async(id, SystemDialogSpec::painter_export()),
+                PainterMsg::SystemDialogFinished,
+            ),
+            SystemDialogKind::PickFolder => Task::none(),
+        }
+    }
+
+    pub(crate) fn sync_new_doc_text_buffers(&mut self) {
+        let Ok(guard) = self.session.lock() else {
+            return;
+        };
+        let Ok(docs) = guard.slot::<PainterDocumentSlot>() else {
+            return;
+        };
+        let Some(modal) = docs.new_doc_modal.as_ref() else {
+            return;
+        };
+        if modal.sync_nonce != self.last_new_doc_sync {
+            self.last_new_doc_sync = modal.sync_nonce;
+            self.new_doc_inputs = NewDocDraftInputs {
+                width_text: format_unit_dim(modal.draft.width_px, modal.draft.ppi, modal.draft.unit),
+                height_text: format_unit_dim(modal.draft.height_px, modal.draft.ppi, modal.draft.unit),
+                ppi_text: modal.draft.ppi.to_string(),
+            };
+        }
+    }
+}

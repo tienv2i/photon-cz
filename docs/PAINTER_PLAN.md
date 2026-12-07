@@ -1,6 +1,6 @@
 # PhotonCZ Painter — Kế hoạch Triển khai Hiện hành (Bước 2 → Bước 5)
 
-> **Ngày cập nhật**: `2026-12-07`
+> **Ngày cập nhật**: `2026-12-08`
 > **Bản tham chiếu nguồn (`photocraft`)**: `photocraft v0.24.2` — commit `921d1e60721e083a208eed38a8dc457ba61dcc98`
 > **Quy ước commit**: Mọi commit port/tham chiếu từ `photocraft` bắt buộc ghi trailer `Based-on: photocraft v0.24.2 (921d1e60721e)`.
 > **Kế hoạch cũ đã hoàn thành (A–G, Bước 0 & Bước 1)**: [docs/archive/PAINTER_ROADMAP_PHASE_A_G_AND_STEP1.md](archive/PAINTER_ROADMAP_PHASE_A_G_AND_STEP1.md).
@@ -16,7 +16,7 @@
 
 ---
 
-## Bước 2 — Chỉnh sửa Không phá hủy: Layer Mask, Clipping Mask, Adjustment Layer & Layer Effects
+## Bước 2 — Chỉnh sửa Không phá hủy: Layer Mask, Clipping Mask, Adjustment Layer & Layer Effects ✅ *(Hoàn thành — `3e783e3`)*
 
 **Mục tiêu**: Nâng `photoncz-painter` từ ứng dụng vẽ đa lớp thành trình chỉnh sửa ảnh không phá hủy thực thụ.
 **Tham chiếu `photocraft`**: `crates/doc/src/{layer_tree.rs, adjust.rs, effects.rs}`, `crates/psd`.
@@ -45,7 +45,7 @@
 
 ---
 
-## Bước 3 — Free Transform (`Ctrl+T`), Quản lý Layer Đầy đủ & Sidebar Tương tác Thật
+## Bước 3 — Free Transform (`Ctrl+T`), Quản lý Layer Đầy đủ & Sidebar Tương tác Thật ✅ *(Hoàn thành — `80f1b31`, `48bf23e`, `bebd525`)*
 
 **Mục tiêu**: Hoàn thiện thao tác bố cục/biến đổi trực quan và biến các tab Sidebar chỉ-đọc thành công cụ tương tác đầy đủ.
 **Tham chiếu `photocraft`**: `crates/ops`, `crates/doc`.
@@ -107,6 +107,6 @@
 
 ## Danh mục Dọn Nợ Kỹ thuật Xen Kẽ (Opportunistic Refactoring)
 Khi chạm vào các file vượt ngưỡng ~300 dòng của [AGENTS.md](../AGENTS.md), tách gọn theo submodule rõ ràng:
-- [crates/engine-painter/src/commands.rs](../crates/engine-painter/src/commands.rs) (~1.176 dòng) → tách theo nhóm domain (`doc`, `layer`, `paint`, `selection`, `filter`, `vector`).
-- [crates/engine-painter/src/retouch_handlers.rs](../crates/engine-painter/src/retouch_handlers.rs) (~867 dòng) → tách phần unit tests sang `retouch_tests.rs`.
-- [crates/ui-iced-painter/src/studio_handlers.rs](../crates/ui-iced-painter/src/studio_handlers.rs) & [crates/ui-iced-painter/src/sidebar_snapshot.rs](../crates/ui-iced-painter/src/sidebar_snapshot.rs) → chia nhỏ khi bổ sung Properties/History/Channels/Paths tương tác ở Bước 2–3.
+- ✅ [crates/engine-painter/src/commands/](../crates/engine-painter/src/commands/mod.rs) — đã tách theo nhóm domain (`mod.rs`, `doc.rs`, `layer.rs`, `paint.rs`, `selection.rs`, `filter.rs`, `vector.rs`).
+- ✅ [crates/engine-painter/src/retouch_handlers.rs](../crates/engine-painter/src/retouch_handlers.rs) — đã tách toàn bộ unit tests sang [retouch_tests.rs](../crates/engine-painter/src/retouch_tests.rs).
+- ✅ [crates/ui-iced-painter/src/studio_handlers.rs](../crates/ui-iced-painter/src/studio_handlers.rs) & [crates/ui-iced-painter/src/sidebar_snapshot.rs](../crates/ui-iced-painter/src/sidebar_snapshot.rs) — đã tách thành `studio_handlers.rs` + `dialog_handlers.rs` và `sidebar_snapshot.rs` + `options_snapshot.rs`.

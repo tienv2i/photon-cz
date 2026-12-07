@@ -1,0 +1,385 @@
+use photon_cz_engine_core::registry::CommandSpec;
+use serde_json::json;
+
+use super::{cmd, cmd_schema, has_active_doc};
+use crate::{effects_handlers, handlers, layer_ops_handlers, mask_handlers, selection_handlers, vector_handlers};
+
+pub(super) fn commands() -> Vec<CommandSpec> {
+    vec![
+        cmd(
+            "painter.layer.add",
+            "New Layer",
+            "Append a blank raster layer on top",
+            has_active_doc,
+            handlers::handle_layer_add,
+            true,
+        ),
+        cmd(
+            "painter.layer.select",
+            "Select Layer",
+            "Set active layer by id",
+            has_active_doc,
+            handlers::handle_layer_select,
+            false,
+        ),
+        cmd(
+            "painter.layer.setVisibility",
+            "Toggle Visibility",
+            "Set or toggle layer visibility",
+            has_active_doc,
+            handlers::handle_layer_set_visibility,
+            true,
+        ),
+        cmd(
+            "painter.layer.setOpacity",
+            "Layer Opacity",
+            "Set layer opacity in [0, 1]",
+            has_active_doc,
+            handlers::handle_layer_set_opacity,
+            true,
+        ),
+        cmd(
+            "painter.layer.setBlend",
+            "Layer Blend Mode",
+            "Set layer blend mode",
+            has_active_doc,
+            handlers::handle_layer_set_blend,
+            true,
+        ),
+        cmd(
+            "painter.layer.delete",
+            "Delete Layer",
+            "Remove layer by id",
+            has_active_doc,
+            handlers::handle_layer_delete,
+            true,
+        ),
+        cmd(
+            "painter.layer.rasterize",
+            "Rasterize Layer",
+            "Convert an active Vector or Text layer into editable Raster pixels",
+            has_active_doc,
+            vector_handlers::handle_layer_rasterize,
+            true,
+        ),
+        cmd(
+            "painter.layer.move",
+            "Move Layer",
+            "Translate active raster layer by integer delta",
+            has_active_doc,
+            selection_handlers::handle_layer_move,
+            true,
+        ),
+        cmd(
+            "painter.layer.moveBegin",
+            "Begin Layer Move",
+            "Start interactive raster layer drag",
+            has_active_doc,
+            selection_handlers::handle_layer_move_begin,
+            false,
+        ),
+        cmd(
+            "painter.layer.moveStep",
+            "Step Layer Move",
+            "Incrementally translate active raster layer",
+            has_active_doc,
+            selection_handlers::handle_layer_move_step,
+            false,
+        ),
+        cmd(
+            "painter.layer.moveEnd",
+            "Move Layer",
+            "Commit interactive raster layer drag as one Undo step",
+            has_active_doc,
+            selection_handlers::handle_layer_move_end,
+            true,
+        ),
+        cmd(
+            "painter.layer.moveCancel",
+            "Cancel Layer Move",
+            "Restore pre-drag raster layer surface",
+            has_active_doc,
+            selection_handlers::handle_layer_move_cancel,
+            false,
+        ),
+        cmd_schema(
+            "painter.mask.add",
+            "Add Layer Mask",
+            "Attach a non-destructive 8-bit layer mask to the active layer",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "mode": { "type": "string", "enum": ["reveal_all", "hide_all", "from_selection"] }
+                }
+            }),
+            has_active_doc,
+            mask_handlers::handle_mask_add,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.fromSelection",
+            "Mask from Selection",
+            "Create a layer mask initialized from the current selection",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            mask_handlers::handle_mask_from_selection,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.remove",
+            "Remove Layer Mask",
+            "Remove the non-destructive layer mask without altering layer pixels",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            mask_handlers::handle_mask_remove,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.apply",
+            "Apply Layer Mask",
+            "Permanently bake the layer mask into layer alpha and remove the mask",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            mask_handlers::handle_mask_apply,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.invert",
+            "Invert Layer Mask",
+            "Invert all pixel values in the active layer mask",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            mask_handlers::handle_mask_invert,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.toggle",
+            "Toggle Layer Mask",
+            "Temporarily disable or re-enable the active layer mask",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "enabled": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            mask_handlers::handle_mask_toggle,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.update",
+            "Update Layer Mask Properties",
+            "Update layer mask density, inverted, linked, or enabled flags",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "enabled": { "type": "boolean" },
+                    "inverted": { "type": "boolean" },
+                    "density": { "type": "number" },
+                    "linked": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            mask_handlers::handle_mask_update,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.setTarget",
+            "Set Layer Edit Target",
+            "Switch active editing target between Layer Content and Layer Mask",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "target": { "type": "string", "enum": ["content", "mask"] }
+                },
+                "required": ["target"]
+            }),
+            has_active_doc,
+            mask_handlers::handle_mask_set_target,
+            false,
+        ),
+        cmd_schema(
+            "painter.layer.toggleClippingMask",
+            "Toggle Clipping Mask",
+            "Clip or release the active layer to the base layer below it",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "clip": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            mask_handlers::handle_layer_toggle_clipping_mask,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.addAdjustment",
+            "Add Adjustment Layer",
+            "Add a non-destructive adjustment layer (Brightness/Contrast, Levels, Hue/Saturation, Curves, Invert)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["brightness_contrast", "levels", "hue_saturation", "curves", "invert"] },
+                    "name": { "type": "string" }
+                },
+                "required": ["kind"]
+            }),
+            has_active_doc,
+            effects_handlers::handle_layer_add_adjustment,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.updateAdjustment",
+            "Update Adjustment Layer",
+            "Update parameters on an existing non-destructive adjustment layer",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            effects_handlers::handle_layer_update_adjustment,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.setEffects",
+            "Set Layer Effects",
+            "Configure non-destructive layer effects (Drop Shadow, Stroke, Color Overlay, Outer Glow)",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            effects_handlers::handle_layer_set_effects,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.clearEffects",
+            "Clear Layer Effects",
+            "Remove all layer effects from the active layer",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            effects_handlers::handle_layer_clear_effects,
+            true,
+        ),
+        cmd_schema(
+            "painter.effectsDialog.open",
+            "Layer Style Dialog",
+            "Open the Layer Style modal dialog for the active layer",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            effects_handlers::handle_effects_dialog_open,
+            false,
+        ),
+        cmd_schema(
+            "painter.layer.duplicate",
+            "Duplicate Layer",
+            "Duplicate the active or specified layer directly above itself",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_duplicate,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.mergeDown",
+            "Merge Down",
+            "Merge the active or specified layer into the layer directly below it",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_merge_down,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.mergeVisible",
+            "Merge Visible",
+            "Merge all visible layers into one raster layer while keeping hidden layers",
+            json!({ "type": "object", "properties": {} }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_merge_visible,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.flattenImage",
+            "Flatten Image",
+            "Flatten all layers into a single Background raster layer",
+            json!({ "type": "object", "properties": {} }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_flatten_image,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.group",
+            "Group Layers",
+            "Wrap the active or specified layers into a new layer group",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "ids": { "type": "array", "items": { "type": "integer" } },
+                    "name": { "type": "string" }
+                }
+            }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_group,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.ungroup",
+            "Ungroup Layers",
+            "Dissolve a layer group and move its children into the parent stack",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_ungroup,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.toggleLock",
+            "Lock Layer",
+            "Lock or unlock the active or specified layer against edits",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "locked": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_toggle_lock,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.toggleLockAlpha",
+            "Lock Alpha",
+            "Lock or unlock transparent pixels on the active or specified layer",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "lock_alpha": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_toggle_lock_alpha,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.reorder",
+            "Reorder Layer",
+            "Move a layer up, down, to front/back, or into/out of a layer group",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "direction": {
+                        "type": "string",
+                        "enum": ["up", "down", "top", "bottom", "into_group", "out_of_group"]
+                    },
+                    "target_group_id": { "type": "integer" },
+                    "parent_id": { "type": ["integer", "null"] },
+                    "index": { "type": "integer" }
+                }
+            }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_reorder,
+            true,
+        ),
+    ]
+}

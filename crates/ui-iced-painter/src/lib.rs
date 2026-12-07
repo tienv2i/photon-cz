@@ -1,10 +1,12 @@
 //! Maximized `iced + wgpu` Painter Studio frontend shell (`L6`) consuming `ui-iced-kit` + `engine`.
 
 pub mod components;
+mod dialog_handlers;
 use crate::gpu_cache::{CachedGpuDocument, build_vector_overlay_uv, sync_snapshot_with_cache};
 mod gpu_cache;
 mod input;
 pub mod menus;
+mod options_snapshot;
 mod shortcuts;
 mod sidebar_snapshot;
 pub mod snapshot;

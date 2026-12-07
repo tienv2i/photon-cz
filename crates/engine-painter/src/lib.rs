@@ -31,6 +31,8 @@ pub mod psd;
 pub mod quick_mask;
 pub mod retouch;
 pub mod retouch_handlers;
+#[cfg(test)]
+mod retouch_tests;
 pub mod selection;
 pub mod selection_extra_handlers;
 pub mod selection_handlers;

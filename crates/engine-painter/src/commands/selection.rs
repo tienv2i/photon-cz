@@ -1,0 +1,265 @@
+use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
+use serde_json::json;
+
+use super::{cmd, cmd_schema, has_active_doc};
+use crate::{handlers, selection_extra_handlers, selection_handlers};
+
+pub(super) fn commands() -> Vec<CommandSpec> {
+    let radius_schema = |min: f64, max: f64, default: f64| {
+        json!({
+            "type": "object",
+            "properties": {
+                "radius": { "type": "number", "minimum": min, "maximum": max, "default": default }
+            }
+        })
+    };
+    vec![
+        cmd(
+            "painter.select.all",
+            "Select All",
+            "Select entire document bounds",
+            has_active_doc,
+            selection_handlers::handle_select_all,
+            true,
+        ),
+        cmd(
+            "painter.select.deselect",
+            "Deselect",
+            "Clear active selection mask",
+            has_active_doc,
+            selection_handlers::handle_select_deselect,
+            true,
+        ),
+        cmd(
+            "painter.select.invert",
+            "Invert Selection",
+            "Invert active selection mask",
+            has_active_doc,
+            selection_handlers::handle_select_invert,
+            true,
+        ),
+        cmd(
+            "painter.select.rect",
+            "Rectangular Marquee",
+            "Set or combine rectangular selection region",
+            has_active_doc,
+            selection_handlers::handle_select_rect,
+            true,
+        ),
+        cmd(
+            "painter.select.lasso",
+            "Lasso Selection",
+            "Set or combine polygon lasso selection",
+            has_active_doc,
+            selection_handlers::handle_select_lasso,
+            true,
+        ),
+        cmd(
+            "painter.select.delete",
+            "Clear Selection",
+            "Erase selected pixels on active raster layer",
+            has_active_doc,
+            selection_handlers::handle_select_delete,
+            true,
+        ),
+        cmd(
+            "painter.edit.copy",
+            "Copy",
+            "Copy selected pixels from active raster layer to clipboard",
+            has_active_doc,
+            selection_handlers::handle_edit_copy,
+            false,
+        ),
+        cmd(
+            "painter.edit.cut",
+            "Cut",
+            "Copy selected pixels and erase them from active raster layer",
+            has_active_doc,
+            selection_handlers::handle_edit_cut,
+            true,
+        ),
+        cmd(
+            "painter.edit.paste",
+            "Paste",
+            "Paste clipboard pixels as a new raster layer",
+            has_active_doc,
+            selection_handlers::handle_edit_paste,
+            true,
+        ),
+        cmd_schema(
+            "painter.select.magic_wand",
+            "Magic Wand",
+            "Select pixels matching seed color within tolerance",
+            json!({
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "tolerance": { "type": "integer", "minimum": 0, "maximum": 255, "default": 32 },
+                    "contiguous": { "type": "boolean", "default": true },
+                    "anti_alias": { "type": "boolean", "default": true },
+                    "sample_all_layers": { "type": "boolean", "default": false },
+                    "op": { "type": "string", "enum": ["replace", "add", "subtract", "intersect"], "default": "replace" }
+                }
+            }),
+            has_active_doc,
+            selection_extra_handlers::handle_select_magic_wand,
+            true,
+        ),
+        cmd_schema(
+            "painter.select.quick",
+            "Quick Select",
+            "Brush-seeded tolerance-adaptive selection grow along stroke points",
+            json!({
+                "type": "object",
+                "properties": {
+                    "points": { "type": "array" },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "radius": { "type": "number", "minimum": 1.0, "maximum": 500.0 },
+                    "size": { "type": "number", "minimum": 1.0, "maximum": 1000.0, "default": 30.0 },
+                    "tolerance": { "type": "integer", "minimum": 0, "maximum": 255, "default": 32 },
+                    "sample_all_layers": { "type": "boolean", "default": false },
+                    "op": { "type": "string", "enum": ["add", "subtract", "replace", "intersect"], "default": "add" }
+                }
+            }),
+            has_active_doc,
+            selection_extra_handlers::handle_select_quick,
+            true,
+        ),
+        cmd_schema(
+            "painter.select.options.set",
+            "Selection Options",
+            "Update persistent Quick Select / Magic Wand options",
+            json!({
+                "type": "object",
+                "properties": {
+                    "tolerance": { "type": "integer", "minimum": 0, "maximum": 255 },
+                    "contiguous": { "type": "boolean" },
+                    "anti_alias": { "type": "boolean" },
+                    "sample_all_layers": { "type": "boolean" }
+                }
+            }),
+            always_enabled,
+            selection_extra_handlers::handle_select_options_set,
+            false,
+        ),
+        cmd(
+            "painter.select.quick_mask.toggle",
+            "Toggle Quick Mask",
+            "Toggle Quick Mask editing mode",
+            always_enabled,
+            handlers::handle_toggle_quick_mask,
+            false,
+        ),
+        cmd_schema(
+            "painter.select.modify.feather",
+            "Feather Selection",
+            "Soften selection edges with a Gaussian blur",
+            radius_schema(0.1, 500.0, 4.0),
+            has_active_doc,
+            selection_extra_handlers::handle_select_modify_feather,
+            true,
+        ),
+        cmd_schema(
+            "painter.select.modify.expand",
+            "Expand Selection",
+            "Grow selection outward by pixel radius",
+            radius_schema(1.0, 500.0, 4.0),
+            has_active_doc,
+            selection_extra_handlers::handle_select_modify_expand,
+            true,
+        ),
+        cmd_schema(
+            "painter.select.modify.contract",
+            "Contract Selection",
+            "Shrink selection inward by pixel radius",
+            radius_schema(1.0, 500.0, 4.0),
+            has_active_doc,
+            selection_extra_handlers::handle_select_modify_contract,
+            true,
+        ),
+        cmd_schema(
+            "painter.select.modify.smooth",
+            "Smooth Selection",
+            "Round jagged selection boundaries",
+            radius_schema(1.0, 500.0, 4.0),
+            has_active_doc,
+            selection_extra_handlers::handle_select_modify_smooth,
+            true,
+        ),
+        cmd_schema(
+            "painter.select.modify.border",
+            "Border Selection",
+            "Convert selection into a soft border band",
+            radius_schema(1.0, 200.0, 4.0),
+            has_active_doc,
+            selection_extra_handlers::handle_select_modify_border,
+            true,
+        ),
+        cmd(
+            "painter.dialog.select.feather",
+            "Feather Selection Dialog",
+            "Open numeric Feather Selection dialog",
+            has_active_doc,
+            selection_extra_handlers::handle_dialog_select_feather,
+            false,
+        ),
+        cmd(
+            "painter.dialog.select.expand",
+            "Expand Selection Dialog",
+            "Open numeric Expand Selection dialog",
+            has_active_doc,
+            selection_extra_handlers::handle_dialog_select_expand,
+            false,
+        ),
+        cmd(
+            "painter.dialog.select.contract",
+            "Contract Selection Dialog",
+            "Open numeric Contract Selection dialog",
+            has_active_doc,
+            selection_extra_handlers::handle_dialog_select_contract,
+            false,
+        ),
+        cmd(
+            "painter.dialog.select.smooth",
+            "Smooth Selection Dialog",
+            "Open numeric Smooth Selection dialog",
+            has_active_doc,
+            selection_extra_handlers::handle_dialog_select_smooth,
+            false,
+        ),
+        cmd(
+            "painter.dialog.select.border",
+            "Border Selection Dialog",
+            "Open numeric Border Selection dialog",
+            has_active_doc,
+            selection_extra_handlers::handle_dialog_select_border,
+            false,
+        ),
+        cmd_schema(
+            "painter.view.rotate",
+            "Rotate View",
+            "Set or adjust non-destructive canvas view rotation",
+            json!({
+                "type": "object",
+                "properties": {
+                    "angle_deg": { "type": "number" },
+                    "delta_deg": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            handlers::handle_view_rotate,
+            false,
+        ),
+        cmd(
+            "painter.view.rotate.reset",
+            "Reset View Rotation",
+            "Reset canvas view rotation to 0 degrees",
+            has_active_doc,
+            handlers::handle_view_rotate_reset,
+            false,
+        ),
+    ]
+}
