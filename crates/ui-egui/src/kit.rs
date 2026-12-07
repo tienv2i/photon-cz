@@ -470,7 +470,8 @@ pub fn modal_dialog_card(
 ) {
     let screen = ctx.content_rect();
     egui::Area::new(egui::Id::unique("modal_backdrop"))
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Middle)
+        .movable(false)
         .fixed_pos(screen.min)
         .constrain(false)
         .interactable(true)
@@ -500,6 +501,7 @@ pub fn modal_dialog_card(
 
     let area_resp = egui::Area::new(egui::Id::unique(("modal_dialog", dialog_id)))
         .order(egui::Order::Foreground)
+        .movable(false)
         .anchor(Align2::CENTER_CENTER, drag_offset)
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -810,4 +812,82 @@ fn interact_state(enabled: bool, resp: &egui::Response) -> ButtonInteractState {
 
 fn paint_icon(painter: &egui::Painter, r: Rect, color: Color32, icon: IconId) {
     crate::pill::paint_vector_icon(painter, r, color, icon);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use photon_cz_engine::UiThemeMode;
+
+    fn run_modal_frame(ctx: &egui::Context, events: Vec<egui::Event>) -> (bool, Pos2) {
+        let mut clicked = false;
+        let mut btn_center = Pos2::ZERO;
+        let tokens = ThemeTokens::from_mode(UiThemeMode::Dark);
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            modal_dialog_card(ui.ctx(), tokens, 1, |ui, _, _, _| {
+                let resp = ui.allocate_response(Vec2::new(120.0, 32.0), Sense::click());
+                btn_center = resp.rect.center();
+                clicked = resp.clicked();
+            });
+        });
+        out.textures_delta.clear();
+        (clicked, btn_center)
+    }
+
+    #[test]
+    fn clicking_backdrop_outside_dialog_keeps_dialog_above_backdrop_and_clickable() {
+        let ctx = egui::Context::default();
+        // Run two frames so `Area` with `Align2::CENTER_CENTER` settles its size and final coordinates.
+        let _ = run_modal_frame(&ctx, Vec::new());
+        let (_, btn_center) = run_modal_frame(&ctx, Vec::new());
+
+        // Click outside the dialog card on the backdrop (`20, 20`).
+        for pressed in [true, false] {
+            let outside = Pos2::new(20.0, 20.0);
+            let _ = run_modal_frame(
+                &ctx,
+                vec![
+                    egui::Event::PointerMoved(outside),
+                    egui::Event::PointerButton {
+                        pos: outside,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+
+        // Now click inside the dialog card; must still receive click!
+        let (_, btn_center) = run_modal_frame(
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(btn_center),
+                egui::Event::PointerButton {
+                    pos: btn_center,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        let (clicked, _) = run_modal_frame(
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(btn_center),
+                egui::Event::PointerButton {
+                    pos: btn_center,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        assert!(clicked, "dialog remained clickable after clicking outside backdrop");
+    }
 }

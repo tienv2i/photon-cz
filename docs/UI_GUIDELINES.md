@@ -1,6 +1,6 @@
 # photon-cz UI-Kit, Button, Dialog & i18n Guidelines
 
-> Chuẩn thống nhất giao diện giữa `ui-iced` (`L5`) và `ui-egui` (`L5`) dựa trên UI Contract tại `engine-ui` (`L1`).
+> Chuẩn thống nhất giao diện giữa `ui-iced` (`L6`, kế thừa `ui-iced-kit` `L5`) và `ui-egui` (`L6`) dựa trên UI Contract tại `engine-ui` (`L1`) và `ui-kit` (`L4`).
 
 ---
 
@@ -25,7 +25,7 @@ Mọi quy ước về màu sắc, kích thước, loại nút, icon, cấu trúc
      - `Number { min, max, step }`: giá trị số
      - `Info`: dòng thông tin chỉ đọc; khi `label.trim().is_empty()` (ví dụ banner `restart_note` trong Settings) phải ẩn hẳn dòng nhãn phía trên thay vì chừa tiêu đề trống/dư.
    - Mỗi `DialogButton` khai báo `variant` (`Primary`/`Secondary`/`Danger`) và `slot` (`Left`/`Right`), kích thước & kéo/resize dùng chung `DialogMetrics::clamp_size` và `DialogMetrics::clamp_offset`.
-   - Hiển thị thống nhất dạng **modal overlay + lock UI nền**: nền dim (`backdrop`), khóa toàn bộ thao tác & trạng thái hiển thị của toolbar/canvas/filmstrip/notice phía dưới trong khi dialog mở, card `528 px` căn giữa, **title bar riêng** (`surface`, kéo thả di chuyển cửa sổ dialog + nút đóng `✕`), đường kẻ `1 px`, body có thể cuộn khi thu gọn (`padding = 14 px`), **nút resize ở góc phải dưới**, và **hàng nút bottom** chuẩn `[Reset] [Live Preview] ........ [OK] [Cancel]`.
+   - Hiển thị thống nhất dạng **modal overlay + lock UI nền**: nền dim (`backdrop`), khóa toàn bộ thao tác & trạng thái hiển thị của toolbar/canvas/filmstrip/notice phía dưới trong khi dialog mở, giữ `modal_backdrop` ở tầng thấp hơn `modal_dialog` (`Order::Middle` vs `Order::Foreground` trong `egui` để click ra ngoài dialog không đẩy backdrop đè lên vô hiệu hóa dialog; dùng `opaque` bọc ngoài `card` trong `ui-iced-kit`), card `528 px` căn giữa, **title bar riêng** (`surface`, kéo thả di chuyển cửa sổ dialog + nút đóng `✕`), đường kẻ `1 px`, body có thể cuộn khi thu gọn (`padding = 14 px`), **nút resize ở góc phải dưới**, và **hàng nút bottom** chuẩn `[Reset] [Live Preview] ........ [OK] [Cancel]`.
    - **Seamless IDE Chrome**: không đặt border 4 cạnh lên vỏ ngoài (`shell`) hay xếp chồng 2 border cạnh nhau giữa các toolbar/panel; dùng duy nhất `1 px` hairline divider tại ranh giới giữa các panel phẳng (`top_toolbar |1px| canvas`), còn thanh pill nổi dưới đáy đặt trên nền `tokens.background` (không vẽ đường kẻ ngang cắt phía trên viên pill; chỉ thêm divider `1 px` trước `status_bar` khi bật).
    - **Top Toolbar & Tách biệt Dialog**: thanh trên chuẩn `Open | Export | Print | [Film Strip icon] [Full Screen icon] ...... Settings` (không để ô nhập debug/IME thừa trên toolbar); hộp thoại **Export** (`export_image`) và **Print** (`print_image`) tách riêng hoàn toàn (không gộp chung một hộp thoại), đều đăng ký control/command độc lập tại `engine-viewer`.
    - **Floating Capsule Bottom Bar (`PillBarSpec` & `PillBarLayout`)**: thanh điều khiển đáy theo phong cách Windows Photo Viewer:
@@ -54,9 +54,9 @@ Mọi quy ước về màu sắc, kích thước, loại nút, icon, cấu trúc
   - `icons`: `IconPrimitive`, `icon_primitives`, `rasterize_icon_rgba`, `ALL_ICONS`.
   - `menu`: `ContextMenuEntry`, `ContextMenuMetrics`, `build_canvas_context_menu`.
   - Root (`lib`): `InputStyle`, `resolve_input_style`.
-- **Phân tách adapter độc lập domain (`kit` & `pill`)**:
-  - `ui-kit`, `ui-iced/src/{kit.rs, pill.rs, theme.rs}`, `ui-egui/src/{kit.rs, pill.rs, theme.rs}` chỉ đọc Contract từ `engine-ui` (`L1`) và `ui-kit` (`L4`), **không phụ thuộc `ViewerState`**; các app khác chỉ cần truyền `ControlSpec`, `DialogState`, `PillBarSpec` của riêng mình là tái sử dụng nguyên vẹn 100% giao diện button, toggle, segmented control, toolbar, pill bar và modal dialog.
-- **API song sinh giữa `ui-iced/src/kit.rs` và `ui-egui/src/kit.rs`**:
+- **Phân tách adapter độc lập domain (`ui-iced-kit` `L5`, `kit` & `pill`)**:
+  - `ui-kit` (`L4`), `ui-iced-kit/src/{kit.rs, pill.rs, theme.rs, image_stage.rs}` (`L5`), `ui-egui/src/{kit.rs, pill.rs, theme.rs}` chỉ đọc Contract từ `engine-ui` (`L1`) và `ui-kit` (`L4`), **không phụ thuộc `ViewerState`**; các app khác chỉ cần truyền `ControlStatus`/`ControlLookup`, `DialogState`, `PillBarSpec` của riêng mình là tái sử dụng nguyên vẹn 100% giao diện button, toggle, segmented control, toolbar, pill bar và modal dialog.
+- **API song sinh giữa `ui-iced-kit::kit` (`L5`) và `ui-egui::kit` (`L6`)**:
   - `action_button`, `action_icon_button`, `icon_button`, `floating_pill_bar`
   - `toggle_control`, `segmented_group`, `divider`
   - `themed_toolbar`, `themed_panel`, `themed_shell`

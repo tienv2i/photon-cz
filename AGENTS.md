@@ -33,6 +33,9 @@ Mọi ứng dụng đều nhúng duy nhất font `assets/fonts/NotoSans-Regular.
 1. Chỉ phụ thuộc xuống tầng thấp hơn nghiêm ngặt (`to < from`).
 2. `0%` crate GUI (`iced`, `egui`, `eframe`, `winit`, `rfd`, ...) trong `L0`–`L4`, `cli`, `xtask`.
 3. Mọi crate mới phải đăng ký vào `TABLE` của `xtask/src/layers.rs`.
+4. **Ưu tiên thiết kế tầng dùng chung đa ứng dụng (Shared Layers First — No One-Off Code)**:
+   - Mọi năng lực hạ tầng không gắn riêng một app (`codecs`, `engine-ui`, `ui-kit`, `ui-iced-kit`, `automation`, modal backdrop/dialog chrome, phím tắt, theme, thumbnail coordinator) phải được thiết kế tổng quát, tái sử dụng cho nhiều ứng dụng (`viewer`, `editor`, ...) ngay từ đầu thay vì viết dạng dùng 1 lần trong `apps/*` hoặc một component đơn lẻ.
+   - Khi phát hiện lỗi hành vi hoặc lệch layout ở widget/chrome dùng chung (như Z-order modal backdrop, cắt viền, lock nền), ưu tiên sửa triệt để ở tầng dùng chung (`L1`/`L4`/`L5`/module `kit`) kèm test hồi quy tại đó.
 
 ---
 
