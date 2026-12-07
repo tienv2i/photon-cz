@@ -7,6 +7,7 @@ mod brush_step4_tests;
 pub mod color;
 mod commands;
 pub mod compose;
+pub mod dirty_tiles;
 pub mod doc;
 pub mod effects;
 pub mod effects_handlers;
@@ -52,9 +53,12 @@ pub mod sidebar_ops;
 pub mod sidebar_ops_handlers;
 #[cfg(test)]
 mod sidebar_ops_tests;
+pub mod spill;
 pub mod stabilizer;
 #[cfg(test)]
 mod step2_tests;
+#[cfg(test)]
+mod step5_tests;
 pub mod surface;
 pub mod svg;
 pub mod symmetry;
@@ -77,6 +81,10 @@ use serde_json::json;
 pub use adjustment_layer::{AdjustmentData, CompiledAdjustment};
 pub use color::BlendMode;
 pub use compose::{CompositeOutput, build_document_composite, flatten_document, flatten_document_region};
+pub use dirty_tiles::{
+    DIRTY_TILE_SIZE, TileRect, dirty_tiles_for_rect, update_composite_dirty_tiles,
+    update_document_composite_incremental,
+};
 pub use doc::{
     ColorMode, LayerKind, LayerNode, LazyFontCatalog, MAX_RECENT_FILES, PainterDocument, PainterDocumentSlot,
     PainterHistoryStore, RecentEntry, SharedRgbaBuffer, normalize_deg,
@@ -106,6 +114,10 @@ pub use shapes::{ShapeKind, ShapeStroke, VectorLayerData};
 pub use sidebar_ops::{
     ChannelMask, DEFAULT_SNAP_THRESHOLD_PX, Guide, SavedPath, snap_coord_to_guides, snap_point_to_guides,
 };
+pub use spill::{
+    DEFAULT_MAX_RAM_BYTES, MemoryStats, SpillStats, SpillTileId, TileSpillStore, collect_memory_stats,
+    count_document_tiles,
+};
 pub use stabilizer::StrokeStabilizer;
 pub use surface::{TILE_BYTES, TILE_SIZE, TiledSurface};
 pub use symmetry::{SymmetryDab, SymmetryMode, symmetry_axis_segments_uv, transform_dab};
@@ -128,6 +140,7 @@ pub fn register(install: &mut Install) {
     install.add_undoable_slot::<PainterDocumentSlot>();
     install.add_slot::<PainterState>();
     install.add_slot::<RetouchState>();
+    install.add_slot::<TileSpillStore>();
     install.add_table(("painter", commands::build_painter_commands));
     install.add_init(init_painter_ui);
 }

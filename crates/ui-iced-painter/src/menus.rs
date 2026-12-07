@@ -142,6 +142,14 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                 items: vec![
                     act("edit.undo", "painter.menu.edit.undo", "Ctrl+Z", "engine.history.undo", json!({}), can_undo),
                     act("edit.redo", "painter.menu.edit.redo", "Ctrl+Y", "engine.history.redo", json!({}), can_redo),
+                    act(
+                        "edit.purge_history",
+                        "painter.menu.edit.purge_history",
+                        "",
+                        "painter.memory.purgeHistory",
+                        json!({}),
+                        can_undo || can_redo,
+                    ),
                     MenuNode::Separator,
                     act("edit.cut", "painter.menu.edit.cut", "Ctrl+X", "painter.edit.cut", json!({}), has_doc),
                     act("edit.copy", "painter.menu.edit.copy", "Ctrl+C", "painter.edit.copy", json!({}), has_doc),

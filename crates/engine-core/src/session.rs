@@ -188,6 +188,28 @@ impl Session {
         !self.redo.is_empty()
     }
 
+    /// Returns `(undo_count, redo_count)` for memory/history accounting.
+    pub fn history_depth(&self) -> (usize, usize) {
+        (self.undo.len(), self.redo.len())
+    }
+
+    /// Drops all undo and redo snapshots while preserving the current session state.
+    /// Returns the number of dropped history states.
+    pub fn clear_history(&mut self) -> usize {
+        let cleared = self.undo.len().saturating_add(self.redo.len());
+        self.undo.clear();
+        self.redo.clear();
+        self.current_history.snapshots = capture_snapshots(&self.slots, &self.slot_meta);
+        self.revision = self.revision.saturating_add(1);
+        self.events.push(EngineEvent::HistoryChanged {
+            label: self.current_history.label.clone(),
+            can_undo: false,
+            can_redo: false,
+            revision: self.revision,
+        });
+        cleared
+    }
+
     pub fn drain_events(&mut self) -> Vec<EngineEvent> {
         std::mem::take(&mut self.events)
     }

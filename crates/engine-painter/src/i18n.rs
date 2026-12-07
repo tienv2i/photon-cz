@@ -86,6 +86,7 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.menu.edit", "Edit", "Chỉnh sửa"),
     ("painter.menu.edit.undo", "Undo", "Hoàn tác"),
     ("painter.menu.edit.redo", "Redo", "Làm lại"),
+    ("painter.menu.edit.purge_history", "Purge History", "Xóa lịch sử hoàn tác"),
     ("painter.menu.edit.cut", "Cut", "Cắt"),
     ("painter.menu.edit.copy", "Copy", "Sao chép"),
     ("painter.menu.edit.paste", "Paste", "Dán"),

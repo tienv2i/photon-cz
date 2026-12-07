@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use iced::widget::image::Handle;
 use photon_cz_engine::{
-    MipLevel, PainterDocument, PainterDocumentSlot, PainterState, PixelRect, SelectionMask, build_document_composite,
-    flatten_document_region,
+    CompositeOutput, DIRTY_TILE_SIZE, MipLevel, PainterDocument, PainterDocumentSlot, PainterState, PixelRect,
+    SelectionMask, TileRect, build_document_composite, update_composite_dirty_tiles,
+    update_document_composite_incremental,
 };
 use photon_cz_ui_iced_kit::StageAnchorMarker;
 
@@ -17,6 +18,8 @@ use crate::snapshot::PainterSnapshot;
 pub(crate) struct CachedGpuDocument {
     pub(crate) doc_id: u64,
     pub(crate) revision: u64,
+    pub(crate) doc_width: u32,
+    pub(crate) doc_height: u32,
     pub(crate) overview_width: u32,
     pub(crate) overview_height: u32,
     pub(crate) flat_rgba: Vec<u8>,
@@ -58,33 +61,17 @@ pub(crate) fn sync_snapshot_with_cache(
 
         let cache_hit = gpu_cache.as_ref().is_some_and(|c| c.doc_id == doc.id && c.revision == doc.revision);
         if !cache_hit {
+            let expected_len = (doc.size.width as usize).saturating_mul(doc.size.height as usize).saturating_mul(4);
             let can_patch = matches!(
-                (gpu_cache.as_mut(), ws_dirty),
+                (gpu_cache.as_ref(), ws_dirty),
                 (Some(c), Some(_))
                     if c.doc_id == doc.id
-                        && c.mip_levels.is_none()
-                        && c.overview_width == doc.size.width
-                        && c.overview_height == doc.size.height
+                        && c.doc_width == doc.size.width
+                        && c.doc_height == doc.size.height
+                        && c.flat_rgba.len() == expected_len
             );
             if can_patch && let (Some(c), Some(rect)) = (gpu_cache.as_mut(), ws_dirty) {
-                flatten_document_region(doc, rect, &mut c.flat_rgba);
-                blend_checker_region(&c.flat_rgba, c.overview_width, c.overview_height, rect, &mut c.checker_rgba);
-                if c.tile_handles.is_empty() {
-                    c.overview = make_sync_handle(c.overview_width, c.overview_height, &c.checker_rgba);
-                } else {
-                    update_dirty_gpu_tiles(
-                        &c.checker_rgba,
-                        c.overview_width,
-                        c.overview_height,
-                        rect,
-                        &mut c.tile_handles,
-                    );
-                }
-                c.revision = doc.revision;
-                if c.quick_mask_active != quick_mask_active {
-                    c.quick_mask_active = quick_mask_active;
-                    c.quick_mask_overlay = quick_mask_active.then(|| build_quick_mask_handle(doc));
-                }
+                patch_cached_gpu_doc(c, doc, rect, quick_mask_active);
             } else {
                 *gpu_cache = Some(build_cached_gpu_doc(doc, quick_mask_active));
             }
@@ -108,8 +95,60 @@ pub(crate) fn sync_snapshot_with_cache(
     snap
 }
 
-pub(crate) const GPU_TILE_PX: u32 = 256;
+pub(crate) const GPU_TILE_PX: u32 = DIRTY_TILE_SIZE;
 pub(crate) const MAX_SYNC_HANDLE_BYTES: usize = 1_500_000;
+
+fn patch_cached_gpu_doc(c: &mut CachedGpuDocument, doc: &PainterDocument, rect: PixelRect, quick_mask_active: bool) {
+    if c.mip_levels.is_none() && c.overview_width == doc.size.width && c.overview_height == doc.size.height {
+        let dirty_tiles = update_composite_dirty_tiles(doc, rect, &mut c.flat_rgba);
+        for tile in &dirty_tiles {
+            blend_checker_region(&c.flat_rgba, c.overview_width, c.overview_height, tile.bounds, &mut c.checker_rgba);
+        }
+        if c.tile_handles.is_empty() {
+            c.overview = make_sync_handle(c.overview_width, c.overview_height, &c.checker_rgba);
+        } else {
+            update_dirty_gpu_tiles(
+                &c.checker_rgba,
+                c.overview_width,
+                c.overview_height,
+                &dirty_tiles,
+                &mut c.tile_handles,
+            );
+        }
+    } else {
+        let prev = CompositeOutput {
+            width: c.doc_width,
+            height: c.doc_height,
+            rgba8: Arc::new(std::mem::take(&mut c.flat_rgba)),
+            overview_width: c.overview_width,
+            overview_height: c.overview_height,
+            overview_rgba8: Arc::new(Vec::new()),
+            pyramid: c.mip_levels.clone(),
+        };
+        let updated = update_document_composite_incremental(doc, rect, &prev);
+        let mut checker = vec![0u8; updated.overview_rgba8.len()];
+        let full = PixelRect { x0: 0, y0: 0, x1: updated.overview_width as i32, y1: updated.overview_height as i32 };
+        blend_checker_region(
+            &updated.overview_rgba8,
+            updated.overview_width,
+            updated.overview_height,
+            full,
+            &mut checker,
+        );
+        c.overview_width = updated.overview_width;
+        c.overview_height = updated.overview_height;
+        c.overview = make_sync_handle(updated.overview_width, updated.overview_height, &checker);
+        c.checker_rgba = checker;
+        c.flat_rgba = Arc::try_unwrap(updated.rgba8).unwrap_or_else(|a| (*a).clone());
+        c.mip_levels = updated.pyramid;
+        c.tile_handles.clear();
+    }
+    c.revision = doc.revision;
+    if c.quick_mask_active != quick_mask_active {
+        c.quick_mask_active = quick_mask_active;
+        c.quick_mask_overlay = quick_mask_active.then(|| build_quick_mask_handle(doc));
+    }
+}
 
 /// Creates an `iced` RGBA handle strictly `< 2 MB` (`MAX_SYNC_SIZE` in `iced_wgpu`) so upload is always synchronous.
 pub(crate) fn make_sync_handle(w: u32, h: u32, rgba: &[u8]) -> Handle {
@@ -161,22 +200,12 @@ pub(crate) fn update_dirty_gpu_tiles(
     checker: &[u8],
     doc_w: u32,
     doc_h: u32,
-    rect: PixelRect,
+    dirty_tiles: &[TileRect],
     tile_handles: &mut TileHandleMap,
 ) {
-    let clipped = rect.intersect(&PixelRect { x0: 0, y0: 0, x1: doc_w as i32, y1: doc_h as i32 });
-    if clipped.is_empty() {
-        return;
-    }
-    let tx0 = (clipped.x0 as u32) / GPU_TILE_PX;
-    let ty0 = (clipped.y0 as u32) / GPU_TILE_PX;
-    let tx1 = ((clipped.x1 - 1) as u32) / GPU_TILE_PX;
-    let ty1 = ((clipped.y1 - 1) as u32) / GPU_TILE_PX;
-    for ty in ty0..=ty1 {
-        for tx in tx0..=tx1 {
-            if let Some(entry) = slice_gpu_tile(checker, doc_w, doc_h, tx, ty) {
-                tile_handles.insert((0, tx, ty), entry);
-            }
+    for tile in dirty_tiles {
+        if let Some(entry) = slice_gpu_tile(checker, doc_w, doc_h, tile.tx, tile.ty) {
+            tile_handles.insert((0, tile.tx, tile.ty), entry);
         }
     }
 }
@@ -233,6 +262,8 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
     CachedGpuDocument {
         doc_id: doc.id,
         revision: doc.revision,
+        doc_width: doc.size.width,
+        doc_height: doc.size.height,
         overview_width: composed.overview_width,
         overview_height: composed.overview_height,
         flat_rgba: composed.rgba8.as_ref().clone(),

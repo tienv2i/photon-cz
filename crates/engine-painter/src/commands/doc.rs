@@ -2,7 +2,7 @@ use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
 use serde_json::json;
 
 use super::{cmd, cmd_schema, has_active_doc};
-use crate::{handlers, new_doc_handlers, selection_handlers, sidebar_ops_handlers};
+use crate::{handlers, new_doc_handlers, selection_handlers, sidebar_ops_handlers, spill};
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
@@ -443,6 +443,22 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             json!({ "type": "object", "properties": { "enabled": { "type": "boolean" } } }),
             always_enabled,
             sidebar_ops_handlers::handle_view_toggle_snap,
+            false,
+        ),
+        cmd(
+            "painter.memory.stats",
+            "Memory Statistics",
+            "Report active tile count, RAM bytes, spill store usage, and undo history depth",
+            always_enabled,
+            spill::handle_memory_stats,
+            false,
+        ),
+        cmd(
+            "painter.memory.purgeHistory",
+            "Purge History",
+            "Clear undo/redo history snapshots and purge spilled history tiles from disk",
+            always_enabled,
+            spill::handle_memory_purge_history,
             false,
         ),
     ]
