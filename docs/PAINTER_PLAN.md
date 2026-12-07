@@ -95,12 +95,12 @@
 **Tham chiếu `photocraft`**: `crates/raster/src/spill.rs`, `crates/color`, `crates/raw`.
 
 ### Hạng mục
-1. **Dirty-Tile GPU Compositing & Mip Pyramid**:
-   - Chỉ composite và upload lên GPU các tile `256×256` bẩn (`dirty tiles`) thay vì flatten lại toàn khung hình khi vẽ/chỉnh sửa trên ảnh lớn.
+1. ✅ **Dirty-Tile GPU Compositing & Mip Pyramid** *(Hoàn thành — `31093eb`)*:
+   - Chỉ composite và upload lên GPU các tile `256×256` bẩn (`dirty tiles`) thay vì flatten lại toàn khung hình khi vẽ/chỉnh sửa trên ảnh lớn (`dirty_tiles.rs`, `gpu_cache.rs`).
    - Tận dụng mip-pyramid (`codecs` `L1`) khi hiển thị thu nhỏ.
-2. **Quản lý RAM Lịch sử Undo (`spill`)**:
-   - Nén tile không thay đổi / giới hạn bộ nhớ lịch sử hoặc spill ra đĩa tạm cho phiên chỉnh sửa dài trên ảnh lớn.
-3. **Bit-depth 16-bit/32f, Quản lý Màu ICC & RAW Import** *(tùy chọn theo nhu cầu)*:
+2. ✅ **Quản lý RAM Lịch sử Undo (`spill`)** *(Hoàn thành — `31093eb`)*:
+   - Nén tile zlib / giới hạn bộ nhớ lịch sử và spill ra đĩa tạm (`TileSpillStore` trong `spill.rs`), kèm lệnh `painter.memory.stats` & `painter.memory.purgeHistory` (`Edit → Purge History`).
+3. ⏳ **Bit-depth 16-bit/32f, Quản lý Màu ICC & RAW Import** *(tùy chọn theo nhu cầu — để mở cho tương lai)*:
    - Pipeline 16-bit integer / 32-bit float linear, chuyển đổi profile ICC (`sRGB`/`Display P3`/`AdobeRGB`) và đọc ảnh RAW máy ảnh.
 
 ---
