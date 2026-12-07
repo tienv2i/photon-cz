@@ -164,6 +164,7 @@ fn write_svg_layer(layer: &LayerNode, canvas: PixelSize, dpi: u16, out: &mut Str
                 ));
             }
         }
+        LayerKind::Adjustment(_) => {}
     }
     Ok(())
 }
@@ -374,33 +375,32 @@ impl SvgImportCtx {
         match tag {
             "g" => {
                 if node.attribute("data-empty-raster") == Some("1") {
-                    return Ok(Some(LayerNode {
-                        id,
-                        name,
-                        visible,
-                        locked,
-                        opacity,
-                        blend,
-                        kind: LayerKind::Raster(TiledSurface::empty()),
-                    }));
+                    let mut ln = LayerNode::new(id, name, LayerKind::Raster(TiledSurface::empty()));
+                    ln.visible = visible;
+                    ln.locked = locked;
+                    ln.opacity = opacity;
+                    ln.blend = blend;
+                    return Ok(Some(ln));
                 }
                 let children = self.parse_children(node, xf, &style)?;
                 let pass_through = node.attribute("data-pass-through").is_some_and(|v| v == "true")
                     || (blend == BlendMode::Normal && node.attribute("data-pass-through") != Some("false"));
-                Ok(Some(LayerNode {
-                    id,
-                    name,
-                    visible,
-                    locked,
-                    opacity,
-                    blend: if pass_through && blend == BlendMode::Normal { BlendMode::PassThrough } else { blend },
-                    kind: LayerKind::Group { children, pass_through },
-                }))
+                let mut ln = LayerNode::new(id, name, LayerKind::Group { children, pass_through });
+                ln.visible = visible;
+                ln.locked = locked;
+                ln.opacity = opacity;
+                ln.blend = if pass_through && blend == BlendMode::Normal { BlendMode::PassThrough } else { blend };
+                Ok(Some(ln))
             }
             "rect" if node.attribute("data-layer-kind") == Some("solid_fill") => {
                 let mut color = style.fill.unwrap_or(Rgba8::rgb(0, 0, 0));
                 color.a = (f32::from(color.a) * style.fill_opacity).round() as u8;
-                Ok(Some(LayerNode { id, name, visible, locked, opacity, blend, kind: LayerKind::SolidFill { color } }))
+                let mut ln = LayerNode::new(id, name, LayerKind::SolidFill { color });
+                ln.visible = visible;
+                ln.locked = locked;
+                ln.opacity = opacity;
+                ln.blend = blend;
+                Ok(Some(ln))
             }
             "path" => {
                 let d = node.attribute("d").unwrap_or("");
@@ -575,7 +575,12 @@ impl SvgImportCtx {
         });
         let path = VectorPath { subpaths, fill_rule: style.fill_rule, inverted: false };
         let data = VectorLayerData::new(path, fill_color, stroke, self.bounds);
-        LayerNode { id, name, visible, locked, opacity, blend, kind: LayerKind::Vector(data) }
+        let mut ln = LayerNode::new(id, name, LayerKind::Vector(data));
+        ln.visible = visible;
+        ln.locked = locked;
+        ln.opacity = opacity;
+        ln.blend = blend;
+        ln
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -635,7 +640,12 @@ impl SvgImportCtx {
             cache: TiledSurface::empty(),
         };
         text_data.rebuild_cache(self.bounds, self.dpi, false);
-        LayerNode { id, name, visible, locked, opacity, blend, kind: LayerKind::Text(text_data) }
+        let mut ln = LayerNode::new(id, name, LayerKind::Text(text_data));
+        ln.visible = visible;
+        ln.locked = locked;
+        ln.opacity = opacity;
+        ln.blend = blend;
+        ln
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -675,7 +685,12 @@ impl SvgImportCtx {
         };
         let surface =
             TiledSurface::from_rgba8_offset(pos.x.round() as i32, pos.y.round() as i32, tw, th, final_rgba.as_raw());
-        Ok(Some(LayerNode { id, name, visible, locked, opacity, blend, kind: LayerKind::Raster(surface) }))
+        let mut ln = LayerNode::new(id, name, LayerKind::Raster(surface));
+        ln.visible = visible;
+        ln.locked = locked;
+        ln.opacity = opacity;
+        ln.blend = blend;
+        Ok(Some(ln))
     }
 }
 
@@ -1112,37 +1127,14 @@ mod tests {
             cache: TiledSurface::empty(),
         };
         text_data.rebuild_cache(PixelRect::from_size(size), 72, false);
-        doc.layers.push(LayerNode {
-            id: 2,
-            name: "Artwork".to_string(),
-            visible: true,
-            locked: false,
-            opacity: 0.9,
-            blend: BlendMode::PassThrough,
-            kind: LayerKind::Group {
-                pass_through: true,
-                children: vec![
-                    LayerNode {
-                        id: 3,
-                        name: "Rounded Card".to_string(),
-                        visible: true,
-                        locked: false,
-                        opacity: 1.0,
-                        blend: BlendMode::Multiply,
-                        kind: LayerKind::Vector(vec_layer),
-                    },
-                    LayerNode {
-                        id: 4,
-                        name: "Greeting".to_string(),
-                        visible: true,
-                        locked: false,
-                        opacity: 1.0,
-                        blend: BlendMode::Normal,
-                        kind: LayerKind::Text(text_data),
-                    },
-                ],
-            },
-        });
+        let mut card = LayerNode::new(3, "Rounded Card", LayerKind::Vector(vec_layer));
+        card.blend = BlendMode::Multiply;
+        let greeting = LayerNode::new(4, "Greeting", LayerKind::Text(text_data));
+        let mut artwork =
+            LayerNode::new(2, "Artwork", LayerKind::Group { pass_through: true, children: vec![card, greeting] });
+        artwork.opacity = 0.9;
+        artwork.blend = BlendMode::PassThrough;
+        doc.layers.push(artwork);
 
         let dir = std::env::temp_dir().join(format!("photon_cz_svg_test_{}", std::process::id()));
         let svg_path = dir.join("scene.svg");

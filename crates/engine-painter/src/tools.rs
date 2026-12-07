@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::doc::LayerKind;
 use crate::geom::PixelRect;
 use crate::gradient::{GradientKind, GradientPreset};
+use crate::mask::ActiveLayerMaskStroke;
 use crate::paint::ActiveStrokeSession;
 use crate::quick_mask::ActiveMaskStroke;
 use crate::shapes::{ShapeKind, VectorLayerData};
@@ -501,6 +502,8 @@ pub struct PainterState {
     #[serde(skip)]
     pub active_mask_stroke: Option<ActiveMaskStroke>,
     #[serde(skip)]
+    pub active_layer_mask_stroke: Option<ActiveLayerMaskStroke>,
+    #[serde(skip)]
     pub active_move: Option<ActiveMoveSession>,
     #[serde(skip)]
     pub active_filter: Option<ActiveFilterSession>,
@@ -608,6 +611,7 @@ impl Default for PainterState {
             active_path_edit: None,
             active_stroke: None,
             active_mask_stroke: None,
+            active_layer_mask_stroke: None,
             active_move: None,
             active_filter: None,
             active_pen: None,

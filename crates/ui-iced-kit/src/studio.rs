@@ -983,6 +983,8 @@ fn tab_panel_body<'a>(tokens: ThemeTokens, tab: &'a SidebarPanelTab, pad: [u16; 
         swatches_panel_body(tokens, swatches)
     } else if let Some(brushes) = &tab.brushes_panel {
         brushes_panel_body(tokens, brushes)
+    } else if !tab.controls.is_empty() {
+        properties_controls_body(tokens, tab, pad)
     } else {
         let mut lines = column![].spacing(6);
         if !tab.histogram_bars.is_empty() {
@@ -993,6 +995,120 @@ fn tab_panel_body<'a>(tokens: ThemeTokens, tab: &'a SidebarPanelTab, pad: [u16; 
         }
         container(lines).padding(pad).width(Length::Fill).into()
     }
+}
+
+fn properties_controls_body<'a>(
+    tokens: ThemeTokens,
+    tab: &'a SidebarPanelTab,
+    pad: [u16; 2],
+) -> Element<'a, StudioEvent> {
+    let mut col = column![].spacing(6).width(Length::Fill);
+    for line in &tab.summary_lines {
+        col = col.push(text(line.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted));
+    }
+    for ctrl in &tab.controls {
+        match ctrl {
+            OptionControlSpec::Label { text: label } => {
+                col = col.push(text(label.clone()).size(tokens.raw.font_size_sm).color(tokens.text));
+            }
+            OptionControlSpec::Divider => {
+                col = col.push(divider(tokens));
+            }
+            OptionControlSpec::Slider {
+                label,
+                value_text,
+                value,
+                min,
+                max,
+                step,
+                command_id,
+                param_key,
+                enabled,
+                ..
+            } => {
+                let header = row![
+                    text(label.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted).width(Length::Fill),
+                    text(value_text.clone()).size(tokens.raw.font_size_sm).color(tokens.text),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center);
+                let cmd = command_id.clone();
+                let key = param_key.clone();
+                let en = *enabled;
+                let sl = slider(*min..=*max, *value, move |next| {
+                    if en {
+                        let mut map = serde_json::Map::new();
+                        map.insert(key.clone(), serde_json::json!(next));
+                        StudioEvent::RunCommand { command_id: cmd.clone(), params: serde_json::Value::Object(map) }
+                    } else {
+                        StudioEvent::CloseMenu
+                    }
+                })
+                .step(*step)
+                .width(Length::Fill);
+                col = col.push(column![header, sl].spacing(2).width(Length::Fill));
+            }
+            OptionControlSpec::Toggle { label, command_id, params, checked, enabled, .. } => {
+                let variant = if *checked { ButtonVariant::Primary } else { ButtonVariant::Secondary };
+                let mut btn = button(
+                    text(label.clone())
+                        .size(tokens.raw.font_size_sm)
+                        .color(if *enabled { tokens.text } else { tokens.text_muted })
+                        .wrapping(text::Wrapping::None),
+                )
+                .padding([4, 8])
+                .width(Length::Fill)
+                .style(move |_, st| tokens.button_style(st, variant, *checked));
+                if *enabled {
+                    btn = btn
+                        .on_press(StudioEvent::RunCommand { command_id: command_id.clone(), params: params.clone() });
+                }
+                col = col.push(btn);
+            }
+            OptionControlSpec::Action { label, command_id, params, active, enabled, .. } => {
+                let variant = if *active { ButtonVariant::Primary } else { ButtonVariant::Secondary };
+                let mut btn = button(
+                    text(label.clone())
+                        .size(tokens.raw.font_size_sm)
+                        .color(if *enabled { tokens.text } else { tokens.text_muted })
+                        .wrapping(text::Wrapping::None),
+                )
+                .padding([4, 8])
+                .width(Length::Fill)
+                .style(move |_, st| tokens.button_style(st, variant, *active));
+                if *enabled {
+                    btn = btn
+                        .on_press(StudioEvent::RunCommand { command_id: command_id.clone(), params: params.clone() });
+                }
+                col = col.push(btn);
+            }
+            OptionControlSpec::Stepper { label, value_text, dec_command, inc_command, enabled, .. } => {
+                let en = *enabled;
+                let cmd_dec = dec_command.clone();
+                let cmd_inc = inc_command.clone();
+                let step_row = row![
+                    text(label.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted).width(Length::Fill),
+                    button(text("-").size(tokens.raw.font_size_sm))
+                        .padding([2, 6])
+                        .style(move |_, st| tokens.button_style(st, ButtonVariant::Secondary, false))
+                        .on_press_maybe(
+                            en.then(|| StudioEvent::RunCommand { command_id: cmd_dec, params: serde_json::json!({}) })
+                        ),
+                    text(value_text.clone()).size(tokens.raw.font_size_sm).color(tokens.text),
+                    button(text("+").size(tokens.raw.font_size_sm))
+                        .padding([2, 6])
+                        .style(move |_, st| tokens.button_style(st, ButtonVariant::Secondary, false))
+                        .on_press_maybe(
+                            en.then(|| StudioEvent::RunCommand { command_id: cmd_inc, params: serde_json::json!({}) })
+                        ),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center);
+                col = col.push(step_row);
+            }
+        }
+    }
+    scrollable(container(col).padding(pad).width(Length::Fill)).width(Length::Fill).height(Length::Fill).into()
 }
 
 fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) -> Element<'a, StudioEvent> {
@@ -1177,10 +1293,78 @@ fn layers_panel_body<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> El
         rows_col = rows_col.push(layer_row_widget(tokens, layers, layer_row));
     }
 
+    let has_active = layers.active_layer_id.is_some();
     let add_btn = with_tip(
         tokens,
         icon_button_enabled(tokens, IconId::NewFile, ButtonVariant::Secondary, true, StudioEvent::AddLayer),
         &layers.add_label,
+    );
+    let mask_btn = with_tip(
+        tokens,
+        icon_button_enabled(
+            tokens,
+            IconId::QuickMask,
+            if layers.active_has_mask { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+            has_active,
+            StudioEvent::RunCommand {
+                command_id: "painter.mask.add".to_string(),
+                params: serde_json::json!({ "mode": "reveal_all" }),
+            },
+        ),
+        &layers.add_mask_tooltip,
+    );
+    let clip_btn = with_tip(
+        tokens,
+        button(center(
+            text("↳")
+                .size(12.0)
+                .color(if has_active { tokens.text } else { tokens.text_muted })
+                .wrapping(text::Wrapping::None),
+        ))
+        .width(Length::Fixed(26.0))
+        .height(Length::Fixed(24.0))
+        .padding(0)
+        .style(move |_, st| {
+            let v = if layers.active_clipped { ButtonVariant::Primary } else { ButtonVariant::Secondary };
+            tokens.button_style(st, v, layers.active_clipped)
+        })
+        .on_press_maybe(has_active.then(|| StudioEvent::RunCommand {
+            command_id: "painter.layer.toggleClippingMask".to_string(),
+            params: serde_json::json!({}),
+        })),
+        &layers.toggle_clip_tooltip,
+    );
+    let adj_btn = with_tip(
+        tokens,
+        icon_button_enabled(
+            tokens,
+            IconId::Properties,
+            ButtonVariant::Secondary,
+            has_active,
+            StudioEvent::RunCommand {
+                command_id: "painter.layer.addAdjustment".to_string(),
+                params: serde_json::json!({ "kind": "brightness_contrast" }),
+            },
+        ),
+        &layers.add_adjustment_tooltip,
+    );
+    let fx_btn = with_tip(
+        tokens,
+        button(center(
+            text("fx")
+                .size(11.0)
+                .color(if has_active { tokens.text } else { tokens.text_muted })
+                .wrapping(text::Wrapping::None),
+        ))
+        .width(Length::Fixed(26.0))
+        .height(Length::Fixed(24.0))
+        .padding(0)
+        .style(move |_, st| tokens.button_style(st, ButtonVariant::Secondary, false))
+        .on_press_maybe(has_active.then(|| StudioEvent::RunCommand {
+            command_id: "painter.effectsDialog.open".to_string(),
+            params: serde_json::json!({}),
+        })),
+        &layers.effects_tooltip,
     );
 
     let del_raw = match layers.active_layer_id {
@@ -1191,10 +1375,14 @@ fn layers_panel_body<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> El
     };
     let del_btn = with_tip(tokens, del_raw, &layers.delete_label);
 
-    let footer = container(row![add_btn, space::horizontal(), del_btn].spacing(6).align_y(Alignment::Center))
-        .padding(tokens.raw.panel_padding())
-        .width(Length::Fill)
-        .style(move |_| tokens.dialog_header_style());
+    let footer = container(
+        row![add_btn, mask_btn, clip_btn, adj_btn, fx_btn, space::horizontal(), del_btn]
+            .spacing(4)
+            .align_y(Alignment::Center),
+    )
+    .padding(tokens.raw.panel_padding())
+    .width(Length::Fill)
+    .style(move |_| tokens.dialog_header_style());
 
     column![
         header_controls,
@@ -1228,19 +1416,62 @@ fn layer_row_widget<'a>(
         &layers.visibility_tooltip,
     );
 
+    let content_focused = item.active && !item.editing_mask;
     let label_col = column![
-        text(item.name.clone()).size(tokens.raw.font_size_sm).color(tokens.text),
-        text(format!("{} · {}%", item.blend_label, item.opacity_pct)).size(10.0).color(tokens.text_muted),
+        text(item.name.clone()).size(tokens.raw.font_size_sm).color(tokens.text).wrapping(text::Wrapping::None),
+        text(format!("{} · {}%", item.blend_label, item.opacity_pct))
+            .size(10.0)
+            .color(tokens.text_muted)
+            .wrapping(text::Wrapping::None),
     ]
     .spacing(1);
 
     let select_btn = button(container(label_col).width(Length::Fill).padding(tokens.raw.row_padding()))
         .width(Length::Fill)
         .padding(0)
-        .style(flat_tab_style(tokens, item.active))
-        .on_press(StudioEvent::SelectLayer(lid));
+        .style(flat_tab_style(tokens, content_focused))
+        .on_press(StudioEvent::RunCommand {
+            command_id: "painter.layer.select".to_string(),
+            params: serde_json::json!({ "id": lid, "target": "content" }),
+        });
 
-    row![vis_btn, select_btn].spacing(4).align_y(Alignment::Center).width(Length::Fill).into()
+    let mut row_items = row![vis_btn].spacing(4).align_y(Alignment::Center).width(Length::Fill);
+    if item.clip_to_below {
+        row_items = row_items.push(text("↳").size(12.0).color(tokens.accent).wrapping(text::Wrapping::None));
+    }
+    row_items = row_items.push(select_btn);
+    if item.has_mask {
+        let mask_focused = item.active && item.editing_mask;
+        let mask_col = if item.mask_enabled { tokens.text } else { tokens.text_muted };
+        let mask_btn = button(center(
+            text(if item.mask_enabled { "M" } else { "M×" }).size(10.0).color(mask_col).wrapping(text::Wrapping::None),
+        ))
+        .width(Length::Fixed(22.0))
+        .height(Length::Fixed(22.0))
+        .padding(0)
+        .style(move |_, st| {
+            let v = if mask_focused { ButtonVariant::Primary } else { ButtonVariant::Secondary };
+            tokens.button_style(st, v, mask_focused)
+        })
+        .on_press(StudioEvent::RunCommand {
+            command_id: "painter.mask.setTarget".to_string(),
+            params: serde_json::json!({ "id": lid, "target": "mask" }),
+        });
+        row_items = row_items.push(mask_btn);
+    }
+    if item.has_effects {
+        let fx_badge = button(center(text("fx").size(10.0).color(tokens.accent).wrapping(text::Wrapping::None)))
+            .width(Length::Fixed(20.0))
+            .height(Length::Fixed(22.0))
+            .padding(0)
+            .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
+            .on_press(StudioEvent::RunCommand {
+                command_id: "painter.effectsDialog.open".to_string(),
+                params: serde_json::json!({ "id": lid }),
+            });
+        row_items = row_items.push(fx_badge);
+    }
+    row_items.into()
 }
 
 fn with_tip<'a>(

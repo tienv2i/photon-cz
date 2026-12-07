@@ -245,6 +245,7 @@ pub(crate) fn command_modifier_shortcut(
         "1" if has_doc => ("painter.view.zoomReset", serde_json::json!({ "fit": false })),
         "a" if has_doc => ("painter.select.all", serde_json::json!({})),
         "d" if has_doc => ("painter.select.deselect", serde_json::json!({})),
+        "g" if has_doc && alt => ("painter.layer.toggleClippingMask", serde_json::json!({})),
         "i" if has_doc && alt => ("painter.dialog.imageSize", serde_json::json!({})),
         "i" if has_doc && shift => ("painter.select.invert", serde_json::json!({})),
         "i" if has_doc => ("painter.adjust.invert", serde_json::json!({})),

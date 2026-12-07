@@ -219,6 +219,13 @@ impl PainterSnapshot {
         let has_vector_layer = doc_visible && active_doc.as_ref().is_some_and(|d| d.has_vector_layer);
         let can_rasterize = doc_visible && active_doc.as_ref().is_some_and(|d| d.can_rasterize);
         let color_mode = doc_visible.then(|| docs.active_doc().map(|d| d.color_mode)).flatten();
+        let active_layer_ref = doc_visible.then(|| docs.active_doc().and_then(|d| d.active_layer())).flatten();
+        let active_has_mask = active_layer_ref.is_some_and(|l| l.mask.is_some());
+        let active_mask_enabled = active_layer_ref.and_then(|l| l.mask.as_ref()).is_some_and(|m| m.enabled);
+        let active_editing_mask =
+            doc_visible && docs.active_doc().is_some_and(photon_cz_engine::PainterDocument::is_editing_mask);
+        let active_clipped = active_layer_ref.is_some_and(|l| l.clip_to_below);
+        let active_has_effects = active_layer_ref.is_some_and(|l| l.effects.has_any_enabled());
         let menu_bar = build_painter_menu_bar(
             &ui.i18n,
             ui.locale,
@@ -232,6 +239,11 @@ impl PainterSnapshot {
                 has_vector_layer,
                 has_path_node: ws.selected_path_node.is_some(),
                 can_rasterize,
+                active_has_mask,
+                active_mask_enabled,
+                active_editing_mask,
+                active_clipped,
+                active_has_effects,
                 type_align: ws.type_align,
                 tool_rail_two_columns: ws.tool_rail_two_columns,
                 quick_mask: ws.quick_mask,

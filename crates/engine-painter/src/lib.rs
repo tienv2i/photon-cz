@@ -1,10 +1,13 @@
 //! Domain module `L2` (`photon-cz-engine-painter`, `0%` GUI): documents, compositor, OpenRaster/image I/O, tools, and lazy font catalog.
 
+pub mod adjustment_layer;
 pub mod adjustments;
 pub mod color;
 mod commands;
 pub mod compose;
 pub mod doc;
+pub mod effects;
+pub mod effects_handlers;
 pub mod filter_handlers;
 pub mod filters;
 pub mod geom;
@@ -12,6 +15,8 @@ pub mod gradient;
 pub mod handlers;
 pub mod i18n;
 pub mod io;
+pub mod mask;
+pub mod mask_handlers;
 pub mod new_doc;
 pub mod new_doc_handlers;
 pub mod paint;
@@ -31,6 +36,8 @@ pub mod selection_ops;
 mod selection_tests;
 pub mod selection_wand;
 pub mod shapes;
+#[cfg(test)]
+mod step2_tests;
 pub mod surface;
 pub mod svg;
 #[cfg(test)]
@@ -45,16 +52,19 @@ use photon_cz_engine_core::{Result, Session};
 use photon_cz_engine_ui::{ButtonVariant, ControlSpec, IconId, UiState};
 use serde_json::json;
 
+pub use adjustment_layer::{AdjustmentData, CompiledAdjustment};
 pub use color::BlendMode;
 pub use compose::{CompositeOutput, build_document_composite, flatten_document, flatten_document_region};
 pub use doc::{
     ColorMode, LayerKind, LayerNode, LazyFontCatalog, MAX_RECENT_FILES, PainterDocument, PainterDocumentSlot,
     PainterHistoryStore, RecentEntry, SharedRgbaBuffer, normalize_deg,
 };
+pub use effects::{ColorOverlayEffect, DropShadowEffect, LayerEffects, OuterGlowEffect, StrokeEffect, StrokePosition};
 pub use filters::RgbHistogram256;
 pub use geom::{PixelRect, PixelSize};
 pub use gradient::{GradientKind, GradientParams, GradientPreset};
 pub use io::{ExportDocumentReport, ImportDocumentReport, open_document_from_path, save_document_to_path};
+pub use mask::{ActiveLayerMaskStroke, LayerEditTarget, LayerMask};
 pub use new_doc::{
     DocBgMode, DocBgPreset, DocUnit, DocumentPreset, NewDocumentDraft, NewDocumentModalState, PresetCategory,
     SavedDocumentPreset, built_in_presets, format_bytes_human, format_size_label, format_unit_dim,

@@ -2,8 +2,9 @@
 
 use photon_cz_engine::painter::{BlurBrushMode, HealMode, RetouchState, ToneMode, ToneRange};
 use photon_cz_engine::{
-    BlendMode, GradientKind, GradientPreset, IconId, LayerNode, PainterDocument, PainterDocumentSlot, PainterState,
-    PainterTool, PathOp, RgbHistogram256, ScreenMode, ShapeKind, TOOL_SECTIONS, TextAlign, flatten_document,
+    AdjustmentData, BlendMode, GradientKind, GradientPreset, IconId, LayerEditTarget, LayerKind, LayerNode,
+    PainterDocument, PainterDocumentSlot, PainterState, PainterTool, PathOp, RgbHistogram256, ScreenMode, ShapeKind,
+    TOOL_SECTIONS, TextAlign, flatten_document,
 };
 use photon_cz_ui_kit::{
     BrushPresetEntrySpec, BrushesPanelSpec, ColorPanelSpec, LayerRowSpec, LayersPanelSpec, OptionControlSpec,
@@ -794,6 +795,12 @@ pub(crate) fn build_layers_panel(doc: Option<&PainterDocument>, tr: &dyn Fn(&str
             blend_next_tooltip: tr("painter.layers.blend_next_tip"),
             opacity_dec_tooltip: tr("painter.layers.opacity_dec_tip"),
             opacity_inc_tooltip: tr("painter.layers.opacity_inc_tip"),
+            add_mask_tooltip: tr("painter.layers.add_mask_tip"),
+            toggle_clip_tooltip: tr("painter.menu.layer.clipping_mask"),
+            add_adjustment_tooltip: tr("painter.menu.layer.new_adjustment"),
+            effects_tooltip: tr("painter.menu.layer.style"),
+            active_has_mask: false,
+            active_clipped: false,
             active_blend_label: BlendMode::Normal.label().to_string(),
             active_opacity_pct: 100,
             active_layer_id: None,
@@ -805,8 +812,9 @@ pub(crate) fn build_layers_panel(doc: Option<&PainterDocument>, tr: &dyn Fn(&str
     let active_layer = doc.active_layer();
     let active_blend_label = active_layer.map_or("Normal", |l| l.blend.label()).to_string();
     let active_opacity_pct = active_layer.map_or(100, |l| (l.opacity * 100.0).round().clamp(0.0, 100.0) as u8);
+    let editing_mask = doc.edit_target == LayerEditTarget::Mask;
     let mut rows = Vec::new();
-    collect_layer_rows(&doc.layers, doc.active_layer_id, 0, &mut rows);
+    collect_layer_rows(&doc.layers, doc.active_layer_id, editing_mask, 0, &mut rows);
 
     LayersPanelSpec {
         add_label: tr("painter.layers.add"),
@@ -816,6 +824,12 @@ pub(crate) fn build_layers_panel(doc: Option<&PainterDocument>, tr: &dyn Fn(&str
         blend_next_tooltip: tr("painter.layers.blend_next_tip"),
         opacity_dec_tooltip: tr("painter.layers.opacity_dec_tip"),
         opacity_inc_tooltip: tr("painter.layers.opacity_inc_tip"),
+        add_mask_tooltip: tr("painter.layers.add_mask_tip"),
+        toggle_clip_tooltip: tr("painter.menu.layer.clipping_mask"),
+        add_adjustment_tooltip: tr("painter.menu.layer.new_adjustment"),
+        effects_tooltip: tr("painter.menu.layer.style"),
+        active_has_mask: active_layer.is_some_and(|l| l.mask.is_some()),
+        active_clipped: active_layer.is_some_and(|l| l.clip_to_below),
         active_blend_label,
         active_opacity_pct,
         active_layer_id: doc.active_layer_id,
@@ -827,11 +841,13 @@ pub(crate) fn build_layers_panel(doc: Option<&PainterDocument>, tr: &dyn Fn(&str
 pub(crate) fn collect_layer_rows(
     layers: &[LayerNode],
     active_id: Option<u64>,
+    editing_mask: bool,
     depth: usize,
     out: &mut Vec<LayerRowSpec>,
 ) {
     let prefix = if depth > 0 { "  ".repeat(depth) } else { String::new() };
     for l in layers.iter().rev() {
+        let is_active = Some(l.id) == active_id;
         out.push(LayerRowSpec {
             id: l.id,
             name: format!("{prefix}{}", l.name),
@@ -839,10 +855,15 @@ pub(crate) fn collect_layer_rows(
             blend_label: l.blend.label().to_string(),
             opacity_pct: (l.opacity * 100.0).round().clamp(0.0, 100.0) as u8,
             visible: l.visible,
-            active: Some(l.id) == active_id,
+            active: is_active,
+            has_mask: l.mask.is_some(),
+            mask_enabled: l.mask.as_ref().is_some_and(|m| m.enabled),
+            editing_mask: is_active && editing_mask && l.mask.is_some(),
+            clip_to_below: l.clip_to_below,
+            has_effects: l.effects.has_any_enabled(),
         });
-        if let photon_cz_engine::LayerKind::Group { children, .. } = &l.kind {
-            collect_layer_rows(children, active_id, depth + 1, out);
+        if let LayerKind::Group { children, .. } = &l.kind {
+            collect_layer_rows(children, active_id, editing_mask, depth + 1, out);
         }
     }
 }
@@ -880,7 +901,227 @@ pub(crate) fn summary_tab(id: &str, label: String, icon: IconId, summary_lines: 
         color_panel: None,
         swatches_panel: None,
         brushes_panel: None,
+        controls: Vec::new(),
     }
+}
+
+fn prop_slider(
+    id: &str,
+    label: String,
+    value_text: String,
+    value: f32,
+    range: (f32, f32, f32),
+    command_id: &str,
+    param_key: &str,
+) -> OptionControlSpec {
+    OptionControlSpec::Slider {
+        id: id.to_string(),
+        label,
+        value_text,
+        value,
+        min: range.0,
+        max: range.1,
+        step: range.2,
+        command_id: command_id.to_string(),
+        param_key: param_key.to_string(),
+        enabled: true,
+    }
+}
+
+fn build_properties_controls(doc: Option<&PainterDocument>, tr: &dyn Fn(&str) -> String) -> Vec<OptionControlSpec> {
+    let Some(d) = doc else {
+        return Vec::new();
+    };
+    let Some(layer) = d.active_layer() else {
+        return Vec::new();
+    };
+    let mut controls = Vec::new();
+
+    // 1. Live non-destructive Adjustment Layer parameters
+    if let LayerKind::Adjustment(ref adj) = layer.kind {
+        controls.push(OptionControlSpec::Divider);
+        match adj {
+            AdjustmentData::BrightnessContrast { brightness, contrast } => {
+                controls.push(prop_slider(
+                    "prop.adj.b",
+                    tr("painter.filter.brightness"),
+                    format!("{brightness:.0}"),
+                    *brightness,
+                    (-100.0, 100.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "brightness",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.c",
+                    tr("painter.filter.contrast"),
+                    format!("{contrast:.0}"),
+                    *contrast,
+                    (-100.0, 100.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "contrast",
+                ));
+            }
+            AdjustmentData::Levels { black_in, gamma, white_in, .. } => {
+                controls.push(prop_slider(
+                    "prop.adj.blk",
+                    tr("painter.filter.black_in"),
+                    format!("{black_in:.0}"),
+                    *black_in,
+                    (0.0, 253.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "black_in",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.gam",
+                    tr("painter.filter.gamma"),
+                    format!("{gamma:.2}"),
+                    *gamma,
+                    (0.1, 5.0, 0.05),
+                    "painter.layer.updateAdjustment",
+                    "gamma",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.wht",
+                    tr("painter.filter.white_in"),
+                    format!("{white_in:.0}"),
+                    *white_in,
+                    (2.0, 255.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "white_in",
+                ));
+            }
+            AdjustmentData::HueSaturation { hue, saturation, lightness } => {
+                controls.push(prop_slider(
+                    "prop.adj.hue",
+                    tr("painter.filter.hue"),
+                    format!("{hue:.0}°"),
+                    *hue,
+                    (-180.0, 180.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "hue",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.sat",
+                    tr("painter.filter.saturation"),
+                    format!("{saturation:.0}%"),
+                    *saturation,
+                    (-100.0, 100.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "saturation",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.lgt",
+                    tr("painter.filter.lightness"),
+                    format!("{lightness:.0}%"),
+                    *lightness,
+                    (-100.0, 100.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "lightness",
+                ));
+            }
+            AdjustmentData::Curves { points } => {
+                let s = points.first().map_or(0.0, |p| p[1]);
+                let m = points.get(1).map_or(0.5, |p| p[1]);
+                let h = points.last().map_or(1.0, |p| p[1]);
+                controls.push(prop_slider(
+                    "prop.adj.c0",
+                    tr("painter.props.shadows"),
+                    format!("{:.0}%", s * 100.0),
+                    s,
+                    (0.0, 1.0, 0.02),
+                    "painter.layer.updateAdjustment",
+                    "shadows",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.c1",
+                    tr("painter.props.midtones"),
+                    format!("{:.0}%", m * 100.0),
+                    m,
+                    (0.0, 1.0, 0.02),
+                    "painter.layer.updateAdjustment",
+                    "midtones",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.c2",
+                    tr("painter.props.highlights"),
+                    format!("{:.0}%", h * 100.0),
+                    h,
+                    (0.0, 1.0, 0.02),
+                    "painter.layer.updateAdjustment",
+                    "highlights",
+                ));
+            }
+            AdjustmentData::Invert => {
+                controls.push(OptionControlSpec::Label { text: tr("painter.menu.image.adj_invert") });
+            }
+        }
+    }
+
+    // 2. Layer Mask live controls
+    if let Some(ref mask) = layer.mask {
+        controls.push(OptionControlSpec::Divider);
+        controls.push(prop_slider(
+            "prop.mask.density",
+            tr("painter.mask.density"),
+            format!("{:.0}%", mask.density * 100.0),
+            mask.density * 100.0,
+            (0.0, 100.0, 1.0),
+            "painter.mask.update",
+            "density",
+        ));
+        controls.push(OptionControlSpec::Toggle {
+            id: "prop.mask.enabled".to_string(),
+            label: tr("painter.menu.layer.mask.enable"),
+            command_id: "painter.mask.toggle".to_string(),
+            params: json!({ "enabled": !mask.enabled }),
+            checked: mask.enabled,
+            enabled: true,
+        });
+        controls.push(OptionControlSpec::Action {
+            id: "prop.mask.invert".to_string(),
+            label: tr("painter.menu.layer.mask.invert"),
+            command_id: "painter.mask.invert".to_string(),
+            params: json!({}),
+            active: false,
+            enabled: true,
+        });
+        controls.push(OptionControlSpec::Action {
+            id: "prop.mask.apply".to_string(),
+            label: tr("painter.menu.layer.mask.apply"),
+            command_id: "painter.mask.apply".to_string(),
+            params: json!({}),
+            active: false,
+            enabled: matches!(layer.kind, LayerKind::Raster(_) | LayerKind::Vector(_) | LayerKind::Text(_)),
+        });
+        controls.push(OptionControlSpec::Action {
+            id: "prop.mask.remove".to_string(),
+            label: tr("painter.menu.layer.mask.remove"),
+            command_id: "painter.mask.remove".to_string(),
+            params: json!({}),
+            active: false,
+            enabled: true,
+        });
+    }
+
+    // 3. Clipping Mask & Layer Style quick actions
+    controls.push(OptionControlSpec::Divider);
+    controls.push(OptionControlSpec::Toggle {
+        id: "prop.clip".to_string(),
+        label: tr("painter.menu.layer.clipping_mask"),
+        command_id: "painter.layer.toggleClippingMask".to_string(),
+        params: json!({}),
+        checked: layer.clip_to_below,
+        enabled: true,
+    });
+    controls.push(OptionControlSpec::Action {
+        id: "prop.fx".to_string(),
+        label: tr("painter.menu.layer.style"),
+        command_id: "painter.effectsDialog.open".to_string(),
+        params: json!({}),
+        active: layer.effects.has_any_enabled(),
+        enabled: true,
+    });
+    controls
 }
 
 pub(crate) fn build_right_sidebar(
@@ -928,6 +1169,7 @@ pub(crate) fn build_right_sidebar(
         color_panel: None,
         swatches_panel: None,
         brushes_panel: None,
+        controls: Vec::new(),
     };
 
     let brushes_spec = BrushesPanelSpec {
@@ -966,6 +1208,7 @@ pub(crate) fn build_right_sidebar(
         color_panel: None,
         swatches_panel: None,
         brushes_panel: Some(brushes_spec),
+        controls: Vec::new(),
     };
 
     let history_lines: Vec<String> = if history_entries.is_empty() {
@@ -999,6 +1242,7 @@ pub(crate) fn build_right_sidebar(
             color_panel: None,
             swatches_panel: None,
             brushes_panel: None,
+            controls: Vec::new(),
         }
     } else {
         summary_tab(
@@ -1024,6 +1268,7 @@ pub(crate) fn build_right_sidebar(
                     color_panel: Some(color_spec),
                     swatches_panel: None,
                     brushes_panel: None,
+                    controls: Vec::new(),
                 },
                 SidebarPanelTab {
                     id: "swatches".to_string(),
@@ -1035,6 +1280,7 @@ pub(crate) fn build_right_sidebar(
                     color_panel: None,
                     swatches_panel: Some(swatches_spec),
                     brushes_panel: None,
+                    controls: Vec::new(),
                 },
             ],
         },
@@ -1059,13 +1305,20 @@ pub(crate) fn build_right_sidebar(
         },
     ];
 
-    let collapsed_icons = vec![
-        history_tab,
-        histogram_tab,
-        summary_tab("properties", tr("painter.panel.properties"), IconId::Properties, props_lines),
-        brushes_tab,
-        layers_tab,
-    ];
+    let props_tab = SidebarPanelTab {
+        id: "properties".to_string(),
+        label: tr("painter.panel.properties"),
+        icon: IconId::Properties,
+        summary_lines: props_lines,
+        histogram_bars: Vec::new(),
+        layers_panel: None,
+        color_panel: None,
+        swatches_panel: None,
+        brushes_panel: None,
+        controls: build_properties_controls(doc, tr),
+    };
+
+    let collapsed_icons = vec![history_tab, histogram_tab, props_tab, brushes_tab, layers_tab];
 
     RightSidebarSpec {
         visible: docs.right_sidebar_open,

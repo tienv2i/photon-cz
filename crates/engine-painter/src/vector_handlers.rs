@@ -4,7 +4,6 @@ use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
 use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec};
 use serde_json::{Value, json};
 
-use crate::color::BlendMode;
 use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
 use crate::geom::PixelRect;
 use crate::paint_handlers::parse_rgba;
@@ -131,15 +130,7 @@ fn upsert_vector_subpath(
     let id = doc.alloc_layer_id();
     let path = VectorPath { subpaths: vec![sub], fill_rule: FillRule::NonZero, inverted: false };
     let data = VectorLayerData::new(path, fill_color, stroke, bounds);
-    doc.layers.push(LayerNode {
-        id,
-        name: format!("{layer_name} {id}"),
-        visible: true,
-        locked: false,
-        opacity: 1.0,
-        blend: BlendMode::Normal,
-        kind: LayerKind::Vector(data),
-    });
+    doc.layers.push(LayerNode::new(id, format!("{layer_name} {id}"), LayerKind::Vector(data)));
     doc.active_layer_id = Some(id);
     doc.touch();
     Ok((id, 1))
@@ -313,15 +304,7 @@ pub fn handle_text_create(session: &mut Session, args: &Value) -> Result<Value> 
 
     let id = doc.alloc_layer_id();
     let snippet: String = body.lines().next().unwrap_or("Text").chars().take(18).collect();
-    doc.layers.push(LayerNode {
-        id,
-        name: snippet,
-        visible: true,
-        locked: false,
-        opacity: 1.0,
-        blend: BlendMode::Normal,
-        kind: LayerKind::Text(data),
-    });
+    doc.layers.push(LayerNode::new(id, snippet, LayerKind::Text(data)));
     doc.active_layer_id = Some(id);
     doc.touch();
     Ok(json!({ "layer_id": id, "family": family, "size_pt": size_pt, "x": x, "y": y }))

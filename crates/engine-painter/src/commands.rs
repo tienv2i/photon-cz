@@ -1,6 +1,6 @@
 use crate::{
-    PainterDocumentSlot, filter_handlers, handlers, new_doc_handlers, paint_handlers, path_edit_handlers,
-    retouch_handlers, selection_extra_handlers, selection_handlers, vector_handlers,
+    PainterDocumentSlot, effects_handlers, filter_handlers, handlers, mask_handlers, new_doc_handlers, paint_handlers,
+    path_edit_handlers, retouch_handlers, selection_extra_handlers, selection_handlers, vector_handlers,
 };
 use photon_cz_engine_core::Session;
 use photon_cz_engine_core::registry::{CommandSpec, EnabledFn, RunFn, always_enabled};
@@ -1170,6 +1170,174 @@ fn selection_and_view_commands() -> Vec<CommandSpec> {
             "Reset canvas view rotation to 0 degrees",
             has_active_doc,
             handlers::handle_view_rotate_reset,
+            false,
+        ),
+        // ── Step 2: Non-destructive Layer Mask, Clipping Mask, Adjustment Layer & Layer Effects ──
+        cmd_schema(
+            "painter.mask.add",
+            "Add Layer Mask",
+            "Attach a non-destructive 8-bit layer mask to the active layer",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "mode": { "type": "string", "enum": ["reveal_all", "hide_all", "from_selection"] }
+                }
+            }),
+            has_active_doc,
+            mask_handlers::handle_mask_add,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.fromSelection",
+            "Mask from Selection",
+            "Create a layer mask initialized from the current selection",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            mask_handlers::handle_mask_from_selection,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.remove",
+            "Remove Layer Mask",
+            "Remove the non-destructive layer mask without altering layer pixels",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            mask_handlers::handle_mask_remove,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.apply",
+            "Apply Layer Mask",
+            "Permanently bake the layer mask into layer alpha and remove the mask",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            mask_handlers::handle_mask_apply,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.invert",
+            "Invert Layer Mask",
+            "Invert all pixel values in the active layer mask",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            mask_handlers::handle_mask_invert,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.toggle",
+            "Toggle Layer Mask",
+            "Temporarily disable or re-enable the active layer mask",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "enabled": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            mask_handlers::handle_mask_toggle,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.update",
+            "Update Layer Mask Properties",
+            "Update layer mask density, inverted, linked, or enabled flags",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "enabled": { "type": "boolean" },
+                    "inverted": { "type": "boolean" },
+                    "density": { "type": "number" },
+                    "linked": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            mask_handlers::handle_mask_update,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.setTarget",
+            "Set Layer Edit Target",
+            "Switch active editing target between Layer Content and Layer Mask",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "target": { "type": "string", "enum": ["content", "mask"] }
+                },
+                "required": ["target"]
+            }),
+            has_active_doc,
+            mask_handlers::handle_mask_set_target,
+            false,
+        ),
+        cmd_schema(
+            "painter.layer.toggleClippingMask",
+            "Toggle Clipping Mask",
+            "Clip or release the active layer to the base layer below it",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "clip": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            mask_handlers::handle_layer_toggle_clipping_mask,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.addAdjustment",
+            "Add Adjustment Layer",
+            "Add a non-destructive adjustment layer (Brightness/Contrast, Levels, Hue/Saturation, Curves, Invert)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["brightness_contrast", "levels", "hue_saturation", "curves", "invert"] },
+                    "name": { "type": "string" }
+                },
+                "required": ["kind"]
+            }),
+            has_active_doc,
+            effects_handlers::handle_layer_add_adjustment,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.updateAdjustment",
+            "Update Adjustment Layer",
+            "Update parameters on an existing non-destructive adjustment layer",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            effects_handlers::handle_layer_update_adjustment,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.setEffects",
+            "Set Layer Effects",
+            "Configure non-destructive layer effects (Drop Shadow, Stroke, Color Overlay, Outer Glow)",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            effects_handlers::handle_layer_set_effects,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.clearEffects",
+            "Clear Layer Effects",
+            "Remove all layer effects from the active layer",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            effects_handlers::handle_layer_clear_effects,
+            true,
+        ),
+        cmd_schema(
+            "painter.effectsDialog.open",
+            "Layer Style Dialog",
+            "Open the Layer Style modal dialog for the active layer",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            effects_handlers::handle_effects_dialog_open,
             false,
         ),
     ]

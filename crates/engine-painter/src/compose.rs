@@ -1,13 +1,19 @@
 //! Bottom-to-top CPU multi-layer compositor and mip-pyramid generator (`L2`, zero GUI).
+//!
+//! Supports `LayerMask`, `Clipping Mask` (`clip_to_below`), non-destructive
+//! `LayerKind::Adjustment`, and `LayerEffects` (`Drop Shadow`, `Stroke`, `Color Overlay`, `Outer Glow`).
 
 use std::sync::Arc;
 
 use photon_cz_codecs::{DecodeBudget, MipLevel, build_mip_pyramid};
 use photon_cz_engine_ui::Rgba8;
 
+use crate::adjustment_layer::AdjustmentData;
 use crate::color::{BlendMode, composite_pixel, f32_to_rgba8, rgba8_to_f32};
 use crate::doc::{LayerKind, LayerNode, PainterDocument};
+use crate::effects::{StrokePosition, blur_alpha_u8, morph_alpha_u8};
 use crate::geom::PixelRect;
+use crate::mask::LayerMask;
 use crate::surface::{TILE_SIZE, TiledSurface};
 
 /// Composited RGBA8 image together with optional LOD pyramid for tiled GPU upload.
@@ -22,13 +28,36 @@ pub struct CompositeOutput {
     pub pyramid: Option<Arc<Vec<MipLevel>>>,
 }
 
+/// Shared canvas/region context passed through compositor helpers (keeps argument counts low).
+#[derive(Clone, Copy)]
+struct RegionCtx<'a> {
+    doc_width: u32,
+    doc_height: u32,
+    region: PixelRect,
+    clip_alpha: Option<&'a [u8]>,
+}
+
+impl<'a> RegionCtx<'a> {
+    #[inline]
+    fn clip_at(&self, wx: i32, wy: i32) -> u8 {
+        let Some(buf) = self.clip_alpha else {
+            return 255;
+        };
+        let rw = self.region.width() as usize;
+        let lx = (wx - self.region.x0) as usize;
+        let ly = (wy - self.region.y0) as usize;
+        buf.get(ly * rw + lx).copied().unwrap_or(0)
+    }
+}
+
 /// Flattens `doc` layers bottom-to-top into straight-alpha `width x height` RGBA8 bytes.
 pub fn flatten_document(doc: &PainterDocument) -> Vec<u8> {
     let w = doc.size.width;
     let h = doc.size.height;
     let mut canvas = vec![0u8; (w as usize).saturating_mul(h as usize).saturating_mul(4)];
     let full = PixelRect { x0: 0, y0: 0, x1: w as i32, y1: h as i32 };
-    composite_stack_region(&doc.layers, w, full, &mut canvas);
+    let ctx = RegionCtx { doc_width: w, doc_height: h, region: full, clip_alpha: None };
+    composite_stack_region(&doc.layers, ctx, &mut canvas);
     canvas
 }
 
@@ -45,7 +74,8 @@ pub fn flatten_document_region(doc: &PainterDocument, region: PixelRect, backdro
         let row_end = (wy as usize * w as usize + clipped.x1 as usize) * 4;
         backdrop[row_start..row_end].fill(0);
     }
-    composite_stack_region(&doc.layers, w, clipped, backdrop);
+    let ctx = RegionCtx { doc_width: w, doc_height: h, region: clipped, clip_alpha: None };
+    composite_stack_region(&doc.layers, ctx, backdrop);
 }
 
 /// Evaluates a single composited pixel `(x, y)` bottom-to-top without allocating a full buffer.
@@ -59,53 +89,77 @@ pub fn sample_document_pixel(doc: &PainterDocument, x: i32, y: i32) -> [u8; 4] {
 }
 
 fn sample_stack_pixel(layers: &[LayerNode], x: i32, y: i32, dst: &mut [u8; 4]) {
-    for layer in layers {
+    let mut i = 0;
+    while i < layers.len() {
+        let layer = &layers[i];
+        let mut end = i + 1;
+        while end < layers.len() && layers[end].clip_to_below {
+            end += 1;
+        }
         if !layer.visible || layer.opacity <= 0.0 {
+            i = end;
             continue;
         }
-        let opacity = layer.opacity.clamp(0.0, 1.0);
-        match &layer.kind {
-            LayerKind::Raster(surface) => {
-                let src = surface.read_pixel(x, y);
+        let base_alpha = sample_layer_pixel(layer, x, y, 255, dst);
+        for clipped in &layers[i + 1..end] {
+            if !clipped.visible || clipped.opacity <= 0.0 || base_alpha == 0 {
+                continue;
+            }
+            let _ = sample_layer_pixel(clipped, x, y, base_alpha, dst);
+        }
+        i = end;
+    }
+}
+
+fn sample_layer_pixel(layer: &LayerNode, x: i32, y: i32, clip_a: u8, dst: &mut [u8; 4]) -> u8 {
+    let opacity = layer.opacity.clamp(0.0, 1.0);
+    let mask_a = layer.mask.as_ref().map_or(255u8, |m| m.effective_alpha(x, y));
+    if mask_a == 0 || clip_a == 0 {
+        return 0;
+    }
+    match &layer.kind {
+        LayerKind::Adjustment(adj) => {
+            if dst[3] == 0 {
+                return 0;
+            }
+            let eff_op = opacity * (f32::from(mask_a) / 255.0) * (f32::from(clip_a) / 255.0);
+            let adjusted = adj.compile().eval_pixel(*dst);
+            let mut blended = composite_u8(layer.blend, *dst, adjusted, eff_op, x as u32, y as u32);
+            blended[3] = dst[3];
+            *dst = blended;
+            ((f32::from(dst[3]) * eff_op).round().clamp(0.0, 255.0)) as u8
+        }
+        LayerKind::Group { children, pass_through } => {
+            if (*pass_through || layer.blend == BlendMode::PassThrough)
+                && (opacity - 1.0).abs() < 1e-4
+                && layer.mask.is_none()
+                && clip_a == 255
+            {
+                sample_stack_pixel(children, x, y, dst);
+                255
+            } else {
+                let mut isolated = [0u8; 4];
+                sample_stack_pixel(children, x, y, &mut isolated);
+                let src = apply_alpha_scales(isolated, mask_a, clip_a);
                 if src[3] > 0 {
                     *dst = composite_u8(layer.blend, *dst, src, opacity, x as u32, y as u32);
                 }
+                ((f32::from(src[3]) * opacity).round().clamp(0.0, 255.0)) as u8
             }
-            LayerKind::Vector(vec_data) => {
-                let src = vec_data.cache.read_pixel(x, y);
-                if src[3] > 0 {
-                    *dst = composite_u8(layer.blend, *dst, src, opacity, x as u32, y as u32);
-                }
+        }
+        _ => {
+            let raw = match &layer.kind {
+                LayerKind::Raster(s) => s.read_pixel(x, y),
+                LayerKind::Vector(v) => v.cache.read_pixel(x, y),
+                LayerKind::Text(t) => t.cache.read_pixel(x, y),
+                LayerKind::SolidFill { color } => [color.r, color.g, color.b, color.a],
+                LayerKind::Group { .. } | LayerKind::Adjustment(_) => [0, 0, 0, 0],
+            };
+            let src = apply_alpha_scales(raw, mask_a, clip_a);
+            if src[3] > 0 {
+                *dst = composite_u8(layer.blend, *dst, src, opacity, x as u32, y as u32);
             }
-            LayerKind::Text(text_data) => {
-                let src = text_data.cache.read_pixel(x, y);
-                if src[3] > 0 {
-                    *dst = composite_u8(layer.blend, *dst, src, opacity, x as u32, y as u32);
-                }
-            }
-            LayerKind::SolidFill { color } => {
-                if color.a > 0 {
-                    *dst = composite_u8(
-                        layer.blend,
-                        *dst,
-                        [color.r, color.g, color.b, color.a],
-                        opacity,
-                        x as u32,
-                        y as u32,
-                    );
-                }
-            }
-            LayerKind::Group { children, pass_through } => {
-                if (*pass_through || layer.blend == BlendMode::PassThrough) && (opacity - 1.0).abs() < 1e-4 {
-                    sample_stack_pixel(children, x, y, dst);
-                } else {
-                    let mut isolated = [0u8; 4];
-                    sample_stack_pixel(children, x, y, &mut isolated);
-                    if isolated[3] > 0 {
-                        *dst = composite_u8(layer.blend, *dst, isolated, opacity, x as u32, y as u32);
-                    }
-                }
-            }
+            ((f32::from(src[3]) * opacity).round().clamp(0.0, 255.0)) as u8
         }
     }
 }
@@ -143,34 +197,372 @@ pub fn build_document_composite(doc: &PainterDocument) -> CompositeOutput {
     }
 }
 
-fn composite_stack_region(layers: &[LayerNode], doc_width: u32, region: PixelRect, backdrop: &mut [u8]) {
-    for layer in layers {
-        if !layer.visible || layer.opacity <= 0.0 {
+fn composite_stack_region(layers: &[LayerNode], ctx: RegionCtx<'_>, backdrop: &mut [u8]) {
+    let mut i = 0;
+    while i < layers.len() {
+        let base = &layers[i];
+        let mut end = i + 1;
+        while end < layers.len() && layers[end].clip_to_below {
+            end += 1;
+        }
+        if !base.visible || base.opacity <= 0.0 {
+            i = end;
             continue;
         }
-        let opacity = layer.opacity.clamp(0.0, 1.0);
-        match &layer.kind {
-            LayerKind::Raster(surface) => {
-                composite_surface_region(surface, layer.blend, opacity, doc_width, region, backdrop);
+        if end == i + 1 {
+            composite_single_layer(base, ctx, backdrop);
+        } else {
+            let base_alpha = compute_layer_region_alpha(base, ctx);
+            composite_single_layer(base, ctx, backdrop);
+            let clipped_ctx = RegionCtx { clip_alpha: Some(&base_alpha), ..ctx };
+            for child in &layers[i + 1..end] {
+                if !child.visible || child.opacity <= 0.0 {
+                    continue;
+                }
+                composite_single_layer(child, clipped_ctx, backdrop);
             }
-            LayerKind::Vector(vec_data) => {
-                composite_surface_region(&vec_data.cache, layer.blend, opacity, doc_width, region, backdrop);
+        }
+        i = end;
+    }
+}
+
+fn compute_layer_region_alpha(layer: &LayerNode, ctx: RegionCtx<'_>) -> Vec<u8> {
+    let rw = ctx.region.width() as usize;
+    let rh = ctx.region.height() as usize;
+    let mut out = vec![0u8; rw * rh];
+    let opacity = layer.opacity.clamp(0.0, 1.0);
+    let mask = layer.mask.as_ref();
+
+    if let LayerKind::Group { children, .. } = &layer.kind {
+        let mut isolated = vec![0u8; (ctx.doc_width as usize) * (ctx.doc_height as usize) * 4];
+        let iso_ctx = RegionCtx { clip_alpha: None, ..ctx };
+        composite_stack_region(children, iso_ctx, &mut isolated);
+        for wy in ctx.region.y0..ctx.region.y1 {
+            let ly = (wy - ctx.region.y0) as usize;
+            let doc_row = (wy as usize) * (ctx.doc_width as usize);
+            for wx in ctx.region.x0..ctx.region.x1 {
+                let lx = (wx - ctx.region.x0) as usize;
+                let a = isolated[(doc_row + wx as usize) * 4 + 3];
+                let ma = mask.map_or(255u8, |m| m.effective_alpha(wx, wy));
+                let ca = ctx.clip_at(wx, wy);
+                let combined = scale_u8_u8(scale_u8_u8(a, ma), ca);
+                out[ly * rw + lx] = (f32::from(combined) * opacity).round().clamp(0.0, 255.0) as u8;
             }
-            LayerKind::Text(text_data) => {
-                composite_surface_region(&text_data.cache, layer.blend, opacity, doc_width, region, backdrop);
+        }
+        return out;
+    }
+
+    for wy in ctx.region.y0..ctx.region.y1 {
+        let ly = (wy - ctx.region.y0) as usize;
+        for wx in ctx.region.x0..ctx.region.x1 {
+            let lx = (wx - ctx.region.x0) as usize;
+            let raw_a = match &layer.kind {
+                LayerKind::Raster(s) => s.read_pixel(wx, wy)[3],
+                LayerKind::Vector(v) => v.cache.read_pixel(wx, wy)[3],
+                LayerKind::Text(t) => t.cache.read_pixel(wx, wy)[3],
+                LayerKind::SolidFill { color } => color.a,
+                LayerKind::Adjustment(_) => 255,
+                LayerKind::Group { .. } => 0,
+            };
+            if raw_a == 0 {
+                continue;
             }
-            LayerKind::SolidFill { color } => {
-                composite_solid_region(*color, layer.blend, opacity, doc_width, region, backdrop);
+            let ma = mask.map_or(255u8, |m| m.effective_alpha(wx, wy));
+            let ca = ctx.clip_at(wx, wy);
+            let combined = scale_u8_u8(scale_u8_u8(raw_a, ma), ca);
+            out[ly * rw + lx] = (f32::from(combined) * opacity).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    out
+}
+
+fn composite_single_layer(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop: &mut [u8]) {
+    let opacity = layer.opacity.clamp(0.0, 1.0);
+    if layer.effects.has_any_enabled() && !matches!(layer.kind, LayerKind::Adjustment(_)) {
+        composite_layer_with_effects(layer, ctx, backdrop);
+        return;
+    }
+    let mask = layer.mask.as_ref();
+    match &layer.kind {
+        LayerKind::Raster(surface) => {
+            composite_surface_region(surface, layer.blend, opacity, mask, ctx, backdrop);
+        }
+        LayerKind::Vector(vec_data) => {
+            composite_surface_region(&vec_data.cache, layer.blend, opacity, mask, ctx, backdrop);
+        }
+        LayerKind::Text(text_data) => {
+            composite_surface_region(&text_data.cache, layer.blend, opacity, mask, ctx, backdrop);
+        }
+        LayerKind::SolidFill { color } => {
+            composite_solid_region(*color, layer.blend, opacity, mask, ctx, backdrop);
+        }
+        LayerKind::Adjustment(adj) => {
+            composite_adjustment_region(adj, layer.blend, opacity, mask, ctx, backdrop);
+        }
+        LayerKind::Group { children, pass_through } => {
+            if (*pass_through || layer.blend == BlendMode::PassThrough)
+                && (opacity - 1.0).abs() < 1e-4
+                && mask.is_none()
+                && ctx.clip_alpha.is_none()
+            {
+                composite_stack_region(children, ctx, backdrop);
+            } else {
+                let mut isolated = vec![0u8; backdrop.len()];
+                let iso_ctx = RegionCtx { clip_alpha: None, ..ctx };
+                composite_stack_region(children, iso_ctx, &mut isolated);
+                composite_buffer_region(&isolated, layer.blend, opacity, mask, ctx, backdrop);
             }
-            LayerKind::Group { children, pass_through } => {
-                if (*pass_through || layer.blend == BlendMode::PassThrough) && (opacity - 1.0).abs() < 1e-4 {
-                    composite_stack_region(children, doc_width, region, backdrop);
-                } else {
-                    let mut isolated = vec![0u8; backdrop.len()];
-                    composite_stack_region(children, doc_width, region, &mut isolated);
-                    composite_buffer_region(&isolated, layer.blend, opacity, doc_width, region, backdrop);
+        }
+    }
+}
+
+fn composite_adjustment_region(
+    adj: &AdjustmentData,
+    mode: BlendMode,
+    opacity: f32,
+    mask: Option<&LayerMask>,
+    ctx: RegionCtx<'_>,
+    backdrop: &mut [u8],
+) {
+    let compiled = adj.compile();
+    for wy in ctx.region.y0..ctx.region.y1 {
+        let row = (wy as usize) * (ctx.doc_width as usize);
+        for wx in ctx.region.x0..ctx.region.x1 {
+            let di = (row + wx as usize) * 4;
+            let dst = [backdrop[di], backdrop[di + 1], backdrop[di + 2], backdrop[di + 3]];
+            if dst[3] == 0 {
+                continue;
+            }
+            let ma = mask.map_or(255u8, |m| m.effective_alpha(wx, wy));
+            let ca = ctx.clip_at(wx, wy);
+            if ma == 0 || ca == 0 {
+                continue;
+            }
+            let eff_op = opacity * (f32::from(ma) / 255.0) * (f32::from(ca) / 255.0);
+            let adjusted = compiled.eval_pixel(dst);
+            let mut blended = composite_u8(mode, dst, adjusted, eff_op, wx as u32, wy as u32);
+            blended[3] = dst[3];
+            backdrop[di..di + 4].copy_from_slice(&blended);
+        }
+    }
+}
+
+fn composite_layer_with_effects(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop: &mut [u8]) {
+    let fx = &layer.effects;
+    let pad = fx.max_pad();
+    let padded = PixelRect {
+        x0: (ctx.region.x0 - pad).max(0),
+        y0: (ctx.region.y0 - pad).max(0),
+        x1: (ctx.region.x1 + pad).min(ctx.doc_width as i32),
+        y1: (ctx.region.y1 + pad).min(ctx.doc_height as i32),
+    };
+    let pw = padded.width() as usize;
+    let ph = padded.height() as usize;
+    if pw == 0 || ph == 0 {
+        return;
+    }
+
+    let mut layer_rgba = vec![0u8; pw * ph * 4];
+    let mut src_alpha = vec![0u8; pw * ph];
+    rasterize_layer_to_local(layer, padded, ctx.doc_width, ctx.doc_height, &mut layer_rgba, &mut src_alpha);
+
+    let layer_op = layer.opacity.clamp(0.0, 1.0);
+
+    // 1. Drop Shadow (behind layer)
+    if fx.drop_shadow.enabled && fx.drop_shadow.opacity > 0.0 {
+        let ds = fx.drop_shadow;
+        let rad = ds.angle_deg.to_radians();
+        let ox = (-rad.cos() * ds.distance).round() as isize;
+        let oy = (rad.sin() * ds.distance).round() as isize;
+        let mut shifted = vec![0u8; pw * ph];
+        for y in 0..ph {
+            let sy = y as isize - oy;
+            if sy < 0 || sy >= ph as isize {
+                continue;
+            }
+            for x in 0..pw {
+                let sx = x as isize - ox;
+                if sx >= 0 && sx < pw as isize {
+                    shifted[y * pw + x] = src_alpha[sy as usize * pw + sx as usize];
                 }
             }
+        }
+        let blurred = blur_alpha_u8(&shifted, pw, ph, ds.blur_radius);
+        composite_effect_alpha(&blurred, padded, ds.color, ds.blend, ds.opacity * layer_op, ctx, backdrop);
+    }
+
+    // 2. Outer Glow (behind layer)
+    if fx.outer_glow.enabled && fx.outer_glow.opacity > 0.0 {
+        let og = fx.outer_glow;
+        let spread =
+            if og.spread > 0.5 { morph_alpha_u8(&src_alpha, pw, ph, og.spread, true) } else { src_alpha.clone() };
+        let mut glow = blur_alpha_u8(&spread, pw, ph, og.blur_radius);
+        for (g, &sa) in glow.iter_mut().zip(src_alpha.iter()) {
+            *g = ((u16::from(*g) * u16::from(255 - sa) + 127) / 255) as u8;
+        }
+        composite_effect_alpha(&glow, padded, og.color, og.blend, og.opacity * layer_op, ctx, backdrop);
+    }
+
+    // 3. Layer Content (+ Color Overlay)
+    if fx.color_overlay.enabled && fx.color_overlay.opacity > 0.0 {
+        let co = fx.color_overlay;
+        let co_px = [co.color.r, co.color.g, co.color.b, 255];
+        for py in 0..ph {
+            let wy = (padded.y0 + py as i32) as u32;
+            for px in 0..pw {
+                let idx = (py * pw + px) * 4;
+                let a = layer_rgba[idx + 3];
+                if a == 0 {
+                    continue;
+                }
+                let wx = (padded.x0 + px as i32) as u32;
+                let base_px = [layer_rgba[idx], layer_rgba[idx + 1], layer_rgba[idx + 2], 255];
+                let over = composite_u8(co.blend, base_px, co_px, co.opacity, wx, wy);
+                layer_rgba[idx] = over[0];
+                layer_rgba[idx + 1] = over[1];
+                layer_rgba[idx + 2] = over[2];
+            }
+        }
+    }
+    composite_local_rgba(&layer_rgba, padded, layer.blend, layer_op, ctx, backdrop);
+
+    // 4. Stroke (on top)
+    if fx.stroke.enabled && fx.stroke.opacity > 0.0 && fx.stroke.size >= 0.5 {
+        let st = fx.stroke;
+        let stroke_a = match st.position {
+            StrokePosition::Outside => {
+                let dil = morph_alpha_u8(&src_alpha, pw, ph, st.size, true);
+                dil.iter().zip(src_alpha.iter()).map(|(&d, &s)| d.saturating_sub(s)).collect::<Vec<u8>>()
+            }
+            StrokePosition::Inside => {
+                let ero = morph_alpha_u8(&src_alpha, pw, ph, st.size, false);
+                src_alpha.iter().zip(ero.iter()).map(|(&s, &e)| s.saturating_sub(e)).collect::<Vec<u8>>()
+            }
+            StrokePosition::Center => {
+                let half = (st.size * 0.5).max(0.5);
+                let dil = morph_alpha_u8(&src_alpha, pw, ph, half, true);
+                let ero = morph_alpha_u8(&src_alpha, pw, ph, half, false);
+                dil.iter().zip(ero.iter()).map(|(&d, &e)| d.saturating_sub(e)).collect::<Vec<u8>>()
+            }
+        };
+        composite_effect_alpha(&stroke_a, padded, st.color, st.blend, st.opacity * layer_op, ctx, backdrop);
+    }
+}
+
+fn rasterize_layer_to_local(
+    layer: &LayerNode,
+    padded: PixelRect,
+    doc_width: u32,
+    doc_height: u32,
+    out_rgba: &mut [u8],
+    out_alpha: &mut [u8],
+) {
+    let pw = padded.width() as usize;
+    let mask = layer.mask.as_ref();
+    if let LayerKind::Group { children, .. } = &layer.kind {
+        let mut isolated = vec![0u8; (doc_width as usize) * (doc_height as usize) * 4];
+        let iso_ctx = RegionCtx { doc_width, doc_height, region: padded, clip_alpha: None };
+        composite_stack_region(children, iso_ctx, &mut isolated);
+        for wy in padded.y0..padded.y1 {
+            let ly = (wy - padded.y0) as usize;
+            let doc_row = (wy as usize) * (doc_width as usize);
+            for wx in padded.x0..padded.x1 {
+                let lx = (wx - padded.x0) as usize;
+                let si = (doc_row + wx as usize) * 4;
+                let ma = mask.map_or(255u8, |m| m.effective_alpha(wx, wy));
+                let a = scale_u8_u8(isolated[si + 3], ma);
+                let di = (ly * pw + lx) * 4;
+                out_rgba[di..di + 4].copy_from_slice(&[isolated[si], isolated[si + 1], isolated[si + 2], a]);
+                out_alpha[ly * pw + lx] = a;
+            }
+        }
+        return;
+    }
+
+    for wy in padded.y0..padded.y1 {
+        let ly = (wy - padded.y0) as usize;
+        for wx in padded.x0..padded.x1 {
+            let lx = (wx - padded.x0) as usize;
+            let raw = match &layer.kind {
+                LayerKind::Raster(s) => s.read_pixel(wx, wy),
+                LayerKind::Vector(v) => v.cache.read_pixel(wx, wy),
+                LayerKind::Text(t) => t.cache.read_pixel(wx, wy),
+                LayerKind::SolidFill { color } => [color.r, color.g, color.b, color.a],
+                LayerKind::Group { .. } | LayerKind::Adjustment(_) => [0, 0, 0, 0],
+            };
+            if raw[3] == 0 {
+                continue;
+            }
+            let ma = mask.map_or(255u8, |m| m.effective_alpha(wx, wy));
+            let a = scale_u8_u8(raw[3], ma);
+            let di = (ly * pw + lx) * 4;
+            out_rgba[di..di + 4].copy_from_slice(&[raw[0], raw[1], raw[2], a]);
+            out_alpha[ly * pw + lx] = a;
+        }
+    }
+}
+
+fn composite_effect_alpha(
+    alpha_buf: &[u8],
+    padded: PixelRect,
+    color: Rgba8,
+    mode: BlendMode,
+    opacity: f32,
+    ctx: RegionCtx<'_>,
+    backdrop: &mut [u8],
+) {
+    let pw = padded.width() as usize;
+    for wy in ctx.region.y0..ctx.region.y1 {
+        let py = (wy - padded.y0) as usize;
+        let doc_row = (wy as usize) * (ctx.doc_width as usize);
+        for wx in ctx.region.x0..ctx.region.x1 {
+            let px = (wx - padded.x0) as usize;
+            let a = alpha_buf[py * pw + px];
+            if a == 0 {
+                continue;
+            }
+            let ca = ctx.clip_at(wx, wy);
+            let eff_a = scale_u8_u8(a, ca);
+            if eff_a == 0 {
+                continue;
+            }
+            let src = [color.r, color.g, color.b, eff_a];
+            let di = (doc_row + wx as usize) * 4;
+            let dst = [backdrop[di], backdrop[di + 1], backdrop[di + 2], backdrop[di + 3]];
+            let blended = composite_u8(mode, dst, src, opacity, wx as u32, wy as u32);
+            backdrop[di..di + 4].copy_from_slice(&blended);
+        }
+    }
+}
+
+fn composite_local_rgba(
+    local: &[u8],
+    padded: PixelRect,
+    mode: BlendMode,
+    opacity: f32,
+    ctx: RegionCtx<'_>,
+    backdrop: &mut [u8],
+) {
+    let pw = padded.width() as usize;
+    for wy in ctx.region.y0..ctx.region.y1 {
+        let py = (wy - padded.y0) as usize;
+        let doc_row = (wy as usize) * (ctx.doc_width as usize);
+        for wx in ctx.region.x0..ctx.region.x1 {
+            let px = (wx - padded.x0) as usize;
+            let si = (py * pw + px) * 4;
+            let sa = local[si + 3];
+            if sa == 0 {
+                continue;
+            }
+            let eff_a = scale_u8_u8(sa, ctx.clip_at(wx, wy));
+            if eff_a == 0 {
+                continue;
+            }
+            let src = [local[si], local[si + 1], local[si + 2], eff_a];
+            let di = (doc_row + wx as usize) * 4;
+            let dst = [backdrop[di], backdrop[di + 1], backdrop[di + 2], backdrop[di + 3]];
+            let blended = composite_u8(mode, dst, src, opacity, wx as u32, wy as u32);
+            backdrop[di..di + 4].copy_from_slice(&blended);
         }
     }
 }
@@ -179,25 +571,25 @@ fn composite_surface_region(
     surface: &TiledSurface,
     mode: BlendMode,
     opacity: f32,
-    doc_width: u32,
-    region: PixelRect,
+    mask: Option<&LayerMask>,
+    ctx: RegionCtx<'_>,
     backdrop: &mut [u8],
 ) {
     let tile_side = TILE_SIZE as i32;
     for (&(tx, ty), tile) in surface.tiles() {
         let tile_left = tx * tile_side;
         let tile_top = ty * tile_side;
-        let ix0 = tile_left.max(region.x0);
-        let iy0 = tile_top.max(region.y0);
-        let ix1 = (tile_left + tile_side).min(region.x1);
-        let iy1 = (tile_top + tile_side).min(region.y1);
+        let ix0 = tile_left.max(ctx.region.x0);
+        let iy0 = tile_top.max(ctx.region.y0);
+        let ix1 = (tile_left + tile_side).min(ctx.region.x1);
+        let iy1 = (tile_top + tile_side).min(ctx.region.y1);
         if ix0 >= ix1 || iy0 >= iy1 {
             continue;
         }
         for wy in iy0..iy1 {
             let ly = (wy - tile_top) as usize;
             let row_tile = ly * TILE_SIZE;
-            let row_doc = (wy as usize) * (doc_width as usize);
+            let row_doc = (wy as usize) * (ctx.doc_width as usize);
             for wx in ix0..ix1 {
                 let lx = (wx - tile_left) as usize;
                 let si = (row_tile + lx) * 4;
@@ -205,7 +597,13 @@ fn composite_surface_region(
                 if sa == 0 {
                     continue;
                 }
-                let src = [tile[si], tile[si + 1], tile[si + 2], sa];
+                let ma = mask.map_or(255u8, |m| m.effective_alpha(wx, wy));
+                let ca = ctx.clip_at(wx, wy);
+                let eff_a = scale_u8_u8(scale_u8_u8(sa, ma), ca);
+                if eff_a == 0 {
+                    continue;
+                }
+                let src = [tile[si], tile[si + 1], tile[si + 2], eff_a];
                 let di = (row_doc + wx as usize) * 4;
                 let dst = [backdrop[di], backdrop[di + 1], backdrop[di + 2], backdrop[di + 3]];
                 let blended = composite_u8(mode, dst, src, opacity, wx as u32, wy as u32);
@@ -219,17 +617,23 @@ fn composite_solid_region(
     color: Rgba8,
     mode: BlendMode,
     opacity: f32,
-    doc_width: u32,
-    region: PixelRect,
+    mask: Option<&LayerMask>,
+    ctx: RegionCtx<'_>,
     backdrop: &mut [u8],
 ) {
     if color.a == 0 {
         return;
     }
-    let src = [color.r, color.g, color.b, color.a];
-    for wy in region.y0..region.y1 {
-        let row = (wy as usize) * (doc_width as usize);
-        for wx in region.x0..region.x1 {
+    for wy in ctx.region.y0..ctx.region.y1 {
+        let row = (wy as usize) * (ctx.doc_width as usize);
+        for wx in ctx.region.x0..ctx.region.x1 {
+            let ma = mask.map_or(255u8, |m| m.effective_alpha(wx, wy));
+            let ca = ctx.clip_at(wx, wy);
+            let eff_a = scale_u8_u8(scale_u8_u8(color.a, ma), ca);
+            if eff_a == 0 {
+                continue;
+            }
+            let src = [color.r, color.g, color.b, eff_a];
             let di = (row + wx as usize) * 4;
             let dst = [backdrop[di], backdrop[di + 1], backdrop[di + 2], backdrop[di + 3]];
             let blended = composite_u8(mode, dst, src, opacity, wx as u32, wy as u32);
@@ -242,24 +646,47 @@ fn composite_buffer_region(
     src_buf: &[u8],
     mode: BlendMode,
     opacity: f32,
-    doc_width: u32,
-    region: PixelRect,
+    mask: Option<&LayerMask>,
+    ctx: RegionCtx<'_>,
     backdrop: &mut [u8],
 ) {
-    for wy in region.y0..region.y1 {
-        let row = (wy as usize) * (doc_width as usize);
-        for wx in region.x0..region.x1 {
+    for wy in ctx.region.y0..ctx.region.y1 {
+        let row = (wy as usize) * (ctx.doc_width as usize);
+        for wx in ctx.region.x0..ctx.region.x1 {
             let i = (row + wx as usize) * 4;
             let sa = src_buf[i + 3];
             if sa == 0 {
                 continue;
             }
-            let src = [src_buf[i], src_buf[i + 1], src_buf[i + 2], sa];
+            let ma = mask.map_or(255u8, |m| m.effective_alpha(wx, wy));
+            let ca = ctx.clip_at(wx, wy);
+            let eff_a = scale_u8_u8(scale_u8_u8(sa, ma), ca);
+            if eff_a == 0 {
+                continue;
+            }
+            let src = [src_buf[i], src_buf[i + 1], src_buf[i + 2], eff_a];
             let dst = [backdrop[i], backdrop[i + 1], backdrop[i + 2], backdrop[i + 3]];
             let blended = composite_u8(mode, dst, src, opacity, wx as u32, wy as u32);
             backdrop[i..i + 4].copy_from_slice(&blended);
         }
     }
+}
+
+#[inline]
+fn scale_u8_u8(a: u8, b: u8) -> u8 {
+    if b == 255 {
+        return a;
+    }
+    if b == 0 || a == 0 {
+        return 0;
+    }
+    ((u16::from(a) * u16::from(b) + 127) / 255) as u8
+}
+
+#[inline]
+fn apply_alpha_scales(mut px: [u8; 4], mask_a: u8, clip_a: u8) -> [u8; 4] {
+    px[3] = scale_u8_u8(scale_u8_u8(px[3], mask_a), clip_a);
+    px
 }
 
 #[inline]
@@ -284,29 +711,24 @@ mod tests {
         let mut doc = PainterDocument::new(1, "Test", PixelSize { width: 4, height: 4 }, 72, Rgba8::rgb(255, 255, 255));
         let red_surface =
             TiledSurface::solid_rect(PixelRect { x0: 0, y0: 0, x1: 4, y1: 4 }, Rgba8::rgba(255, 0, 0, 255));
-        doc.layers.push(LayerNode {
-            id: 2,
-            name: "Multiply Red".to_string(),
-            visible: true,
-            locked: false,
-            opacity: 1.0,
-            blend: BlendMode::Multiply,
-            kind: LayerKind::Raster(red_surface),
-        });
+        let mut red_layer = LayerNode::new(2, "Multiply Red", LayerKind::Raster(red_surface));
+        red_layer.blend = BlendMode::Multiply;
+        doc.layers.push(red_layer);
         let flat = flatten_document(&doc);
         assert_eq!(&flat[0..4], &[255, 0, 0, 255]);
 
         // Semi-transparent layer over white
         doc.layers[1].blend = BlendMode::Normal;
         doc.layers[1].opacity = 0.5;
-        let half = flatten_document(&doc);
-        assert_eq!(half[0], 255);
-        assert!((i16::from(half[1]) - 128).abs() <= 1);
-        assert_eq!(half[3], 255);
+        let flat_half = flatten_document(&doc);
+        assert_eq!(flat_half[0], 255);
+        assert!((i16::from(flat_half[1]) - 128).abs() <= 1);
+        assert!((i16::from(flat_half[2]) - 128).abs() <= 1);
+        assert_eq!(flat_half[3], 255);
 
-        // Hide background -> red transparent over empty backdrop
-        doc.layers[0].visible = false;
-        let transparent_bg = flatten_document(&doc);
-        assert!((i16::from(transparent_bg[3]) - 128).abs() <= 1);
+        // Hidden layer restores background
+        doc.layers[1].visible = false;
+        let flat_hidden = flatten_document(&doc);
+        assert_eq!(&flat_hidden[0..4], &[255, 255, 255, 255]);
     }
 }

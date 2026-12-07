@@ -28,7 +28,7 @@ impl SampleBuffer {
                             LayerKind::Vector(v) => v.cache.read_pixel(x, y),
                             LayerKind::Text(t) => t.cache.read_pixel(x, y),
                             LayerKind::SolidFill { color } => [color.r, color.g, color.b, color.a],
-                            LayerKind::Group { .. } => [0, 0, 0, 0],
+                            LayerKind::Group { .. } | LayerKind::Adjustment(_) => [0, 0, 0, 0],
                         };
                         let off = (y as usize * size.width as usize + x as usize) * 4;
                         buf[off..off + 4].copy_from_slice(&px);

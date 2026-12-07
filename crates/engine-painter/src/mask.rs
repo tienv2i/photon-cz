@@ -1,0 +1,451 @@
+//! Non-destructive 8-bit sparse tiled `LayerMask` (`256x256` tiles, `L2`, zero GUI).
+//!
+//! Supports Reveal All (`default_value = 255`), Hide All (`default_value = 0`),
+//! selection-derived masks, brush/eraser/fill/gradient painting directly into the mask,
+//! `density` / `inverted` / `enabled` / `linked` properties, and `Apply Mask` baking.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use photon_cz_engine_ui::Rgba8;
+use serde::{Deserialize, Serialize};
+
+use crate::geom::{PixelRect, PixelSize};
+use crate::gradient::{GradientKind, GradientParams};
+use crate::paint::{BrushParams, StrokePoint};
+use crate::quick_mask::luma01;
+use crate::selection::SelectionMask;
+use crate::surface::{TILE_SIZE, TiledSurface};
+
+const MASK_TILE_LEN: usize = TILE_SIZE * TILE_SIZE;
+
+/// Which pixel target receives paint/fill/gradient operations on the active layer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerEditTarget {
+    #[default]
+    Content,
+    Mask,
+}
+
+impl LayerEditTarget {
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Content => "content",
+            Self::Mask => "mask",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "content" | "layer" | "rgb" => Some(Self::Content),
+            "mask" | "layer_mask" => Some(Self::Mask),
+            _ => None,
+        }
+    }
+}
+
+/// Non-destructive 8-bit sparse tiled layer mask (`256x256` tiles).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LayerMask {
+    /// Sparse `256x256` single-channel tiles (`0` = hidden, `255` = revealed).
+    pub tiles: BTreeMap<(i32, i32), Arc<Vec<u8>>>,
+    /// Implicit value outside populated tiles (`255` = Reveal All, `0` = Hide All).
+    pub default_value: u8,
+    /// When `false`, the mask is temporarily bypassed (effective alpha = `255`).
+    pub enabled: bool,
+    /// When `true`, mask values are logically inverted (`255 - v`) during compositing.
+    pub inverted: bool,
+    /// Mask strength `0.0..=1.0` (`1.0` = full mask effect, `0.0` = fully transparent mask).
+    pub density: f32,
+    /// Whether moving/transforming the layer moves the mask together.
+    pub linked: bool,
+}
+
+impl Default for LayerMask {
+    fn default() -> Self {
+        Self::reveal_all()
+    }
+}
+
+impl LayerMask {
+    /// Creates an all-white (Reveal All) mask.
+    pub fn reveal_all() -> Self {
+        Self { tiles: BTreeMap::new(), default_value: 255, enabled: true, inverted: false, density: 1.0, linked: true }
+    }
+
+    /// Creates an all-black (Hide All) mask.
+    pub fn hide_all() -> Self {
+        Self { tiles: BTreeMap::new(), default_value: 0, enabled: true, inverted: false, density: 1.0, linked: true }
+    }
+
+    /// Creates a mask initialized from a [`SelectionMask`] (selected = white, unselected = black).
+    pub fn from_selection(sel: &SelectionMask) -> Self {
+        Self { tiles: sel.tiles.clone(), default_value: 0, enabled: true, inverted: false, density: 1.0, linked: true }
+    }
+
+    /// Creates a mask from dense single-channel bytes placed at `(offset_x, offset_y)`.
+    pub fn from_gray_offset(
+        offset_x: i32,
+        offset_y: i32,
+        width: u32,
+        height: u32,
+        gray: &[u8],
+        default_value: u8,
+    ) -> Self {
+        let mut mask =
+            Self { tiles: BTreeMap::new(), default_value, enabled: true, inverted: false, density: 1.0, linked: true };
+        let expected = (width as usize).saturating_mul(height as usize);
+        if width == 0 || height == 0 || gray.len() < expected {
+            return mask;
+        }
+        for sy in 0..height {
+            let row = (sy as usize) * (width as usize);
+            let wy = offset_y + sy as i32;
+            for sx in 0..width {
+                let v = gray[row + sx as usize];
+                if v != default_value {
+                    mask.write_raw_byte(offset_x + sx as i32, wy, v);
+                }
+            }
+        }
+        mask
+    }
+
+    /// Exports the raw mask values (`0..=255`, without applying `enabled`/`inverted`/`density`)
+    /// into a dense `width x height` grayscale buffer for `(0, 0)..(width, height)`.
+    pub fn to_raw_gray(&self, width: u32, height: u32) -> Vec<u8> {
+        let mut out = vec![self.default_value; (width as usize).saturating_mul(height as usize)];
+        for wy in 0..height as i32 {
+            let row = (wy as usize) * (width as usize);
+            for wx in 0..width as i32 {
+                out[row + wx as usize] = self.raw_byte_at(wx, wy);
+            }
+        }
+        out
+    }
+
+    /// Raw stored byte at `(x, y)` before `enabled`/`inverted`/`density`.
+    #[inline]
+    pub fn raw_byte_at(&self, x: i32, y: i32) -> u8 {
+        let tx = x.div_euclid(TILE_SIZE as i32);
+        let ty = y.div_euclid(TILE_SIZE as i32);
+        let Some(tile) = self.tiles.get(&(tx, ty)) else {
+            return self.default_value;
+        };
+        let lx = x.rem_euclid(TILE_SIZE as i32) as usize;
+        let ly = y.rem_euclid(TILE_SIZE as i32) as usize;
+        tile[ly * TILE_SIZE + lx]
+    }
+
+    /// Effective alpha multiplier `0..=255` at `(x, y)` honoring `enabled`, `inverted`, and `density`.
+    #[inline]
+    pub fn effective_alpha(&self, x: i32, y: i32) -> u8 {
+        if !self.enabled {
+            return 255;
+        }
+        let raw = self.raw_byte_at(x, y);
+        let v = if self.inverted { 255 - raw } else { raw };
+        let d = self.density.clamp(0.0, 1.0);
+        if (d - 1.0).abs() < 1e-4 {
+            v
+        } else {
+            let hidden = f32::from(255 - v) * d;
+            (255.0 - hidden).round().clamp(0.0, 255.0) as u8
+        }
+    }
+
+    /// Copy-on-write mutable access to tile `(tx, ty)`, initializing with `default_value` if absent.
+    pub fn tile_mut(&mut self, tx: i32, ty: i32) -> &mut Vec<u8> {
+        let def = self.default_value;
+        let entry = self.tiles.entry((tx, ty)).or_insert_with(|| Arc::new(vec![def; MASK_TILE_LEN]));
+        Arc::make_mut(entry)
+    }
+
+    /// Writes a single raw byte at `(x, y)` via Copy-on-Write.
+    pub fn write_raw_byte(&mut self, x: i32, y: i32, value: u8) {
+        let tx = x.div_euclid(TILE_SIZE as i32);
+        let ty = y.div_euclid(TILE_SIZE as i32);
+        if value == self.default_value && !self.tiles.contains_key(&(tx, ty)) {
+            return;
+        }
+        let tile = self.tile_mut(tx, ty);
+        let lx = x.rem_euclid(TILE_SIZE as i32) as usize;
+        let ly = y.rem_euclid(TILE_SIZE as i32) as usize;
+        tile[ly * TILE_SIZE + lx] = value;
+    }
+
+    /// Drops tile `(tx, ty)` if every byte matches `default_value`.
+    pub fn prune_if_default(&mut self, tx: i32, ty: i32) {
+        let def = self.default_value;
+        let is_def = self.tiles.get(&(tx, ty)).is_some_and(|buf| buf.iter().all(|&b| b == def));
+        if is_def {
+            self.tiles.remove(&(tx, ty));
+        }
+    }
+
+    /// Destructively inverts all stored mask pixels (`255 - v`) and `default_value`.
+    pub fn invert_pixels(&mut self) {
+        self.default_value = 255 - self.default_value;
+        for tile in self.tiles.values_mut() {
+            let buf = Arc::make_mut(tile);
+            for b in buf.iter_mut() {
+                *b = 255 - *b;
+            }
+        }
+    }
+
+    /// Paints a single circular dab with `target_gray` (`0..=255`) into the mask.
+    pub fn paint_dab(&mut self, dab: MaskDab, size: PixelSize, selection: Option<&SelectionMask>) -> PixelRect {
+        let r = dab.radius.max(0.5);
+        let hard = dab.hardness.clamp(0.0, 1.0);
+        let s = dab.strength.clamp(0.0, 1.0);
+        if s <= 0.0 || size.width == 0 || size.height == 0 {
+            return PixelRect::EMPTY;
+        }
+        let x0 = ((dab.center[0] - r).floor() as i32).max(0);
+        let y0 = ((dab.center[1] - r).floor() as i32).max(0);
+        let x1 = ((dab.center[0] + r).ceil() as i32 + 1).min(size.width as i32);
+        let y1 = ((dab.center[1] + r).ceil() as i32 + 1).min(size.height as i32);
+        if x0 >= x1 || y0 >= y1 {
+            return PixelRect::EMPTY;
+        }
+        let target_f = f32::from(dab.target_gray);
+        let inner = r * hard;
+        let feather = (r - inner).max(1e-4);
+
+        for wy in y0..y1 {
+            let dy = (wy as f32 + 0.5) - dab.center[1];
+            for wx in x0..x1 {
+                let dx = (wx as f32 + 0.5) - dab.center[0];
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dist >= r {
+                    continue;
+                }
+                let sel_f = selection.map_or(1.0, |m| m.coverage_at(wx, wy));
+                if sel_f <= 0.0 {
+                    continue;
+                }
+                let falloff = if dist <= inner { 1.0 } else { ((r - dist) / feather).clamp(0.0, 1.0) };
+                let alpha = (falloff * s * sel_f).clamp(0.0, 1.0);
+                if alpha <= 0.0 {
+                    continue;
+                }
+                let cur = f32::from(self.raw_byte_at(wx, wy));
+                let next = (cur + (target_f - cur) * alpha).round().clamp(0.0, 255.0) as u8;
+                self.write_raw_byte(wx, wy, next);
+            }
+        }
+        PixelRect { x0, y0, x1, y1 }
+    }
+
+    /// Fills the mask (or active selection) with grayscale luminance of `color` at `opacity`.
+    pub fn fill_rect(
+        &mut self,
+        size: PixelSize,
+        color: Rgba8,
+        opacity: f32,
+        selection: Option<&SelectionMask>,
+    ) -> PixelRect {
+        let op = opacity.clamp(0.0, 1.0);
+        if op <= 0.0 || size.width == 0 || size.height == 0 {
+            return PixelRect::EMPTY;
+        }
+        let target = (luma01(color) * 255.0).round().clamp(0.0, 255.0);
+        let bounds = selection.and_then(SelectionMask::bounds).unwrap_or_else(|| PixelRect::from_size(size));
+        let clipped = bounds.intersect(&PixelRect::from_size(size));
+        for wy in clipped.y0..clipped.y1 {
+            for wx in clipped.x0..clipped.x1 {
+                let sel_f = selection.map_or(1.0, |m| m.coverage_at(wx, wy));
+                if sel_f <= 0.0 {
+                    continue;
+                }
+                let a = op * sel_f;
+                let cur = f32::from(self.raw_byte_at(wx, wy));
+                let next = (cur + (target - cur) * a).round().clamp(0.0, 255.0) as u8;
+                self.write_raw_byte(wx, wy, next);
+            }
+        }
+        clipped
+    }
+
+    /// Applies a grayscale linear/radial/reflected/angle/diamond gradient directly into the mask.
+    pub fn apply_gradient(
+        &mut self,
+        size: PixelSize,
+        params: &GradientParams,
+        selection: Option<&SelectionMask>,
+    ) -> PixelRect {
+        let op = params.opacity.clamp(0.0, 1.0);
+        if op <= 0.0 || size.width == 0 || size.height == 0 {
+            return PixelRect::EMPTY;
+        }
+        let c0 = luma01(params.start) * 255.0;
+        let c1 = luma01(params.end) * 255.0;
+        let dx = params.x1 - params.x0;
+        let dy = params.y1 - params.y0;
+        let len_sq = (dx * dx + dy * dy).max(1e-6);
+        let len = len_sq.sqrt();
+
+        let bounds = selection.and_then(SelectionMask::bounds).unwrap_or_else(|| PixelRect::from_size(size));
+        let clipped = bounds.intersect(&PixelRect::from_size(size));
+        for wy in clipped.y0..clipped.y1 {
+            for wx in clipped.x0..clipped.x1 {
+                let sel_f = selection.map_or(1.0, |m| m.coverage_at(wx, wy));
+                if sel_f <= 0.0 {
+                    continue;
+                }
+                let px = wx as f64 + 0.5 - params.x0;
+                let py = wy as f64 + 0.5 - params.y0;
+                let mut t = match params.kind {
+                    GradientKind::Linear => ((px * dx + py * dy) / len_sq).clamp(0.0, 1.0) as f32,
+                    GradientKind::Radial => ((px * px + py * py).sqrt() / len).clamp(0.0, 1.0) as f32,
+                    GradientKind::Reflected => ((px * dx + py * dy).abs() / len_sq).clamp(0.0, 1.0) as f32,
+                    GradientKind::Angle => {
+                        let base = dy.atan2(dx);
+                        let a = (py.atan2(px) - base).rem_euclid(std::f64::consts::TAU);
+                        (a / std::f64::consts::TAU) as f32
+                    }
+                    GradientKind::Diamond => {
+                        let ux = (px * dx + py * dy).abs() / len_sq;
+                        let uy = (-px * dy + py * dx).abs() / len_sq;
+                        (ux + uy).clamp(0.0, 1.0) as f32
+                    }
+                };
+                if params.reverse {
+                    t = 1.0 - t;
+                }
+                let target = c0 + (c1 - c0) * t;
+                let a = op * sel_f;
+                let cur = f32::from(self.raw_byte_at(wx, wy));
+                let next = (cur + (target - cur) * a).round().clamp(0.0, 255.0) as u8;
+                self.write_raw_byte(wx, wy, next);
+            }
+        }
+        clipped
+    }
+
+    /// Permanently bakes this mask's `effective_alpha` into a raster `TiledSurface`.
+    pub fn apply_to_surface(&self, surface: &mut TiledSurface, size: PixelSize) {
+        let coords: Vec<(i32, i32)> = surface.tiles().keys().copied().collect();
+        let side = TILE_SIZE as i32;
+        let w = size.width as i32;
+        let h = size.height as i32;
+        for (tx, ty) in coords {
+            let x0 = (tx * side).max(0);
+            let y0 = (ty * side).max(0);
+            let x1 = ((tx + 1) * side).min(w);
+            let y1 = ((ty + 1) * side).min(h);
+            for wy in y0..y1 {
+                for wx in x0..x1 {
+                    let mut px = surface.read_pixel(wx, wy);
+                    if px[3] == 0 {
+                        continue;
+                    }
+                    let m = self.effective_alpha(wx, wy);
+                    if m < 255 {
+                        px[3] = ((u16::from(px[3]) * u16::from(m) + 127) / 255) as u8;
+                        surface.write_pixel(wx, wy, px);
+                    }
+                }
+            }
+            surface.prune_if_empty(tx, ty);
+        }
+    }
+}
+
+/// Parameters for a single circular dab painted into a [`LayerMask`].
+#[derive(Clone, Copy, Debug)]
+pub struct MaskDab {
+    pub center: [f32; 2],
+    pub radius: f32,
+    pub hardness: f32,
+    pub strength: f32,
+    pub target_gray: u8,
+}
+
+/// In-flight brush/eraser stroke targeting a layer's [`LayerMask`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActiveLayerMaskStroke {
+    pub doc_id: u64,
+    pub layer_id: u64,
+    pub pre_mask: LayerMask,
+    pub target_gray: u8,
+    pub radius: f32,
+    pub hardness: f32,
+    pub strength: f32,
+    pub step: f32,
+    pub dab_count: u32,
+    last: Option<[f32; 2]>,
+    since_dab: f32,
+}
+
+impl ActiveLayerMaskStroke {
+    pub fn new(doc_id: u64, layer_id: u64, pre_mask: LayerMask, params: &BrushParams) -> Self {
+        let target_gray = if params.erase { 0 } else { (luma01(params.color) * 255.0).round().clamp(0.0, 255.0) as u8 };
+        let radius = (params.size * 0.5).max(0.5);
+        Self {
+            doc_id,
+            layer_id,
+            pre_mask,
+            target_gray,
+            radius,
+            hardness: params.hardness,
+            strength: (params.opacity * params.flow).clamp(0.0, 1.0),
+            step: (params.size * params.spacing).max(1.0),
+            dab_count: 0,
+            last: None,
+            since_dab: 0.0,
+        }
+    }
+
+    pub fn push_points(
+        &mut self,
+        mask: &mut LayerMask,
+        pts: &[StrokePoint],
+        size: PixelSize,
+        selection: Option<&SelectionMask>,
+    ) -> PixelRect {
+        let mut dirty = PixelRect::EMPTY;
+        for p in pts {
+            let cur = [p.x as f32, p.y as f32];
+            let Some(prev) = self.last else {
+                let dab = MaskDab {
+                    center: cur,
+                    radius: self.radius,
+                    hardness: self.hardness,
+                    strength: self.strength,
+                    target_gray: self.target_gray,
+                };
+                let d = mask.paint_dab(dab, size, selection);
+                dirty = dirty.union(&d);
+                self.dab_count += 1;
+                self.last = Some(cur);
+                self.since_dab = 0.0;
+                continue;
+            };
+            let len = ((cur[0] - prev[0]).powi(2) + (cur[1] - prev[1]).powi(2)).sqrt();
+            let mut t = self.step - self.since_dab;
+            let mut last_dab = None;
+            while t <= len {
+                let f = t / len.max(1e-6);
+                let at = [prev[0] + (cur[0] - prev[0]) * f, prev[1] + (cur[1] - prev[1]) * f];
+                let dab = MaskDab {
+                    center: at,
+                    radius: self.radius,
+                    hardness: self.hardness,
+                    strength: self.strength,
+                    target_gray: self.target_gray,
+                };
+                let d = mask.paint_dab(dab, size, selection);
+                dirty = dirty.union(&d);
+                self.dab_count += 1;
+                last_dab = Some(t);
+                t += self.step;
+            }
+            self.since_dab = last_dab.map_or(self.since_dab + len, |d| len - d);
+            self.last = Some(cur);
+        }
+        dirty
+    }
+}

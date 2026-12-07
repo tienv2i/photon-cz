@@ -8,8 +8,11 @@ use std::sync::Arc;
 use photon_cz_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
+use crate::adjustment_layer::AdjustmentData;
 use crate::color::BlendMode;
+use crate::effects::LayerEffects;
 use crate::geom::{PixelRect, PixelSize};
+use crate::mask::{LayerEditTarget, LayerMask};
 use crate::new_doc::{DocBgMode, NewDocumentDraft, NewDocumentModalState, PresetCategory, SavedDocumentPreset};
 use crate::selection::SelectionMask;
 use crate::shapes::VectorLayerData;
@@ -81,6 +84,7 @@ pub enum LayerKind {
     Text(TextLayerData),
     Group { children: Vec<LayerNode>, pass_through: bool },
     SolidFill { color: Rgba8 },
+    Adjustment(AdjustmentData),
 }
 
 impl LayerKind {
@@ -91,6 +95,7 @@ impl LayerKind {
             Self::Text(_) => "Text",
             Self::Group { .. } => "Group",
             Self::SolidFill { .. } => "Fill",
+            Self::Adjustment(_) => "Adjustment",
         }
     }
 }
@@ -105,6 +110,30 @@ pub struct LayerNode {
     pub opacity: f32,
     pub blend: BlendMode,
     pub kind: LayerKind,
+    #[serde(default)]
+    pub mask: Option<LayerMask>,
+    #[serde(default)]
+    pub clip_to_below: bool,
+    #[serde(default)]
+    pub effects: LayerEffects,
+}
+
+impl LayerNode {
+    /// Creates a visible, unlocked normal-blend layer with default mask/clip/effects.
+    pub fn new(id: u64, name: impl Into<String>, kind: LayerKind) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            visible: true,
+            locked: false,
+            opacity: 1.0,
+            blend: BlendMode::Normal,
+            kind,
+            mask: None,
+            clip_to_below: false,
+            effects: LayerEffects::default(),
+        }
+    }
 }
 
 /// Layered document with bottom-to-top layer stack (`layers[0]` = bottom).
@@ -119,6 +148,8 @@ pub struct PainterDocument {
     pub background: Rgba8,
     pub layers: Vec<LayerNode>,
     pub active_layer_id: Option<u64>,
+    #[serde(default)]
+    pub edit_target: LayerEditTarget,
     #[serde(default)]
     pub selection: Option<SelectionMask>,
     pub dirty: bool,
@@ -142,15 +173,7 @@ impl PainterDocument {
         } else {
             TiledSurface::empty()
         };
-        let bg_layer = LayerNode {
-            id: 1,
-            name: "Background".to_string(),
-            visible: true,
-            locked: false,
-            opacity: 1.0,
-            blend: BlendMode::Normal,
-            kind: LayerKind::Raster(initial_surface),
-        };
+        let bg_layer = LayerNode::new(1, "Background", LayerKind::Raster(initial_surface));
         Self {
             id,
             title: title.into(),
@@ -161,6 +184,7 @@ impl PainterDocument {
             background,
             layers: vec![bg_layer],
             active_layer_id: Some(1),
+            edit_target: LayerEditTarget::Content,
             selection: None,
             dirty: false,
             revision: 1,
@@ -213,6 +237,7 @@ impl PainterDocument {
             background: Rgba8::rgba(0, 0, 0, 0),
             layers,
             active_layer_id,
+            edit_target: LayerEditTarget::Content,
             selection: None,
             dirty: false,
             revision: 1,
@@ -244,18 +269,30 @@ impl PainterDocument {
         let id = self.next_layer_id;
         self.next_layer_id = self.next_layer_id.saturating_add(1);
         let label = name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("Layer {id}"));
-        self.layers.push(LayerNode {
-            id,
-            name: label,
-            visible: true,
-            locked: false,
-            opacity: 1.0,
-            blend: BlendMode::Normal,
-            kind: LayerKind::Raster(TiledSurface::empty()),
-        });
+        self.layers.push(LayerNode::new(id, label, LayerKind::Raster(TiledSurface::empty())));
         self.active_layer_id = Some(id);
+        self.edit_target = LayerEditTarget::Content;
         self.touch();
         id
+    }
+
+    /// Appends a non-destructive adjustment layer (with an initial Reveal All mask) and selects it.
+    pub fn add_adjustment_layer(&mut self, data: AdjustmentData, name: Option<String>) -> u64 {
+        let id = self.next_layer_id;
+        self.next_layer_id = self.next_layer_id.saturating_add(1);
+        let label = name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| data.default_layer_name().to_string());
+        let mut node = LayerNode::new(id, label, LayerKind::Adjustment(data));
+        node.mask = Some(LayerMask::reveal_all());
+        self.layers.push(node);
+        self.active_layer_id = Some(id);
+        self.edit_target = LayerEditTarget::Content;
+        self.touch();
+        id
+    }
+
+    /// Returns `true` when the active layer has a `LayerMask` and `edit_target == Mask`.
+    pub fn is_editing_mask(&self) -> bool {
+        self.edit_target == LayerEditTarget::Mask && self.active_layer().is_some_and(|l| l.mask.is_some())
     }
 
     pub fn active_layer(&self) -> Option<&LayerNode> {
@@ -409,7 +446,7 @@ fn resize_layers_rec(layers: &mut [LayerNode], old_size: PixelSize, new_size: Pi
                 text_data.rebuild_cache(clip, 72, true);
             }
             LayerKind::Group { children, .. } => resize_layers_rec(children, old_size, new_size),
-            LayerKind::SolidFill { .. } => {}
+            LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) => {}
         }
     }
 }
@@ -421,7 +458,7 @@ fn translate_layers_rec(layers: &mut [LayerNode], dx: i32, dy: i32, clip: Option
             LayerKind::Vector(vec_data) => vec_data.translate(f64::from(dx), f64::from(dy), clip),
             LayerKind::Text(text_data) => text_data.translate(f64::from(dx), f64::from(dy), clip, 72, true),
             LayerKind::Group { children, .. } => translate_layers_rec(children, dx, dy, clip),
-            LayerKind::SolidFill { .. } => {}
+            LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) => {}
         }
     }
 }

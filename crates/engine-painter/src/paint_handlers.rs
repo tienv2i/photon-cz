@@ -116,6 +116,9 @@ pub fn handle_stroke_begin(session: &mut Session, args: &Value) -> Result<Value>
     if quick_mask {
         return crate::quick_mask::begin(session, pt, &params);
     }
+    if session.slot::<PainterDocumentSlot>()?.active_doc().is_some_and(crate::doc::PainterDocument::is_editing_mask) {
+        return crate::mask_handlers::begin_layer_mask_stroke(session, pt, &params);
+    }
 
     let (doc_id, layer_id) = active_doc_and_layer(session)?;
 
@@ -148,6 +151,9 @@ pub fn handle_stroke_move(session: &mut Session, args: &Value) -> Result<Value> 
     let pts = parse_points_arg(args, "painter.stroke.move")?;
     if session.slot::<PainterState>()?.active_mask_stroke.is_some() {
         return crate::quick_mask::push(session, &pts);
+    }
+    if session.slot::<PainterState>()?.active_layer_mask_stroke.is_some() {
+        return crate::mask_handlers::move_layer_mask_stroke(session, &pts);
     }
     let mut active = session
         .slot_mut::<PainterState>()?
@@ -190,6 +196,9 @@ pub fn handle_stroke_end(session: &mut Session, _args: &Value) -> Result<Value> 
     if let Some(mask_stroke) = session.slot_mut::<PainterState>()?.active_mask_stroke.take() {
         return Ok(crate::quick_mask::end(mask_stroke));
     }
+    if let Some(lm_stroke) = session.slot_mut::<PainterState>()?.active_layer_mask_stroke.take() {
+        return Ok(crate::mask_handlers::end_layer_mask_stroke(lm_stroke));
+    }
     let active = session
         .slot_mut::<PainterState>()?
         .active_stroke
@@ -211,6 +220,9 @@ pub fn handle_stroke_cancel(session: &mut Session, _args: &Value) -> Result<Valu
 
 fn cancel_orphaned_stroke(session: &mut Session) -> bool {
     if crate::quick_mask::cancel(session) {
+        return true;
+    }
+    if crate::mask_handlers::cancel_layer_mask_stroke(session) {
         return true;
     }
     let Ok(ws) = session.slot_mut::<PainterState>() else {
@@ -254,6 +266,9 @@ pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value>
     };
     if quick_mask {
         return crate::quick_mask::apply_stroke(session, &pts, &params);
+    }
+    if session.slot::<PainterDocumentSlot>()?.active_doc().is_some_and(crate::doc::PainterDocument::is_editing_mask) {
+        return crate::mask_handlers::apply_layer_mask_stroke_oneshot(session, &pts, &params);
     }
     let (doc_id, layer_id) = active_doc_and_layer(session)?;
 
@@ -300,14 +315,32 @@ pub fn handle_tool_fill(session: &mut Session, args: &Value) -> Result<Value> {
         let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let doc_size = doc.size;
         let sel = doc.selection.clone();
-        let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
-        let cfg = FillConfig { color, opacity, tolerance };
-        let (count, rect) =
-            flood_fill_surface(surf, doc_size, (pt.x.floor() as i32, pt.y.floor() as i32), cfg, sel.as_ref());
-        if count > 0 {
-            doc.touch();
+        if doc.is_editing_mask() {
+            let layer =
+                doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed(format!("layer {layer_id} not found")))?;
+            if layer.locked {
+                return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+            }
+            let mask = layer
+                .mask
+                .as_mut()
+                .ok_or_else(|| EngineError::Failed(format!("layer `{}` has no layer mask", layer.name)))?;
+            let rect = mask.fill_rect(doc_size, color, opacity, sel.as_ref());
+            let count = (rect.width() as u64).saturating_mul(rect.height() as u64);
+            if count > 0 {
+                doc.touch();
+            }
+            (count, rect, doc.revision)
+        } else {
+            let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
+            let cfg = FillConfig { color, opacity, tolerance };
+            let (count, rect) =
+                flood_fill_surface(surf, doc_size, (pt.x.floor() as i32, pt.y.floor() as i32), cfg, sel.as_ref());
+            if count > 0 {
+                doc.touch();
+            }
+            (count, rect, doc.revision)
         }
-        (count, rect, doc.revision)
     };
 
     let ws = session.slot_mut::<PainterState>()?;
@@ -439,13 +472,22 @@ pub fn handle_tool_gradient(session: &mut Session, args: &Value) -> Result<Value
         let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let doc_size = doc.size;
         let mask = doc.selection.clone();
-        let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
-        let rect = apply_gradient_surface(
-            surf,
-            doc_size,
-            mask.as_ref(),
-            GradientParams { x0, y0, x1, y1, kind, start, end, reverse, opacity },
-        );
+        let grad_params = GradientParams { x0, y0, x1, y1, kind, start, end, reverse, opacity };
+        let rect = if doc.is_editing_mask() {
+            let layer =
+                doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed(format!("layer {layer_id} not found")))?;
+            if layer.locked {
+                return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+            }
+            let lmask = layer
+                .mask
+                .as_mut()
+                .ok_or_else(|| EngineError::Failed(format!("layer `{}` has no layer mask", layer.name)))?;
+            lmask.apply_gradient(doc_size, &grad_params, mask.as_ref())
+        } else {
+            let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
+            apply_gradient_surface(surf, doc_size, mask.as_ref(), grad_params)
+        };
         if !rect.is_empty() {
             doc.touch();
         }

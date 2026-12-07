@@ -242,11 +242,21 @@ pub fn handle_layer_select(session: &mut Session, args: &Value) -> Result<Value>
         args.get("id").and_then(Value::as_u64).ok_or_else(|| invalid("painter.layer.select", "missing layer `id`"))?;
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    if doc.layer(id).is_none() {
+    let Some(layer) = doc.layer(id) else {
         return Err(EngineError::Failed(format!("layer {id} not found")));
-    }
+    };
+    let has_mask = layer.mask.is_some();
     doc.active_layer_id = Some(id);
-    Ok(json!({ "active_layer_id": id }))
+    if let Some(t) = args.get("target").and_then(Value::as_str).and_then(crate::mask::LayerEditTarget::parse) {
+        doc.edit_target = if t == crate::mask::LayerEditTarget::Mask && has_mask {
+            crate::mask::LayerEditTarget::Mask
+        } else {
+            crate::mask::LayerEditTarget::Content
+        };
+    } else if !has_mask {
+        doc.edit_target = crate::mask::LayerEditTarget::Content;
+    }
+    Ok(json!({ "active_layer_id": id, "edit_target": doc.edit_target.key() }))
 }
 
 pub fn handle_layer_set_visibility(session: &mut Session, args: &Value) -> Result<Value> {

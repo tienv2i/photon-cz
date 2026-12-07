@@ -341,6 +341,16 @@ pub struct LayerRowSpec {
     pub opacity_pct: u8,
     pub visible: bool,
     pub active: bool,
+    #[serde(default)]
+    pub has_mask: bool,
+    #[serde(default)]
+    pub mask_enabled: bool,
+    #[serde(default)]
+    pub editing_mask: bool,
+    #[serde(default)]
+    pub clip_to_below: bool,
+    #[serde(default)]
+    pub has_effects: bool,
 }
 
 /// Pure view-model for a Photoshop/PhotoCraft-style Layers inspector panel.
@@ -358,6 +368,18 @@ pub struct LayersPanelSpec {
     pub opacity_dec_tooltip: String,
     #[serde(default)]
     pub opacity_inc_tooltip: String,
+    #[serde(default)]
+    pub add_mask_tooltip: String,
+    #[serde(default)]
+    pub toggle_clip_tooltip: String,
+    #[serde(default)]
+    pub add_adjustment_tooltip: String,
+    #[serde(default)]
+    pub effects_tooltip: String,
+    #[serde(default)]
+    pub active_has_mask: bool,
+    #[serde(default)]
+    pub active_clipped: bool,
     pub active_blend_label: String,
     pub active_opacity_pct: u8,
     pub active_layer_id: Option<u64>,
@@ -436,6 +458,8 @@ pub struct SidebarPanelTab {
     pub swatches_panel: Option<SwatchesPanelSpec>,
     #[serde(default)]
     pub brushes_panel: Option<BrushesPanelSpec>,
+    #[serde(default)]
+    pub controls: Vec<OptionControlSpec>,
 }
 
 /// Stackable tab-group card in the expanded right dock column.

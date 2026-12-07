@@ -14,6 +14,7 @@ use crate::color::BlendMode;
 use crate::compose::flatten_document;
 use crate::doc::{LayerKind, LayerNode, PainterDocument};
 use crate::geom::PixelSize;
+use crate::mask::LayerMask;
 use crate::surface::TiledSurface;
 
 const ORA_MIMETYPE: &[u8] = b"image/openraster";
@@ -107,15 +108,7 @@ fn open_flat_raster_file(path: &Path, doc_id: u64) -> Result<ImportDocumentRepor
     };
     let size = PixelSize { width: decoded.width.max(1), height: decoded.height.max(1) };
     let surface = TiledSurface::from_rgba8(size.width, size.height, &full_rgba);
-    let layer = LayerNode {
-        id: 1,
-        name: "Layer 0".to_string(),
-        visible: true,
-        locked: false,
-        opacity: 1.0,
-        blend: BlendMode::Normal,
-        kind: LayerKind::Raster(surface),
-    };
+    let layer = LayerNode::new(1, "Layer 0", LayerKind::Raster(surface));
     let doc = PainterDocument::from_layers(
         doc_id,
         decoded.name,
@@ -214,6 +207,28 @@ impl OraReader<'_> {
         Ok(TiledSurface::from_rgba8_offset(x, y, lw, lh, rgba.as_raw()))
     }
 
+    fn decode_mask_png(&mut self, child: roxmltree::Node<'_, '_>, layer_name: &str) -> Result<Option<LayerMask>> {
+        let Some(src) = child.attribute("photon-mask-src") else {
+            return Ok(None);
+        };
+        let Some(bytes) = self.read_entry_capped(src, MAX_LAYER_PNG_BYTES)? else {
+            self.push_warning(format!("Layer `{layer_name}` references missing mask entry `{src}`"));
+            return Ok(None);
+        };
+        let dyn_img: DynamicImage = image::load_from_memory(&bytes)
+            .map_err(|e| EngineError::Failed(format!("failed decoding ORA mask `{src}`: {e}")))?;
+        let gray = dyn_img.into_luma8();
+        let (mw, mh) = gray.dimensions();
+        let default_val = child.attribute("photon-mask-default").and_then(|s| s.parse::<u8>().ok()).unwrap_or(255);
+        let mut mask = LayerMask::from_gray_offset(0, 0, mw, mh, gray.as_raw(), default_val);
+        mask.enabled = !matches!(child.attribute("photon-mask-enabled"), Some("false" | "0"));
+        mask.inverted = matches!(child.attribute("photon-mask-inverted"), Some("true" | "1"));
+        mask.density =
+            child.attribute("photon-mask-density").and_then(|s| s.parse::<f32>().ok()).unwrap_or(1.0).clamp(0.0, 1.0);
+        mask.linked = !matches!(child.attribute("photon-mask-linked"), Some("false" | "0"));
+        Ok(Some(mask))
+    }
+
     fn parse_stack_children(
         &mut self,
         stack_node: roxmltree::Node<'_, '_>,
@@ -236,8 +251,10 @@ impl OraReader<'_> {
             let visible = !matches!(child.attribute("visibility"), Some("hidden" | "collapse"));
             let opacity = child.attribute("opacity").and_then(|s| s.parse::<f32>().ok()).unwrap_or(1.0).clamp(0.0, 1.0);
             let locked = matches!(child.attribute("edit-locked"), Some("true" | "1"));
+            let clip_to_below = matches!(child.attribute("photon-clip"), Some("true" | "1"));
             let composite_attr = child.attribute("composite-op").unwrap_or("svg:src-over");
             let blend = parse_ora_composite_op(composite_attr, &raw_name, &mut |w| self.push_warning(w));
+            let mask = self.decode_mask_png(child, &raw_name)?;
 
             match child.tag_name().name() {
                 "layer" => {
@@ -250,15 +267,14 @@ impl OraReader<'_> {
                             TiledSurface::empty()
                         }
                     };
-                    out.push(LayerNode {
-                        id,
-                        name: raw_name,
-                        visible,
-                        locked,
-                        opacity,
-                        blend,
-                        kind: LayerKind::Raster(surface),
-                    });
+                    let mut ln = LayerNode::new(id, raw_name, LayerKind::Raster(surface));
+                    ln.visible = visible;
+                    ln.locked = locked;
+                    ln.opacity = opacity;
+                    ln.blend = blend;
+                    ln.mask = mask;
+                    ln.clip_to_below = clip_to_below;
+                    out.push(ln);
                 }
                 "stack" => {
                     let iso = child.attribute("isolation");
@@ -268,15 +284,14 @@ impl OraReader<'_> {
                         iso != Some("isolate") && blend == BlendMode::Normal
                     };
                     let nested = self.parse_stack_children(child, explicit_isolation)?;
-                    out.push(LayerNode {
-                        id,
-                        name: raw_name,
-                        visible,
-                        locked,
-                        opacity,
-                        blend: if pass_through { BlendMode::PassThrough } else { blend },
-                        kind: LayerKind::Group { children: nested, pass_through },
-                    });
+                    let mut ln = LayerNode::new(id, raw_name, LayerKind::Group { children: nested, pass_through });
+                    ln.visible = visible;
+                    ln.locked = locked;
+                    ln.opacity = opacity;
+                    ln.blend = if pass_through { BlendMode::PassThrough } else { blend };
+                    ln.mask = mask;
+                    ln.clip_to_below = clip_to_below;
+                    out.push(ln);
                 }
                 other => {
                     self.push_warning(format!("Skipped unsupported OpenRaster element `<{other}>`"));
@@ -426,17 +441,41 @@ fn write_stack_nodes(
         let vis = if layer.visible { "visible" } else { "hidden" };
         let op = format_ora_composite_op(layer.blend);
         let locked_attr = if layer.locked { " edit-locked=\"true\"" } else { "" };
+        let clip_attr = if layer.clip_to_below { " photon-clip=\"true\"" } else { "" };
+        let mask_attr = if let Some(ref mask) = layer.mask {
+            *layer_seq += 1;
+            let mask_entry = format!("data/mask_{}.png", *layer_seq);
+            let gray = mask.to_raw_gray(canvas.width, canvas.height);
+            let mut rgba = Vec::with_capacity(gray.len() * 4);
+            for g in gray {
+                rgba.extend_from_slice(&[g, g, g, 255]);
+            }
+            let img = RgbaImage::from_raw(canvas.width, canvas.height, rgba)
+                .ok_or_else(|| EngineError::Failed("mask export buffer size mismatch".to_string()))?;
+            let png_bytes = encode_rgba_image(&img, "png", 100)?;
+            zip.start_file(&mask_entry, opts)
+                .map_err(|e| EngineError::Failed(format!("failed writing `{mask_entry}`: {e}")))?;
+            zip.write_all(&png_bytes)
+                .map_err(|e| EngineError::Failed(format!("failed writing `{mask_entry}`: {e}")))?;
+            format!(
+                " photon-mask-src=\"{mask_entry}\" photon-mask-enabled=\"{}\" photon-mask-inverted=\"{}\" photon-mask-density=\"{:.4}\" photon-mask-default=\"{}\" photon-mask-linked=\"{}\"",
+                mask.enabled, mask.inverted, mask.density, mask.default_value, mask.linked
+            )
+        } else {
+            String::new()
+        };
         let name_esc = xml_escape(&layer.name);
         match &layer.kind {
             LayerKind::Group { children, pass_through } => {
                 let iso = if *pass_through || layer.blend == BlendMode::PassThrough { "auto" } else { "isolate" };
                 xml.push_str(&format!(
-                    "{pad}<stack name=\"{name_esc}\" composite-op=\"{op}\" opacity=\"{:.4}\" visibility=\"{vis}\" isolation=\"{iso}\"{locked_attr}>\n",
+                    "{pad}<stack name=\"{name_esc}\" composite-op=\"{op}\" opacity=\"{:.4}\" visibility=\"{vis}\" isolation=\"{iso}\"{locked_attr}{clip_attr}{mask_attr}>\n",
                     layer.opacity.clamp(0.0, 1.0)
                 ));
                 write_stack_nodes(children, canvas, zip, opts, xml, indent + 2, layer_seq)?;
                 xml.push_str(&format!("{pad}</stack>\n"));
             }
+            LayerKind::Adjustment(_) => {}
             other => {
                 *layer_seq += 1;
                 let entry_name = format!("data/layer_{}.png", *layer_seq);
@@ -449,7 +488,7 @@ fn write_stack_nodes(
                         *color,
                     )
                     .to_rgba8(canvas.width, canvas.height),
-                    LayerKind::Group { .. } => unreachable_guard(),
+                    LayerKind::Group { .. } | LayerKind::Adjustment(_) => unreachable_guard(),
                 };
                 let img = RgbaImage::from_raw(canvas.width, canvas.height, rgba)
                     .ok_or_else(|| EngineError::Failed("layer export buffer size mismatch".to_string()))?;
@@ -460,7 +499,7 @@ fn write_stack_nodes(
                     .map_err(|e| EngineError::Failed(format!("failed writing `{entry_name}`: {e}")))?;
 
                 xml.push_str(&format!(
-                    "{pad}<layer name=\"{name_esc}\" src=\"{entry_name}\" x=\"0\" y=\"0\" composite-op=\"{op}\" opacity=\"{:.4}\" visibility=\"{vis}\"{locked_attr}/>\n",
+                    "{pad}<layer name=\"{name_esc}\" src=\"{entry_name}\" x=\"0\" y=\"0\" composite-op=\"{op}\" opacity=\"{:.4}\" visibility=\"{vis}\"{locked_attr}{clip_attr}{mask_attr}/>\n",
                     layer.opacity.clamp(0.0, 1.0)
                 ));
             }
@@ -613,15 +652,10 @@ mod tests {
         let mut doc =
             PainterDocument::new(1, "Layered", PixelSize { width: 8, height: 8 }, 72, Rgba8::rgb(255, 255, 255));
         let overlay = TiledSurface::solid_rect(PixelRect { x0: 2, y0: 2, x1: 6, y1: 6 }, Rgba8::rgb(0, 128, 255));
-        doc.layers.push(LayerNode {
-            id: 2,
-            name: "Blue Paint".to_string(),
-            visible: true,
-            locked: false,
-            opacity: 0.5,
-            blend: BlendMode::Multiply,
-            kind: LayerKind::Raster(overlay),
-        });
+        let mut blue_layer = LayerNode::new(2, "Blue Paint", LayerKind::Raster(overlay));
+        blue_layer.opacity = 0.5;
+        blue_layer.blend = BlendMode::Multiply;
+        doc.layers.push(blue_layer);
 
         let dir = std::env::temp_dir().join(format!("photon_cz_ora_test_{}", std::process::id()));
         let ora_path = dir.join("project.ora");

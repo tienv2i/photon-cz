@@ -9,11 +9,13 @@ use std::path::Path;
 use flate2::read::ZlibDecoder;
 use photon_cz_engine_core::{EngineError, Result};
 
+use crate::adjustment_layer::AdjustmentData;
 use crate::color::BlendMode;
 use crate::compose::flatten_document;
 use crate::doc::{ColorMode, LayerKind, LayerNode, PainterDocument};
 use crate::geom::{PixelRect, PixelSize};
 use crate::io::{ExportDocumentReport, ImportDocumentReport, write_bytes_atomic};
+use crate::mask::LayerMask;
 use crate::surface::TiledSurface;
 
 const MAX_CANVAS_SIDE: u32 = 30_000;
@@ -79,15 +81,7 @@ pub fn open_psd_file(path: &Path, doc_id: u64) -> Result<ImportDocumentReport> {
     if layers.is_empty() {
         let merged = decode_merged_image(&mut r, width, height, channels, depth, color_mode)?;
         let surf = TiledSurface::from_rgba8(width, height, &merged);
-        layers.push(LayerNode {
-            id: 1,
-            name: "Background".to_string(),
-            visible: true,
-            locked: false,
-            opacity: 1.0,
-            blend: BlendMode::Normal,
-            kind: LayerKind::Raster(surf),
-        });
+        layers.push(LayerNode::new(1, "Background", LayerKind::Raster(surf)));
     }
 
     let layer_count = count_all_layers(&layers);
@@ -264,6 +258,7 @@ struct ParsedUserMask {
     default_color: u8,
     disabled: bool,
     inverted: bool,
+    linked: bool,
 }
 
 struct ParsedLayerRecord {
@@ -274,11 +269,13 @@ struct ParsedLayerRecord {
     channels: Vec<ParsedChannelInfo>,
     blend: BlendMode,
     opacity: f32,
+    clip_to_below: bool,
     visible: bool,
     locked: bool,
     name: String,
     user_mask: Option<ParsedUserMask>,
     section_divider: Option<(u32, Option<BlendMode>)>,
+    adjustment: Option<AdjustmentData>,
 }
 
 fn parse_layer_section(
@@ -315,6 +312,21 @@ fn parse_layer_section(
         let id = next_id;
         next_id = next_id.saturating_add(1);
 
+        let parsed_mask = rec.user_mask.map(|um| {
+            let mw = um.right.saturating_sub(um.left).max(0) as u32;
+            let mh = um.bottom.saturating_sub(um.top).max(0) as u32;
+            let mut m = if let Some(mask_bytes) = ch_data.iter().find(|(cid, _)| *cid == -2).map(|(_, d)| d.as_slice())
+            {
+                LayerMask::from_gray_offset(um.left, um.top, mw, mh, mask_bytes, um.default_color)
+            } else {
+                LayerMask { default_value: um.default_color, ..LayerMask::reveal_all() }
+            };
+            m.enabled = !um.disabled;
+            m.inverted = um.inverted;
+            m.linked = um.linked;
+            m
+        });
+
         match rec.section_divider {
             Some((3, _)) => {
                 // Bottom bounding divider in bottom-to-top order opens a group scope.
@@ -325,42 +337,40 @@ fn parse_layer_section(
                 let effective_blend = div_blend.unwrap_or(rec.blend);
                 let pass_through = effective_blend == BlendMode::PassThrough;
                 if let Some(top_frame) = stack.last_mut() {
-                    top_frame.push(LayerNode {
-                        id,
-                        name: rec.name,
-                        visible: rec.visible,
-                        locked: rec.locked,
-                        opacity: rec.opacity,
-                        blend: effective_blend,
-                        kind: LayerKind::Group { children, pass_through },
-                    });
+                    let mut ln = LayerNode::new(id, rec.name, LayerKind::Group { children, pass_through });
+                    ln.visible = rec.visible;
+                    ln.locked = rec.locked;
+                    ln.opacity = rec.opacity;
+                    ln.blend = effective_blend;
+                    ln.mask = parsed_mask;
+                    ln.clip_to_below = rec.clip_to_below;
+                    top_frame.push(ln);
                 }
             }
             _ => {
-                let surface = if lw == 0 || lh == 0 {
-                    TiledSurface::empty()
-                } else {
-                    let mut rgba = assemble_layer_rgba(lw, lh, color_mode, &ch_data);
-                    if let Some(um) = rec.user_mask.filter(|m| !m.disabled)
-                        && let Some(mask_bytes) = ch_data.iter().find(|(cid, _)| *cid == -2).map(|(_, d)| d.as_slice())
-                    {
-                        apply_psd_user_mask(&mut rgba, rec.left, rec.top, lw, lh, um, mask_bytes);
-                    }
-                    TiledSurface::from_rgba8_offset(rec.left, rec.top, lw, lh, &rgba)
-                };
                 if rec.blend == BlendMode::PassThrough {
                     warnings.push(format!("Leaf layer `{}` used PassThrough blend; opened as Normal", rec.name));
                 }
+                let kind = if let Some(adj) = rec.adjustment {
+                    LayerKind::Adjustment(adj)
+                } else {
+                    let surface = if lw == 0 || lh == 0 {
+                        TiledSurface::empty()
+                    } else {
+                        let rgba = assemble_layer_rgba(lw, lh, color_mode, &ch_data);
+                        TiledSurface::from_rgba8_offset(rec.left, rec.top, lw, lh, &rgba)
+                    };
+                    LayerKind::Raster(surface)
+                };
                 if let Some(top_frame) = stack.last_mut() {
-                    top_frame.push(LayerNode {
-                        id,
-                        name: rec.name,
-                        visible: rec.visible,
-                        locked: rec.locked,
-                        opacity: rec.opacity,
-                        blend: if rec.blend == BlendMode::PassThrough { BlendMode::Normal } else { rec.blend },
-                        kind: LayerKind::Raster(surface),
-                    });
+                    let mut ln = LayerNode::new(id, rec.name, kind);
+                    ln.visible = rec.visible;
+                    ln.locked = rec.locked;
+                    ln.opacity = rec.opacity;
+                    ln.blend = if rec.blend == BlendMode::PassThrough { BlendMode::Normal } else { rec.blend };
+                    ln.mask = parsed_mask;
+                    ln.clip_to_below = rec.clip_to_below;
+                    top_frame.push(ln);
                 }
             }
         }
@@ -392,7 +402,7 @@ fn read_layer_record(r: &mut PsdCursor<'_>, idx: usize) -> Result<ParsedLayerRec
     let blend_key = r.read_bytes(4)?;
     let blend = psd_key_to_blend(blend_key);
     let opacity = f32::from(r.read_u8()?) / 255.0;
-    let _clipping = r.read_u8()?;
+    let clip_to_below = r.read_u8()? != 0;
     let flags = r.read_u8()?;
     let visible = (flags & 0x02) == 0;
     let _filler = r.read_u8()?;
@@ -418,6 +428,7 @@ fn read_layer_record(r: &mut PsdCursor<'_>, idx: usize) -> Result<ParsedLayerRec
             default_color,
             disabled: (m_flags & 0x02) != 0,
             inverted: (m_flags & 0x04) != 0,
+            linked: (m_flags & 0x01) == 0,
         })
     } else {
         r.skip(mask_len)?;
@@ -435,6 +446,7 @@ fn read_layer_record(r: &mut PsdCursor<'_>, idx: usize) -> Result<ParsedLayerRec
 
     let mut locked = false;
     let mut section_divider = None;
+    let mut adjustment = None;
 
     while r.pos + 12 <= extra_end {
         let sig = r.read_bytes(4)?;
@@ -456,6 +468,8 @@ fn read_layer_record(r: &mut PsdCursor<'_>, idx: usize) -> Result<ParsedLayerRec
         } else if key == b"lspf" && data.len() >= 4 {
             let bits = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
             locked = (bits & 0x8000_0007) != 0;
+        } else if let Some(adj) = decode_psd_adjustment_block(key, data) {
+            adjustment = Some(adj);
         }
         let pad4 = (4 - (len % 4)) % 4;
         if pad4 > 0 && r.pos + pad4 <= extra_end {
@@ -484,11 +498,13 @@ fn read_layer_record(r: &mut PsdCursor<'_>, idx: usize) -> Result<ParsedLayerRec
         channels,
         blend,
         opacity,
+        clip_to_below,
         visible,
         locked,
         name,
         user_mask,
         section_divider,
+        adjustment,
     })
 }
 
@@ -674,32 +690,120 @@ fn assemble_layer_rgba(w: u32, h: u32, color_mode: u16, channels: &[(i16, Vec<u8
     rgba
 }
 
-fn apply_psd_user_mask(
-    rgba: &mut [u8],
-    layer_left: i32,
-    layer_top: i32,
-    lw: u32,
-    lh: u32,
-    um: ParsedUserMask,
-    mask_bytes: &[u8],
-) {
-    let mw = um.right.saturating_sub(um.left).max(0) as usize;
-    let mh = um.bottom.saturating_sub(um.top).max(0) as usize;
-    for ly in 0..lh as usize {
-        let wy = layer_top + ly as i32;
-        for lx in 0..lw as usize {
-            let wx = layer_left + lx as i32;
-            let raw_m = if wx >= um.left && wx < um.right && wy >= um.top && wy < um.bottom && mw > 0 && mh > 0 {
-                let mx = (wx - um.left) as usize;
-                let my = (wy - um.top) as usize;
-                mask_bytes.get(my * mw + mx).copied().unwrap_or(um.default_color)
-            } else {
-                um.default_color
-            };
-            let m = if um.inverted { 255 - raw_m } else { raw_m };
-            let idx = (ly * lw as usize + lx) * 4 + 3;
-            rgba[idx] = ((u16::from(rgba[idx]) * u16::from(m) + 127) / 255) as u8;
+fn decode_psd_adjustment_block(key: &[u8], data: &[u8]) -> Option<AdjustmentData> {
+    match key {
+        b"brit" if data.len() >= 4 => {
+            let b = i16::from_be_bytes([data[0], data[1]]) as f32;
+            let c = i16::from_be_bytes([data[2], data[3]]) as f32;
+            Some(AdjustmentData::BrightnessContrast {
+                brightness: b.clamp(-100.0, 100.0),
+                contrast: c.clamp(-100.0, 100.0),
+            })
         }
+        b"levl" if data.len() >= 12 => {
+            let in_black = u16::from_be_bytes([data[2], data[3]]) as f32;
+            let in_white = u16::from_be_bytes([data[4], data[5]]) as f32;
+            let out_black = u16::from_be_bytes([data[6], data[7]]) as f32;
+            let out_white = u16::from_be_bytes([data[8], data[9]]) as f32;
+            let gamma = (u16::from_be_bytes([data[10], data[11]]) as f32 / 100.0).clamp(0.1, 5.0);
+            Some(AdjustmentData::Levels {
+                black_in: in_black.clamp(0.0, 253.0),
+                gamma,
+                white_in: in_white.clamp(2.0, 255.0),
+                black_out: out_black.clamp(0.0, 255.0),
+                white_out: out_white.clamp(0.0, 255.0),
+            })
+        }
+        b"hue2" if data.len() >= 10 => {
+            // version(2), colorize(1), pad(1), colorize_hsl(6), master_hsl(6)
+            let off = if data.len() >= 16 { 10 } else { 4 };
+            let hue = i16::from_be_bytes([data[off], data[off + 1]]) as f32;
+            let sat = i16::from_be_bytes([data[off + 2], data[off + 3]]) as f32;
+            let light = i16::from_be_bytes([data[off + 4], data[off + 5]]) as f32;
+            Some(AdjustmentData::HueSaturation {
+                hue: hue.clamp(-180.0, 180.0),
+                saturation: sat.clamp(-100.0, 100.0),
+                lightness: light.clamp(-100.0, 100.0),
+            })
+        }
+        b"curv" if data.len() >= 10 => {
+            // Byte 0: is_map(0=points), Bytes 1..3: version, Bytes 3..7: bitmask, Bytes 7..9: point_count
+            let count = u16::from_be_bytes([data[7], data[8]]) as usize;
+            let mut points = Vec::with_capacity(count);
+            let mut pos = 9;
+            for _ in 0..count {
+                if pos + 4 > data.len() {
+                    break;
+                }
+                let out_v = u16::from_be_bytes([data[pos], data[pos + 1]]) as f32 / 255.0;
+                let in_v = u16::from_be_bytes([data[pos + 2], data[pos + 3]]) as f32 / 255.0;
+                points.push([in_v.clamp(0.0, 1.0), out_v.clamp(0.0, 1.0)]);
+                pos += 4;
+            }
+            if points.len() < 2 {
+                points = vec![[0.0, 0.0], [1.0, 1.0]];
+            }
+            Some(AdjustmentData::Curves { points })
+        }
+        b"nvrt" => Some(AdjustmentData::Invert),
+        _ => None,
+    }
+}
+
+fn encode_psd_adjustment_block(adj: &AdjustmentData) -> (&'static [u8; 4], Vec<u8>) {
+    match adj {
+        AdjustmentData::BrightnessContrast { brightness, contrast } => {
+            let mut d = Vec::with_capacity(8);
+            push_i16(&mut d, brightness.round().clamp(-100.0, 100.0) as i16);
+            push_i16(&mut d, contrast.round().clamp(-100.0, 100.0) as i16);
+            push_u16(&mut d, 128);
+            d.push(0);
+            d.push(0);
+            (b"brit", d)
+        }
+        AdjustmentData::Levels { black_in, gamma, white_in, black_out, white_out } => {
+            let mut d = Vec::with_capacity(2 + 29 * 10);
+            push_u16(&mut d, 2); // version
+            push_u16(&mut d, black_in.round().clamp(0.0, 253.0) as u16);
+            push_u16(&mut d, white_in.round().clamp(2.0, 255.0) as u16);
+            push_u16(&mut d, black_out.round().clamp(0.0, 255.0) as u16);
+            push_u16(&mut d, white_out.round().clamp(0.0, 255.0) as u16);
+            push_u16(&mut d, (gamma.clamp(0.1, 5.0) * 100.0).round() as u16);
+            for _ in 1..29 {
+                push_u16(&mut d, 0);
+                push_u16(&mut d, 255);
+                push_u16(&mut d, 0);
+                push_u16(&mut d, 255);
+                push_u16(&mut d, 100);
+            }
+            (b"levl", d)
+        }
+        AdjustmentData::HueSaturation { hue, saturation, lightness } => {
+            let mut d = Vec::with_capacity(16);
+            push_u16(&mut d, 2); // version
+            d.push(0); // colorize
+            d.push(0); // pad
+            push_i16(&mut d, 0);
+            push_i16(&mut d, 0);
+            push_i16(&mut d, 0);
+            push_i16(&mut d, hue.round().clamp(-180.0, 180.0) as i16);
+            push_i16(&mut d, saturation.round().clamp(-100.0, 100.0) as i16);
+            push_i16(&mut d, lightness.round().clamp(-100.0, 100.0) as i16);
+            (b"hue2", d)
+        }
+        AdjustmentData::Curves { points } => {
+            let mut d = Vec::with_capacity(9 + points.len() * 4);
+            d.push(0); // points mode
+            push_u16(&mut d, 4); // version
+            push_u32(&mut d, 1); // master channel bitmask
+            push_u16(&mut d, points.len() as u16);
+            for p in points {
+                push_u16(&mut d, (p[1].clamp(0.0, 1.0) * 255.0).round() as u16);
+                push_u16(&mut d, (p[0].clamp(0.0, 1.0) * 255.0).round() as u16);
+            }
+            (b"curv", d)
+        }
+        AdjustmentData::Invert => (b"nvrt", Vec::new()),
     }
 }
 
@@ -766,6 +870,13 @@ fn decode_merged_image(
     Ok(assemble_layer_rgba(w, h, color_mode, &indexed))
 }
 
+struct FlatPsdMask {
+    rect: PixelRect,
+    default_color: u8,
+    flags: u8,
+    gray: Vec<u8>,
+}
+
 struct FlatPsdRecord {
     top: i32,
     left: i32,
@@ -773,16 +884,36 @@ struct FlatPsdRecord {
     right: i32,
     blend: BlendMode,
     opacity: u8,
+    clip_to_below: bool,
     visible: bool,
     locked: bool,
     name: String,
     section_divider: Option<(u32, Option<BlendMode>)>,
+    mask: Option<FlatPsdMask>,
+    adjustment: Option<AdjustmentData>,
     rgba: Vec<u8>,
+}
+
+fn build_flat_psd_mask(mask: &Option<LayerMask>, canvas: PixelSize) -> Option<FlatPsdMask> {
+    let m = mask.as_ref()?;
+    let gray = m.to_raw_gray(canvas.width, canvas.height);
+    let mut flags = 0u8;
+    if !m.linked {
+        flags |= 0x01;
+    }
+    if !m.enabled {
+        flags |= 0x02;
+    }
+    if m.inverted {
+        flags |= 0x04;
+    }
+    Some(FlatPsdMask { rect: PixelRect::from_size(canvas), default_color: m.default_value, flags, gray })
 }
 
 fn flatten_layers_for_psd(layers: &[LayerNode], canvas: PixelSize, out: &mut Vec<FlatPsdRecord>) -> Result<()> {
     for layer in layers {
         let op_u8 = (layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let psd_mask = build_flat_psd_mask(&layer.mask, canvas);
         match &layer.kind {
             LayerKind::Group { children, pass_through } => {
                 out.push(FlatPsdRecord {
@@ -792,10 +923,13 @@ fn flatten_layers_for_psd(layers: &[LayerNode], canvas: PixelSize, out: &mut Vec
                     right: 0,
                     blend: BlendMode::Normal,
                     opacity: 255,
+                    clip_to_below: false,
                     visible: true,
                     locked: false,
                     name: "</Layer group>".to_string(),
                     section_divider: Some((3, None)),
+                    mask: None,
+                    adjustment: None,
                     rgba: Vec::new(),
                 });
                 flatten_layers_for_psd(children, canvas, out)?;
@@ -811,10 +945,31 @@ fn flatten_layers_for_psd(layers: &[LayerNode], canvas: PixelSize, out: &mut Vec
                     right: 0,
                     blend: if group_blend == BlendMode::PassThrough { BlendMode::Normal } else { group_blend },
                     opacity: op_u8,
+                    clip_to_below: layer.clip_to_below,
                     visible: layer.visible,
                     locked: layer.locked,
                     name: layer.name.clone(),
                     section_divider: Some((1, Some(group_blend))),
+                    mask: psd_mask,
+                    adjustment: None,
+                    rgba: Vec::new(),
+                });
+            }
+            LayerKind::Adjustment(adj) => {
+                out.push(FlatPsdRecord {
+                    top: 0,
+                    left: 0,
+                    bottom: 0,
+                    right: 0,
+                    blend: if layer.blend == BlendMode::PassThrough { BlendMode::Normal } else { layer.blend },
+                    opacity: op_u8,
+                    clip_to_below: layer.clip_to_below,
+                    visible: layer.visible,
+                    locked: layer.locked,
+                    name: layer.name.clone(),
+                    section_divider: None,
+                    mask: psd_mask,
+                    adjustment: Some(adj.clone()),
                     rgba: Vec::new(),
                 });
             }
@@ -827,10 +982,13 @@ fn flatten_layers_for_psd(layers: &[LayerNode], canvas: PixelSize, out: &mut Vec
                     right: rect.x1,
                     blend: if layer.blend == BlendMode::PassThrough { BlendMode::Normal } else { layer.blend },
                     opacity: op_u8,
+                    clip_to_below: layer.clip_to_below,
                     visible: layer.visible,
                     locked: layer.locked,
                     name: layer.name.clone(),
                     section_divider: None,
+                    mask: psd_mask,
+                    adjustment: None,
                     rgba,
                 });
             }
@@ -847,7 +1005,7 @@ fn extract_tight_layer_rgba(kind: &LayerKind, canvas: PixelSize) -> (PixelRect, 
         LayerKind::SolidFill { color } => {
             TiledSurface::solid_rect(PixelRect::from_size(canvas), *color).to_rgba8(canvas.width, canvas.height)
         }
-        LayerKind::Group { .. } => return (PixelRect::EMPTY, Vec::new()),
+        LayerKind::Group { .. } | LayerKind::Adjustment(_) => return (PixelRect::EMPTY, Vec::new()),
     };
     let w = canvas.width as usize;
     let h = canvas.height as usize;
@@ -886,12 +1044,17 @@ fn encode_layer_info(records: &[FlatPsdRecord]) -> Result<Vec<u8>> {
     for rec in records {
         let lw = rec.right.saturating_sub(rec.left).max(0) as usize;
         let lh = rec.bottom.saturating_sub(rec.top).max(0) as usize;
-        let planes = encode_layer_channel_planes(&rec.rgba, lw, lh);
+        let mut planes: Vec<(i16, Vec<u8>)> = encode_layer_channel_planes(&rec.rgba, lw, lh).into_iter().collect();
+        if let Some(ref m) = rec.mask {
+            let mw = m.rect.width() as usize;
+            let mh = m.rect.height() as usize;
+            planes.push((-2, encode_single_gray_plane(&m.gray, mw, mh)));
+        }
         push_i32(&mut buf, rec.top);
         push_i32(&mut buf, rec.left);
         push_i32(&mut buf, rec.bottom);
         push_i32(&mut buf, rec.right);
-        push_u16(&mut buf, 4);
+        push_u16(&mut buf, planes.len() as u16);
         for (cid, blob) in planes {
             push_i16(&mut buf, cid);
             push_u32(&mut buf, blob.len() as u32);
@@ -900,7 +1063,7 @@ fn encode_layer_info(records: &[FlatPsdRecord]) -> Result<Vec<u8>> {
         buf.extend_from_slice(b"8BIM");
         buf.extend_from_slice(blend_to_psd_key(rec.blend));
         buf.push(rec.opacity);
-        buf.push(0); // clipping: base
+        buf.push(u8::from(rec.clip_to_below));
         buf.push(if rec.visible { 0 } else { 0x02 });
         buf.push(0); // filler
 
@@ -944,9 +1107,40 @@ fn encode_layer_channel_planes(rgba: &[u8], w: usize, h: usize) -> [(i16, Vec<u8
     })
 }
 
+fn encode_single_gray_plane(gray: &[u8], w: usize, h: usize) -> Vec<u8> {
+    if w == 0 || h == 0 || gray.len() < w * h {
+        return vec![0, 0];
+    }
+    let mut blob = Vec::with_capacity(2 + h * 2 + w * h);
+    push_u16(&mut blob, 1); // PackBits RLE
+    let counts_pos = blob.len();
+    blob.resize(counts_pos + h * 2, 0);
+    for y in 0..h {
+        let row = &gray[y * w..(y + 1) * w];
+        let before = blob.len();
+        packbits_encode_row(row, &mut blob);
+        let rlen = (blob.len() - before) as u16;
+        let [hi, lo] = rlen.to_be_bytes();
+        blob[counts_pos + y * 2] = hi;
+        blob[counts_pos + y * 2 + 1] = lo;
+    }
+    blob
+}
+
 fn build_layer_extra(rec: &FlatPsdRecord) -> Vec<u8> {
     let mut extra = Vec::new();
-    push_u32(&mut extra, 0); // layer mask data
+    if let Some(ref m) = rec.mask {
+        push_u32(&mut extra, 20); // layer mask data length
+        push_i32(&mut extra, m.rect.y0);
+        push_i32(&mut extra, m.rect.x0);
+        push_i32(&mut extra, m.rect.y1);
+        push_i32(&mut extra, m.rect.x1);
+        extra.push(m.default_color);
+        extra.push(m.flags);
+        extra.extend_from_slice(&[0u8; 2]); // padding
+    } else {
+        push_u32(&mut extra, 0); // layer mask data
+    }
     push_u32(&mut extra, 0); // blending ranges
 
     // Pascal name (padded to 4-byte boundary)
@@ -978,6 +1172,11 @@ fn build_layer_extra(rec: &FlatPsdRecord) -> Vec<u8> {
             lsct.extend_from_slice(blend_to_psd_key(b));
         }
         push_tagged_block(&mut extra, b"lsct", &lsct);
+    }
+
+    if let Some(ref adj) = rec.adjustment {
+        let (key, data) = encode_psd_adjustment_block(adj);
+        push_tagged_block(&mut extra, key, &data);
     }
     extra
 }
@@ -1201,37 +1400,21 @@ mod tests {
             None,
             PixelRect::from_size(size),
         );
-        doc.layers.push(LayerNode {
-            id: 2,
-            name: "Nhóm Ánh Sáng".to_string(),
-            visible: true,
-            locked: true,
-            opacity: 0.8,
-            blend: BlendMode::PassThrough,
-            kind: LayerKind::Group {
-                pass_through: true,
-                children: vec![
-                    LayerNode {
-                        id: 3,
-                        name: "Red Paint".to_string(),
-                        visible: true,
-                        locked: false,
-                        opacity: 0.75,
-                        blend: BlendMode::Multiply,
-                        kind: LayerKind::Raster(red_surf),
-                    },
-                    LayerNode {
-                        id: 4,
-                        name: "Blue Circle".to_string(),
-                        visible: false,
-                        locked: false,
-                        opacity: 1.0,
-                        blend: BlendMode::Screen,
-                        kind: LayerKind::Vector(vec_layer),
-                    },
-                ],
-            },
-        });
+        let mut red_layer = LayerNode::new(3, "Red Paint", LayerKind::Raster(red_surf));
+        red_layer.opacity = 0.75;
+        red_layer.blend = BlendMode::Multiply;
+        let mut blue_layer = LayerNode::new(4, "Blue Circle", LayerKind::Vector(vec_layer));
+        blue_layer.visible = false;
+        blue_layer.blend = BlendMode::Screen;
+        let mut group_layer = LayerNode::new(
+            2,
+            "Nhóm Ánh Sáng",
+            LayerKind::Group { pass_through: true, children: vec![red_layer, blue_layer] },
+        );
+        group_layer.locked = true;
+        group_layer.opacity = 0.8;
+        group_layer.blend = BlendMode::PassThrough;
+        doc.layers.push(group_layer);
 
         let dir = std::env::temp_dir().join(format!("photon_cz_psd_test_{}", std::process::id()));
         let psd_path = dir.join("art.psd");

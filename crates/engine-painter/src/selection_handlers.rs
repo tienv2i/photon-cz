@@ -5,7 +5,6 @@ use std::sync::Arc;
 use photon_cz_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
-use crate::color::BlendMode;
 use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
 use crate::geom::PixelRect;
 use crate::selection::{SelectOp, SelectionMask};
@@ -216,15 +215,7 @@ pub fn handle_edit_paste(session: &mut Session, _args: &Value) -> Result<Value> 
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     let id = doc.alloc_layer_id();
     let surf = TiledSurface::from_rgba8_offset(clip.offset_x, clip.offset_y, clip.width, clip.height, &clip.rgba);
-    doc.layers.push(LayerNode {
-        id,
-        name: format!("Pasted Layer {id}"),
-        visible: true,
-        locked: false,
-        opacity: 1.0,
-        blend: BlendMode::Normal,
-        kind: LayerKind::Raster(surf),
-    });
+    doc.layers.push(LayerNode::new(id, format!("Pasted Layer {id}"), LayerKind::Raster(surf)));
     doc.active_layer_id = Some(id);
     doc.touch();
     Ok(json!({ "layer_id": id, "width": clip.width, "height": clip.height, "layer_count": doc.layers.len() }))
