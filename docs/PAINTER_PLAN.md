@@ -70,7 +70,7 @@
 
 ---
 
-## Bước 4 — Nâng cấp Brush Engine & Trải nghiệm Vẽ / Text Trực tiếp
+## Bước 4 — Nâng cấp Brush Engine & Trải nghiệm Vẽ / Text Trực tiếp ✅ *(Hoàn thành — `839ae26`, `9c15734`)*
 
 **Mục tiêu**: Nâng chất lượng nét vẽ kỹ thuật số lên chuẩn studio và cải thiện thao tác biên tập chữ.
 **Tham chiếu `photocraft`**: `crates/paint/src/{brush.rs, stroke.rs, symmetry.rs}`, `crates/text`.

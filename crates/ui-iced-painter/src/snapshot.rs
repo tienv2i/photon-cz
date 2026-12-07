@@ -10,8 +10,7 @@ use photon_cz_engine::{
 use photon_cz_ui_iced_kit::StageGuide;
 use photon_cz_ui_kit::{
     BrushCursorSpec, DialogViewModel, DocumentTabBarSpec, DocumentTabSpec, InlineTextOverlaySpec, MenuBarModel,
-    MenuNode,
-    NewDocumentDialogSpec, OptionsBarSpec, RightSidebarSpec, SplashSpec, TabContextLabels, ToolRailSpec,
+    MenuNode, NewDocumentDialogSpec, OptionsBarSpec, RightSidebarSpec, SplashSpec, TabContextLabels, ToolRailSpec,
     TransformOverlaySpec, build_tab_context_menu,
 };
 
