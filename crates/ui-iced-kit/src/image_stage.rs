@@ -213,6 +213,12 @@ pub struct StageOverlay {
     pub clone_source_uv: Option<[f32; 2]>,
     /// Free Transform (`Ctrl+T`) bounding box with 8 scale handles, rotation handle & pivot.
     pub transform_box: Option<photon_cz_ui_kit::TransformOverlaySpec>,
+    /// Real-time brush/eraser cursor preview outline scaled by zoom.
+    pub brush_cursor: Option<photon_cz_ui_kit::BrushCursorSpec>,
+    /// Symmetry painting axis segments in normalized image UVs `([u0, v0], [u1, v1])`.
+    pub symmetry_lines_uv: Vec<([f32; 2], [f32; 2])>,
+    /// Optional symmetry axis center marker in normalized image UVs `[u, v]`.
+    pub symmetry_center_uv: Option<[f32; 2]>,
     /// Show top & left pixel rulers along canvas viewport edges (`Ctrl+R`).
     pub show_rulers: bool,
     /// Show alignment guide lines over the canvas.
@@ -300,7 +306,7 @@ where
             let Some(clip) = bounds.intersection(viewport) else {
                 return;
             };
-            draw_stage_overlay(renderer, &self.stage, overlay, bounds, clip);
+            draw_stage_overlay(renderer, &self.stage, overlay, bounds, clip, cursor);
         }
     }
 
@@ -443,6 +449,7 @@ fn draw_stage_overlay<Renderer>(
     overlay: &StageOverlay,
     bounds: Rectangle,
     clip: Rectangle,
+    cursor: mouse::Cursor,
 ) where
     Renderer: ImageRenderer<Handle = Handle> + CoreRenderer,
 {
@@ -520,8 +527,18 @@ fn draw_stage_overlay<Renderer>(
         if overlay.show_guides && !overlay.guides.is_empty() {
             draw_guides(renderer, &m, overlay, bounds, clip);
         }
+        if !overlay.symmetry_lines_uv.is_empty() {
+            draw_symmetry_axes(renderer, &m, &overlay.symmetry_lines_uv, overlay.symmetry_center_uv);
+        }
         if let Some(tbox) = &overlay.transform_box {
             draw_transform_box(renderer, &m, tbox, border_col);
+        }
+        if let Some(brush_spec) = overlay.brush_cursor
+            && let Some(local_pos) = cursor.position_in(bounds)
+        {
+            let px_per_doc = stage.draw_w / (overlay.doc_width.max(1) as f32);
+            let center = Point::new(bounds.x + local_pos.x, bounds.y + local_pos.y);
+            draw_brush_cursor(renderer, center, brush_spec, px_per_doc, stage.rad);
         }
         if overlay.show_rulers {
             draw_rulers(renderer, stage, overlay, bounds);
@@ -897,6 +914,75 @@ fn draw_transform_box<Renderer: CoreRenderer>(
         let t = i as f32;
         dot(renderer, px + t, py, 1.5, dark);
         dot(renderer, px, py + t, 1.5, dark);
+    }
+}
+
+fn draw_symmetry_axes<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    m: &UvMap,
+    segments: &[([f32; 2], [f32; 2])],
+    center_uv: Option<[f32; 2]>,
+) {
+    let dark = Color::from_rgba8(18, 22, 32, 0.72);
+    let axis_col = Color::from_rgba8(92, 198, 255, 0.92);
+    for &(a, b) in segments {
+        let (x0, y0) = m.map(a);
+        let (x1, y1) = m.map(b);
+        let dist = (x1 - x0).hypot(y1 - y0);
+        let steps = (dist / 2.5).ceil().clamp(1.0, 256.0) as usize;
+        for i in 0..=steps {
+            let t = (i as f32) / (steps as f32);
+            let px = x0 + (x1 - x0) * t;
+            let py = y0 + (y1 - y0) * t;
+            let dash_on = ((t * dist / 6.0) as usize).is_multiple_of(2);
+            dot(renderer, px, py, 2.5, dark);
+            if dash_on {
+                dot(renderer, px, py, 1.4, axis_col);
+            }
+        }
+    }
+    if let Some(c_uv) = center_uv {
+        let (cx, cy) = m.map(c_uv);
+        let r = 4.5_f32;
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle::new(Point::new(cx - r, cy - r), Size::new(r * 2.0, r * 2.0)),
+                border: Border { color: dark, width: 1.5, radius: r.into() },
+                shadow: Shadow::default(),
+                snap: false,
+            },
+            axis_col,
+        );
+    }
+}
+
+fn draw_brush_cursor<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    center: Point,
+    spec: photon_cz_ui_kit::BrushCursorSpec,
+    px_per_doc: f32,
+    stage_rad: f32,
+) {
+    let (rx, ry) = spec.screen_radii(px_per_doc);
+    let rot = spec.angle_deg.to_radians() + stage_rad;
+    let (sin_r, cos_r) = rot.sin_cos();
+    let approx_perim = std::f32::consts::PI * (3.0 * (rx + ry) - ((3.0 * rx + ry) * (rx + 3.0 * ry)).sqrt());
+    let steps = (approx_perim / 3.5).ceil().clamp(24.0, 128.0) as usize;
+    let dark = Color::from_rgba8(16, 18, 24, 0.85);
+    let light = Color::from_rgba8(255, 255, 255, 0.92);
+
+    for i in 0..steps {
+        let theta = std::f32::consts::TAU * (i as f32) / (steps as f32);
+        let lx = rx * theta.cos();
+        let ly = ry * theta.sin();
+        let px = center.x + lx * cos_r - ly * sin_r;
+        let py = center.y + lx * sin_r + ly * cos_r;
+        dot(renderer, px, py, 2.4, dark);
+        dot(renderer, px, py, 1.2, light);
+    }
+    if rx >= 8.0 {
+        dot(renderer, center.x, center.y, 2.2, dark);
+        dot(renderer, center.x, center.y, 1.1, light);
     }
 }
 

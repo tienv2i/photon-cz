@@ -3,7 +3,7 @@
 use photon_cz_engine::painter::{BlurBrushMode, HealMode, RetouchState, ToneMode, ToneRange};
 use photon_cz_engine::{
     ActiveTransformSession, GradientKind, GradientPreset, IconId, PainterState, PainterTool, PathOp, ShapeKind,
-    TextAlign, TransformResample,
+    SymmetryMode, TextAlign, TransformResample,
 };
 use photon_cz_ui_kit::{OptionControlSpec, OptionsBarSpec};
 use serde_json::json;
@@ -30,42 +30,7 @@ pub(crate) fn build_options_bar(
         None => "Fit".to_string(),
     };
     let mut controls = match ws.active_tool {
-        PainterTool::Brush | PainterTool::Eraser => {
-            vec![
-                brush_slider(
-                    "brush.size",
-                    tr("painter.options.size"),
-                    format!("{:.0} px", ws.brush_size),
-                    ws.brush_size,
-                    (1.0, 200.0, 1.0),
-                    "size",
-                ),
-                brush_slider(
-                    "brush.hardness",
-                    tr("painter.options.hardness"),
-                    format!("{:.0}%", ws.brush_hardness),
-                    ws.brush_hardness,
-                    (0.0, 100.0, 1.0),
-                    "hardness",
-                ),
-                brush_slider(
-                    "brush.opacity",
-                    tr("painter.options.opacity"),
-                    format!("{:.0}%", ws.brush_opacity),
-                    ws.brush_opacity,
-                    (1.0, 100.0, 1.0),
-                    "opacity",
-                ),
-                brush_slider(
-                    "brush.flow",
-                    tr("painter.options.flow"),
-                    format!("{:.0}%", ws.brush_flow),
-                    ws.brush_flow,
-                    (1.0, 100.0, 1.0),
-                    "flow",
-                ),
-            ]
-        }
+        PainterTool::Brush | PainterTool::Eraser => build_brush_options(ws, doc, tr),
         PainterTool::CloneStamp => build_clone_stamp_options(ws, retouch, tr),
         PainterTool::SpotHealing => build_spot_healing_options(ws, retouch, tr),
         PainterTool::Blur => build_blur_options(ws, retouch, tr),
@@ -218,6 +183,97 @@ pub(crate) fn build_options_bar(
         commit_label: "Commit".to_string(),
         cancel_label: "Cancel".to_string(),
     }
+}
+
+fn build_brush_options(
+    ws: &PainterState,
+    doc: Option<&ActiveDocSummary>,
+    tr: &dyn Fn(&str) -> String,
+) -> Vec<OptionControlSpec> {
+    let has_doc = doc.is_some();
+    let sym = doc.map_or(SymmetryMode::Off, |d| d.symmetry_mode);
+    let sym_val = match sym {
+        SymmetryMode::Off => tr("painter.symmetry.off"),
+        SymmetryMode::Vertical => tr("painter.symmetry.vertical"),
+        SymmetryMode::Horizontal => tr("painter.symmetry.horizontal"),
+        SymmetryMode::DualAxes => tr("painter.symmetry.dual_axes"),
+        SymmetryMode::Radial { segments } => format!("×{segments}"),
+    };
+    vec![
+        brush_slider(
+            "brush.size",
+            tr("painter.options.size"),
+            format!("{:.0} px", ws.brush_size),
+            ws.brush_size,
+            (1.0, 200.0, 1.0),
+            "size",
+        ),
+        brush_slider(
+            "brush.hardness",
+            tr("painter.options.hardness"),
+            format!("{:.0}%", ws.brush_hardness),
+            ws.brush_hardness,
+            (0.0, 100.0, 1.0),
+            "hardness",
+        ),
+        brush_slider(
+            "brush.opacity",
+            tr("painter.options.opacity"),
+            format!("{:.0}%", ws.brush_opacity),
+            ws.brush_opacity,
+            (1.0, 100.0, 1.0),
+            "opacity",
+        ),
+        brush_slider(
+            "brush.flow",
+            tr("painter.options.flow"),
+            format!("{:.0}%", ws.brush_flow),
+            ws.brush_flow,
+            (1.0, 100.0, 1.0),
+            "flow",
+        ),
+        brush_slider(
+            "brush.smoothing",
+            tr("painter.options.smoothing"),
+            format!("{:.0}%", ws.brush_smoothing),
+            ws.brush_smoothing,
+            (0.0, 100.0, 1.0),
+            "smoothing",
+        ),
+        brush_slider(
+            "brush.angle",
+            tr("painter.options.angle"),
+            format!("{:.0}°", ws.brush_angle_deg),
+            ws.brush_angle_deg,
+            (-180.0, 180.0, 1.0),
+            "angle_deg",
+        ),
+        brush_slider(
+            "brush.roundness",
+            tr("painter.options.roundness"),
+            format!("{:.0}%", ws.brush_roundness * 100.0),
+            ws.brush_roundness,
+            (0.1, 1.0, 0.05),
+            "roundness",
+        ),
+        brush_slider(
+            "brush.scatter",
+            tr("painter.options.scatter"),
+            format!("{:.0}%", ws.brush_scatter),
+            ws.brush_scatter,
+            (0.0, 100.0, 1.0),
+            "scatter",
+        ),
+        OptionControlSpec::Divider,
+        OptionControlSpec::Action {
+            id: "brush.symmetry".to_string(),
+            label: format!("{}: {sym_val}", tr("painter.options.symmetry")),
+            command_id: "painter.symmetry.set".to_string(),
+            params: json!({ "cycle": true }),
+            active: sym.is_active(),
+            enabled: has_doc,
+        },
+    ]
 }
 
 fn build_transform_options_bar(sess: &ActiveTransformSession, tr: &dyn Fn(&str) -> String) -> OptionsBarSpec {

@@ -11,12 +11,15 @@ use crate::compose::{composite_u8, sample_document_pixel};
 use crate::doc::PainterDocument;
 use crate::geom::{PixelRect, PixelSize};
 use crate::selection::SelectionMask;
+use crate::stabilizer::StrokeStabilizer;
 use crate::surface::{TILE_BYTES, TILE_SIZE, TiledSurface};
+use crate::symmetry::{SymmetryMode, transform_dab};
 use crate::tools::PainterTool;
 
 const COV_TILE: i32 = 64;
 const COV_LEN: usize = (COV_TILE * COV_TILE) as usize;
 const SUBPIXEL: [f32; 4] = [-0.375, -0.125, 0.125, 0.375];
+pub const DEFAULT_BRUSH_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 
 /// Single pointer/stylus input sample in document pixel coordinates.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -49,6 +52,59 @@ pub struct BrushParams {
     pub spacing: f32,
     pub color: Rgba8,
     pub erase: bool,
+    #[serde(default)]
+    pub angle_deg: f32,
+    #[serde(default = "default_roundness")]
+    pub roundness: f32,
+    #[serde(default)]
+    pub scatter: f32,
+    #[serde(default)]
+    pub size_jitter: f32,
+    #[serde(default)]
+    pub opacity_jitter: f32,
+    #[serde(default)]
+    pub angle_jitter: f32,
+    #[serde(default)]
+    pub smoothing: f32,
+    #[serde(default = "default_catch_up")]
+    pub catch_up: bool,
+    #[serde(default = "default_seed")]
+    pub seed: u64,
+}
+
+fn default_roundness() -> f32 {
+    1.0
+}
+
+fn default_catch_up() -> bool {
+    true
+}
+
+fn default_seed() -> u64 {
+    DEFAULT_BRUSH_SEED
+}
+
+impl Default for BrushParams {
+    fn default() -> Self {
+        Self {
+            size: 24.0,
+            hardness: 0.8,
+            opacity: 1.0,
+            flow: 1.0,
+            spacing: 0.25,
+            color: Rgba8::rgb(0, 0, 0),
+            erase: false,
+            angle_deg: 0.0,
+            roundness: 1.0,
+            scatter: 0.0,
+            size_jitter: 0.0,
+            opacity_jitter: 0.0,
+            angle_jitter: 0.0,
+            smoothing: 0.0,
+            catch_up: true,
+            seed: DEFAULT_BRUSH_SEED,
+        }
+    }
 }
 
 impl BrushParams {
@@ -61,8 +117,54 @@ impl BrushParams {
             spacing: if self.spacing.is_finite() { self.spacing.clamp(0.05, 5.0) } else { 0.25 },
             color: self.color,
             erase: self.erase,
+            angle_deg: if self.angle_deg.is_finite() { crate::doc::normalize_deg(self.angle_deg) } else { 0.0 },
+            roundness: if self.roundness.is_finite() { self.roundness.clamp(0.1, 1.0) } else { 1.0 },
+            scatter: if self.scatter.is_finite() { self.scatter.clamp(0.0, 100.0) } else { 0.0 },
+            size_jitter: if self.size_jitter.is_finite() { self.size_jitter.clamp(0.0, 100.0) } else { 0.0 },
+            opacity_jitter: if self.opacity_jitter.is_finite() { self.opacity_jitter.clamp(0.0, 100.0) } else { 0.0 },
+            angle_jitter: if self.angle_jitter.is_finite() { self.angle_jitter.clamp(0.0, 100.0) } else { 0.0 },
+            smoothing: if self.smoothing.is_finite() { self.smoothing.clamp(0.0, 100.0) } else { 0.0 },
+            catch_up: self.catch_up,
+            seed: self.seed,
         }
     }
+}
+
+/// Deterministic SplitMix64 PRNG for reproducible brush dynamics jitter & scatter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BrushRng {
+    state: u64,
+}
+
+impl BrushRng {
+    const fn new(seed: u64) -> Self {
+        Self { state: if seed == 0 { DEFAULT_BRUSH_SEED } else { seed } }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// Returns a deterministic uniform float in `[0.0, 1.0)`.
+    fn next_f32(&mut self) -> f32 {
+        let bits = (self.next_u64() >> 40) as u32;
+        (bits as f32) / ((1u32 << 24) as f32)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DabStamp {
+    x: f64,
+    y: f64,
+    radius: f32,
+    roundness: f32,
+    angle_rad: f32,
+    hardness: f32,
+    flow: f32,
 }
 
 /// Incremental distance walker emitting evenly spaced dabs along input segments.
@@ -133,21 +235,27 @@ impl CoverageBuffer {
         tile[ly * COV_TILE as usize + lx]
     }
 
-    fn accumulate_dab(&mut self, pt: StrokePoint, params: BrushParams, bounds: PixelSize) -> PixelRect {
-        let press_scale = if pt.pressure_present { 0.25 + 0.75 * pt.pressure.clamp(0.0, 1.0) } else { 1.0 };
-        let radius = (params.size * 0.5 * press_scale).max(0.5);
+    fn accumulate_stamp(&mut self, stamp: DabStamp, bounds: PixelSize) -> PixelRect {
+        let radius = stamp.radius.max(0.5);
         let reach = radius + 1.0;
-        let x0 = ((pt.x - f64::from(reach)).floor() as i32).max(0);
-        let y0 = ((pt.y - f64::from(reach)).floor() as i32).max(0);
-        let x1 = ((pt.x + f64::from(reach)).ceil() as i32 + 1).min(bounds.width as i32);
-        let y1 = ((pt.y + f64::from(reach)).ceil() as i32 + 1).min(bounds.height as i32);
+        let x0 = ((stamp.x - f64::from(reach)).floor() as i32).max(0);
+        let y0 = ((stamp.y - f64::from(reach)).floor() as i32).max(0);
+        let x1 = ((stamp.x + f64::from(reach)).ceil() as i32 + 1).min(bounds.width as i32);
+        let y1 = ((stamp.y + f64::from(reach)).ceil() as i32 + 1).min(bounds.height as i32);
         if x0 >= x1 || y0 >= y1 {
             return PixelRect::EMPTY;
         }
 
-        let flow = params.flow.clamp(0.01, 1.0);
-        let small = radius < 3.0;
-        let (cx, cy) = (pt.x as f32, pt.y as f32);
+        let flow = stamp.flow.clamp(0.0, 1.0);
+        if flow <= 1e-4 {
+            return PixelRect::EMPTY;
+        }
+        let roundness = stamp.roundness.clamp(0.1, 1.0);
+        let small = radius * roundness < 3.0;
+        let (cx, cy) = (stamp.x as f32, stamp.y as f32);
+        let (sin_a, cos_a) = stamp.angle_rad.sin_cos();
+        let inv_roundness = 1.0 / roundness;
+        let shape = EllipticalDab { radius, inv_roundness, cos_a, sin_a, hardness: stamp.hardness, small };
 
         for wy in y0..y1 {
             let py = wy as f32 + 0.5;
@@ -162,7 +270,7 @@ impl CoverageBuffer {
                     cur_row_off = ly * COV_TILE as usize;
                 }
                 let px = wx as f32 + 0.5;
-                let alpha = dab_alpha(px - cx, py - cy, radius, params.hardness, small);
+                let alpha = shape.alpha_at(px - cx, py - cy);
                 if alpha <= 1e-4 {
                     continue;
                 }
@@ -177,19 +285,37 @@ impl CoverageBuffer {
     }
 }
 
-fn dab_alpha(dx: f32, dy: f32, radius: f32, hardness: f32, small: bool) -> f32 {
-    if !small {
-        return radial_profile((dx * dx + dy * dy).sqrt(), radius, hardness);
+#[derive(Clone, Copy)]
+struct EllipticalDab {
+    radius: f32,
+    inv_roundness: f32,
+    cos_a: f32,
+    sin_a: f32,
+    hardness: f32,
+    small: bool,
+}
+
+impl EllipticalDab {
+    fn dist(self, dx: f32, dy: f32) -> f32 {
+        let rx = dx * self.cos_a + dy * self.sin_a;
+        let ry = (-dx * self.sin_a + dy * self.cos_a) * self.inv_roundness;
+        (rx * rx + ry * ry).sqrt()
     }
-    let mut sum = 0.0f32;
-    for oy in SUBPIXEL {
-        let sdy = dy + oy;
-        for ox in SUBPIXEL {
-            let sdx = dx + ox;
-            sum += radial_profile((sdx * sdx + sdy * sdy).sqrt(), radius, hardness);
+
+    fn alpha_at(self, dx: f32, dy: f32) -> f32 {
+        if !self.small {
+            return radial_profile(self.dist(dx, dy), self.radius, self.hardness);
         }
+        let mut sum = 0.0f32;
+        for oy in SUBPIXEL {
+            let sdy = dy + oy;
+            for ox in SUBPIXEL {
+                let sdx = dx + ox;
+                sum += radial_profile(self.dist(sdx, sdy), self.radius, self.hardness);
+            }
+        }
+        sum * (1.0 / 16.0)
     }
-    sum * (1.0 / 16.0)
 }
 
 fn radial_profile(dist: f32, radius: f32, hardness: f32) -> f32 {
@@ -220,8 +346,12 @@ pub struct ActiveStrokeSession {
     pub params: BrushParams,
     pub doc_size: PixelSize,
     pub lock_alpha: bool,
+    pub symmetry_mode: SymmetryMode,
+    pub symmetry_center: [f64; 2],
     selection: Option<SelectionMask>,
+    stabilizer: StrokeStabilizer,
     walker: DabWalker,
+    rng: BrushRng,
     coverage: CoverageBuffer,
     pre_tiles: BTreeMap<(i32, i32), Option<Arc<Vec<u8>>>>,
     pub dab_count: u64,
@@ -246,8 +376,12 @@ impl ActiveStrokeSession {
             params,
             doc_size,
             lock_alpha: false,
+            symmetry_mode: SymmetryMode::Off,
+            symmetry_center: [f64::from(doc_size.width) * 0.5, f64::from(doc_size.height) * 0.5],
             selection,
+            stabilizer: StrokeStabilizer::new(params.smoothing, params.catch_up),
             walker: DabWalker::new(step),
+            rng: BrushRng::new(params.seed),
             coverage: CoverageBuffer::default(),
             pre_tiles: BTreeMap::new(),
             dab_count: 0,
@@ -255,21 +389,95 @@ impl ActiveStrokeSession {
         }
     }
 
-    /// Stamps `points` into coverage buffer and composites only touched tiles onto `target`.
+    /// Configures symmetry mode and center axis for this stroke session.
+    pub fn with_symmetry(mut self, mode: SymmetryMode, center: [f64; 2]) -> Self {
+        self.symmetry_mode = mode.normalized();
+        self.symmetry_center = center;
+        self
+    }
+
+    /// Stamps `points` (filtered by [`StrokeStabilizer`]) into coverage buffer and composites only touched tiles onto `target`.
     pub fn push_points(&mut self, points: &[StrokePoint], target: &mut TiledSurface) -> PixelRect {
         let mut step_dirty = PixelRect::EMPTY;
-        for &pt in points {
-            for dab in self.walker.push(pt) {
-                self.dab_count = self.dab_count.saturating_add(1);
-                let rect = self.coverage.accumulate_dab(dab, self.params, self.doc_size);
-                step_dirty = step_dirty.union(&rect);
-            }
+        for &raw in points {
+            let smoothed = self.stabilizer.push(raw);
+            step_dirty = step_dirty.union(&self.push_stabilized(&smoothed));
         }
         if !step_dirty.is_empty() {
             self.dirty_bounds = self.dirty_bounds.union(&step_dirty);
             self.composite_rect(target, step_dirty);
         }
         step_dirty
+    }
+
+    /// Flushes any remaining stabilizer catch-up segment at stroke end and composites touched tiles.
+    pub fn finish(&mut self, target: &mut TiledSurface) -> PixelRect {
+        let tail = self.stabilizer.finish();
+        if tail.is_empty() {
+            return PixelRect::EMPTY;
+        }
+        let step_dirty = self.push_stabilized(&tail);
+        if !step_dirty.is_empty() {
+            self.dirty_bounds = self.dirty_bounds.union(&step_dirty);
+            self.composite_rect(target, step_dirty);
+        }
+        step_dirty
+    }
+
+    fn push_stabilized(&mut self, points: &[StrokePoint]) -> PixelRect {
+        let mut step_dirty = PixelRect::EMPTY;
+        for &pt in points {
+            for dab in self.walker.push(pt) {
+                step_dirty = step_dirty.union(&self.stamp_with_dynamics_and_symmetry(dab));
+            }
+        }
+        step_dirty
+    }
+
+    fn stamp_with_dynamics_and_symmetry(&mut self, pt: StrokePoint) -> PixelRect {
+        let press_scale = if pt.pressure_present { 0.25 + 0.75 * pt.pressure.clamp(0.0, 1.0) } else { 1.0 };
+        let size_jit = if self.params.size_jitter > 0.0 {
+            1.0 - (self.params.size_jitter / 100.0) * self.rng.next_f32()
+        } else {
+            1.0
+        };
+        let op_jit = if self.params.opacity_jitter > 0.0 {
+            1.0 - (self.params.opacity_jitter / 100.0) * self.rng.next_f32()
+        } else {
+            1.0
+        };
+        let angle_deg = if self.params.angle_jitter > 0.0 {
+            self.params.angle_deg + (self.params.angle_jitter / 100.0) * (self.rng.next_f32() * 360.0 - 180.0)
+        } else {
+            self.params.angle_deg
+        };
+        let (sx, sy) = if self.params.scatter > 0.0 {
+            let max_r = f64::from(self.params.size) * f64::from(self.params.scatter / 100.0);
+            let theta = f64::from(self.rng.next_f32()) * std::f64::consts::TAU;
+            let dist = f64::from(self.rng.next_f32()) * max_r;
+            (pt.x + dist * theta.cos(), pt.y + dist * theta.sin())
+        } else {
+            (pt.x, pt.y)
+        };
+
+        let radius = (self.params.size * 0.5 * press_scale * size_jit).max(0.5);
+        let flow = (self.params.flow * op_jit).clamp(0.01, 1.0);
+        let instances = transform_dab(self.symmetry_mode, self.symmetry_center, sx, sy, angle_deg);
+        let mut rect = PixelRect::EMPTY;
+        for inst in instances {
+            self.dab_count = self.dab_count.saturating_add(1);
+            let stamp = DabStamp {
+                x: inst.x,
+                y: inst.y,
+                radius,
+                roundness: self.params.roundness,
+                angle_rad: inst.angle_deg.to_radians(),
+                hardness: self.params.hardness,
+                flow,
+            };
+            rect = rect.union(&self.coverage.accumulate_stamp(stamp, self.doc_size));
+        }
+        rect
     }
 
     /// Restores pre-stroke `Arc` tile snapshots in `O(touched tiles)` (for stroke cancel).
@@ -583,6 +791,7 @@ mod tests {
             spacing: 0.25,
             color: Rgba8::rgb(220, 40, 20),
             erase: false,
+            ..BrushParams::default()
         };
         let mut session =
             ActiveStrokeSession::begin(1, 1, PainterTool::Brush, params, PixelSize { width: 128, height: 128 }, None);
@@ -609,6 +818,7 @@ mod tests {
             spacing: 0.25,
             color: Rgba8::rgb(30, 180, 90),
             erase: false,
+            ..BrushParams::default()
         };
         let mut session = ActiveStrokeSession::begin(1, 1, PainterTool::Brush, params, size, Some(sel));
         let _ = session.push_points(&[StrokePoint::from_mouse(20.0, 30.0)], &mut surf);
@@ -631,6 +841,7 @@ mod tests {
             spacing: 0.25,
             color: Rgba8::rgb(0, 0, 0),
             erase: true,
+            ..BrushParams::default()
         };
         let mut session = ActiveStrokeSession::begin(1, 1, PainterTool::Eraser, params, doc.size, None);
         let _ = session.push_points(&[StrokePoint::from_mouse(40.0, 40.0)], &mut surf);

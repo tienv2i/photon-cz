@@ -2,6 +2,8 @@
 
 pub mod adjustment_layer;
 pub mod adjustments;
+#[cfg(test)]
+mod brush_step4_tests;
 pub mod color;
 mod commands;
 pub mod compose;
@@ -46,10 +48,12 @@ pub mod sidebar_ops;
 pub mod sidebar_ops_handlers;
 #[cfg(test)]
 mod sidebar_ops_tests;
+pub mod stabilizer;
 #[cfg(test)]
 mod step2_tests;
 pub mod surface;
 pub mod svg;
+pub mod symmetry;
 #[cfg(test)]
 mod tests;
 pub mod text;
@@ -85,7 +89,7 @@ pub use new_doc::{
     SavedDocumentPreset, built_in_presets, format_bytes_human, format_size_label, format_unit_dim,
     preset_matches_search, px_to_unit, unit_to_px,
 };
-pub use paint::{BrushParams, StrokePoint};
+pub use paint::{BrushParams, DEFAULT_BRUSH_SEED, StrokePoint};
 pub use quick_mask::ActiveMaskStroke;
 pub use retouch::{
     ActiveRetouchSession, BlurBrushMode, HealMode, RetouchState, RetouchStrokeConfig, RetouchToolKind, ToneMode,
@@ -97,7 +101,9 @@ pub use shapes::{ShapeKind, ShapeStroke, VectorLayerData};
 pub use sidebar_ops::{
     ChannelMask, DEFAULT_SNAP_THRESHOLD_PX, Guide, SavedPath, snap_coord_to_guides, snap_point_to_guides,
 };
+pub use stabilizer::StrokeStabilizer;
 pub use surface::{TILE_BYTES, TILE_SIZE, TiledSurface};
+pub use symmetry::{SymmetryDab, SymmetryMode, symmetry_axis_segments_uv, transform_dab};
 pub use text::{TextAlign, TextLayerData};
 pub use tools::{
     BrushPreset, PainterState, PainterTool, PathHandleKind, ScreenMode, SelectedPathNode, SwatchColor, TOOL_SECTIONS,

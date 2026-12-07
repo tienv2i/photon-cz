@@ -82,6 +82,7 @@ fn resolve_retouch_brush(ws: &PainterState, args: &Value) -> BrushParams {
         spacing: args.get("spacing").and_then(Value::as_f64).map_or(ws.brush_spacing, |v| v as f32),
         color: args.get("color").and_then(parse_rgba).unwrap_or(ws.fg_color),
         erase: false,
+        ..BrushParams::default()
     }
     .clamped()
 }

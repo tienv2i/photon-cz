@@ -18,6 +18,7 @@ use crate::selection::SelectionMask;
 use crate::shapes::VectorLayerData;
 use crate::sidebar_ops::{ChannelMask, Guide, SavedPath};
 use crate::surface::TiledSurface;
+use crate::symmetry::SymmetryMode;
 use crate::text::TextLayerData;
 
 /// Document color workspace model.
@@ -173,6 +174,10 @@ pub struct PainterDocument {
     pub guides: Vec<Guide>,
     #[serde(default)]
     pub guides_locked: bool,
+    #[serde(default)]
+    pub symmetry_mode: SymmetryMode,
+    #[serde(default)]
+    pub symmetry_center: Option<[f64; 2]>,
     next_layer_id: u64,
     #[serde(default)]
     next_path_id: u64,
@@ -214,6 +219,8 @@ impl PainterDocument {
             active_path_id: None,
             guides: Vec::new(),
             guides_locked: false,
+            symmetry_mode: SymmetryMode::Off,
+            symmetry_center: None,
             next_layer_id: 2,
             next_path_id: 1,
             next_guide_id: 1,
@@ -274,6 +281,8 @@ impl PainterDocument {
             active_path_id: None,
             guides: Vec::new(),
             guides_locked: false,
+            symmetry_mode: SymmetryMode::Off,
+            symmetry_center: None,
             next_layer_id: next_id.max(1),
             next_path_id: 1,
             next_guide_id: 1,
@@ -289,6 +298,11 @@ impl PainterDocument {
     /// Sets view rotation, normalizing into `(-180, 180]`.
     pub fn set_view_rotation_deg(&mut self, deg: f32) {
         self.view_rotation_deg = normalize_deg(deg);
+    }
+
+    /// Returns the active symmetry center in document pixels (defaulting to canvas center).
+    pub fn symmetry_center_px(&self) -> [f64; 2] {
+        self.symmetry_center.unwrap_or([f64::from(self.size.width) * 0.5, f64::from(self.size.height) * 0.5])
     }
 
     pub fn touch(&mut self) {

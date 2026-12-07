@@ -110,12 +110,51 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             paint_handlers::handle_tool_eyedrop,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.brush.set",
             "Set Brush Options",
-            "Update brush size, hardness, opacity, flow, spacing, or FG color",
+            "Update brush size, hardness, opacity, flow, spacing, smoothing, dynamics, or FG color",
+            json!({
+                "type": "object",
+                "properties": {
+                    "size": { "type": "number" },
+                    "delta_size": { "type": "number" },
+                    "hardness": { "type": "number" },
+                    "opacity": { "type": "number" },
+                    "delta_opacity": { "type": "number" },
+                    "flow": { "type": "number" },
+                    "spacing": { "type": "number" },
+                    "smoothing": { "type": "number" },
+                    "catch_up": { "type": "boolean" },
+                    "angle_deg": { "type": "number" },
+                    "roundness": { "type": "number" },
+                    "scatter": { "type": "number" },
+                    "size_jitter": { "type": "number" },
+                    "opacity_jitter": { "type": "number" },
+                    "angle_jitter": { "type": "number" }
+                }
+            }),
             always_enabled,
             paint_handlers::handle_brush_set,
+            false,
+        ),
+        cmd_schema(
+            "painter.symmetry.set",
+            "Set Symmetry Mode",
+            "Configure document symmetry painting mode (off, vertical, horizontal, dual_axes, radial) and center",
+            json!({
+                "type": "object",
+                "properties": {
+                    "mode": { "type": "string", "enum": ["off", "vertical", "horizontal", "dual_axes", "radial"] },
+                    "segments": { "type": "integer", "minimum": 2, "maximum": 16 },
+                    "cycle": { "type": "boolean" },
+                    "center_x": { "type": "number" },
+                    "center_y": { "type": "number" },
+                    "reset_center": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            paint_handlers::handle_symmetry_set,
             false,
         ),
         cmd(

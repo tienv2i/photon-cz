@@ -8,8 +8,10 @@ use crate::doc::PainterDocumentSlot;
 use crate::geom::PixelRect;
 use crate::gradient::{GradientKind, GradientParams, GradientPreset, apply_gradient_surface};
 use crate::paint::{
-    ActiveStrokeSession, BrushParams, FillConfig, StrokePoint, eyedrop_document_pixel, flood_fill_surface,
+    ActiveStrokeSession, BrushParams, DEFAULT_BRUSH_SEED, FillConfig, StrokePoint, eyedrop_document_pixel,
+    flood_fill_surface,
 };
+use crate::symmetry::SymmetryMode;
 use crate::tools::{BrushPreset, PainterState, PainterTool, default_brush_presets};
 
 fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
@@ -83,6 +85,22 @@ fn resolve_brush_params(ws: &PainterState, args: &Value) -> BrushParams {
         spacing: args.get("spacing").and_then(Value::as_f64).map_or(ws.brush_spacing, |v| v as f32),
         color: args.get("color").and_then(parse_rgba).unwrap_or(ws.fg_color),
         erase: erase_override.unwrap_or(ws.active_tool == PainterTool::Eraser),
+        angle_deg: args
+            .get("angle_deg")
+            .or_else(|| args.get("angle"))
+            .and_then(Value::as_f64)
+            .map_or(ws.brush_angle_deg, |v| v as f32),
+        roundness: args.get("roundness").and_then(Value::as_f64).map_or(ws.brush_roundness, |v| v as f32),
+        scatter: args.get("scatter").and_then(Value::as_f64).map_or(ws.brush_scatter, |v| v as f32),
+        size_jitter: args.get("size_jitter").and_then(Value::as_f64).map_or(ws.brush_size_jitter, |v| v as f32),
+        opacity_jitter: args
+            .get("opacity_jitter")
+            .and_then(Value::as_f64)
+            .map_or(ws.brush_opacity_jitter, |v| v as f32),
+        angle_jitter: args.get("angle_jitter").and_then(Value::as_f64).map_or(ws.brush_angle_jitter, |v| v as f32),
+        smoothing: args.get("smoothing").and_then(Value::as_f64).map_or(ws.brush_smoothing, |v| v as f32),
+        catch_up: args.get("catch_up").and_then(Value::as_bool).unwrap_or(ws.brush_catch_up),
+        seed: args.get("seed").and_then(Value::as_u64).unwrap_or(DEFAULT_BRUSH_SEED),
     }
     .clamped()
 }
@@ -126,7 +144,8 @@ pub fn handle_stroke_begin(session: &mut Session, args: &Value) -> Result<Value>
         let docs = session.slot::<PainterDocumentSlot>()?;
         let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let lock_alpha = doc.layer(layer_id).is_some_and(|l| l.lock_alpha);
-        let mut s = ActiveStrokeSession::begin(doc_id, layer_id, tool, params, doc.size, doc.selection.clone());
+        let mut s = ActiveStrokeSession::begin(doc_id, layer_id, tool, params, doc.size, doc.selection.clone())
+            .with_symmetry(doc.symmetry_mode, doc.symmetry_center_px());
         s.lock_alpha = lock_alpha;
         (s, doc.size)
     };
@@ -202,11 +221,25 @@ pub fn handle_stroke_end(session: &mut Session, _args: &Value) -> Result<Value> 
     if let Some(lm_stroke) = session.slot_mut::<PainterState>()?.active_layer_mask_stroke.take() {
         return Ok(crate::mask_handlers::end_layer_mask_stroke(lm_stroke));
     }
-    let active = session
+    let mut active = session
         .slot_mut::<PainterState>()?
         .active_stroke
         .take()
         .ok_or_else(|| EngineError::Failed("no active stroke to commit".to_string()))?;
+    if let Ok(docs) = session.slot_mut::<PainterDocumentSlot>()
+        && let Some(doc) = docs.active_doc_mut().filter(|d| d.id == active.doc_id)
+        && let Ok(surf) = doc.raster_surface_mut(active.layer_id)
+    {
+        let tail_dirty = active.finish(surf);
+        if !tail_dirty.is_empty() {
+            doc.touch();
+            let rev = doc.revision;
+            let doc_id = doc.id;
+            if let Ok(ws) = session.slot_mut::<PainterState>() {
+                record_dirty(ws, doc_id, rev, tail_dirty);
+            }
+        }
+    }
     Ok(json!({
         "doc_id": active.doc_id,
         "layer_id": active.layer_id,
@@ -280,11 +313,14 @@ pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value>
         let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let doc_size = doc.size;
         let sel = doc.selection.clone();
+        let sym_mode = doc.symmetry_mode;
+        let sym_center = doc.symmetry_center_px();
         let lock_alpha = doc.layer(layer_id).is_some_and(|l| l.lock_alpha);
         let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
-        let mut stroke = ActiveStrokeSession::begin(doc_id, layer_id, tool, params, doc_size, sel);
+        let mut stroke = ActiveStrokeSession::begin(doc_id, layer_id, tool, params, doc_size, sel)
+            .with_symmetry(sym_mode, sym_center);
         stroke.lock_alpha = lock_alpha;
-        let dirty = stroke.push_points(&pts, surf);
+        let dirty = stroke.push_points(&pts, surf).union(&stroke.finish(surf));
         doc.touch();
         (dirty, stroke.dab_count, doc.revision)
     };
@@ -404,6 +440,30 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
     if let Some(spacing) = args.get("spacing").and_then(Value::as_f64) {
         ws.brush_spacing = (spacing as f32).clamp(0.05, 5.0);
     }
+    if let Some(smoothing) = args.get("smoothing").and_then(Value::as_f64) {
+        ws.brush_smoothing = (smoothing as f32).clamp(0.0, 100.0);
+    }
+    if let Some(catch_up) = args.get("catch_up").and_then(Value::as_bool) {
+        ws.brush_catch_up = catch_up;
+    }
+    if let Some(angle) = args.get("angle_deg").or_else(|| args.get("angle")).and_then(Value::as_f64) {
+        ws.brush_angle_deg = crate::doc::normalize_deg(angle as f32);
+    }
+    if let Some(roundness) = args.get("roundness").and_then(Value::as_f64) {
+        ws.brush_roundness = (roundness as f32).clamp(0.1, 1.0);
+    }
+    if let Some(scatter) = args.get("scatter").and_then(Value::as_f64) {
+        ws.brush_scatter = (scatter as f32).clamp(0.0, 100.0);
+    }
+    if let Some(size_jitter) = args.get("size_jitter").and_then(Value::as_f64) {
+        ws.brush_size_jitter = (size_jitter as f32).clamp(0.0, 100.0);
+    }
+    if let Some(opacity_jitter) = args.get("opacity_jitter").and_then(Value::as_f64) {
+        ws.brush_opacity_jitter = (opacity_jitter as f32).clamp(0.0, 100.0);
+    }
+    if let Some(angle_jitter) = args.get("angle_jitter").and_then(Value::as_f64) {
+        ws.brush_angle_jitter = (angle_jitter as f32).clamp(0.0, 100.0);
+    }
     if let Some(fg) = args.get("color").and_then(parse_rgba) {
         ws.fg_color = fg;
     }
@@ -422,7 +482,49 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
         "opacity": ws.brush_opacity,
         "flow": ws.brush_flow,
         "spacing": ws.brush_spacing,
+        "smoothing": ws.brush_smoothing,
+        "catch_up": ws.brush_catch_up,
+        "angle_deg": ws.brush_angle_deg,
+        "roundness": ws.brush_roundness,
+        "scatter": ws.brush_scatter,
+        "size_jitter": ws.brush_size_jitter,
+        "opacity_jitter": ws.brush_opacity_jitter,
+        "angle_jitter": ws.brush_angle_jitter,
         "fg_color": [ws.fg_color.r, ws.fg_color.g, ws.fg_color.b, ws.fg_color.a],
+    }))
+}
+
+pub fn handle_symmetry_set(session: &mut Session, args: &Value) -> Result<Value> {
+    let docs = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    if args.get("cycle").and_then(Value::as_bool).unwrap_or(false) {
+        doc.symmetry_mode = doc.symmetry_mode.next_preset();
+    } else if let Some(raw_mode) = args.get("mode").and_then(Value::as_str) {
+        let segs = args.get("segments").and_then(Value::as_u64).map(|v| v.clamp(2, 16) as u8);
+        doc.symmetry_mode = SymmetryMode::from_id(raw_mode, segs)
+            .ok_or_else(|| invalid("painter.symmetry.set", format!("unknown symmetry mode `{raw_mode}`")))?;
+    } else if let Some(segs) = args.get("segments").and_then(Value::as_u64) {
+        doc.symmetry_mode = SymmetryMode::Radial { segments: segs.clamp(2, 16) as u8 };
+    }
+    if args.get("reset_center").and_then(Value::as_bool).unwrap_or(false) {
+        doc.symmetry_center = None;
+    } else {
+        let cx = args.get("center_x").and_then(Value::as_f64);
+        let cy = args.get("center_y").and_then(Value::as_f64);
+        if cx.is_some() || cy.is_some() {
+            let cur = doc.symmetry_center_px();
+            doc.symmetry_center = Some([cx.unwrap_or(cur[0]), cy.unwrap_or(cur[1])]);
+        }
+    }
+    let center = doc.symmetry_center_px();
+    let segments = match doc.symmetry_mode {
+        SymmetryMode::Radial { segments } => Some(segments),
+        _ => None,
+    };
+    Ok(json!({
+        "mode": doc.symmetry_mode.id(),
+        "segments": segments,
+        "center": center,
     }))
 }
 

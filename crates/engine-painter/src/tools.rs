@@ -435,6 +435,22 @@ pub struct PainterState {
     pub brush_flow: f32,
     pub brush_hardness: f32,
     pub brush_spacing: f32,
+    #[serde(default)]
+    pub brush_smoothing: f32,
+    #[serde(default = "default_true")]
+    pub brush_catch_up: bool,
+    #[serde(default)]
+    pub brush_angle_deg: f32,
+    #[serde(default = "default_brush_roundness")]
+    pub brush_roundness: f32,
+    #[serde(default)]
+    pub brush_scatter: f32,
+    #[serde(default)]
+    pub brush_size_jitter: f32,
+    #[serde(default)]
+    pub brush_opacity_jitter: f32,
+    #[serde(default)]
+    pub brush_angle_jitter: f32,
     pub fg_color: Rgba8,
     pub bg_color: Rgba8,
     pub picker_hue_deg: f32,
@@ -554,6 +570,10 @@ const fn default_quick_select_tolerance() -> u8 {
     32
 }
 
+const fn default_brush_roundness() -> f32 {
+    1.0
+}
+
 impl Default for PainterState {
     fn default() -> Self {
         let mut group_tabs = BTreeMap::new();
@@ -572,6 +592,14 @@ impl Default for PainterState {
             brush_flow: 100.0,
             brush_hardness: 80.0,
             brush_spacing: 0.25,
+            brush_smoothing: 0.0,
+            brush_catch_up: true,
+            brush_angle_deg: 0.0,
+            brush_roundness: default_brush_roundness(),
+            brush_scatter: 0.0,
+            brush_size_jitter: 0.0,
+            brush_opacity_jitter: 0.0,
+            brush_angle_jitter: 0.0,
             fg_color: Rgba8::rgb(24, 24, 28),
             bg_color: Rgba8::rgb(255, 255, 255),
             picker_hue_deg: 240.0,

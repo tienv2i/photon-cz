@@ -5,13 +5,13 @@ use iced::widget::image::Handle;
 use photon_cz_engine::painter::RetouchState;
 use photon_cz_engine::{
     CoreSession, DesignTokens, IconId, LayerKind, PainterDocumentSlot, PainterState, PainterTool, SelectedPathNode,
-    TransformParams, UiState, UiThemeMode,
+    SymmetryMode, TransformParams, UiState, UiThemeMode, symmetry_axis_segments_uv,
 };
 use photon_cz_ui_iced_kit::StageGuide;
 use photon_cz_ui_kit::{
-    DialogViewModel, DocumentTabBarSpec, DocumentTabSpec, MenuBarModel, MenuNode, NewDocumentDialogSpec,
-    OptionsBarSpec, RightSidebarSpec, SplashSpec, TabContextLabels, ToolRailSpec, TransformOverlaySpec,
-    build_tab_context_menu,
+    BrushCursorSpec, DialogViewModel, DocumentTabBarSpec, DocumentTabSpec, MenuBarModel, MenuNode,
+    NewDocumentDialogSpec, OptionsBarSpec, RightSidebarSpec, SplashSpec, TabContextLabels, ToolRailSpec,
+    TransformOverlaySpec, build_tab_context_menu,
 };
 
 use crate::menus::{MenuEnableFlags, build_painter_menu_bar};
@@ -39,6 +39,7 @@ pub struct ActiveDocSummary {
     pub has_selection: bool,
     pub has_vector_layer: bool,
     pub can_rasterize: bool,
+    pub symmetry_mode: SymmetryMode,
 }
 
 /// Projected vector anchor & Bézier control handles for `PathSelect` stage overlay.
@@ -99,6 +100,9 @@ pub struct PainterSnapshot {
     pub quick_mask_overlay: Option<Handle>,
     pub clone_source_uv: Option<[f32; 2]>,
     pub transform_overlay: Option<TransformOverlaySnapshot>,
+    pub brush_cursor: Option<BrushCursorSpec>,
+    pub symmetry_lines_uv: Vec<([f32; 2], [f32; 2])>,
+    pub symmetry_center_uv: Option<[f32; 2]>,
     pub show_rulers: bool,
     pub show_guides: bool,
     pub guides: Vec<StageGuide>,
@@ -192,6 +196,9 @@ impl Default for PainterSnapshot {
             quick_mask_overlay: None,
             clone_source_uv: None,
             transform_overlay: None,
+            brush_cursor: None,
+            symmetry_lines_uv: Vec::new(),
+            symmetry_center_uv: None,
             show_rulers: false,
             show_guides: true,
             guides: Vec::new(),
@@ -233,6 +240,7 @@ impl PainterSnapshot {
                 has_selection: doc.selection.as_ref().is_some_and(|s| !s.is_empty()),
                 has_vector_layer: matches!(active_kind, Some(LayerKind::Vector(_))),
                 can_rasterize: matches!(active_kind, Some(LayerKind::Vector(_) | LayerKind::Text(_))),
+                symmetry_mode: doc.symmetry_mode,
             }
         });
 
@@ -265,6 +273,8 @@ impl PainterSnapshot {
             .is_some_and(|(d, id)| photon_cz_engine::painter::can_move_into_group(d, id));
         let guides_locked = doc_visible && docs.active_doc().is_some_and(|d| d.guides_locked);
         let has_guides = doc_visible && docs.active_doc().is_some_and(|d| !d.guides.is_empty());
+        let symmetry_mode =
+            doc_visible.then(|| docs.active_doc().map(|d| d.symmetry_mode)).flatten().unwrap_or(SymmetryMode::Off);
         let menu_bar = build_painter_menu_bar(
             &ui.i18n,
             ui.locale,
@@ -297,6 +307,7 @@ impl PainterSnapshot {
                 snap_enabled: ws.snap_enabled,
                 guides_locked,
                 has_guides,
+                symmetry_mode,
                 color_mode,
                 recent_files: docs.recent_files.iter().map(|r| (r.path.clone(), r.file_name.clone())).collect(),
                 open_tabs: docs
@@ -372,6 +383,32 @@ impl PainterSnapshot {
             }
         } else {
             None
+        };
+        let brush_cursor = if doc_visible
+            && transform_overlay.is_none()
+            && matches!(ws.active_tool, PainterTool::Brush | PainterTool::Eraser)
+        {
+            Some(BrushCursorSpec {
+                diameter_px: ws.brush_size,
+                angle_deg: ws.brush_angle_deg,
+                roundness: ws.brush_roundness,
+            })
+        } else {
+            None
+        };
+        let (symmetry_lines_uv, symmetry_center_uv) = if doc_visible
+            && let Some(d) = docs.active_doc()
+            && d.symmetry_mode.is_active()
+        {
+            let center = d.symmetry_center_px();
+            let lines = symmetry_axis_segments_uv(d.symmetry_mode, center, d.size);
+            let c_uv = [
+                (center[0] / f64::from(d.size.width.max(1))) as f32,
+                (center[1] / f64::from(d.size.height.max(1))) as f32,
+            ];
+            (lines, Some(c_uv))
+        } else {
+            (Vec::new(), None)
         };
         let pen_points = ws
             .active_pen
@@ -499,6 +536,9 @@ impl PainterSnapshot {
             quick_mask_overlay: None,
             clone_source_uv,
             transform_overlay,
+            brush_cursor,
+            symmetry_lines_uv,
+            symmetry_center_uv,
             show_rulers: ws.show_rulers,
             show_guides: ws.show_guides,
             guides,

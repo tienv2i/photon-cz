@@ -3,6 +3,7 @@
 //! Consumed identically by `ui-iced` (Viewer iced+wgpu & future Editor) and `ui-egui` (Viewer egui+glow)
 //! so buttons, inputs, toolbars, and modal dialogs share unified visuals and layout rules.
 
+pub mod brush_overlay;
 pub mod button;
 pub mod desktop;
 pub mod dialog;
@@ -16,6 +17,7 @@ pub mod transform_overlay;
 
 use photon_cz_engine_ui::{DesignTokens, Rgba8};
 
+pub use brush_overlay::BrushCursorSpec;
 pub use button::{
     ButtonInteractState, ButtonModel, ButtonSize, ButtonStyle, SegmentEdge, ToggleSwitchMetrics, resolve_button_style,
     segment_edge,

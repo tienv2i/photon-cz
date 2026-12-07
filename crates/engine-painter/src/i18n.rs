@@ -427,6 +427,19 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.menu.window.channels", "Channels", "Kênh màu"),
     ("painter.menu.window.paths", "Paths", "Đường dẫn (Paths)"),
     ("painter.menu.window.navigator", "Navigator", "Điều hướng"),
+    ("painter.options.smoothing", "Smooth", "Làm mượt"),
+    ("painter.options.angle", "Angle", "Góc"),
+    ("painter.options.roundness", "Round", "Độ tròn"),
+    ("painter.options.scatter", "Scatter", "Phân tán"),
+    ("painter.options.symmetry", "Symmetry", "Đối xứng"),
+    ("painter.menu.view.symmetry", "Symmetry", "Đối xứng"),
+    ("painter.symmetry.off", "Off", "Tắt"),
+    ("painter.symmetry.vertical", "Vertical", "Dọc"),
+    ("painter.symmetry.horizontal", "Horizontal", "Ngang"),
+    ("painter.symmetry.dual_axes", "Dual Axes", "Hai trục"),
+    ("painter.symmetry.radial_6", "Radial (6)", "Xuyên tâm (6)"),
+    ("painter.symmetry.radial_8", "Radial (8)", "Xuyên tâm (8)"),
+    ("painter.symmetry.reset_center", "Reset Center", "Đặt lại tâm"),
 ];
 
 #[cfg(test)]

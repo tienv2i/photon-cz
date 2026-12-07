@@ -1,7 +1,7 @@
 //! Top studio menu bar (`File / Edit / Image / Layer / Select / Filter / View / Window / Help`)
 //! dispatching directly to `painter.*` engine commands or shell file dialogs.
 
-use photon_cz_engine::{ColorMode, I18nCatalog, Locale, TOOL_SECTIONS, TextAlign};
+use photon_cz_engine::{ColorMode, I18nCatalog, Locale, SymmetryMode, TOOL_SECTIONS, TextAlign};
 use photon_cz_ui_kit::{MenuBarModel, MenuNode, TopMenuSpec, truncate_filename_preserving_ext};
 use serde_json::json;
 
@@ -36,6 +36,7 @@ pub struct MenuEnableFlags {
     pub snap_enabled: bool,
     pub guides_locked: bool,
     pub has_guides: bool,
+    pub symmetry_mode: SymmetryMode,
     pub color_mode: Option<ColorMode>,
     pub recent_files: Vec<(String, String)>,
     pub open_tabs: Vec<(u64, String, bool)>,
@@ -904,6 +905,76 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         true,
                         flags.snap_enabled,
                     ),
+                    MenuNode::Submenu {
+                        id: "view.symmetry".to_string(),
+                        label: tr("painter.menu.view.symmetry"),
+                        enabled: has_doc,
+                        children: vec![
+                            MenuBarModel::check(
+                                "view.symmetry.off",
+                                tr("painter.symmetry.off"),
+                                "",
+                                "painter.symmetry.set",
+                                json!({ "mode": "off" }),
+                                has_doc,
+                                flags.symmetry_mode == SymmetryMode::Off,
+                            ),
+                            MenuBarModel::check(
+                                "view.symmetry.vertical",
+                                tr("painter.symmetry.vertical"),
+                                "",
+                                "painter.symmetry.set",
+                                json!({ "mode": "vertical" }),
+                                has_doc,
+                                flags.symmetry_mode == SymmetryMode::Vertical,
+                            ),
+                            MenuBarModel::check(
+                                "view.symmetry.horizontal",
+                                tr("painter.symmetry.horizontal"),
+                                "",
+                                "painter.symmetry.set",
+                                json!({ "mode": "horizontal" }),
+                                has_doc,
+                                flags.symmetry_mode == SymmetryMode::Horizontal,
+                            ),
+                            MenuBarModel::check(
+                                "view.symmetry.dual_axes",
+                                tr("painter.symmetry.dual_axes"),
+                                "",
+                                "painter.symmetry.set",
+                                json!({ "mode": "dual_axes" }),
+                                has_doc,
+                                flags.symmetry_mode == SymmetryMode::DualAxes,
+                            ),
+                            MenuBarModel::check(
+                                "view.symmetry.radial_6",
+                                tr("painter.symmetry.radial_6"),
+                                "",
+                                "painter.symmetry.set",
+                                json!({ "mode": "radial", "segments": 6 }),
+                                has_doc,
+                                flags.symmetry_mode == SymmetryMode::Radial { segments: 6 },
+                            ),
+                            MenuBarModel::check(
+                                "view.symmetry.radial_8",
+                                tr("painter.symmetry.radial_8"),
+                                "",
+                                "painter.symmetry.set",
+                                json!({ "mode": "radial", "segments": 8 }),
+                                has_doc,
+                                flags.symmetry_mode == SymmetryMode::Radial { segments: 8 },
+                            ),
+                            MenuNode::Separator,
+                            act(
+                                "view.symmetry.reset_center",
+                                "painter.symmetry.reset_center",
+                                "",
+                                "painter.symmetry.set",
+                                json!({ "reset_center": true }),
+                                has_doc,
+                            ),
+                        ],
+                    },
                     MenuNode::Separator,
                     act(
                         "view.screen_mode",
