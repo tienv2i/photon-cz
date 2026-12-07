@@ -467,6 +467,80 @@ pub struct BrushesPanelSpec {
     pub presets: Vec<BrushPresetEntrySpec>,
 }
 
+/// One history state row inside [`HistoryPanelSpec`] (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryEntrySpec {
+    pub index: usize,
+    pub label: String,
+    pub is_current: bool,
+    pub is_future: bool,
+}
+
+/// View-model for an interactive Studio History panel supporting direct Undo/Redo jump.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryPanelSpec {
+    pub empty_label: String,
+    pub entries: Vec<HistoryEntrySpec>,
+}
+
+/// One color channel row inside [`ChannelsPanelSpec`] (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelRowSpec {
+    pub key: String,
+    pub label: String,
+    pub visible: bool,
+    pub swatch: Rgba8,
+}
+
+/// View-model for an interactive Studio Channels (R/G/B/A) panel (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelsPanelSpec {
+    pub has_doc: bool,
+    pub reset_label: String,
+    pub channels: Vec<ChannelRowSpec>,
+}
+
+/// One saved vector path row inside [`PathsPanelSpec`] (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathRowSpec {
+    pub id: u64,
+    pub name: String,
+    pub visible: bool,
+    pub active: bool,
+    pub subpath_count: usize,
+}
+
+/// View-model for an interactive Studio Paths panel (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathsPanelSpec {
+    pub has_doc: bool,
+    pub empty_label: String,
+    pub save_tooltip: String,
+    pub fill_tooltip: String,
+    pub stroke_tooltip: String,
+    pub to_selection_tooltip: String,
+    pub delete_tooltip: String,
+    pub vis_tooltip: String,
+    pub active_path_id: Option<u64>,
+    pub rows: Vec<PathRowSpec>,
+}
+
+/// View-model for an interactive Studio Navigator minimap + zoom/pan panel (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NavigatorPanelSpec {
+    pub has_doc: bool,
+    pub doc_width: u32,
+    pub doc_height: u32,
+    pub zoom: f32,
+    pub zoom_label: String,
+    pub pan: [f32; 2],
+    pub zoom_in_tooltip: String,
+    pub zoom_out_tooltip: String,
+    pub zoom_fit_tooltip: String,
+    pub zoom_actual_tooltip: String,
+    pub center_tooltip: String,
+}
+
 /// One dock panel entry inside the Right Sidebar (`Layers`, `Color`, `Properties`, ...).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SidebarPanelTab {
@@ -484,6 +558,14 @@ pub struct SidebarPanelTab {
     pub swatches_panel: Option<SwatchesPanelSpec>,
     #[serde(default)]
     pub brushes_panel: Option<BrushesPanelSpec>,
+    #[serde(default)]
+    pub history_panel: Option<HistoryPanelSpec>,
+    #[serde(default)]
+    pub channels_panel: Option<ChannelsPanelSpec>,
+    #[serde(default)]
+    pub paths_panel: Option<PathsPanelSpec>,
+    #[serde(default)]
+    pub navigator_panel: Option<NavigatorPanelSpec>,
     #[serde(default)]
     pub controls: Vec<OptionControlSpec>,
 }

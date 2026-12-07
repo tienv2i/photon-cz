@@ -7,6 +7,7 @@ use photon_cz_engine::{
     CoreSession, DesignTokens, IconId, LayerKind, PainterDocumentSlot, PainterState, PainterTool, SelectedPathNode,
     TransformParams, UiState, UiThemeMode,
 };
+use photon_cz_ui_iced_kit::StageGuide;
 use photon_cz_ui_kit::{
     DialogViewModel, DocumentTabBarSpec, DocumentTabSpec, MenuBarModel, MenuNode, NewDocumentDialogSpec,
     OptionsBarSpec, RightSidebarSpec, SplashSpec, TabContextLabels, ToolRailSpec, TransformOverlaySpec,
@@ -97,6 +98,9 @@ pub struct PainterSnapshot {
     pub quick_mask_overlay: Option<Handle>,
     pub clone_source_uv: Option<[f32; 2]>,
     pub transform_overlay: Option<TransformOverlaySnapshot>,
+    pub show_rulers: bool,
+    pub show_guides: bool,
+    pub guides: Vec<StageGuide>,
 }
 
 impl Default for PainterSnapshot {
@@ -187,6 +191,9 @@ impl Default for PainterSnapshot {
             quick_mask_overlay: None,
             clone_source_uv: None,
             transform_overlay: None,
+            show_rulers: false,
+            show_guides: true,
+            guides: Vec::new(),
         }
     }
 }
@@ -255,6 +262,8 @@ impl PainterSnapshot {
         let can_move_into_group = active_doc_ref
             .zip(active_id_opt)
             .is_some_and(|(d, id)| photon_cz_engine::painter::can_move_into_group(d, id));
+        let guides_locked = doc_visible && docs.active_doc().is_some_and(|d| d.guides_locked);
+        let has_guides = doc_visible && docs.active_doc().is_some_and(|d| !d.guides.is_empty());
         let menu_bar = build_painter_menu_bar(
             &ui.i18n,
             ui.locale,
@@ -282,6 +291,11 @@ impl PainterSnapshot {
                 type_align: ws.type_align,
                 tool_rail_two_columns: ws.tool_rail_two_columns,
                 quick_mask: ws.quick_mask,
+                show_rulers: ws.show_rulers,
+                show_guides: ws.show_guides,
+                snap_enabled: ws.snap_enabled,
+                guides_locked,
+                has_guides,
                 color_mode,
                 recent_files: docs.recent_files.iter().map(|r| (r.path.clone(), r.file_name.clone())).collect(),
                 open_tabs: docs
@@ -373,7 +387,7 @@ impl PainterSnapshot {
                         )
                 })
         });
-        let (vector_knots, vector_wire_segments) = if ws.active_tool == PainterTool::PathSelect && doc_visible {
+        let (vector_knots, mut vector_wire_segments) = if ws.active_tool == PainterTool::PathSelect && doc_visible {
             docs.active_doc()
                 .and_then(|d| {
                     let lid = d.active_layer_id?;
@@ -408,6 +422,36 @@ impl PainterSnapshot {
                 .unwrap_or_default()
         } else {
             (Vec::new(), Vec::new())
+        };
+        if doc_visible && let Some(d) = docs.active_doc() {
+            for saved in &d.saved_paths {
+                if !saved.visible {
+                    continue;
+                }
+                for sub in &saved.path.subpaths {
+                    let (poly, closed) = sub.to_polyline(2.0);
+                    if poly.len() >= 2 {
+                        for w in poly.windows(2) {
+                            vector_wire_segments.push(([w[0].0, w[0].1], [w[1].0, w[1].1]));
+                        }
+                        if closed && let (Some(&first), Some(&last)) = (poly.first(), poly.last()) {
+                            vector_wire_segments.push(([last.0, last.1], [first.0, first.1]));
+                        }
+                    }
+                }
+            }
+        }
+        let guides: Vec<StageGuide> = if doc_visible {
+            docs.active_doc()
+                .map(|d| {
+                    d.guides
+                        .iter()
+                        .map(|g| StageGuide { horizontal: g.horizontal, pos_px: g.pos_px, locked: d.guides_locked })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
         };
         let tool_rail = build_tool_rail(&ws, &tr);
         let right_sidebar = build_right_sidebar(&docs, &ws, &session.history_entries(), &tr);
@@ -454,6 +498,9 @@ impl PainterSnapshot {
             quick_mask_overlay: None,
             clone_source_uv,
             transform_overlay,
+            show_rulers: ws.show_rulers,
+            show_guides: ws.show_guides,
+            guides,
         }
     }
 

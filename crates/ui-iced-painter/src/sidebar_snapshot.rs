@@ -2,14 +2,15 @@
 
 use photon_cz_engine::painter::{BlurBrushMode, HealMode, RetouchState, ToneMode, ToneRange};
 use photon_cz_engine::{
-    ActiveTransformSession, AdjustmentData, BlendMode, GradientKind, GradientPreset, IconId, LayerEditTarget,
-    LayerKind, LayerNode, PainterDocument, PainterDocumentSlot, PainterState, PainterTool, PathOp, RgbHistogram256,
-    ScreenMode, ShapeKind, TOOL_SECTIONS, TextAlign, TransformResample, flatten_document,
+    ActiveTransformSession, AdjustmentData, BlendMode, ChannelMask, GradientKind, GradientPreset, IconId,
+    LayerEditTarget, LayerKind, LayerNode, PainterDocument, PainterDocumentSlot, PainterState, PainterTool, PathOp,
+    RgbHistogram256, Rgba8, ScreenMode, ShapeKind, TOOL_SECTIONS, TextAlign, TransformResample, flatten_document,
 };
 use photon_cz_ui_kit::{
-    BrushPresetEntrySpec, BrushesPanelSpec, ColorPanelSpec, LayerRowSpec, LayersPanelSpec, OptionControlSpec,
-    OptionsBarSpec, RightSidebarSpec, SidebarGroupSpec, SidebarPanelTab, SwatchEntrySpec, SwatchesPanelSpec,
-    ToolItemSpec, ToolRailSpec, ToolSectionSpec, ToolSlotSpec, format_hex_rgb, rgb_to_hsv,
+    BrushPresetEntrySpec, BrushesPanelSpec, ChannelRowSpec, ChannelsPanelSpec, ColorPanelSpec, HistoryEntrySpec,
+    HistoryPanelSpec, LayerRowSpec, LayersPanelSpec, NavigatorPanelSpec, OptionControlSpec, OptionsBarSpec,
+    PathRowSpec, PathsPanelSpec, RightSidebarSpec, SidebarGroupSpec, SidebarPanelTab, SwatchEntrySpec,
+    SwatchesPanelSpec, ToolItemSpec, ToolRailSpec, ToolSectionSpec, ToolSlotSpec, format_hex_rgb, rgb_to_hsv,
 };
 use serde_json::json;
 
@@ -1033,6 +1034,10 @@ pub(crate) fn summary_tab(id: &str, label: String, icon: IconId, summary_lines: 
         color_panel: None,
         swatches_panel: None,
         brushes_panel: None,
+        history_panel: None,
+        channels_panel: None,
+        paths_panel: None,
+        navigator_panel: None,
         controls: Vec::new(),
     }
 }
@@ -1292,16 +1297,8 @@ pub(crate) fn build_right_sidebar(
     };
 
     let layers_tab = SidebarPanelTab {
-        id: "layers".to_string(),
-        label: tr("painter.panel.layers"),
-        icon: IconId::Layers,
-        summary_lines: Vec::new(),
-        histogram_bars: Vec::new(),
         layers_panel: Some(build_layers_panel(doc, tr)),
-        color_panel: None,
-        swatches_panel: None,
-        brushes_panel: None,
-        controls: Vec::new(),
+        ..summary_tab("layers", tr("painter.panel.layers"), IconId::Layers, Vec::new())
     };
 
     let brushes_spec = BrushesPanelSpec {
@@ -1331,29 +1328,115 @@ pub(crate) fn build_right_sidebar(
             .collect(),
     };
     let brushes_tab = SidebarPanelTab {
-        id: "brushes".to_string(),
-        label: tr("painter.panel.brushes"),
-        icon: IconId::Brushes,
-        summary_lines: Vec::new(),
-        histogram_bars: Vec::new(),
-        layers_panel: None,
-        color_panel: None,
-        swatches_panel: None,
         brushes_panel: Some(brushes_spec),
-        controls: Vec::new(),
+        ..summary_tab("brushes", tr("painter.panel.brushes"), IconId::Brushes, Vec::new())
     };
 
-    let history_lines: Vec<String> = if history_entries.is_empty() {
-        vec!["No history entries yet.".to_string()]
-    } else {
-        history_entries
+    let cur_hist_idx = history_entries.iter().position(|h| h.is_current).unwrap_or(0);
+    let history_spec = HistoryPanelSpec {
+        empty_label: tr("painter.history.empty"),
+        entries: history_entries
             .iter()
-            .rev()
-            .take(12)
-            .map(|h| format!("{} · {}", if h.is_current { "●" } else { "○" }, h.label))
-            .collect()
+            .enumerate()
+            .map(|(index, h)| HistoryEntrySpec {
+                index,
+                label: h.label.clone(),
+                is_current: h.is_current,
+                is_future: index > cur_hist_idx,
+            })
+            .collect(),
     };
-    let history_tab = summary_tab("history", tr("painter.panel.history"), IconId::History, history_lines);
+    let history_tab = SidebarPanelTab {
+        history_panel: Some(history_spec),
+        ..summary_tab("history", tr("painter.panel.history"), IconId::History, Vec::new())
+    };
+
+    let mask = doc.map_or(ChannelMask::all(), |d| d.channel_mask);
+    let channels_spec = ChannelsPanelSpec {
+        has_doc: doc.is_some(),
+        reset_label: tr("painter.channels.reset"),
+        channels: vec![
+            ChannelRowSpec {
+                key: "r".to_string(),
+                label: tr("painter.channels.red"),
+                visible: mask.r,
+                swatch: Rgba8::rgb(232, 68, 68),
+            },
+            ChannelRowSpec {
+                key: "g".to_string(),
+                label: tr("painter.channels.green"),
+                visible: mask.g,
+                swatch: Rgba8::rgb(64, 198, 96),
+            },
+            ChannelRowSpec {
+                key: "b".to_string(),
+                label: tr("painter.channels.blue"),
+                visible: mask.b,
+                swatch: Rgba8::rgb(68, 136, 240),
+            },
+            ChannelRowSpec {
+                key: "a".to_string(),
+                label: tr("painter.channels.alpha"),
+                visible: mask.a,
+                swatch: Rgba8::rgb(200, 204, 214),
+            },
+        ],
+    };
+    let channels_tab = SidebarPanelTab {
+        channels_panel: Some(channels_spec),
+        ..summary_tab("channels", tr("painter.panel.channels"), IconId::Channels, Vec::new())
+    };
+
+    let paths_spec = PathsPanelSpec {
+        has_doc: doc.is_some(),
+        empty_label: tr("painter.paths.empty"),
+        save_tooltip: tr("painter.paths.save_tip"),
+        fill_tooltip: tr("painter.paths.fill_tip"),
+        stroke_tooltip: tr("painter.paths.stroke_tip"),
+        to_selection_tooltip: tr("painter.paths.to_selection_tip"),
+        delete_tooltip: tr("painter.paths.delete_tip"),
+        vis_tooltip: tr("painter.paths.vis_tip"),
+        active_path_id: doc.and_then(|d| d.active_path_id),
+        rows: doc
+            .map(|d| {
+                d.saved_paths
+                    .iter()
+                    .map(|p| PathRowSpec {
+                        id: p.id,
+                        name: p.name.clone(),
+                        visible: p.visible,
+                        active: d.active_path_id == Some(p.id),
+                        subpath_count: p.path.subpaths.len(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    let paths_tab = SidebarPanelTab {
+        paths_panel: Some(paths_spec),
+        ..summary_tab("paths", tr("painter.panel.paths"), IconId::Paths, Vec::new())
+    };
+
+    let nav_zoom = doc.and_then(|d| d.zoom_override).unwrap_or(1.0);
+    let nav_zoom_label =
+        doc.and_then(|d| d.zoom_override).map_or_else(|| "Fit".to_string(), |z| format!("{:.0}%", z * 100.0));
+    let navigator_spec = NavigatorPanelSpec {
+        has_doc: doc.is_some(),
+        doc_width: doc.map_or(0, |d| d.size.width),
+        doc_height: doc.map_or(0, |d| d.size.height),
+        zoom: nav_zoom,
+        zoom_label: nav_zoom_label,
+        pan: doc.map_or([0.0, 0.0], |d| d.pan),
+        zoom_in_tooltip: tr("painter.menu.view.zoom_in"),
+        zoom_out_tooltip: tr("painter.menu.view.zoom_out"),
+        zoom_fit_tooltip: tr("painter.menu.view.fit"),
+        zoom_actual_tooltip: tr("painter.menu.view.actual"),
+        center_tooltip: tr("painter.navigator.center_tip"),
+    };
+    let navigator_tab = SidebarPanelTab {
+        navigator_panel: Some(navigator_spec),
+        ..summary_tab("navigator", tr("painter.panel.navigator"), IconId::Navigator, Vec::new())
+    };
 
     let histogram_tab = if docs.right_flyout.as_deref() == Some("histogram")
         && let Some(d) = doc
@@ -1361,20 +1444,17 @@ pub(crate) fn build_right_sidebar(
         let rgba = flatten_document(d);
         let hist = RgbHistogram256::from_rgba8(&rgba);
         SidebarPanelTab {
-            id: "histogram".to_string(),
-            label: tr("painter.sidebar.histogram"),
-            icon: IconId::Histogram,
-            summary_lines: vec![
-                format!("Samples: {} px", hist.sample_count),
-                format!("Mean Luma: {:.1}", hist.mean_luma),
-                format!("Clip S/H: {:.1}% / {:.1}%", hist.shadow_clip_pct, hist.highlight_clip_pct),
-            ],
             histogram_bars: hist.normalized_luma_bars(32),
-            layers_panel: None,
-            color_panel: None,
-            swatches_panel: None,
-            brushes_panel: None,
-            controls: Vec::new(),
+            ..summary_tab(
+                "histogram",
+                tr("painter.sidebar.histogram"),
+                IconId::Histogram,
+                vec![
+                    format!("Samples: {} px", hist.sample_count),
+                    format!("Mean Luma: {:.1}", hist.mean_luma),
+                    format!("Clip S/H: {:.1}% / {:.1}%", hist.shadow_clip_pct, hist.highlight_clip_pct),
+                ],
+            )
         }
     } else {
         summary_tab(
@@ -1391,66 +1471,28 @@ pub(crate) fn build_right_sidebar(
             active_tab: docs.right_active_group_tab[0].min(1),
             tabs: vec![
                 SidebarPanelTab {
-                    id: "color".to_string(),
-                    label: tr("painter.panel.color"),
-                    icon: IconId::ColorPalette,
-                    summary_lines: Vec::new(),
-                    histogram_bars: Vec::new(),
-                    layers_panel: None,
                     color_panel: Some(color_spec),
-                    swatches_panel: None,
-                    brushes_panel: None,
-                    controls: Vec::new(),
+                    ..summary_tab("color", tr("painter.panel.color"), IconId::ColorPalette, Vec::new())
                 },
                 SidebarPanelTab {
-                    id: "swatches".to_string(),
-                    label: tr("painter.panel.swatches"),
-                    icon: IconId::Swatches,
-                    summary_lines: Vec::new(),
-                    histogram_bars: Vec::new(),
-                    layers_panel: None,
-                    color_panel: None,
                     swatches_panel: Some(swatches_spec),
-                    brushes_panel: None,
-                    controls: Vec::new(),
+                    ..summary_tab("swatches", tr("painter.panel.swatches"), IconId::Swatches, Vec::new())
                 },
             ],
         },
         SidebarGroupSpec {
             group_id: "bottom".to_string(),
             active_tab: docs.right_active_group_tab[1].min(2),
-            tabs: vec![
-                layers_tab.clone(),
-                summary_tab(
-                    "channels",
-                    tr("painter.panel.channels"),
-                    IconId::Channels,
-                    vec!["Composite RGBA · Red · Green · Blue".to_string()],
-                ),
-                summary_tab(
-                    "paths",
-                    tr("painter.panel.paths"),
-                    IconId::Paths,
-                    vec!["Vector Work Path (kurbo Bezier)".to_string()],
-                ),
-            ],
+            tabs: vec![layers_tab.clone(), channels_tab, paths_tab],
         },
     ];
 
     let props_tab = SidebarPanelTab {
-        id: "properties".to_string(),
-        label: tr("painter.panel.properties"),
-        icon: IconId::Properties,
-        summary_lines: props_lines,
-        histogram_bars: Vec::new(),
-        layers_panel: None,
-        color_panel: None,
-        swatches_panel: None,
-        brushes_panel: None,
         controls: build_properties_controls(doc, tr),
+        ..summary_tab("properties", tr("painter.panel.properties"), IconId::Properties, props_lines)
     };
 
-    let collapsed_icons = vec![history_tab, histogram_tab, props_tab, brushes_tab, layers_tab];
+    let collapsed_icons = vec![navigator_tab, history_tab, histogram_tab, props_tab, brushes_tab, layers_tab];
 
     RightSidebarSpec {
         visible: docs.right_sidebar_open,

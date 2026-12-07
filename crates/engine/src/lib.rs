@@ -12,16 +12,17 @@ pub use photon_cz_engine_core::{
     JournalEntry, Result, Session as CoreSession,
 };
 pub use photon_cz_engine_painter::{
-    self as painter, ActiveTransformSession, AdjustmentData, BlendMode, BrushPreset, ColorMode, CompositeOutput,
-    DocBgMode, DocBgPreset, DocUnit, DocumentPreset, FillRule, GradientKind, GradientPreset, LayerEditTarget,
-    LayerEffects, LayerKind, LayerMask, LayerNode, LazyFontCatalog, MAX_RECENT_FILES, NewDocumentDraft,
-    NewDocumentModalState, PainterDocument, PainterDocumentSlot, PainterHistoryStore, PainterState, PainterTool,
-    PathHandleKind, PathOp, PixelRect, PresetCategory, Rasterizer, RecentEntry, RgbHistogram256, SavedDocumentPreset,
-    ScreenMode, SelectOp, SelectedPathNode, SelectionMask, ShapeKind, ShapeStroke, StrokePosition, SwatchColor,
-    TOOL_SECTIONS, TextAlign, TextLayerData, TiledSurface, TransformParams, TransformResample, TransformTarget,
-    TransformTargetKind, VectorLayerData, WorkspacePreset, attach_painter_history_storage, build_document_composite,
-    built_in_presets, flatten_document, flatten_document_region, format_bytes_human, format_size_label,
-    format_unit_dim, preset_matches_search, px_to_unit, unit_to_px,
+    self as painter, ActiveTransformSession, AdjustmentData, BlendMode, BrushPreset, ChannelMask, ColorMode,
+    CompositeOutput, DEFAULT_SNAP_THRESHOLD_PX, DocBgMode, DocBgPreset, DocUnit, DocumentPreset, FillRule,
+    GradientKind, GradientPreset, Guide, LayerEditTarget, LayerEffects, LayerKind, LayerMask, LayerNode,
+    LazyFontCatalog, MAX_RECENT_FILES, NewDocumentDraft, NewDocumentModalState, PainterDocument, PainterDocumentSlot,
+    PainterHistoryStore, PainterState, PainterTool, PathHandleKind, PathOp, PixelRect, PresetCategory, Rasterizer,
+    RecentEntry, RgbHistogram256, SavedDocumentPreset, SavedPath, ScreenMode, SelectOp, SelectedPathNode,
+    SelectionMask, ShapeKind, ShapeStroke, StrokePosition, SwatchColor, TOOL_SECTIONS, TextAlign, TextLayerData,
+    TiledSurface, TransformParams, TransformResample, TransformTarget, TransformTargetKind, VectorLayerData,
+    WorkspacePreset, attach_painter_history_storage, build_document_composite, built_in_presets, flatten_document,
+    flatten_document_region, format_bytes_human, format_size_label, format_unit_dim, preset_matches_search, px_to_unit,
+    snap_coord_to_guides, snap_point_to_guides, unit_to_px,
 };
 pub use photon_cz_engine_ui::{
     AppSettings, ButtonVariant, ControlSpec, ControlStatus, DIALOG_TAB_FIELD_KEY, DebugScreenshotReport,

@@ -19,6 +19,7 @@ use crate::color_picker::{color_panel_body, swatches_panel_body};
 use crate::kit::{divider, icon_button, icon_button_enabled};
 use crate::menu_pin::AnchoredMenuPin;
 use crate::pill::vector_icon_widget;
+use crate::sidebar_panels::{channels_panel_body, history_panel_body, navigator_panel_body, paths_panel_body};
 use crate::theme::ThemeTokens;
 
 /// Generic domain-agnostic interaction events emitted by shared Studio Chrome widgets.
@@ -983,6 +984,14 @@ fn tab_panel_body<'a>(tokens: ThemeTokens, tab: &'a SidebarPanelTab, pad: [u16; 
         swatches_panel_body(tokens, swatches)
     } else if let Some(brushes) = &tab.brushes_panel {
         brushes_panel_body(tokens, brushes)
+    } else if let Some(history) = &tab.history_panel {
+        history_panel_body(tokens, history)
+    } else if let Some(channels) = &tab.channels_panel {
+        channels_panel_body(tokens, channels)
+    } else if let Some(paths) = &tab.paths_panel {
+        paths_panel_body(tokens, paths)
+    } else if let Some(navigator) = &tab.navigator_panel {
+        navigator_panel_body(tokens, navigator)
     } else if !tab.controls.is_empty() {
         properties_controls_body(tokens, tab, pad)
     } else {

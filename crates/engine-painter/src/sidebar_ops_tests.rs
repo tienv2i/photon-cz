@@ -1,0 +1,303 @@
+//! Headless unit tests for Step 3.3 interactive sidebar ops:
+//! History Jump, Channels R/G/B/A, Saved Paths (fill/stroke/toSelection), Guides & Snapping.
+
+use photon_cz_engine_core::registry::Install;
+use photon_cz_engine_core::{CommandInvocation, Result, Session};
+use serde_json::json;
+
+use crate::compose::{flatten_document, sample_document_pixel};
+use crate::doc::PainterDocumentSlot;
+use crate::sidebar_ops::{ChannelMask, Guide, snap_coord_to_guides};
+use crate::tools::PainterState;
+
+fn make_session() -> Session {
+    let mut install = Install::new();
+    photon_cz_engine_ui::register(&mut install);
+    crate::register(&mut install);
+    Session::from_install(install)
+}
+
+fn new_doc(s: &mut Session, w: u32, h: u32, bg: [u8; 4]) -> Result<()> {
+    let transparent = bg[3] == 0;
+    s.execute(CommandInvocation::new(
+        "painter.doc.new",
+        json!({ "width": w, "height": h, "transparent": transparent }),
+    ))?;
+    if !transparent && bg != [255, 255, 255, 255] {
+        let slot = s.slot_mut::<PainterDocumentSlot>()?;
+        if let Some(doc) = slot.active_doc_mut()
+            && let Some(layer) = doc.layers.first_mut()
+            && let crate::doc::LayerKind::Raster(ref mut surf) = layer.kind
+        {
+            for y in 0..h as i32 {
+                for x in 0..w as i32 {
+                    surf.write_pixel(x, y, bg);
+                }
+            }
+            doc.revision = doc.revision.saturating_add(1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn history_jump_navigates_backward_and_forward_directly() -> Result<()> {
+    let mut s = make_session();
+    new_doc(&mut s, 32, 32, [255, 255, 255, 255])?; // history idx 1 (1 layer)
+    s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "Layer A" })))?; // idx 2 (2 layers)
+    s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "Layer B" })))?; // idx 3 (3 layers)
+    s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "Layer C" })))?; // idx 4 (4 layers)
+
+    let entries = s.history_entries();
+    assert_eq!(entries.len(), 5);
+    assert!(entries[4].is_current);
+
+    // Jump straight back to index 1 (right after new_doc: 1 layer)
+    s.execute(CommandInvocation::new("painter.history.jump", json!({ "index": 1 })))?;
+    let slot = s.slot::<PainterDocumentSlot>()?;
+    assert_eq!(slot.active_doc().map(|d| d.layers.len()), Some(1));
+    assert!(s.history_entries()[1].is_current);
+    assert!(s.can_redo());
+
+    // Jump forward to index 3 (3 layers)
+    s.execute(CommandInvocation::new("painter.history.jump", json!({ "index": 3 })))?;
+    let slot = s.slot::<PainterDocumentSlot>()?;
+    assert_eq!(slot.active_doc().map(|d| d.layers.len()), Some(3));
+    assert!(s.history_entries()[3].is_current);
+
+    // Out of range fails cleanly
+    assert!(s.execute(CommandInvocation::new("painter.history.jump", json!({ "index": 99 }))).is_err());
+    Ok(())
+}
+
+#[test]
+fn channels_toggle_and_reset_affect_compositor_output() -> Result<()> {
+    let mut s = make_session();
+    new_doc(&mut s, 8, 8, [200, 120, 60, 255])?;
+
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert_eq!(doc.channel_mask, ChannelMask::all());
+        assert_eq!(sample_document_pixel(doc, 4, 4), [200, 120, 60, 255]);
+    }
+
+    // Disable Green and Blue -> only Red + Alpha remain
+    s.execute(CommandInvocation::new("painter.channels.toggle", json!({ "channel": "g" })))?;
+    s.execute(CommandInvocation::new("painter.channels.toggle", json!({ "channel": "b" })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert_eq!(sample_document_pixel(doc, 4, 4), [200, 0, 0, 255]);
+        let flat = flatten_document(doc);
+        assert_eq!(&flat[0..4], &[200, 0, 0, 255]);
+    }
+
+    // Disable Alpha -> alpha becomes 0
+    s.execute(CommandInvocation::new("painter.channels.toggle", json!({ "channel": "a", "enabled": false })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert_eq!(sample_document_pixel(doc, 4, 4), [200, 0, 0, 0]);
+    }
+
+    // Reset restores all 4 channels
+    s.execute(CommandInvocation::new("painter.channels.reset", json!({})))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert_eq!(doc.channel_mask, ChannelMask::all());
+        assert_eq!(sample_document_pixel(doc, 4, 4), [200, 120, 60, 255]);
+    }
+    Ok(())
+}
+
+#[test]
+fn saved_paths_save_fill_stroke_to_selection_and_delete() -> Result<()> {
+    let mut s = make_session();
+    new_doc(&mut s, 64, 64, [0, 0, 0, 0])?;
+
+    // Save an explicit square work path (10,10)..(30,30)
+    let saved = s.execute(CommandInvocation::new(
+        "painter.paths.save",
+        json!({
+            "name": "Box Path",
+            "closed": true,
+            "points": [[10.0, 10.0], [30.0, 10.0], [30.0, 30.0], [10.0, 30.0]]
+        }),
+    ))?;
+    let path_id = saved.data["id"].as_u64().unwrap_or(0);
+    assert!(path_id >= 1);
+
+    // Toggle visibility off then back on
+    s.execute(CommandInvocation::new("painter.paths.toggleVisible", json!({ "id": path_id })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert!(!doc.saved_paths[0].visible);
+    }
+
+    // Fill path with red onto active raster layer
+    s.execute(CommandInvocation::new("painter.paths.fill", json!({ "id": path_id, "color": [255, 0, 0, 255] })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert_eq!(sample_document_pixel(doc, 20, 20), [255, 0, 0, 255]);
+        assert_eq!(sample_document_pixel(doc, 2, 2), [0, 0, 0, 0]);
+    }
+
+    // Stroke path with blue (width 4) on a fresh layer
+    s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "Stroke Layer" })))?;
+    s.execute(CommandInvocation::new(
+        "painter.paths.stroke",
+        json!({ "id": path_id, "width": 4.0, "color": [0, 0, 255, 255] }),
+    ))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        // Edge of square at (10, 20) should be stroked blue
+        let edge_px = sample_document_pixel(doc, 10, 20);
+        assert!(edge_px[2] > 200 && edge_px[3] > 200, "expected blue stroke on edge, got {edge_px:?}");
+    }
+
+    // Convert saved path to selection
+    s.execute(CommandInvocation::new("painter.paths.toSelection", json!({ "id": path_id })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        let sel = doc
+            .selection
+            .as_ref()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("expected selection".to_string()))?;
+        assert!(sel.byte_at(20, 20) > 200);
+        assert_eq!(sel.byte_at(2, 2), 0);
+    }
+
+    // Select + Delete saved path
+    s.execute(CommandInvocation::new("painter.paths.select", json!({ "id": path_id })))?;
+    s.execute(CommandInvocation::new("painter.paths.delete", json!({ "id": path_id })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert!(doc.saved_paths.is_empty());
+        assert_eq!(doc.active_path_id, None);
+    }
+    Ok(())
+}
+
+#[test]
+fn guides_add_lock_remove_clear_and_view_toggles() -> Result<()> {
+    let mut s = make_session();
+    new_doc(&mut s, 100, 100, [255, 255, 255, 255])?;
+
+    let g1 = s.execute(CommandInvocation::new("painter.guides.add", json!({ "horizontal": true, "pos_px": 25.0 })))?;
+    let g1_id = g1.data["id"].as_u64().unwrap_or(0);
+    s.execute(CommandInvocation::new("painter.guides.add", json!({ "orientation": "vertical", "pos_px": 50.0 })))?;
+
+    // Lock guides -> add/remove/clear must fail
+    s.execute(CommandInvocation::new("painter.guides.toggleLock", json!({})))?;
+    assert!(s.execute(CommandInvocation::new("painter.guides.add", json!({ "pos_px": 75.0 }))).is_err());
+    assert!(s.execute(CommandInvocation::new("painter.guides.remove", json!({ "id": g1_id }))).is_err());
+    assert!(s.execute(CommandInvocation::new("painter.guides.clear", json!({}))).is_err());
+
+    // Unlock -> remove one, then clear remaining
+    s.execute(CommandInvocation::new("painter.guides.toggleLock", json!({ "locked": false })))?;
+    s.execute(CommandInvocation::new("painter.guides.remove", json!({ "id": g1_id })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert_eq!(doc.guides.len(), 1);
+    }
+    s.execute(CommandInvocation::new("painter.guides.clear", json!({})))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert!(doc.guides.is_empty());
+    }
+
+    // View toggles
+    s.execute(CommandInvocation::new("painter.view.toggleRulers", json!({})))?;
+    s.execute(CommandInvocation::new("painter.view.toggleGuides", json!({})))?;
+    s.execute(CommandInvocation::new("painter.view.toggleSnap", json!({})))?;
+    let ws = s.slot::<PainterState>()?;
+    assert!(ws.show_rulers);
+    assert!(!ws.show_guides);
+    assert!(!ws.snap_enabled);
+    Ok(())
+}
+
+#[test]
+fn snap_coord_to_guides_and_wired_selection_move_shape_operations() -> Result<()> {
+    let guides =
+        vec![Guide { id: 1, horizontal: false, pos_px: 50.0 }, Guide { id: 2, horizontal: true, pos_px: 40.0 }];
+    assert!((snap_coord_to_guides(46.0, false, &guides, 8.0) - 50.0).abs() < 1e-6);
+    assert!((snap_coord_to_guides(35.0, true, &guides, 8.0) - 40.0).abs() < 1e-6);
+    // Outside threshold -> unchanged
+    assert!((snap_coord_to_guides(20.0, false, &guides, 8.0) - 20.0).abs() < 1e-6);
+
+    let mut s = make_session();
+    new_doc(&mut s, 100, 100, [255, 255, 255, 255])?;
+    s.execute(CommandInvocation::new("painter.guides.add", json!({ "horizontal": false, "pos_px": 20.0 })))?;
+    s.execute(CommandInvocation::new("painter.guides.add", json!({ "horizontal": true, "pos_px": 30.0 })))?;
+
+    // Selection rect near (22, 28)..(60, 60) snaps x0->20, y0->30
+    s.execute(CommandInvocation::new("painter.select.rect", json!({ "x0": 22, "y0": 28, "x1": 60, "y1": 60 })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        let b = doc
+            .selection
+            .as_ref()
+            .and_then(crate::selection::SelectionMask::bounds)
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing selection bounds".to_string()))?;
+        assert_eq!(b.x0, 20);
+        assert_eq!(b.y0, 30);
+    }
+
+    // Layer move near guide (dx=17 -> 20, dy=33 -> 30)
+    let mv = s.execute(CommandInvocation::new("painter.layer.move", json!({ "dx": 17.0, "dy": 33.0 })))?;
+    assert_eq!(mv.data["dx"].as_i64(), Some(20));
+    assert_eq!(mv.data["dy"].as_i64(), Some(30));
+
+    // Disable snap -> selection does NOT snap
+    s.execute(CommandInvocation::new("painter.view.toggleSnap", json!({ "enabled": false })))?;
+    s.execute(CommandInvocation::new("painter.select.rect", json!({ "x0": 22, "y0": 28, "x1": 60, "y1": 60 })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        let b = doc
+            .selection
+            .as_ref()
+            .and_then(crate::selection::SelectionMask::bounds)
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing selection bounds".to_string()))?;
+        assert_eq!(b.x0, 22);
+        assert_eq!(b.y0, 28);
+    }
+    Ok(())
+}

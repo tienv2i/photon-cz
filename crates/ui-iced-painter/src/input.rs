@@ -2,7 +2,7 @@
 
 use iced::{Task, mouse};
 use photon_cz_engine::{CommandInvocation, PainterState, PainterTool, TransformParams};
-use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+use photon_cz_ui_iced_kit::{RULER_THICKNESS_PX, StagePointerEvent, StagePointerKind};
 use photon_cz_ui_kit::{TransformHandle, hit_test_transform_handle};
 
 use crate::PainterApp;
@@ -55,6 +55,16 @@ impl PainterApp {
         }
         if btn != mouse::Button::Left {
             return Task::none();
+        }
+        if self.snapshot.show_rulers {
+            if ev.stage_pos.y < RULER_THICKNESS_PX && ev.stage_pos.x >= RULER_THICKNESS_PX {
+                self.dragging_guide = Some(true);
+                return Task::none();
+            }
+            if ev.stage_pos.x < RULER_THICKNESS_PX && ev.stage_pos.y >= RULER_THICKNESS_PX {
+                self.dragging_guide = Some(false);
+                return Task::none();
+            }
         }
         if let Some(ov) = self.snapshot.transform_overlay {
             let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
@@ -382,6 +392,18 @@ impl PainterApp {
         if !self.quick_select_pts.is_empty() {
             let pts = std::mem::take(&mut self.quick_select_pts);
             self.finish_quick_select(pts);
+        }
+        if let Some(horizontal) = self.dragging_guide.take()
+            && let Some([dx, dy]) = self.last_doc_pointer
+        {
+            let pos_px = if horizontal { dy } else { dx };
+            self.exec(
+                "canvas.ruler.add_guide",
+                CommandInvocation::new(
+                    "painter.guides.add",
+                    serde_json::json!({ "horizontal": horizontal, "pos_px": pos_px }),
+                ),
+            );
         }
         Task::none()
     }

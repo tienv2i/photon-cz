@@ -523,12 +523,18 @@ pub fn handle_view_zoom_reset(session: &mut Session, args: &Value) -> Result<Val
 }
 
 pub fn handle_view_pan(session: &mut Session, args: &Value) -> Result<Value> {
+    let abs_x = args.get("x").and_then(Value::as_f64);
+    let abs_y = args.get("y").and_then(Value::as_f64);
     let dx = args.get("dx").and_then(Value::as_f64).unwrap_or(0.0) as f32;
     let dy = args.get("dy").and_then(Value::as_f64).unwrap_or(0.0) as f32;
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    doc.pan[0] += dx;
-    doc.pan[1] += dy;
+    if let (Some(x), Some(y)) = (abs_x, abs_y) {
+        doc.pan = [x as f32, y as f32];
+    } else {
+        doc.pan[0] += dx;
+        doc.pan[1] += dy;
+    }
     Ok(json!({ "pan": doc.pan }))
 }
 

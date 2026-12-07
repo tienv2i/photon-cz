@@ -1,7 +1,7 @@
 use crate::{
     PainterDocumentSlot, effects_handlers, filter_handlers, handlers, layer_ops_handlers, mask_handlers,
     new_doc_handlers, paint_handlers, path_edit_handlers, retouch_handlers, selection_extra_handlers,
-    selection_handlers, transform_handlers, vector_handlers,
+    selection_handlers, sidebar_ops_handlers, transform_handlers, vector_handlers,
 };
 use photon_cz_engine_core::Session;
 use photon_cz_engine_core::registry::{CommandSpec, EnabledFn, RunFn, always_enabled};
@@ -1535,6 +1535,193 @@ fn selection_and_view_commands() -> Vec<CommandSpec> {
             has_active_doc,
             layer_ops_handlers::handle_layer_reorder,
             true,
+        ),
+        // ── Step 3.3: Interactive Sidebar Panels (History, Channels, Paths, Guides & View toggles) ──
+        cmd_schema(
+            "painter.history.jump",
+            "Jump to History State",
+            "Jump directly to any entry in the session undo/redo history by index",
+            json!({
+                "type": "object",
+                "properties": { "index": { "type": "integer", "minimum": 0 } },
+                "required": ["index"]
+            }),
+            always_enabled,
+            sidebar_ops_handlers::handle_history_jump,
+            false,
+        ),
+        cmd_schema(
+            "painter.channels.toggle",
+            "Toggle Color Channel",
+            "Toggle visibility/editing of a color channel (r, g, b, a, rgb, all)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "enum": ["r", "g", "b", "a", "rgb", "all"] },
+                    "enabled": { "type": "boolean" }
+                },
+                "required": ["channel"]
+            }),
+            has_active_doc,
+            sidebar_ops_handlers::handle_channels_toggle,
+            true,
+        ),
+        cmd(
+            "painter.channels.reset",
+            "Reset Channels",
+            "Enable all RGBA channels on the active document",
+            has_active_doc,
+            sidebar_ops_handlers::handle_channels_reset,
+            true,
+        ),
+        cmd_schema(
+            "painter.paths.save",
+            "Save Work Path",
+            "Save the current pen path, vector layer path, selection bounds, or explicit points as a named work path",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "closed": { "type": "boolean" },
+                    "points": { "type": "array" }
+                }
+            }),
+            has_active_doc,
+            sidebar_ops_handlers::handle_paths_save,
+            true,
+        ),
+        cmd_schema(
+            "painter.paths.select",
+            "Select Saved Path",
+            "Select a saved work path by ID (or null to deselect)",
+            json!({ "type": "object", "properties": { "id": { "type": ["integer", "null"] } } }),
+            has_active_doc,
+            sidebar_ops_handlers::handle_paths_select,
+            false,
+        ),
+        cmd_schema(
+            "painter.paths.toggleVisible",
+            "Toggle Path Visibility",
+            "Show or hide a saved work path overlay",
+            json!({
+                "type": "object",
+                "properties": { "id": { "type": "integer" }, "visible": { "type": "boolean" } }
+            }),
+            has_active_doc,
+            sidebar_ops_handlers::handle_paths_toggle_visible,
+            true,
+        ),
+        cmd_schema(
+            "painter.paths.delete",
+            "Delete Saved Path",
+            "Delete a saved work path from the document",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            sidebar_ops_handlers::handle_paths_delete,
+            true,
+        ),
+        cmd_schema(
+            "painter.paths.fill",
+            "Fill Saved Path",
+            "Fill a saved work path onto the active raster layer using the foreground or specified color",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            sidebar_ops_handlers::handle_paths_fill,
+            true,
+        ),
+        cmd_schema(
+            "painter.paths.stroke",
+            "Stroke Saved Path",
+            "Stroke a saved work path onto the active raster layer",
+            json!({
+                "type": "object",
+                "properties": { "id": { "type": "integer" }, "width": { "type": "number" } }
+            }),
+            has_active_doc,
+            sidebar_ops_handlers::handle_paths_stroke,
+            true,
+        ),
+        cmd_schema(
+            "painter.paths.toSelection",
+            "Saved Path to Selection",
+            "Convert a saved work path into the active document selection mask",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            sidebar_ops_handlers::handle_paths_to_selection,
+            true,
+        ),
+        cmd_schema(
+            "painter.guides.add",
+            "Add Guide",
+            "Add a horizontal or vertical alignment guide to the active document",
+            json!({
+                "type": "object",
+                "properties": {
+                    "horizontal": { "type": "boolean" },
+                    "orientation": { "type": "string", "enum": ["horizontal", "vertical"] },
+                    "pos_px": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            sidebar_ops_handlers::handle_guides_add,
+            true,
+        ),
+        cmd_schema(
+            "painter.guides.remove",
+            "Remove Guide",
+            "Remove an alignment guide by ID",
+            json!({
+                "type": "object",
+                "properties": { "id": { "type": "integer" } },
+                "required": ["id"]
+            }),
+            has_active_doc,
+            sidebar_ops_handlers::handle_guides_remove,
+            true,
+        ),
+        cmd(
+            "painter.guides.clear",
+            "Clear Guides",
+            "Remove all alignment guides from the active document",
+            has_active_doc,
+            sidebar_ops_handlers::handle_guides_clear,
+            true,
+        ),
+        cmd_schema(
+            "painter.guides.toggleLock",
+            "Lock Guides",
+            "Lock or unlock canvas guides against edits",
+            json!({ "type": "object", "properties": { "locked": { "type": "boolean" } } }),
+            has_active_doc,
+            sidebar_ops_handlers::handle_guides_toggle_lock,
+            true,
+        ),
+        cmd_schema(
+            "painter.view.toggleRulers",
+            "Toggle Rulers",
+            "Show or hide canvas edge pixel rulers",
+            json!({ "type": "object", "properties": { "enabled": { "type": "boolean" } } }),
+            always_enabled,
+            sidebar_ops_handlers::handle_view_toggle_rulers,
+            false,
+        ),
+        cmd_schema(
+            "painter.view.toggleGuides",
+            "Toggle Guides",
+            "Show or hide alignment guides overlay",
+            json!({ "type": "object", "properties": { "enabled": { "type": "boolean" } } }),
+            always_enabled,
+            sidebar_ops_handlers::handle_view_toggle_guides,
+            false,
+        ),
+        cmd_schema(
+            "painter.view.toggleSnap",
+            "Toggle Snap",
+            "Enable or disable snapping to guides",
+            json!({ "type": "object", "properties": { "enabled": { "type": "boolean" } } }),
+            always_enabled,
+            sidebar_ops_handlers::handle_view_toggle_snap,
+            false,
         ),
     ]
 }

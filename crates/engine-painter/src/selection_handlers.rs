@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
 use crate::geom::PixelRect;
 use crate::selection::{SelectOp, SelectionMask};
+use crate::sidebar_ops::{DEFAULT_SNAP_THRESHOLD_PX, snap_coord_to_guides};
 use crate::surface::TiledSurface;
 use crate::tools::{ActiveMoveSession, ClipboardBuffer, PainterState};
 
@@ -79,10 +80,20 @@ pub fn handle_select_invert(session: &mut Session, _args: &Value) -> Result<Valu
 }
 
 pub fn handle_select_rect(session: &mut Session, args: &Value) -> Result<Value> {
-    let rect = parse_rect_arg(args, "painter.select.rect")?;
+    let mut rect = parse_rect_arg(args, "painter.select.rect")?;
     let op = SelectOp::parse(args.get("mode").and_then(Value::as_str));
+    let snap_active = session.slot::<PainterState>().is_ok_and(|ws| ws.snap_enabled && ws.show_guides);
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    if snap_active && !doc.guides.is_empty() {
+        let sx0 =
+            snap_coord_to_guides(f64::from(rect.x0), false, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX).round() as i32;
+        let sy0 = snap_coord_to_guides(f64::from(rect.y0), true, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX).round() as i32;
+        let sx1 =
+            snap_coord_to_guides(f64::from(rect.x1), false, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX).round() as i32;
+        let sy1 = snap_coord_to_guides(f64::from(rect.y1), true, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX).round() as i32;
+        rect = PixelRect::new(sx0.min(sx1), sy0.min(sy1), sx0.max(sx1), sy0.max(sy1));
+    }
     let incoming = SelectionMask::rect(rect, doc.size);
     let combined = match &doc.selection {
         Some(prev) => prev.combine(&incoming, op, doc.size),
@@ -248,11 +259,16 @@ fn translate_kind_from_base(
 }
 
 pub fn handle_layer_move(session: &mut Session, args: &Value) -> Result<Value> {
-    let dx = args.get("dx").and_then(Value::as_f64).unwrap_or(0.0);
-    let dy = args.get("dy").and_then(Value::as_f64).unwrap_or(0.0);
+    let mut dx = args.get("dx").and_then(Value::as_f64).unwrap_or(0.0);
+    let mut dy = args.get("dy").and_then(Value::as_f64).unwrap_or(0.0);
+    let snap_active = session.slot::<PainterState>().is_ok_and(|ws| ws.snap_enabled && ws.show_guides);
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let fonts_loaded = slot.fonts.system_loaded;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    if snap_active && !doc.guides.is_empty() {
+        dx = snap_coord_to_guides(dx, false, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX);
+        dy = snap_coord_to_guides(dy, true, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX);
+    }
     let layer_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
     let bounds = PixelRect::from_size(doc.size);
     let dpi = doc.dpi;
@@ -293,15 +309,16 @@ pub fn handle_layer_move_begin(session: &mut Session, _args: &Value) -> Result<V
 pub fn handle_layer_move_step(session: &mut Session, args: &Value) -> Result<Value> {
     let dx = args.get("dx").and_then(Value::as_f64).unwrap_or(0.0);
     let dy = args.get("dy").and_then(Value::as_f64).unwrap_or(0.0);
-    let mut mv = session
-        .slot_mut::<PainterState>()?
-        .active_move
-        .take()
-        .ok_or_else(|| EngineError::Failed("no active layer move".to_string()))?;
+    let (snap_active, mut mv) = {
+        let ws = session.slot_mut::<PainterState>()?;
+        let snap_active = ws.snap_enabled && ws.show_guides;
+        let mv = ws.active_move.take().ok_or_else(|| EngineError::Failed("no active layer move".to_string()))?;
+        (snap_active, mv)
+    };
     mv.total_dx += dx;
     mv.total_dy += dy;
-    let ix = mv.total_dx.round() as i32;
-    let iy = mv.total_dy.round() as i32;
+    let mut eff_dx = mv.total_dx;
+    let mut eff_dy = mv.total_dy;
 
     let res = {
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
@@ -310,14 +327,20 @@ pub fn handle_layer_move_step(session: &mut Session, args: &Value) -> Result<Val
             .active_doc_mut()
             .filter(|d| d.id == mv.doc_id)
             .ok_or_else(|| EngineError::Failed("move document closed".to_string()))?;
+        if snap_active && !doc.guides.is_empty() {
+            eff_dx = snap_coord_to_guides(eff_dx, false, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX);
+            eff_dy = snap_coord_to_guides(eff_dy, true, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX);
+        }
         let bounds = PixelRect::from_size(doc.size);
         let dpi = doc.dpi;
         let layer = doc.layer_mut(mv.layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
-        layer.kind = translate_kind_from_base(&mv.start_kind, mv.total_dx, mv.total_dy, bounds, dpi, fonts_loaded)
+        layer.kind = translate_kind_from_base(&mv.start_kind, eff_dx, eff_dy, bounds, dpi, fonts_loaded)
             .map_err(EngineError::Failed)?;
         doc.touch();
         Ok(())
     };
+    let ix = eff_dx.round() as i32;
+    let iy = eff_dy.round() as i32;
     session.slot_mut::<PainterState>()?.active_move = Some(mv);
     res?;
     Ok(json!({ "dx": ix, "dy": iy }))

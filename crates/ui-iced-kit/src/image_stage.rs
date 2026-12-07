@@ -169,6 +169,17 @@ impl<'a, Message: 'a> From<ImageStage> for Element<'a, Message> {
     }
 }
 
+/// Thickness in logical pixels of the top & left edge rulers when `show_rulers` is enabled.
+pub const RULER_THICKNESS_PX: f32 = 18.0;
+
+/// Canvas alignment guide rendered by [`InteractiveImageStage`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StageGuide {
+    pub horizontal: bool,
+    pub pos_px: f32,
+    pub locked: bool,
+}
+
 /// Anchor or Bézier control handle marker in normalized image UV coordinates `[0..1]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StageAnchorMarker {
@@ -202,6 +213,15 @@ pub struct StageOverlay {
     pub clone_source_uv: Option<[f32; 2]>,
     /// Free Transform (`Ctrl+T`) bounding box with 8 scale handles, rotation handle & pivot.
     pub transform_box: Option<photon_cz_ui_kit::TransformOverlaySpec>,
+    /// Show top & left pixel rulers along canvas viewport edges (`Ctrl+R`).
+    pub show_rulers: bool,
+    /// Show alignment guide lines over the canvas.
+    pub show_guides: bool,
+    /// Active alignment guides in document pixel coordinates.
+    pub guides: Vec<StageGuide>,
+    /// Document dimensions in pixels used for ruler tick alignment and guide projection.
+    pub doc_width: u32,
+    pub doc_height: u32,
 }
 
 #[derive(Default)]
@@ -497,10 +517,192 @@ fn draw_stage_overlay<Renderer>(
         if let Some(uv) = overlay.clone_source_uv {
             draw_clone_reticle(renderer, &m, uv);
         }
+        if overlay.show_guides && !overlay.guides.is_empty() {
+            draw_guides(renderer, &m, overlay, bounds, clip);
+        }
         if let Some(tbox) = &overlay.transform_box {
             draw_transform_box(renderer, &m, tbox, border_col);
         }
+        if overlay.show_rulers {
+            draw_rulers(renderer, stage, overlay, bounds);
+        }
     });
+}
+
+fn draw_guides<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    m: &UvMap,
+    overlay: &StageOverlay,
+    bounds: Rectangle,
+    clip: Rectangle,
+) {
+    let doc_w = overlay.doc_width.max(1) as f32;
+    let doc_h = overlay.doc_height.max(1) as f32;
+    for g in &overlay.guides {
+        let color =
+            if g.locked { Color::from_rgba8(140, 200, 220, 0.75) } else { Color::from_rgba8(0, 212, 255, 0.90) };
+        if m.is_rotated() {
+            let (a, b) = if g.horizontal {
+                let v = g.pos_px / doc_h;
+                ([0.0, v], [1.0, v])
+            } else {
+                let u = g.pos_px / doc_w;
+                ([u, 0.0], [u, 1.0])
+            };
+            draw_uv_segment(renderer, m, a, b, color);
+        } else if g.horizontal {
+            let v = g.pos_px / doc_h;
+            let (_, py) = m.map([0.5, v]);
+            let rect = Rectangle::new(Point::new(bounds.x, py.round()), Size::new(bounds.width, 1.0));
+            if rect.intersection(&clip).is_some() {
+                renderer.fill_quad(
+                    Quad { bounds: rect, border: Border::default(), shadow: Shadow::default(), snap: true },
+                    color,
+                );
+            }
+        } else {
+            let u = g.pos_px / doc_w;
+            let (px, _) = m.map([u, 0.5]);
+            let rect = Rectangle::new(Point::new(px.round(), bounds.y), Size::new(1.0, bounds.height));
+            if rect.intersection(&clip).is_some() {
+                renderer.fill_quad(
+                    Quad { bounds: rect, border: Border::default(), shadow: Shadow::default(), snap: true },
+                    color,
+                );
+            }
+        }
+    }
+}
+
+fn ruler_tick_step(px_per_doc_px: f32) -> f32 {
+    let min_doc_step = 8.0 / px_per_doc_px.max(1e-3);
+    for step in [1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0] {
+        if step >= min_doc_step {
+            return step;
+        }
+    }
+    2000.0
+}
+
+fn draw_rulers<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    stage: &ImageStage,
+    overlay: &StageOverlay,
+    bounds: Rectangle,
+) {
+    let t = RULER_THICKNESS_PX;
+    let bg = Color::from_rgba8(28, 30, 36, 0.94);
+    let border_col = Color::from_rgba8(72, 76, 88, 0.9);
+    let tick_minor = Color::from_rgba8(135, 142, 158, 0.85);
+    let tick_major = Color::from_rgba8(215, 222, 236, 0.95);
+
+    // Top horizontal ruler bar
+    renderer.fill_quad(
+        Quad {
+            bounds: Rectangle::new(Point::new(bounds.x + t, bounds.y), Size::new((bounds.width - t).max(0.0), t)),
+            border: Border::default(),
+            shadow: Shadow::default(),
+            snap: true,
+        },
+        bg,
+    );
+    // Left vertical ruler bar
+    renderer.fill_quad(
+        Quad {
+            bounds: Rectangle::new(Point::new(bounds.x, bounds.y + t), Size::new(t, (bounds.height - t).max(0.0))),
+            border: Border::default(),
+            shadow: Shadow::default(),
+            snap: true,
+        },
+        bg,
+    );
+    // Hairline inner borders
+    renderer.fill_quad(
+        Quad {
+            bounds: Rectangle::new(Point::new(bounds.x, bounds.y + t - 1.0), Size::new(bounds.width, 1.0)),
+            border: Border::default(),
+            shadow: Shadow::default(),
+            snap: true,
+        },
+        border_col,
+    );
+    renderer.fill_quad(
+        Quad {
+            bounds: Rectangle::new(Point::new(bounds.x + t - 1.0, bounds.y), Size::new(1.0, bounds.height)),
+            border: Border::default(),
+            shadow: Shadow::default(),
+            snap: true,
+        },
+        border_col,
+    );
+
+    let doc_w = overlay.doc_width.max(1) as f32;
+    let doc_h = overlay.doc_height.max(1) as f32;
+    let px_per_doc_x = stage.draw_w / doc_w;
+    let px_per_doc_y = stage.draw_h / doc_h;
+    let img_x = bounds.x + (bounds.width - stage.draw_w) * 0.5 + stage.pan[0];
+    let img_y = bounds.y + (bounds.height - stage.draw_h) * 0.5 + stage.pan[1];
+
+    // Horizontal ticks
+    let step_x = ruler_tick_step(px_per_doc_x);
+    let start_dx = (((bounds.x + t - img_x) / px_per_doc_x.max(1e-3)) / step_x).floor() * step_x;
+    let end_dx = ((bounds.x + bounds.width - img_x) / px_per_doc_x.max(1e-3)).ceil();
+    let mut dx = start_dx;
+    let mut guard = 0usize;
+    while dx <= end_dx && guard < 400 {
+        let sx = (img_x + dx * px_per_doc_x).round();
+        if sx >= bounds.x + t && sx <= bounds.x + bounds.width {
+            let major = ((dx / step_x).round() as i64).rem_euclid(5) == 0;
+            let th = if major { 9.0 } else { 4.5 };
+            renderer.fill_quad(
+                Quad {
+                    bounds: Rectangle::new(Point::new(sx, bounds.y + t - th - 1.0), Size::new(1.0, th)),
+                    border: Border::default(),
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                if major { tick_major } else { tick_minor },
+            );
+        }
+        dx += step_x;
+        guard += 1;
+    }
+
+    // Vertical ticks
+    let step_y = ruler_tick_step(px_per_doc_y);
+    let start_dy = (((bounds.y + t - img_y) / px_per_doc_y.max(1e-3)) / step_y).floor() * step_y;
+    let end_dy = ((bounds.y + bounds.height - img_y) / px_per_doc_y.max(1e-3)).ceil();
+    let mut dy = start_dy;
+    guard = 0;
+    while dy <= end_dy && guard < 400 {
+        let sy = (img_y + dy * px_per_doc_y).round();
+        if sy >= bounds.y + t && sy <= bounds.y + bounds.height {
+            let major = ((dy / step_y).round() as i64).rem_euclid(5) == 0;
+            let tw = if major { 9.0 } else { 4.5 };
+            renderer.fill_quad(
+                Quad {
+                    bounds: Rectangle::new(Point::new(bounds.x + t - tw - 1.0, sy), Size::new(tw, 1.0)),
+                    border: Border::default(),
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                if major { tick_major } else { tick_minor },
+            );
+        }
+        dy += step_y;
+        guard += 1;
+    }
+
+    // Top-left corner square
+    renderer.fill_quad(
+        Quad {
+            bounds: Rectangle::new(Point::new(bounds.x, bounds.y), Size::new(t, t)),
+            border: Border { color: border_col, width: 1.0, radius: 0.0.into() },
+            shadow: Shadow::default(),
+            snap: true,
+        },
+        bg,
+    );
 }
 
 fn draw_rotated_image<Renderer>(renderer: &mut Renderer, handle: &Handle, rad: f32, bounds: Rectangle, clip: Rectangle)

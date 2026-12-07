@@ -12,6 +12,7 @@ use crate::shapes::{
     DEFAULT_FLATTEN_TOL, ShapeBuildSpec, ShapeKind, ShapeStroke, VectorKnot, VectorLayerData, VectorPath,
     VectorSubpath, build_shape_subpath,
 };
+use crate::sidebar_ops::{DEFAULT_SNAP_THRESHOLD_PX, snap_point_to_guides};
 use crate::text::{TextAlign, TextLayerData};
 use crate::tools::{ActivePenSession, PainterState};
 use crate::vector::{FillRule, PathOp};
@@ -69,12 +70,25 @@ pub fn handle_shape_set(session: &mut Session, args: &Value) -> Result<Value> {
 }
 
 pub fn handle_shape_create(session: &mut Session, args: &Value) -> Result<Value> {
-    let x0 = args.get("x0").and_then(Value::as_f64).ok_or_else(|| invalid("painter.shape.create", "missing `x0`"))?;
-    let y0 = args.get("y0").and_then(Value::as_f64).ok_or_else(|| invalid("painter.shape.create", "missing `y0`"))?;
-    let x1 = args.get("x1").and_then(Value::as_f64).ok_or_else(|| invalid("painter.shape.create", "missing `x1`"))?;
-    let y1 = args.get("y1").and_then(Value::as_f64).ok_or_else(|| invalid("painter.shape.create", "missing `y1`"))?;
+    let mut x0 =
+        args.get("x0").and_then(Value::as_f64).ok_or_else(|| invalid("painter.shape.create", "missing `x0`"))?;
+    let mut y0 =
+        args.get("y0").and_then(Value::as_f64).ok_or_else(|| invalid("painter.shape.create", "missing `y0`"))?;
+    let mut x1 =
+        args.get("x1").and_then(Value::as_f64).ok_or_else(|| invalid("painter.shape.create", "missing `x1`"))?;
+    let mut y1 =
+        args.get("y1").and_then(Value::as_f64).ok_or_else(|| invalid("painter.shape.create", "missing `y1`"))?;
 
     let ws = session.slot::<PainterState>()?.clone();
+    if ws.snap_enabled
+        && ws.show_guides
+        && let Ok(slot) = session.slot::<PainterDocumentSlot>()
+        && let Some(doc) = slot.active_doc()
+        && !doc.guides.is_empty()
+    {
+        (x0, y0) = snap_point_to_guides(x0, y0, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX);
+        (x1, y1) = snap_point_to_guides(x1, y1, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX);
+    }
     let kind = args.get("kind").and_then(Value::as_str).and_then(ShapeKind::from_id).unwrap_or(ws.shape_kind);
     let corner_radius = args.get("corner_radius").and_then(Value::as_f64).unwrap_or(f64::from(ws.shape_corner_radius));
     let sides = args.get("sides").and_then(Value::as_u64).map_or(ws.shape_sides, |s| s as u32);
@@ -151,13 +165,17 @@ pub fn handle_pen_begin(session: &mut Session, args: &Value) -> Result<Value> {
 }
 
 pub fn handle_pen_add_point(session: &mut Session, args: &Value) -> Result<Value> {
-    let x = args.get("x").and_then(Value::as_f64).ok_or_else(|| invalid("painter.pen.addPoint", "missing `x`"))?;
-    let y = args.get("y").and_then(Value::as_f64).ok_or_else(|| invalid("painter.pen.addPoint", "missing `y`"))?;
-    let doc_id = {
+    let mut x = args.get("x").and_then(Value::as_f64).ok_or_else(|| invalid("painter.pen.addPoint", "missing `x`"))?;
+    let mut y = args.get("y").and_then(Value::as_f64).ok_or_else(|| invalid("painter.pen.addPoint", "missing `y`"))?;
+    let (doc_id, guides) = {
         let slot = session.slot::<PainterDocumentSlot>()?;
-        slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?.id
+        let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        (doc.id, doc.guides.clone())
     };
     let ws = session.slot_mut::<PainterState>()?;
+    if ws.snap_enabled && ws.show_guides && !guides.is_empty() {
+        (x, y) = snap_point_to_guides(x, y, &guides, DEFAULT_SNAP_THRESHOLD_PX);
+    }
     let pen = ws.active_pen.get_or_insert_with(|| ActivePenSession { doc_id, points: Vec::new() });
     if pen.doc_id != doc_id {
         *pen = ActivePenSession { doc_id, points: Vec::new() };

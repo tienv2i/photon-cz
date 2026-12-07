@@ -40,6 +40,10 @@ pub mod selection_ops;
 mod selection_tests;
 pub mod selection_wand;
 pub mod shapes;
+pub mod sidebar_ops;
+pub mod sidebar_ops_handlers;
+#[cfg(test)]
+mod sidebar_ops_tests;
 #[cfg(test)]
 mod step2_tests;
 pub mod surface;
@@ -88,6 +92,9 @@ pub use retouch::{
 pub use selection::{SelectOp, SelectionMask};
 pub use selection_wand::{SampleBuffer, magic_wand_mask, quick_select_mask};
 pub use shapes::{ShapeKind, ShapeStroke, VectorLayerData};
+pub use sidebar_ops::{
+    ChannelMask, DEFAULT_SNAP_THRESHOLD_PX, Guide, SavedPath, snap_coord_to_guides, snap_point_to_guides,
+};
 pub use surface::{TILE_BYTES, TILE_SIZE, TiledSurface};
 pub use text::{TextAlign, TextLayerData};
 pub use tools::{

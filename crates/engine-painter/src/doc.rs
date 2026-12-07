@@ -16,6 +16,7 @@ use crate::mask::{LayerEditTarget, LayerMask};
 use crate::new_doc::{DocBgMode, NewDocumentDraft, NewDocumentModalState, PresetCategory, SavedDocumentPreset};
 use crate::selection::SelectionMask;
 use crate::shapes::VectorLayerData;
+use crate::sidebar_ops::{ChannelMask, Guide, SavedPath};
 use crate::surface::TiledSurface;
 use crate::text::TextLayerData;
 
@@ -162,7 +163,21 @@ pub struct PainterDocument {
     /// Non-destructive canvas view rotation in degrees, normalized to `(-180, 180]`.
     #[serde(default)]
     pub view_rotation_deg: f32,
+    #[serde(default)]
+    pub channel_mask: ChannelMask,
+    #[serde(default)]
+    pub saved_paths: Vec<SavedPath>,
+    #[serde(default)]
+    pub active_path_id: Option<u64>,
+    #[serde(default)]
+    pub guides: Vec<Guide>,
+    #[serde(default)]
+    pub guides_locked: bool,
     next_layer_id: u64,
+    #[serde(default)]
+    next_path_id: u64,
+    #[serde(default)]
+    next_guide_id: u64,
 }
 
 impl PainterDocument {
@@ -194,7 +209,14 @@ impl PainterDocument {
             zoom_override: None,
             pan: [0.0, 0.0],
             view_rotation_deg: 0.0,
+            channel_mask: ChannelMask::all(),
+            saved_paths: Vec::new(),
+            active_path_id: None,
+            guides: Vec::new(),
+            guides_locked: false,
             next_layer_id: 2,
+            next_path_id: 1,
+            next_guide_id: 1,
         }
     }
 
@@ -247,7 +269,14 @@ impl PainterDocument {
             zoom_override: None,
             pan: [0.0, 0.0],
             view_rotation_deg: 0.0,
+            channel_mask: ChannelMask::all(),
+            saved_paths: Vec::new(),
+            active_path_id: None,
+            guides: Vec::new(),
+            guides_locked: false,
             next_layer_id: next_id.max(1),
+            next_path_id: 1,
+            next_guide_id: 1,
         }
     }
 
@@ -341,6 +370,20 @@ impl PainterDocument {
     pub fn alloc_layer_id(&mut self) -> u64 {
         let id = self.next_layer_id;
         self.next_layer_id = self.next_layer_id.saturating_add(1);
+        id
+    }
+
+    /// Allocates next monotonically unique saved path ID (`doc.next_path_id`).
+    pub fn alloc_path_id(&mut self) -> u64 {
+        let id = self.next_path_id.max(1);
+        self.next_path_id = id.saturating_add(1);
+        id
+    }
+
+    /// Allocates next monotonically unique canvas guide ID (`doc.next_guide_id`).
+    pub fn alloc_guide_id(&mut self) -> u64 {
+        let id = self.next_guide_id.max(1);
+        self.next_guide_id = id.saturating_add(1);
         id
     }
 

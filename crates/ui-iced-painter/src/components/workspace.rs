@@ -147,6 +147,9 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let quick_mask_overlay = snap.quick_mask_overlay.clone();
             let clone_source_uv = snap.clone_source_uv;
             let transform_box = snap.transform_overlay.map(|t| t.overlay_uv);
+            let show_rulers = snap.show_rulers;
+            let show_guides = snap.show_guides;
+            let guides = snap.guides.clone();
             let preview_rect_uv = gpu.preview_rect_uv;
             let preview_line_uv = gpu.preview_line_uv;
             let preview_poly_uv = gpu.preview_poly_uv;
@@ -168,6 +171,11 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     quick_mask_overlay: quick_mask_overlay.clone(),
                     clone_source_uv,
                     transform_box,
+                    show_rulers,
+                    show_guides,
+                    guides: guides.clone(),
+                    doc_width: doc_owned.width,
+                    doc_height: doc_owned.height,
                 };
                 render_pixel_stage(&doc_owned, active_tool, &handle_clone, Some(ov), mips, tiles_map, bounds)
             })

@@ -247,6 +247,7 @@ pub(crate) fn command_modifier_shortcut(
         "n" if !has_doc || !shift => Some(("painter.newDocDialog.open", serde_json::json!({}))),
         "o" => Some(("painter.dialog.open", serde_json::json!({}))),
         "k" => Some(("settings.open", serde_json::json!({}))),
+        "r" => Some(("painter.view.toggleRulers", serde_json::json!({}))),
         "z" if shift => Some(("engine.history.redo", serde_json::json!({}))),
         "z" => Some(("engine.history.undo", serde_json::json!({}))),
         "y" => Some(("engine.history.redo", serde_json::json!({}))),

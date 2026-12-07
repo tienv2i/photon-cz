@@ -9,6 +9,7 @@ pub mod kit;
 pub(crate) mod menu_pin;
 pub mod new_document;
 pub mod pill;
+pub mod sidebar_panels;
 pub mod studio;
 pub mod theme;
 pub mod titlebar;
@@ -23,8 +24,8 @@ pub use photon_cz_ui_kit::{
 use serde_json::Value;
 
 pub use image_stage::{
-    ImageStage, InteractiveImageStage, StageAnchorMarker, StageCoordSpace, StageOverlay, StagePointerEvent,
-    StagePointerKind, TileQuad,
+    ImageStage, InteractiveImageStage, RULER_THICKNESS_PX, StageAnchorMarker, StageCoordSpace, StageGuide,
+    StageOverlay, StagePointerEvent, StagePointerKind, TileQuad,
 };
 pub use new_document::{NewDocDraftInputs, new_document_dialog_card, new_document_dialog_overlay};
 pub use pill::{action_icon_button, floating_pill_bar, vector_icon_widget};
