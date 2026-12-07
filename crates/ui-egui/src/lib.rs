@@ -19,10 +19,12 @@ use photon_cz_automation::{LiveControlServer, SharedSession};
 use photon_cz_codecs::ThumbnailCoordinator;
 use photon_cz_engine::{
     AppSettings, CommandInvocation, CommandSource, LoadStatus, Session, StartupWindowFit, UiThemeMode, ViewerBackend,
-    ViewerState, compute_startup_window_size, enable_async_decode, resolve_startup_path,
+    ViewerState, compute_startup_window_size, decode_png_rgba8, enable_async_decode, resolve_startup_path,
 };
 use photon_cz_ui_kit::{
-    ShortcutAction, ShortcutKey, ShortcutModifiers, build_canvas_context_menu, resolve_viewer_shortcut,
+    FontScaleWatcher, ShortcutAction, ShortcutKey, ShortcutModifiers, WindowChromeConfig, build_canvas_context_menu,
+    detect_window_chrome_config, effective_ui_scale_multiplier, resolve_viewer_shortcut,
+    spawn_wayland_font_scale_watcher,
 };
 use serde_json::json;
 
@@ -40,6 +42,7 @@ pub fn run_with_options(
     start_time: Instant,
     bench_exit: bool,
 ) -> eframe::Result {
+    let chrome = detect_window_chrome_config();
     let initial_file = initial_file.map(|p| resolve_startup_path(&p));
     let has_initial_file = initial_file.is_some();
     let settings = AppSettings::load_default();
@@ -72,19 +75,37 @@ pub fn run_with_options(
     }
 
     options.system_font_fallback = false;
-    options.viewport = options
+    let decoded_icon = decode_png_rgba8(include_bytes!("../../../assets/icons/photoncz-viewer.png"));
+    let mut viewport = options
         .viewport
         .with_app_id("photoncz-viewer-launcher")
         .with_inner_size(init_size)
         .with_min_inner_size([720.0, 480.0])
-        .with_decorations(true)
+        .with_decorations(!chrome.custom_titlebar)
         .with_title(format!("PhotonCZ Viewer ({backend_tag})"));
+    if let Some((width, height, ref rgba)) = decoded_icon {
+        viewport = viewport.with_icon(Arc::new(egui::IconData { rgba: rgba.clone(), width, height }));
+    }
+    options.viewport = viewport;
 
     eframe::run_native(
         &format!("PhotonCZ Viewer ({backend_tag})"),
         options,
         Box::new(move |cc| {
             install_noto_sans_only(&cc.egui_ctx);
+            let initial_scale = effective_ui_scale_multiplier();
+            if (initial_scale - 1.0).abs() > 0.001 {
+                cc.egui_ctx.set_zoom_factor(initial_scale);
+            }
+            let scale_ctx = cc.egui_ctx.clone();
+            let font_scale_watcher = spawn_wayland_font_scale_watcher(move |scale| {
+                scale_ctx.set_zoom_factor(scale);
+                scale_ctx.request_repaint();
+            });
+            let app_icon_tex = decoded_icon.as_ref().map(|(w, h, rgba)| {
+                let img = ColorImage::from_rgba_unmultiplied([*w as usize, *h as usize], rgba);
+                cc.egui_ctx.load_texture("photon_app_icon", img, TextureOptions::LINEAR)
+            });
             if let Ok(mut slot) = wake_ctx.lock() {
                 *slot = Some(cc.egui_ctx.clone());
             }
@@ -98,6 +119,9 @@ pub fn run_with_options(
                 has_initial_file,
                 start_time,
                 bench_exit,
+                font_scale_watcher,
+                chrome,
+                app_icon_tex,
             );
             Ok(Box::new(app))
         }),
@@ -111,6 +135,9 @@ struct EguiViewerApp {
     snapshot_revision: u64,
     last_title: String,
     _control_server: Option<LiveControlServer>,
+    _font_scale_watcher: Option<FontScaleWatcher>,
+    chrome: WindowChromeConfig,
+    app_icon_tex: Option<egui::TextureHandle>,
     tiled_pool: TiledViewportPool,
     thumb_coord: ThumbnailCoordinator,
     filmstrip_textures: BTreeMap<PathBuf, (u64, egui::TextureHandle)>,
@@ -140,6 +167,9 @@ impl EguiViewerApp {
         has_initial_file: bool,
         start_time: Instant,
         bench_exit: bool,
+        font_scale_watcher: Option<FontScaleWatcher>,
+        chrome: WindowChromeConfig,
+        app_icon_tex: Option<egui::TextureHandle>,
     ) -> Self {
         let (snapshot, snapshot_revision, ready_now) = session.lock().map_or_else(
             |_| (UiSnapshot::default(), 1, false),
@@ -171,6 +201,9 @@ impl EguiViewerApp {
             snapshot_revision,
             last_title,
             _control_server: server,
+            _font_scale_watcher: font_scale_watcher,
+            chrome,
+            app_icon_tex,
             tiled_pool: TiledViewportPool::default(),
             thumb_coord,
             filmstrip_textures: BTreeMap::new(),
@@ -397,15 +430,9 @@ impl EguiViewerApp {
         let viewer: &ViewerState = &self.snapshot.viewer;
         if viewer.open_request_seq != self.last_open_request_seq {
             self.last_open_request_seq = viewer.open_request_seq;
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter(
-                    "Images",
-                    &[
-                        "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "avif", "heic", "heif", "hif",
-                        "icns", "ico",
-                    ],
-                )
-                .pick_file()
+            self.context_menu = None;
+            if let Some(path) =
+                photon_cz_system_dialog::pick_file_sync(&photon_cz_system_dialog::SystemDialogSpec::viewer_open())
             {
                 self.dispatch("file_picker", CommandInvocation::new("viewer.openFile", json!({ "path": path })));
             }
@@ -443,14 +470,29 @@ impl eframe::App for EguiViewerApp {
         let tokens = ThemeTokens::from_mode(self.snapshot.ui.theme);
         if self.applied_theme != Some(self.snapshot.ui.theme) {
             tokens.apply(&ctx);
+            let sys_theme = match self.snapshot.ui.theme {
+                UiThemeMode::Light => egui::SystemTheme::Light,
+                UiThemeMode::Dark | UiThemeMode::HighContrast => egui::SystemTheme::Dark,
+            };
+            ctx.send_viewport_cmd(ViewportCommand::SetTheme(sys_theme));
             self.applied_theme = Some(self.snapshot.ui.theme);
         }
 
         self.handle_shortcuts(&ctx);
         self.handle_side_effects(&ctx);
+        kit::window_titlebar_and_resize_handles(
+            &ctx,
+            ui,
+            tokens,
+            &self.chrome,
+            &self.last_title,
+            self.app_icon_tex.as_ref(),
+            self.snapshot.viewer.fullscreen,
+        );
         let mut msgs = Vec::new();
         let locked = self.snapshot.is_ui_locked();
-        let top_hovered = ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| p.y <= 46.0));
+        let top_inset = self.chrome.active_top_inset(self.snapshot.viewer.fullscreen);
+        let top_hovered = ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| p.y <= top_inset + 46.0));
         let show_top = !self.snapshot.ui.auto_hide_toolbar
             || self.snapshot.viewer.image.is_none()
             || top_hovered

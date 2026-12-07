@@ -3,14 +3,14 @@
 use std::path::Path;
 
 use photon_cz_engine_core::{EngineError, Result, Session};
-use photon_cz_engine_ui::Rgba8;
+use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, Rgba8};
 use serde_json::{Value, json};
 
 use crate::color::BlendMode;
 use crate::compose::flatten_document;
-use crate::doc::PainterDocumentSlot;
-use crate::geom::PixelSize;
+use crate::doc::{CanvasAnchor, ColorMode, PainterDocumentSlot};
 use crate::io::{open_document_from_path, save_document_to_path};
+use crate::new_doc::{DocBgMode, DocBgPreset, NewDocumentDraft};
 use crate::tools::{PainterState, PainterTool};
 
 fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
@@ -21,17 +21,34 @@ pub fn handle_doc_new(session: &mut Session, args: &Value) -> Result<Value> {
     let width = args.get("width").and_then(Value::as_u64).unwrap_or(1920).clamp(1, 32_768) as u32;
     let height = args.get("height").and_then(Value::as_u64).unwrap_or(1080).clamp(1, 32_768) as u32;
     let dpi = args.get("dpi").and_then(Value::as_u64).unwrap_or(72).clamp(1, 2400) as u16;
-    let title = args
-        .get("title")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or("Untitled Canvas")
-        .to_string();
+    let title =
+        args.get("title").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or("Untitled-1").to_string();
     let transparent = args.get("transparent").and_then(Value::as_bool).unwrap_or(false);
-    let bg = if transparent { Rgba8::rgba(0, 0, 0, 0) } else { Rgba8::rgb(255, 255, 255) };
+    let bg_preset = args
+        .get("bg_preset")
+        .and_then(Value::as_str)
+        .and_then(DocBgPreset::from_key)
+        .unwrap_or(if transparent { DocBgPreset::Transparent } else { DocBgPreset::White });
+    let bg_mode =
+        args.get("bg_mode").and_then(Value::as_str).and_then(DocBgMode::from_key).unwrap_or(DocBgMode::AsFirstLayer);
+    let color_mode =
+        args.get("color_mode").and_then(Value::as_str).and_then(ColorMode::from_key).unwrap_or(ColorMode::Rgb8);
+    let add_empty_layer = args.get("add_empty_layer").and_then(Value::as_bool).unwrap_or(false);
+
+    let draft = NewDocumentDraft {
+        name: title.clone(),
+        width_px: width,
+        height_px: height,
+        ppi: dpi,
+        color_mode,
+        bg_preset,
+        bg_mode,
+        add_empty_layer,
+        ..NewDocumentDraft::default()
+    };
 
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
-    let id = slot.create_document(title.clone(), PixelSize { width, height }, dpi, bg);
+    let id = slot.create_document_with_draft(&draft);
     Ok(json!({ "doc_id": id, "width": width, "height": height, "title": title }))
 }
 
@@ -42,8 +59,38 @@ pub fn handle_doc_open(session: &mut Session, args: &Value) -> Result<Value> {
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| invalid("painter.doc.open", "missing `path` string"))?;
 
+    let resolved_path = std::fs::canonicalize(path_str).unwrap_or_else(|_| Path::new(path_str).to_path_buf());
+    let resolved_str = resolved_path.to_string_lossy().into_owned();
+
+    // If the exact same file is already open in a tab, focus it and bump open history.
+    if let Some((doc_id, title, w, h, layer_count)) = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        slot.documents
+            .iter()
+            .find(|d| {
+                d.file_path
+                    .as_deref()
+                    .is_some_and(|p| p == resolved_str || std::fs::canonicalize(p).is_ok_and(|cp| cp == resolved_path))
+            })
+            .map(|d| (d.id, d.title.clone(), d.size.width, d.size.height, d.layers.len()))
+    } {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        slot.select_document(doc_id);
+        slot.record_recent(&resolved_path);
+        return Ok(json!({
+            "doc_id": doc_id,
+            "title": title,
+            "width": w,
+            "height": h,
+            "format": "already_open",
+            "layer_count": layer_count,
+            "warnings": [],
+        }));
+    }
+
     let next_id = session.slot::<PainterDocumentSlot>()?.next_doc_id;
-    let report = open_document_from_path(Path::new(path_str), next_id)?;
+    let mut report = open_document_from_path(&resolved_path, next_id)?;
+    report.document.file_path = Some(resolved_str);
     let (w, h, title) = (report.document.size.width, report.document.size.height, report.document.title.clone());
     let format = report.format.clone();
     let layer_count = report.layer_count;
@@ -81,6 +128,11 @@ pub fn handle_doc_export(session: &mut Session, args: &Value) -> Result<Value> {
         && report.format == "ora"
     {
         doc.file_path = Some(report.path.clone());
+        if doc.title.starts_with("Untitled")
+            && let Some(stem) = Path::new(&report.path).file_name().and_then(|n| n.to_str())
+        {
+            doc.title = stem.to_string();
+        }
         doc.dirty = false;
     }
     Ok(json!({
@@ -107,10 +159,66 @@ pub fn handle_doc_composite(session: &mut Session, _args: &Value) -> Result<Valu
     }))
 }
 
-pub fn handle_doc_close(session: &mut Session, _args: &Value) -> Result<Value> {
+fn clear_path_selection_state(session: &mut Session) {
+    if let Ok(ws) = session.slot_mut::<PainterState>() {
+        ws.selected_path_node = None;
+        ws.active_path_edit = None;
+    }
+}
+
+pub fn handle_doc_close(session: &mut Session, args: &Value) -> Result<Value> {
+    let id = args.get("id").and_then(Value::as_u64);
+    let res = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let closed = slot.close_by_id(id);
+        json!({ "closed": closed, "splash_open": slot.splash_open, "active_id": slot.active_id })
+    };
+    clear_path_selection_state(session);
+    Ok(res)
+}
+
+pub fn handle_doc_close_others(session: &mut Session, args: &Value) -> Result<Value> {
+    let id = args.get("id").and_then(Value::as_u64);
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
-    let closed = slot.close_active();
-    Ok(json!({ "closed": closed, "splash_open": slot.splash_open }))
+    let closed = slot.close_others(id);
+    Ok(json!({ "closed": closed, "splash_open": slot.splash_open, "active_id": slot.active_id }))
+}
+
+pub fn handle_doc_close_right(session: &mut Session, args: &Value) -> Result<Value> {
+    let id = args.get("id").and_then(Value::as_u64);
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let closed = slot.close_to_right(id);
+    Ok(json!({ "closed": closed, "splash_open": slot.splash_open, "active_id": slot.active_id }))
+}
+
+pub fn handle_doc_close_saved(session: &mut Session, _args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let closed = slot.close_saved();
+    Ok(json!({ "closed": closed, "splash_open": slot.splash_open, "active_id": slot.active_id }))
+}
+
+pub fn handle_doc_close_all(session: &mut Session, _args: &Value) -> Result<Value> {
+    let res = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let closed = slot.close_all();
+        json!({ "closed": closed, "splash_open": slot.splash_open, "active_id": slot.active_id })
+    };
+    clear_path_selection_state(session);
+    Ok(res)
+}
+
+pub fn handle_doc_select(session: &mut Session, args: &Value) -> Result<Value> {
+    let id =
+        args.get("id").and_then(Value::as_u64).ok_or_else(|| invalid("painter.doc.select", "missing document `id`"))?;
+    let splash_open = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        if !slot.select_document(id) {
+            return Err(EngineError::Failed(format!("document {id} not found")));
+        }
+        slot.splash_open
+    };
+    clear_path_selection_state(session);
+    Ok(json!({ "active_id": id, "splash_open": splash_open }))
 }
 
 pub fn handle_doc_open_splash(session: &mut Session, _args: &Value) -> Result<Value> {
@@ -340,8 +448,14 @@ pub fn handle_view_select_sidebar_tab(session: &mut Session, args: &Value) -> Re
     let tab_index = args.get("tab_index").and_then(Value::as_u64).unwrap_or(0) as usize;
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     match group_id {
-        "top" => docs.right_active_group_tab[0] = tab_index,
-        "bottom" => docs.right_active_group_tab[1] = tab_index,
+        "top" => {
+            docs.right_active_group_tab[0] = tab_index;
+            docs.right_sidebar_open = true;
+        }
+        "bottom" => {
+            docs.right_active_group_tab[1] = tab_index;
+            docs.right_sidebar_open = true;
+        }
         _ => {}
     }
     Ok(json!({}))
@@ -351,7 +465,10 @@ pub fn handle_view_toggle_sidebar_flyout(session: &mut Session, args: &Value) ->
     let id = args.get("id").and_then(Value::as_str);
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     docs.right_flyout = match id {
-        Some(target) if docs.right_flyout.as_deref() != Some(target) => Some(target.to_string()),
+        Some(target) if docs.right_flyout.as_deref() != Some(target) => {
+            docs.right_sidebar_open = true;
+            Some(target.to_string())
+        }
         _ => None,
     };
     Ok(json!({}))
@@ -400,6 +517,29 @@ pub fn handle_view_pan(session: &mut Session, args: &Value) -> Result<Value> {
     Ok(json!({ "pan": doc.pan }))
 }
 
+pub fn handle_view_rotate(session: &mut Session, args: &Value) -> Result<Value> {
+    let angle = args.get("angle_deg").and_then(Value::as_f64);
+    let delta = args.get("delta_deg").and_then(Value::as_f64);
+    if angle.is_none() && delta.is_none() {
+        return Err(invalid("painter.view.rotate", "expected numeric `angle_deg` or `delta_deg`"));
+    }
+    let docs = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let next = if let Some(a) = angle { a as f32 } else { doc.view_rotation_deg + delta.unwrap_or(0.0) as f32 };
+    doc.set_view_rotation_deg(next);
+    Ok(json!({
+        "angle_deg": doc.view_rotation_deg,
+        "angle_rad": doc.view_rotation_rad(),
+    }))
+}
+
+pub fn handle_view_rotate_reset(session: &mut Session, _args: &Value) -> Result<Value> {
+    let docs = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    doc.set_view_rotation_deg(0.0);
+    Ok(json!({ "angle_deg": 0.0, "angle_rad": 0.0 }))
+}
+
 pub fn handle_fonts_load_system(session: &mut Session, _args: &Value) -> Result<Value> {
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     let total = docs.fonts.ensure_system_fonts_loaded();
@@ -418,10 +558,180 @@ pub fn handle_menu_save_stub(session: &mut Session, _args: &Value) -> Result<Val
     };
     let report = save_document_to_path(doc, Path::new(&existing_path), 92)?;
     doc.dirty = false;
+    docs.record_recent(Path::new(&report.path));
     Ok(json!({ "path": report.path, "bytes_written": report.bytes_written }))
 }
 
 pub fn handle_menu_placeholder(_session: &mut Session, args: &Value) -> Result<Value> {
     let item = args.get("item").and_then(Value::as_str).unwrap_or("unknown");
     Ok(json!({ "status": "placeholder", "item": item }))
+}
+
+pub fn handle_doc_set_color_mode(session: &mut Session, args: &Value) -> Result<Value> {
+    let key = args
+        .get("mode")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("painter.doc.setColorMode", "missing `mode` string"))?;
+    let mode = ColorMode::from_key(key)
+        .ok_or_else(|| invalid("painter.doc.setColorMode", format!("unsupported color mode `{key}`")))?;
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    doc.color_mode = mode;
+    doc.touch();
+    Ok(json!({ "color_mode": mode.key(), "label": mode.label() }))
+}
+
+fn parse_dim_field(args: &Value, key: &str, fallback: u32) -> u32 {
+    args.get(key)
+        .and_then(|v| {
+            v.as_f64()
+                .map(|n| n.round() as u32)
+                .or_else(|| v.as_u64().map(|n| n as u32))
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u32>().ok()))
+        })
+        .unwrap_or(fallback)
+        .clamp(1, 32_768)
+}
+
+pub fn handle_doc_resize(session: &mut Session, args: &Value) -> Result<Value> {
+    let (cur_w, cur_h, cur_dpi) = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        (doc.size.width, doc.size.height, doc.dpi)
+    };
+    let width = parse_dim_field(args, "width", cur_w);
+    let height = parse_dim_field(args, "height", cur_h);
+    let dpi = parse_dim_field(args, "dpi", u32::from(cur_dpi)).clamp(1, 2400) as u16;
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    doc.resize_image(width, height, dpi);
+    Ok(json!({ "width": doc.size.width, "height": doc.size.height, "dpi": doc.dpi }))
+}
+
+pub fn handle_doc_canvas_size(session: &mut Session, args: &Value) -> Result<Value> {
+    let (cur_w, cur_h) = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        (doc.size.width, doc.size.height)
+    };
+    let width = parse_dim_field(args, "width", cur_w);
+    let height = parse_dim_field(args, "height", cur_h);
+    let anchor = CanvasAnchor::from_key(args.get("anchor").and_then(Value::as_str).unwrap_or("center"));
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    doc.resize_canvas(width, height, anchor);
+    Ok(json!({ "width": doc.size.width, "height": doc.size.height }))
+}
+
+fn num_field(key: &str, label: &str, label_key: &str, max: f64) -> DialogFieldSpec {
+    DialogFieldSpec {
+        key: key.to_string(),
+        label: label.to_string(),
+        label_key: Some(label_key.to_string()),
+        kind: DialogFieldKind::Number { min: 1.0, max, step: 1.0 },
+        disabled: false,
+    }
+}
+
+pub fn handle_dialog_image_size(session: &mut Session, _args: &Value) -> Result<Value> {
+    let (w, h, dpi) = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        (doc.size.width, doc.size.height, doc.dpi)
+    };
+    let field_specs = vec![
+        num_field("width", "Width (px)", "painter.dialog.width_px", 16384.0),
+        num_field("height", "Height (px)", "painter.dialog.height_px", 16384.0),
+        num_field("dpi", "Resolution (PPI)", "painter.new_doc.resolution", 2400.0),
+    ];
+    session.execute(photon_cz_engine_core::CommandInvocation::new(
+        "ui.dialog.open",
+        json!({
+            "kind": "painter.image_size",
+            "title": "Image Size",
+            "title_key": "painter.menu.image.size",
+            "confirm_command": "painter.doc.resize",
+            "fields": { "width": w, "height": h, "dpi": dpi },
+            "field_specs": field_specs,
+        }),
+    ))?;
+    Ok(json!({ "opened": "image_size" }))
+}
+
+pub fn handle_dialog_canvas_size(session: &mut Session, _args: &Value) -> Result<Value> {
+    let (w, h) = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        (doc.size.width, doc.size.height)
+    };
+    let field_specs = vec![
+        num_field("width", "Width (px)", "painter.dialog.width_px", 16384.0),
+        num_field("height", "Height (px)", "painter.dialog.height_px", 16384.0),
+        DialogFieldSpec {
+            key: "anchor".to_string(),
+            label: "Anchor".to_string(),
+            label_key: Some("painter.dialog.anchor".to_string()),
+            kind: DialogFieldKind::Select {
+                options: vec!["Center".to_string(), "Top-Left".to_string(), "Bottom-Right".to_string()],
+            },
+            disabled: false,
+        },
+    ];
+    session.execute(photon_cz_engine_core::CommandInvocation::new(
+        "ui.dialog.open",
+        json!({
+            "kind": "painter.canvas_size",
+            "title": "Canvas Size",
+            "title_key": "painter.menu.image.canvas_size",
+            "confirm_command": "painter.doc.canvasSize",
+            "fields": { "width": w, "height": h, "anchor": "Center" },
+            "field_specs": field_specs,
+        }),
+    ))?;
+    Ok(json!({ "opened": "canvas_size" }))
+}
+
+pub fn handle_dialog_about(session: &mut Session, _args: &Value) -> Result<Value> {
+    let info_spec = |key: &str, label: &str, label_key: &str| DialogFieldSpec {
+        key: key.to_string(),
+        label: label.to_string(),
+        label_key: Some(label_key.to_string()),
+        kind: DialogFieldKind::Info,
+        disabled: false,
+    };
+    let field_specs = vec![
+        info_spec("app", "Application", "painter.about.app"),
+        info_spec("version", "Version", "painter.about.version"),
+        info_spec("backend", "Renderer", "painter.about.backend"),
+        info_spec("reference", "Parity", "painter.about.parity"),
+    ];
+    let buttons = vec![DialogButton {
+        id: "ok".to_string(),
+        label: "OK".to_string(),
+        label_key: Some("ui.button.ok".to_string()),
+        command_id: "ui.dialog.cancel".to_string(),
+        params: json!({}),
+        use_dialog_fields: false,
+        close_on_success: true,
+        variant: ButtonVariant::Primary,
+        slot: DialogButtonSlot::Right,
+    }];
+    session.execute(photon_cz_engine_core::CommandInvocation::new(
+        "ui.dialog.open",
+        json!({
+            "kind": "painter.about",
+            "title": "About PhotonCZ Painter",
+            "title_key": "painter.cmd.about",
+            "confirm_command": "ui.dialog.cancel",
+            "fields": {
+                "app": "PhotonCZ Painter",
+                "version": env!("CARGO_PKG_VERSION"),
+                "backend": "iced + wgpu (shared L0-L5 studio core)",
+                "reference": "Based on photocraft v0.24.2"
+            },
+            "field_specs": field_specs,
+            "buttons": buttons,
+        }),
+    ))?;
+    Ok(json!({ "opened": "about" }))
 }

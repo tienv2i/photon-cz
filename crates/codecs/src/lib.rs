@@ -13,9 +13,9 @@ pub mod thumbnail;
 pub use decode::{
     DecodeBudget, DecodedImageData, EDGE_NAV_ZONE_WIDTH, MipLevel, PaddedTileRgba, TILE_CONTENT_PX, TILE_GUARD_PX,
     TILE_SIZE_PX, build_mip_pyramid, choose_lod, compute_edge_nav_overlap, decode_dynamic_image_from_path,
-    decode_file_with_budget, downsample_2x_rgba8, extract_padded_tile_rgba8, probe_image_dimensions,
+    decode_file_with_budget, decode_png_rgba8, downsample_2x_rgba8, extract_padded_tile_rgba8, probe_image_dimensions,
 };
-pub use encode::{EXPORT_FORMATS, encode_rgba_image, rotate_and_encode_rgba, rotate_rgba_quadrant};
+pub use encode::{EXPORT_FORMATS, encode_rgba_image, rotate_and_encode_rgba, rotate_rgba_quadrant, save_rgba8_png};
 pub use icns::decode_icns_from_bytes;
 pub use mime::{SUPPORTED_IMAGE_MIME_TYPES, detect_mime_type, mime_from_extension};
 pub use stream::{OverviewAccumulator, stream_file_overview};

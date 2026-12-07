@@ -1,0 +1,466 @@
+//! Shape, Pen, Vector Path, Type tool & Layer Rasterize command handlers (`L2`, zero GUI).
+
+use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec};
+use serde_json::{Value, json};
+
+use crate::color::BlendMode;
+use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
+use crate::geom::PixelRect;
+use crate::paint_handlers::parse_rgba;
+use crate::selection::SelectionMask;
+use crate::shapes::{
+    DEFAULT_FLATTEN_TOL, ShapeBuildSpec, ShapeKind, ShapeStroke, VectorKnot, VectorLayerData, VectorPath,
+    VectorSubpath, build_shape_subpath,
+};
+use crate::text::{TextAlign, TextLayerData};
+use crate::tools::{ActivePenSession, PainterState};
+use crate::vector::{FillRule, PathOp};
+
+fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
+    EngineError::InvalidParams { command: command.to_string(), message: msg.into() }
+}
+
+fn num_arg(args: &Value, key: &str) -> Option<f64> {
+    args.get(key).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok())))
+}
+
+pub fn handle_shape_set(session: &mut Session, args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    if let Some(raw) = args.get("kind").and_then(Value::as_str) {
+        ws.shape_kind =
+            ShapeKind::from_id(raw).ok_or_else(|| invalid("painter.shape.set", format!("unknown shape `{raw}`")))?;
+    }
+    if let Some(r) = args.get("corner_radius").and_then(Value::as_f64) {
+        ws.shape_corner_radius = (r as f32).clamp(0.0, 200.0);
+    }
+    if let Some(s) = args.get("sides").and_then(Value::as_u64) {
+        ws.shape_sides = (s as u32).clamp(3, 64);
+    }
+    if let Some(fe) = args.get("fill_enabled").and_then(Value::as_bool) {
+        ws.shape_fill_enabled = fe;
+    }
+    if let Some(se) = args.get("stroke_enabled").and_then(Value::as_bool) {
+        ws.shape_stroke_enabled = se;
+    }
+    if let Some(sw) = args.get("stroke_width").and_then(Value::as_f64) {
+        ws.shape_stroke_width = (sw as f32).clamp(0.0, 100.0);
+        if sw > 0.0 && args.get("stroke_enabled").is_none() {
+            ws.shape_stroke_enabled = true;
+        } else if sw <= 0.0 && args.get("stroke_enabled").is_none() {
+            ws.shape_stroke_enabled = false;
+        }
+    }
+    if let Some(raw_op) = args.get("path_op").and_then(Value::as_str) {
+        ws.shape_path_op =
+            PathOp::from_key(raw_op).ok_or_else(|| invalid("painter.shape.set", format!("unknown op `{raw_op}`")))?;
+    }
+    if let Some(add) = args.get("add_to_active").and_then(Value::as_bool) {
+        ws.shape_add_to_active = add;
+    }
+    Ok(json!({
+        "kind": ws.shape_kind.id(),
+        "corner_radius": ws.shape_corner_radius,
+        "sides": ws.shape_sides,
+        "stroke_enabled": ws.shape_stroke_enabled,
+        "stroke_width": ws.shape_stroke_width,
+        "path_op": ws.shape_path_op.key(),
+        "add_to_active": ws.shape_add_to_active,
+    }))
+}
+
+pub fn handle_shape_create(session: &mut Session, args: &Value) -> Result<Value> {
+    let x0 = args.get("x0").and_then(Value::as_f64).ok_or_else(|| invalid("painter.shape.create", "missing `x0`"))?;
+    let y0 = args.get("y0").and_then(Value::as_f64).ok_or_else(|| invalid("painter.shape.create", "missing `y0`"))?;
+    let x1 = args.get("x1").and_then(Value::as_f64).ok_or_else(|| invalid("painter.shape.create", "missing `x1`"))?;
+    let y1 = args.get("y1").and_then(Value::as_f64).ok_or_else(|| invalid("painter.shape.create", "missing `y1`"))?;
+
+    let ws = session.slot::<PainterState>()?.clone();
+    let kind = args.get("kind").and_then(Value::as_str).and_then(ShapeKind::from_id).unwrap_or(ws.shape_kind);
+    let corner_radius = args.get("corner_radius").and_then(Value::as_f64).unwrap_or(f64::from(ws.shape_corner_radius));
+    let sides = args.get("sides").and_then(Value::as_u64).map_or(ws.shape_sides, |s| s as u32);
+    let star_ratio = args.get("star_ratio").and_then(Value::as_f64).unwrap_or(0.45);
+    let op = args.get("path_op").and_then(Value::as_str).and_then(PathOp::from_key).unwrap_or(ws.shape_path_op);
+    let fill_color = if args.get("fill_enabled").and_then(Value::as_bool).unwrap_or(ws.shape_fill_enabled)
+        && kind != ShapeKind::Line
+    {
+        Some(args.get("fill_color").and_then(parse_rgba).unwrap_or(ws.fg_color))
+    } else {
+        None
+    };
+    let stroke_width = args.get("stroke_width").and_then(Value::as_f64).unwrap_or(f64::from(ws.shape_stroke_width));
+    let stroke_enabled = kind == ShapeKind::Line
+        || args.get("stroke_enabled").and_then(Value::as_bool).unwrap_or(ws.shape_stroke_enabled);
+    let stroke = stroke_enabled.then(|| ShapeStroke {
+        enabled: true,
+        width: stroke_width.max(1.0) as f32,
+        color: args.get("stroke_color").and_then(parse_rgba).unwrap_or(ws.bg_color),
+    });
+    let add_to_active = args.get("add_to_active").and_then(Value::as_bool).unwrap_or(ws.shape_add_to_active);
+
+    let sub = build_shape_subpath(ShapeBuildSpec { kind, x0, y0, x1, y1, corner_radius, sides, star_ratio, op });
+    let label = format!("{} Shape", kind.label());
+    let (layer_id, subpath_count) = upsert_vector_subpath(session, sub, fill_color, stroke, &label, add_to_active)?;
+    Ok(json!({ "layer_id": layer_id, "kind": kind.id(), "op": op.key(), "subpaths": subpath_count }))
+}
+
+fn upsert_vector_subpath(
+    session: &mut Session,
+    sub: VectorSubpath,
+    fill_color: Option<photon_cz_engine_ui::Rgba8>,
+    stroke: Option<ShapeStroke>,
+    layer_name: &str,
+    add_to_active: bool,
+) -> Result<(u64, usize)> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let bounds = PixelRect::from_size(doc.size);
+    if add_to_active
+        && let Some(active_id) = doc.active_layer_id
+        && let Some(layer) = doc.layer_mut(active_id)
+        && !layer.locked
+        && let LayerKind::Vector(ref mut vec_data) = layer.kind
+    {
+        vec_data.path.subpaths.push(sub);
+        vec_data.rebuild_cache(bounds);
+        let count = vec_data.path.subpaths.len();
+        doc.touch();
+        return Ok((active_id, count));
+    }
+
+    let id = doc.alloc_layer_id();
+    let path = VectorPath { subpaths: vec![sub], fill_rule: FillRule::NonZero, inverted: false };
+    let data = VectorLayerData::new(path, fill_color, stroke, bounds);
+    doc.layers.push(LayerNode {
+        id,
+        name: format!("{layer_name} {id}"),
+        visible: true,
+        locked: false,
+        opacity: 1.0,
+        blend: BlendMode::Normal,
+        kind: LayerKind::Vector(data),
+    });
+    doc.active_layer_id = Some(id);
+    doc.touch();
+    Ok((id, 1))
+}
+
+pub fn handle_pen_begin(session: &mut Session, args: &Value) -> Result<Value> {
+    let doc_id = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?.id
+    };
+    let mut points = Vec::new();
+    if let (Some(x), Some(y)) = (args.get("x").and_then(Value::as_f64), args.get("y").and_then(Value::as_f64)) {
+        points.push([x, y]);
+    }
+    let count = points.len();
+    session.slot_mut::<PainterState>()?.active_pen = Some(ActivePenSession { doc_id, points });
+    Ok(json!({ "points": count }))
+}
+
+pub fn handle_pen_add_point(session: &mut Session, args: &Value) -> Result<Value> {
+    let x = args.get("x").and_then(Value::as_f64).ok_or_else(|| invalid("painter.pen.addPoint", "missing `x`"))?;
+    let y = args.get("y").and_then(Value::as_f64).ok_or_else(|| invalid("painter.pen.addPoint", "missing `y`"))?;
+    let doc_id = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?.id
+    };
+    let ws = session.slot_mut::<PainterState>()?;
+    let pen = ws.active_pen.get_or_insert_with(|| ActivePenSession { doc_id, points: Vec::new() });
+    if pen.doc_id != doc_id {
+        *pen = ActivePenSession { doc_id, points: Vec::new() };
+    }
+    pen.points.push([x, y]);
+    Ok(json!({ "points": pen.points.len() }))
+}
+
+pub fn handle_pen_close(session: &mut Session, args: &Value) -> Result<Value> {
+    let explicit_pts: Option<Vec<[f64; 2]>> = args.get("points").and_then(Value::as_array).map(|arr| {
+        arr.iter()
+            .filter_map(|p| {
+                let a = p.as_array()?;
+                Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?])
+            })
+            .collect()
+    });
+    let closed = args.get("closed").and_then(Value::as_bool).unwrap_or(true);
+    let pen_pts = if let Some(pts) = explicit_pts {
+        session.slot_mut::<PainterState>()?.active_pen = None;
+        pts
+    } else {
+        session
+            .slot_mut::<PainterState>()?
+            .active_pen
+            .take()
+            .ok_or_else(|| EngineError::Failed("no active pen path".to_string()))?
+            .points
+    };
+    if pen_pts.len() < 2 {
+        return Err(invalid("painter.pen.close", "pen path needs at least 2 anchor points"));
+    }
+    let ws = session.slot::<PainterState>()?.clone();
+    let knots = pen_pts.into_iter().map(|[x, y]| VectorKnot::corner(x, y)).collect();
+    let sub = VectorSubpath { knots, closed, op: ws.shape_path_op };
+    let fill = if closed && ws.shape_fill_enabled { Some(ws.fg_color) } else { None };
+    let stroke = (!closed || ws.shape_stroke_enabled).then(|| ShapeStroke {
+        enabled: true,
+        width: ws.shape_stroke_width.max(1.5),
+        color: if closed { ws.bg_color } else { ws.fg_color },
+    });
+    let (layer_id, _) = upsert_vector_subpath(session, sub, fill, stroke, "Pen Path", ws.shape_add_to_active)?;
+    Ok(json!({ "layer_id": layer_id, "closed": closed }))
+}
+
+pub fn handle_pen_cancel(session: &mut Session, _args: &Value) -> Result<Value> {
+    let had = session.slot_mut::<PainterState>()?.active_pen.take().is_some();
+    Ok(json!({ "cancelled": had }))
+}
+
+pub fn handle_path_to_selection(session: &mut Session, _args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let active_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+    let size = doc.size;
+    let layer = doc.layer(active_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
+    let LayerKind::Vector(vec_data) = &layer.kind else {
+        return Err(EngineError::Failed(format!("layer `{}` is not a Vector layer", layer.name)));
+    };
+    let bounds = PixelRect::from_size(size);
+    let rast = vec_data.path.compile_fill_rasterizer(DEFAULT_FLATTEN_TOL);
+    let cov = rast.render(bounds);
+    let mask = SelectionMask::from_coverage(&cov, size);
+    doc.selection = Some(mask);
+    doc.touch();
+    Ok(json!({ "layer_id": active_id, "selected": true }))
+}
+
+pub fn handle_text_set_style(session: &mut Session, args: &Value) -> Result<Value> {
+    let family = args.get("family").and_then(Value::as_str).map(|s| s.trim().to_string());
+    let size_pt = num_arg(args, "size_pt").map(|v| (v as f32).clamp(6.0, 400.0));
+    let line_height = num_arg(args, "line_height").map(|v| (v as f32).clamp(0.5, 4.0));
+    let align = args
+        .get("align")
+        .and_then(Value::as_str)
+        .map(|s| TextAlign::from_id(s).ok_or_else(|| invalid("painter.text.setStyle", format!("unknown align `{s}`"))))
+        .transpose()?;
+
+    if let Some(sz) = size_pt {
+        session.slot_mut::<PainterState>()?.type_size_pt = sz;
+    }
+    if let Some(lh) = line_height {
+        session.slot_mut::<PainterState>()?.type_line_height = lh;
+    }
+    if let Some(al) = align {
+        session.slot_mut::<PainterState>()?.type_align = al;
+    }
+    if let Some(fam) = family {
+        let docs = session.slot_mut::<PainterDocumentSlot>()?;
+        if !fam.eq_ignore_ascii_case("Noto Sans") {
+            docs.fonts.ensure_system_fonts_loaded();
+        }
+        docs.fonts.active_family = fam;
+    }
+    let ws = session.slot::<PainterState>()?;
+    let active_family = session.slot::<PainterDocumentSlot>()?.fonts.active_family.clone();
+    Ok(json!({ "family": active_family, "size_pt": ws.type_size_pt, "align": ws.type_align.id() }))
+}
+
+pub fn handle_text_create(session: &mut Session, args: &Value) -> Result<Value> {
+    let body = args
+        .get("body")
+        .or_else(|| args.get("text"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| invalid("painter.text.create", "missing non-empty `body` string"))?
+        .to_string();
+
+    let ws = session.slot::<PainterState>()?.clone();
+    let default_family = {
+        let docs = session.slot_mut::<PainterDocumentSlot>()?;
+        docs.fonts.ensure_system_fonts_loaded();
+        docs.fonts.active_family.clone()
+    };
+    let family = args
+        .get("family")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map_or(default_family, str::to_string);
+    let size_pt = num_arg(args, "size_pt").map_or(ws.type_size_pt, |v| (v as f32).clamp(6.0, 400.0));
+    let align = args.get("align").and_then(Value::as_str).and_then(TextAlign::from_id).unwrap_or(ws.type_align);
+    let color = args.get("color").and_then(parse_rgba).unwrap_or(ws.fg_color);
+    let line_height_mul = num_arg(args, "line_height").map_or(ws.type_line_height, |v| (v as f32).clamp(0.5, 4.0));
+
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let system_loaded = slot.fonts.system_loaded;
+    slot.fonts.active_family = family.clone();
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let x = num_arg(args, "x").unwrap_or_else(|| f64::from(doc.size.width) * 0.15);
+    let y = num_arg(args, "y").unwrap_or_else(|| f64::from(doc.size.height) * 0.25);
+
+    let mut data = TextLayerData {
+        body: body.clone(),
+        family: family.clone(),
+        size_pt,
+        color,
+        origin: [x, y],
+        align,
+        line_height_mul,
+        cache: crate::surface::TiledSurface::empty(),
+    };
+    let bounds = PixelRect::from_size(doc.size);
+    data.rebuild_cache(bounds, doc.dpi, system_loaded);
+
+    let id = doc.alloc_layer_id();
+    let snippet: String = body.lines().next().unwrap_or("Text").chars().take(18).collect();
+    doc.layers.push(LayerNode {
+        id,
+        name: snippet,
+        visible: true,
+        locked: false,
+        opacity: 1.0,
+        blend: BlendMode::Normal,
+        kind: LayerKind::Text(data),
+    });
+    doc.active_layer_id = Some(id);
+    doc.touch();
+    Ok(json!({ "layer_id": id, "family": family, "size_pt": size_pt, "x": x, "y": y }))
+}
+
+pub fn handle_dialog_type(session: &mut Session, args: &Value) -> Result<Value> {
+    let (cx, cy, families, active_family) = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        slot.fonts.ensure_system_fonts_loaded();
+        let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let mut fams = vec!["Noto Sans".to_string()];
+        for f in &slot.fonts.families {
+            if !f.eq_ignore_ascii_case("Noto Sans") && fams.len() < 40 {
+                fams.push(f.clone());
+            }
+        }
+        (f64::from(doc.size.width) * 0.2, f64::from(doc.size.height) * 0.3, fams, slot.fonts.active_family.clone())
+    };
+    let x = args.get("x").and_then(Value::as_f64).unwrap_or(cx).round();
+    let y = args.get("y").and_then(Value::as_f64).unwrap_or(cy).round();
+    let ws = session.slot::<PainterState>()?.clone();
+    let selected_fam = if families.contains(&active_family) { active_family } else { "Noto Sans".to_string() };
+
+    let fields = vec![
+        DialogFieldSpec {
+            key: "body".to_string(),
+            label: "Text Content".to_string(),
+            label_key: Some("painter.type.body".to_string()),
+            kind: DialogFieldKind::Text,
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "family".to_string(),
+            label: "Font Family".to_string(),
+            label_key: Some("painter.type.family".to_string()),
+            kind: DialogFieldKind::Select { options: families },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "size_pt".to_string(),
+            label: "Size (pt)".to_string(),
+            label_key: Some("painter.type.size".to_string()),
+            kind: DialogFieldKind::Number { min: 6.0, max: 200.0, step: 1.0 },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "align".to_string(),
+            label: "Alignment".to_string(),
+            label_key: Some("painter.type.align".to_string()),
+            kind: DialogFieldKind::Select {
+                options: vec!["Left".to_string(), "Center".to_string(), "Right".to_string()],
+            },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "x".to_string(),
+            label: "Origin X".to_string(),
+            label_key: Some("painter.type.x".to_string()),
+            kind: DialogFieldKind::Number { min: 0.0, max: 32_768.0, step: 1.0 },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "y".to_string(),
+            label: "Origin Y".to_string(),
+            label_key: Some("painter.type.y".to_string()),
+            kind: DialogFieldKind::Number { min: 0.0, max: 32_768.0, step: 1.0 },
+            disabled: false,
+        },
+    ];
+    let buttons = vec![
+        DialogButton {
+            id: "cancel".to_string(),
+            label: "Cancel".to_string(),
+            label_key: Some("ui.button.cancel".to_string()),
+            command_id: "ui.dialog.cancel".to_string(),
+            params: json!({}),
+            use_dialog_fields: false,
+            close_on_success: true,
+            variant: ButtonVariant::Secondary,
+            slot: DialogButtonSlot::Right,
+        },
+        DialogButton {
+            id: "confirm".to_string(),
+            label: "OK".to_string(),
+            label_key: Some("ui.button.ok".to_string()),
+            command_id: "painter.text.create".to_string(),
+            params: json!({}),
+            use_dialog_fields: true,
+            close_on_success: true,
+            variant: ButtonVariant::Primary,
+            slot: DialogButtonSlot::Right,
+        },
+    ];
+    let res = session.execute(CommandInvocation::new(
+        "ui.dialog.open",
+        json!({
+            "kind": "painter.type",
+            "title": "Add Text Layer",
+            "title_key": "painter.type.dialog_title",
+            "confirm_command": "painter.text.create",
+            "fields": {
+                "body": "PhotonCZ",
+                "family": selected_fam,
+                "size_pt": ws.type_size_pt,
+                "align": ws.type_align.label(),
+                "x": x,
+                "y": y,
+            },
+            "field_specs": fields,
+            "buttons": buttons,
+        }),
+    ))?;
+    Ok(res.data)
+}
+
+pub fn handle_layer_rasterize(session: &mut Session, args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let id = args
+        .get("id")
+        .and_then(Value::as_u64)
+        .or(doc.active_layer_id)
+        .ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+    let layer = doc.layer_mut(id).ok_or_else(|| EngineError::Failed("layer not found".to_string()))?;
+    if layer.locked {
+        return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+    }
+    let rasterized = match &layer.kind {
+        LayerKind::Vector(v) => v.cache.clone(),
+        LayerKind::Text(t) => t.cache.clone(),
+        other => {
+            return Err(EngineError::Failed(format!(
+                "layer `{}` ({}) is already raster or group",
+                layer.name,
+                other.kind_name()
+            )));
+        }
+    };
+    layer.kind = LayerKind::Raster(rasterized);
+    doc.touch();
+    Ok(json!({ "layer_id": id, "kind": "Raster" }))
+}

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use photon_cz_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
-use crate::geom::PixelRect;
+use crate::geom::{PixelRect, PixelSize};
 use crate::selection::SelectionMask;
 
 pub const TILE_SIZE: usize = 256;
@@ -308,6 +308,39 @@ impl TiledSurface {
         out
     }
 
+    /// Resamples this sparse surface cleanly from `old_size` to `new_size` using bilinear filtering.
+    pub fn resized_bilinear(&self, old_size: PixelSize, new_size: PixelSize) -> Self {
+        if self.is_empty() || old_size.width == 0 || old_size.height == 0 || new_size.width == 0 || new_size.height == 0
+        {
+            return Self::empty();
+        }
+        let mut out = Self::empty();
+        let max_sx = (old_size.width - 1) as i32;
+        let max_sy = (old_size.height - 1) as i32;
+        let sx_scale = old_size.width as f32 / new_size.width as f32;
+        let sy_scale = old_size.height as f32 / new_size.height as f32;
+
+        for y in 0..new_size.height {
+            let fy = ((y as f32 + 0.5) * sy_scale - 0.5).clamp(0.0, max_sy as f32);
+            let y0 = (fy.floor() as i32).clamp(0, max_sy);
+            let y1 = (y0 + 1).clamp(0, max_sy);
+            let ty = fy - (y0 as f32);
+
+            for x in 0..new_size.width {
+                let fx = ((x as f32 + 0.5) * sx_scale - 0.5).clamp(0.0, max_sx as f32);
+                let x0 = (fx.floor() as i32).clamp(0, max_sx);
+                let x1 = (x0 + 1).clamp(0, max_sx);
+                let tx = fx - (x0 as f32);
+
+                let px = sample_bilinear_rgba(self, x0, y0, x1, y1, tx, ty);
+                if px[3] != 0 {
+                    out.write_pixel(x as i32, y as i32, px);
+                }
+            }
+        }
+        out
+    }
+
     /// Clears (erases alpha of) pixels inside `domain` modulated by optional `mask`.
     pub fn clear_masked(&mut self, domain: PixelRect, mask: Option<&SelectionMask>) -> PixelRect {
         if domain.is_empty() || self.is_empty() {
@@ -367,6 +400,20 @@ fn fill_tile_rect(buf: &mut [u8], x0: usize, y0: usize, x1: usize, y1: usize, px
             chunk.copy_from_slice(&px);
         }
     }
+}
+
+fn sample_bilinear_rgba(surf: &TiledSurface, x0: i32, y0: i32, x1: i32, y1: i32, tx: f32, ty: f32) -> [u8; 4] {
+    let c00 = surf.read_pixel(x0, y0);
+    let c10 = surf.read_pixel(x1, y0);
+    let c01 = surf.read_pixel(x0, y1);
+    let c11 = surf.read_pixel(x1, y1);
+    let mut out = [0u8; 4];
+    for ch in 0..4 {
+        let top = f32::from(c00[ch]) * (1.0 - tx) + f32::from(c10[ch]) * tx;
+        let bot = f32::from(c01[ch]) * (1.0 - tx) + f32::from(c11[ch]) * tx;
+        out[ch] = (top * (1.0 - ty) + bot * ty).round().clamp(0.0, 255.0) as u8;
+    }
+    out
 }
 
 #[cfg(test)]

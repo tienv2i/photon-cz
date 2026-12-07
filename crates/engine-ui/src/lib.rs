@@ -16,7 +16,9 @@ use photon_cz_engine_core::registry::{CommandSpec, Install, Table, always_enable
 use photon_cz_engine_core::{EngineError, Result, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-pub use settings::{AppSettings, SettingsSlot, StartupWindowFit, ViewerBackend, attach_storage};
+pub use settings::{
+    AppSettings, SettingsScope, SettingsSlot, StartupWindowFit, ViewerBackend, attach_storage, set_settings_scope,
+};
 pub use tokens::{DesignTokens, Rgba8};
 
 /// Theme mode shared across all synchronized GUI windows.
@@ -188,6 +190,28 @@ impl DialogButton {
     }
 }
 
+/// Reserved field key accepted by `ui.dialog.setField` to switch a tabbed dialog's active tab.
+pub const DIALOG_TAB_FIELD_KEY: &str = "__active_tab";
+
+/// One logical tab inside a tabbed [`DialogState`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialogTabSpec {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub label_key: Option<String>,
+    /// Ordered field keys displayed when this tab is active.
+    #[serde(default)]
+    pub fields: Vec<String>,
+}
+
+impl DialogTabSpec {
+    /// Resolves tab title against `i18n` and `locale`.
+    pub fn resolved_label(&self, i18n: &I18nCatalog, locale: Locale) -> String {
+        self.label_key.as_deref().map_or_else(|| self.label.clone(), |k| i18n.tr(locale, k))
+    }
+}
+
 /// Logical state of one open dialog managed by the engine.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DialogState {
@@ -202,6 +226,10 @@ pub struct DialogState {
     pub reset_fields: BTreeMap<String, Value>,
     #[serde(default)]
     pub field_specs: Vec<DialogFieldSpec>,
+    #[serde(default)]
+    pub tabs: Vec<DialogTabSpec>,
+    #[serde(default)]
+    pub active_tab: Option<String>,
     #[serde(default)]
     pub show_live_preview: bool,
     #[serde(default)]
@@ -300,6 +328,25 @@ pub struct Notice {
     pub message: String,
 }
 
+/// Pending GUI framebuffer debug screenshot queued via `ui.debug.screenshot`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DebugScreenshotRequest {
+    pub id: u64,
+    pub path: String,
+}
+
+/// Completion metadata reported back by the GUI shell via `ui.debug.completeScreenshot`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DebugScreenshotReport {
+    pub id: u64,
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    pub ok: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
 /// Complete logical UI state owned by the engine (pure data, no toolkit types).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UiState {
@@ -314,6 +361,10 @@ pub struct UiState {
     pub controls: BTreeMap<String, ControlSpec>,
     pub windows: Vec<LogicalWindow>,
     pub notices: Vec<Notice>,
+    #[serde(default)]
+    pub pending_screenshot: Option<DebugScreenshotRequest>,
+    #[serde(default)]
+    pub last_screenshot: Option<DebugScreenshotReport>,
     #[serde(default)]
     pub auto_hide_toolbar: bool,
     #[serde(default = "default_true_flag")]
@@ -343,6 +394,8 @@ impl Default for UiState {
             controls: default_controls(),
             windows,
             notices: Vec::new(),
+            pending_screenshot: None,
+            last_screenshot: None,
             auto_hide_toolbar: false,
             show_viewer_controls: true,
             show_status_bar: false,
@@ -748,6 +801,41 @@ fn dialog_and_window_specs() -> Vec<CommandSpec> {
             enabled: always_enabled,
             run: handlers::cmd_notice_push,
             journal: true,
+            undoable: false,
+        },
+        CommandSpec {
+            id: "ui.debug.screenshot",
+            label: "Queue Debug Screenshot",
+            summary: "Request the active GUI shell to capture its rendered framebuffer to a PNG file",
+            params_schema: json!({
+                "type": "object",
+                "required": ["path"],
+                "properties": { "path": { "type": "string" } }
+            }),
+            enabled: always_enabled,
+            run: handlers::cmd_debug_screenshot,
+            journal: false,
+            undoable: false,
+        },
+        CommandSpec {
+            id: "ui.debug.completeScreenshot",
+            label: "Complete Debug Screenshot",
+            summary: "Internal completion report sent by the GUI shell after writing a debug screenshot",
+            params_schema: json!({
+                "type": "object",
+                "required": ["id", "path", "width", "height", "ok"],
+                "properties": {
+                    "id": { "type": "integer" },
+                    "path": { "type": "string" },
+                    "width": { "type": "integer" },
+                    "height": { "type": "integer" },
+                    "ok": { "type": "boolean" },
+                    "error": { "type": "string" }
+                }
+            }),
+            enabled: always_enabled,
+            run: handlers::cmd_debug_complete_screenshot,
+            journal: false,
             undoable: false,
         },
         CommandSpec {

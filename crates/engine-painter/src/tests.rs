@@ -1,0 +1,538 @@
+use photon_cz_engine_core::registry::Install;
+use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use serde_json::json;
+
+use crate::{PainterDocumentSlot, PainterState, PainterTool, attach_painter_history_storage, register};
+
+fn boot_painter_session() -> Session {
+    let mut install = Install::new();
+    photon_cz_engine_ui::register(&mut install);
+    register(&mut install);
+    Session::from_install(install)
+}
+
+#[test]
+fn startup_defers_system_font_scan_until_type_tool_and_undo_works() -> Result<()> {
+    let mut session = boot_painter_session();
+
+    let docs = session.slot::<PainterDocumentSlot>()?;
+    assert!(docs.splash_open);
+    assert!(!docs.fonts.system_loaded);
+    assert_eq!(docs.fonts.families, vec!["Noto Sans".to_string()]);
+
+    session
+        .execute(CommandInvocation::new("painter.doc.new", json!({ "width": 800, "height": 600, "title": "Hero" })))?;
+    session.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "Ink" })))?;
+    {
+        let docs = session.slot::<PainterDocumentSlot>()?;
+        assert!(!docs.splash_open);
+        let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("missing active doc".into()))?;
+        assert_eq!(doc.layers.len(), 2);
+        assert_eq!(doc.layers[1].name, "Ink");
+    }
+
+    session.execute(CommandInvocation::new("painter.layer.setBlend", json!({ "id": 2, "blend": "multiply" })))?;
+    session.execute(CommandInvocation::new("painter.layer.setOpacity", json!({ "id": 2, "opacity": 0.6 })))?;
+    session.execute(CommandInvocation::new("painter.view.zoomSet", json!({ "zoom": 2.0 })))?;
+
+    session.undo()?;
+    session.execute(CommandInvocation::new("painter.doc.composite", json!({})))?;
+
+    session.execute(CommandInvocation::new("painter.tool.select", json!({ "tool": "type" })))?;
+    let ws = session.slot::<PainterState>()?;
+    assert_eq!(ws.active_tool, PainterTool::Type);
+    let docs_after = session.slot::<PainterDocumentSlot>()?;
+    assert!(docs_after.fonts.system_loaded);
+    Ok(())
+}
+
+#[test]
+fn interactive_stroke_is_single_undo_step_and_fill_eyedrop_work() -> Result<()> {
+    let mut session = boot_painter_session();
+    session.execute(CommandInvocation::new(
+        "painter.doc.new",
+        json!({ "width": 128, "height": 128, "title": "PaintTest" }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.brush.set",
+        json!({ "size": 10.0, "hardness": 100.0, "opacity": 100.0, "color": [10, 200, 30, 255] }),
+    ))?;
+
+    let history_before = session.history_entries().len();
+    session.execute(CommandInvocation::new("painter.stroke.begin", json!({ "x": 20.0, "y": 20.0 })))?;
+    session.execute(CommandInvocation::new(
+        "painter.stroke.move",
+        json!({ "points": [{ "x": 30.0, "y": 20.0 }, { "x": 40.0, "y": 20.0 }] }),
+    ))?;
+    // Mid-stroke moves must NOT pollute Undo stack yet.
+    assert_eq!(session.history_entries().len(), history_before);
+    session.execute(CommandInvocation::new("painter.stroke.end", json!({})))?;
+    assert_eq!(session.history_entries().len(), history_before + 1);
+
+    // Eyedrop painted pixel -> green; undo -> white canvas again!
+    let drop = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 30.0, "y": 20.0 })))?;
+    assert_eq!(drop.data.get("color"), Some(&json!([10, 200, 30, 255])));
+
+    session.undo()?;
+    let after_undo =
+        session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 30.0, "y": 20.0 })))?;
+    assert_eq!(after_undo.data.get("color"), Some(&json!([255, 255, 255, 255])));
+
+    // Redo restores the stroke cleanly.
+    session.redo()?;
+    let after_redo =
+        session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 30.0, "y": 20.0 })))?;
+    assert_eq!(after_redo.data.get("color"), Some(&json!([10, 200, 30, 255])));
+
+    // Paint bucket fills background cleanly with new FG color (stays white -> red on untouched corner).
+    session.execute(CommandInvocation::new("painter.brush.set", json!({ "color": [200, 40, 80, 255] })))?;
+    session.execute(CommandInvocation::new("painter.tool.fill", json!({ "x": 100.0, "y": 100.0 })))?;
+    let filled = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 100.0, "y": 100.0 })))?;
+    assert_eq!(filled.data.get("color"), Some(&json!([200, 40, 80, 255])));
+
+    // Color set accepts hex, preserves chromatic hue, and swatches.add stores unique entry.
+    session.execute(CommandInvocation::new("painter.colors.set", json!({ "color": "#1188EE" })))?;
+    let before_swatches = session.slot::<PainterState>()?.swatches.len();
+    session.execute(CommandInvocation::new("painter.swatches.add", json!({ "name": "Azure" })))?;
+    session.execute(CommandInvocation::new("painter.swatches.add", json!({ "name": "Dup" })))?;
+    assert_eq!(session.slot::<PainterState>()?.swatches.len(), before_swatches + 1);
+    Ok(())
+}
+
+#[test]
+fn selection_clipboard_move_and_crop_work_headlessly() -> Result<()> {
+    let mut session = boot_painter_session();
+    session.execute(CommandInvocation::new(
+        "painter.doc.new",
+        json!({ "width": 100, "height": 100, "title": "SelCrop" }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.brush.set",
+        json!({ "size": 30.0, "hardness": 100.0, "opacity": 100.0, "color": [12, 120, 220, 255] }),
+    ))?;
+
+    // Select `[20, 40) x [20, 40)` then stroke across `[10..40]` -> outside selection stays white.
+    session.execute(CommandInvocation::new(
+        "painter.select.rect",
+        json!({ "x0": 20.0, "y0": 20.0, "x1": 40.0, "y1": 40.0 }),
+    ))?;
+    session.execute(CommandInvocation::new("painter.stroke.apply", json!({ "x": 20.0, "y": 30.0 })))?;
+    let inside = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 25.0, "y": 30.0 })))?;
+    let outside = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 15.0, "y": 30.0 })))?;
+    assert_eq!(inside.data.get("color"), Some(&json!([12, 120, 220, 255])));
+    assert_eq!(outside.data.get("color"), Some(&json!([255, 255, 255, 255])));
+
+    // Copy & Paste creates layer 2, Move shifts layer 2 pixels right by 30 px.
+    session.execute(CommandInvocation::new("painter.edit.copy", json!({})))?;
+    session.execute(CommandInvocation::new("painter.select.deselect", json!({})))?;
+    session.execute(CommandInvocation::new("painter.edit.paste", json!({})))?;
+    session.execute(CommandInvocation::new("painter.layer.move", json!({ "dx": 30, "dy": 0 })))?;
+    let moved = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 55.0, "y": 30.0 })))?;
+    assert_eq!(moved.data.get("color"), Some(&json!([12, 120, 220, 255])));
+
+    // Crop to `[50, 20) .. [90, 60)` (40x40) -> pixel at `(55, 30)` moves to `(5, 10)`, Undo restores 100x100.
+    session.execute(CommandInvocation::new("painter.doc.crop", json!({ "x0": 50, "y0": 20, "x1": 90, "y1": 60 })))?;
+    assert_eq!(
+        session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| (d.size.width, d.size.height)),
+        Some((40, 40))
+    );
+    let cropped = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 5.0, "y": 10.0 })))?;
+    assert_eq!(cropped.data.get("color"), Some(&json!([12, 120, 220, 255])));
+
+    session.undo()?;
+    assert_eq!(
+        session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| (d.size.width, d.size.height)),
+        Some((100, 100))
+    );
+    Ok(())
+}
+
+#[test]
+fn new_document_modal_and_clipboard_work_headlessly() -> Result<()> {
+    let mut session = boot_painter_session();
+
+    session.execute(CommandInvocation::new("painter.newDocDialog.open", json!({})))?;
+    assert!(session.slot::<PainterDocumentSlot>()?.new_doc_modal.is_some());
+
+    session.execute(CommandInvocation::new("painter.newDocDialog.selectCategory", json!({ "category": "print" })))?;
+    session.execute(CommandInvocation::new("painter.newDocDialog.selectPreset", json!({ "id": "print-a4" })))?;
+    session.execute(CommandInvocation::new(
+        "painter.newDocDialog.update",
+        json!({ "swap_orientation": true, "bg_preset": "transparent", "bg_mode": "canvas_color" }),
+    ))?;
+    session.execute(CommandInvocation::new("painter.newDocDialog.savePreset", json!({})))?;
+    assert_eq!(session.slot::<PainterDocumentSlot>()?.user_presets.len(), 1);
+
+    session.execute(CommandInvocation::new("painter.newDocDialog.confirm", json!({})))?;
+    let docs = session.slot::<PainterDocumentSlot>()?;
+    assert!(docs.new_doc_modal.is_none());
+    assert!(!docs.splash_open);
+    let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("missing created doc".into()))?;
+    assert_eq!((doc.size.width, doc.size.height, doc.dpi), (3508, 2480, 300));
+    assert_eq!(doc.layers.len(), 2);
+
+    // Copy & New Document from Clipboard
+    session.execute(CommandInvocation::new("painter.select.rect", json!({ "x0": 0, "y0": 0, "x1": 64, "y1": 32 })))?;
+    session.execute(CommandInvocation::new("painter.edit.copy", json!({})))?;
+    session.execute(CommandInvocation::new("painter.doc.newFromClipboard", json!({})))?;
+    let clip_doc = session
+        .slot::<PainterDocumentSlot>()?
+        .active_doc()
+        .ok_or_else(|| EngineError::Failed("missing clip doc".into()))?;
+    assert_eq!((clip_doc.size.width, clip_doc.size.height), (64, 32));
+    Ok(())
+}
+
+#[test]
+fn tab_close_commands_work_headlessly() -> Result<()> {
+    let mut session = boot_painter_session();
+    for name in ["A", "B", "C", "D"] {
+        session.execute(CommandInvocation::new("painter.doc.new", json!({ "title": name })))?;
+    }
+    let ids: Vec<u64> = session.slot::<PainterDocumentSlot>()?.documents.iter().map(|d| d.id).collect();
+    assert_eq!(ids.len(), 4);
+
+    // Close right of B -> removes C, D
+    session.execute(CommandInvocation::new("painter.doc.closeRight", json!({ "id": ids[1] })))?;
+    assert_eq!(session.slot::<PainterDocumentSlot>()?.documents.len(), 2);
+
+    // Paint on A so A is dirty; B stays saved -> closeSaved removes only B
+    session.execute(CommandInvocation::new("painter.doc.select", json!({ "id": ids[0] })))?;
+    session.execute(CommandInvocation::new("painter.layer.add", json!({})))?;
+    session.execute(CommandInvocation::new("painter.doc.closeSaved", json!({})))?;
+    let rem: Vec<u64> = session.slot::<PainterDocumentSlot>()?.documents.iter().map(|d| d.id).collect();
+    assert_eq!(rem, vec![ids[0]]);
+
+    // Re-add E, F -> closeOthers(E) -> only E remains; closeAll -> returns to Home
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "title": "E" })))?;
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "title": "F" })))?;
+    let e_id = session.slot::<PainterDocumentSlot>()?.documents[1].id;
+    session.execute(CommandInvocation::new("painter.doc.closeOthers", json!({ "id": e_id })))?;
+    assert_eq!(session.slot::<PainterDocumentSlot>()?.documents.iter().map(|d| d.id).collect::<Vec<_>>(), vec![e_id]);
+    session.execute(CommandInvocation::new("painter.doc.closeAll", json!({})))?;
+    assert!(session.slot::<PainterDocumentSlot>()?.documents.is_empty());
+    assert!(session.slot::<PainterDocumentSlot>()?.splash_open);
+    Ok(())
+}
+
+#[test]
+fn image_size_canvas_size_color_mode_crop_and_about_work_headlessly() -> Result<()> {
+    let mut session = boot_painter_session();
+    session.execute(CommandInvocation::new(
+        "painter.doc.new",
+        json!({ "title": "ResizeTest", "width": 40, "height": 20 }),
+    ))?;
+
+    // Image Size via dialog confirm + Undo
+    session.execute(CommandInvocation::new("painter.dialog.imageSize", json!({})))?;
+    session.execute(CommandInvocation::new("ui.dialog.setField", json!({ "field": "width", "value": 80 })))?;
+    session.execute(CommandInvocation::new("ui.dialog.setField", json!({ "field": "height", "value": 40 })))?;
+    session.execute(CommandInvocation::new("ui.dialog.confirm", json!({})))?;
+    assert_eq!(
+        session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| (d.size.width, d.size.height)),
+        Some((80, 40))
+    );
+    session.undo()?;
+    assert_eq!(
+        session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| (d.size.width, d.size.height)),
+        Some((40, 20))
+    );
+
+    // Canvas Size via dialog confirm + Undo
+    session.execute(CommandInvocation::new("painter.dialog.canvasSize", json!({})))?;
+    session.execute(CommandInvocation::new("ui.dialog.setField", json!({ "field": "width", "value": 60 })))?;
+    session.execute(CommandInvocation::new("ui.dialog.setField", json!({ "field": "anchor", "value": "Top-Left" })))?;
+    session.execute(CommandInvocation::new("ui.dialog.confirm", json!({})))?;
+    assert_eq!(
+        session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| (d.size.width, d.size.height)),
+        Some((60, 20))
+    );
+
+    // Color mode + Selection Crop without explicit coords + About dialog
+    session.execute(CommandInvocation::new("painter.doc.setColorMode", json!({ "mode": "gray8" })))?;
+    assert_eq!(
+        session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.color_mode),
+        Some(crate::ColorMode::Grayscale8)
+    );
+    session.execute(CommandInvocation::new("painter.select.rect", json!({ "x0": 4, "y0": 2, "x1": 24, "y1": 12 })))?;
+    session.execute(CommandInvocation::new("painter.doc.crop", json!({})))?;
+    assert_eq!(
+        session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| (d.size.width, d.size.height)),
+        Some((20, 10))
+    );
+    session.execute(CommandInvocation::new("painter.dialog.about", json!({})))?;
+    let ui = session.slot::<photon_cz_engine_ui::UiState>()?;
+    let about = ui.dialogs.last().ok_or_else(|| EngineError::Failed("expected about dialog".into()))?;
+    for f in about.resolved_fields(&ui.i18n, ui.locale) {
+        assert!(!f.label.starts_with("painter.") && !f.label.starts_with("ui."), "untranslated label: {}", f.label);
+    }
+    assert_eq!(about.buttons[0].resolved_label(&ui.i18n, ui.locale), "OK");
+    Ok(())
+}
+
+#[test]
+fn adjustments_filters_histogram_and_live_preview_work_headlessly() -> Result<()> {
+    let mut session = boot_painter_session();
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })))?;
+
+    // Paint a colored block on Background/Layer
+    session.execute(CommandInvocation::new("painter.colors.set", json!({ "color": [200, 100, 50, 255] })))?;
+    session.execute(CommandInvocation::new("painter.select.rect", json!({ "x0": 0, "y0": 0, "x1": 16, "y1": 16 })))?;
+    session.execute(CommandInvocation::new("painter.tool.fill", json!({ "x": 4.0, "y": 4.0 })))?;
+
+    // Invert inside selection + Undo restores exact color
+    session.execute(CommandInvocation::new("painter.adjust.invert", json!({})))?;
+    let inverted = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 4.0, "y": 4.0 })))?;
+    assert_eq!(inverted.data.get("color"), Some(&json!([55, 155, 205, 255])));
+    session.undo()?;
+    let restored = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 4.0, "y": 4.0 })))?;
+    assert_eq!(restored.data.get("color"), Some(&json!([200, 100, 50, 255])));
+
+    // Live Preview modal -> preview change -> cancel rollback -> reopen -> confirm -> Undo rollback!
+    session.execute(CommandInvocation::new("painter.select.deselect", json!({})))?;
+    session.execute(CommandInvocation::new("painter.dialog.brightnessContrast", json!({})))?;
+    session.execute(CommandInvocation::new("ui.dialog.setField", json!({ "field": "brightness", "value": -50 })))?;
+    let mid_px = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 4.0, "y": 4.0 })))?;
+    assert_ne!(mid_px.data.get("color"), Some(&json!([200, 100, 50, 255])));
+    session.execute(CommandInvocation::new("ui.dialog.cancel", json!({})))?;
+    let cancelled = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 4.0, "y": 4.0 })))?;
+    assert_eq!(cancelled.data.get("color"), Some(&json!([200, 100, 50, 255])));
+
+    session.execute(CommandInvocation::new("painter.dialog.brightnessContrast", json!({})))?;
+    session.execute(CommandInvocation::new("ui.dialog.setField", json!({ "field": "brightness", "value": -50 })))?;
+    session.execute(CommandInvocation::new("ui.dialog.confirm", json!({})))?;
+    session.undo()?;
+    let undone_commit =
+        session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 4.0, "y": 4.0 })))?;
+    assert_eq!(undone_commit.data.get("color"), Some(&json!([200, 100, 50, 255])));
+
+    // Gaussian Blur + Sharpen + Histogram
+    session.execute(CommandInvocation::new("painter.filter.gaussianBlur", json!({ "radius": 2.0 })))?;
+    session.execute(CommandInvocation::new("painter.filter.sharpen", json!({ "amount": 50.0, "radius": 1.0 })))?;
+    let hist = session.execute(CommandInvocation::new("painter.panel.histogram", json!({})))?;
+    assert_eq!(hist.data.get("sample_count"), Some(&json!(1024)));
+    Ok(())
+}
+
+#[test]
+fn vector_shapes_boolean_ops_pen_text_and_rasterize_work_headlessly() -> Result<()> {
+    let mut session = boot_painter_session();
+    session.execute(CommandInvocation::new(
+        "painter.doc.new",
+        json!({ "width": 120, "height": 120, "title": "VecText" }),
+    ))?;
+
+    // 1. Create a filled red rectangle on a new Vector layer `[10, 10) .. [90, 90)`.
+    session.execute(CommandInvocation::new("painter.colors.set", json!({ "color": [220, 40, 40, 255] })))?;
+    session.execute(CommandInvocation::new(
+        "painter.shape.set",
+        json!({ "kind": "rectangle", "add_to_active": true, "path_op": "combine" }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({ "x0": 10.0, "y0": 10.0, "x1": 90.0, "y1": 90.0 }),
+    ))?;
+    let center_px = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 50.0, "y": 50.0 })))?;
+    assert_eq!(center_px.data.get("color"), Some(&json!([220, 40, 40, 255])));
+
+    // 2. Boolean Subtract an inner ellipse `[35, 35) .. [65, 65)` from active Vector layer -> center reveals white BG!
+    session.execute(CommandInvocation::new(
+        "painter.shape.set",
+        json!({ "kind": "ellipse", "path_op": "subtract", "add_to_active": true }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({ "x0": 35.0, "y0": 35.0, "x1": 65.0, "y1": 65.0 }),
+    ))?;
+    let hole_px = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 50.0, "y": 50.0 })))?;
+    assert_eq!(hole_px.data.get("color"), Some(&json!([255, 255, 255, 255])));
+    let rim_px = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 20.0, "y": 20.0 })))?;
+    assert_eq!(rim_px.data.get("color"), Some(&json!([220, 40, 40, 255])));
+
+    // 3. Convert active Vector path into SelectionMask, verify selection, then Pen triangle path.
+    session.execute(CommandInvocation::new("painter.path.toSelection", json!({})))?;
+    assert!(session.slot::<PainterDocumentSlot>()?.active_doc().and_then(|d| d.selection.as_ref()).is_some());
+    session.execute(CommandInvocation::new("painter.select.deselect", json!({})))?;
+
+    session.execute(CommandInvocation::new(
+        "painter.shape.set",
+        json!({ "add_to_active": false, "path_op": "combine" }),
+    ))?;
+    session.execute(CommandInvocation::new("painter.pen.begin", json!({ "x": 5.0, "y": 5.0 })))?;
+    session.execute(CommandInvocation::new("painter.pen.addPoint", json!({ "x": 25.0, "y": 5.0 })))?;
+    session.execute(CommandInvocation::new("painter.pen.addPoint", json!({ "x": 15.0, "y": 20.0 })))?;
+    session.execute(CommandInvocation::new("painter.pen.close", json!({ "closed": true })))?;
+
+    // 4. Create a crisp Text layer using bundled Noto Sans & verify ink coverage + Rasterize Layer + Undo.
+    session.execute(CommandInvocation::new("painter.colors.set", json!({ "color": [10, 20, 200, 255] })))?;
+    let text_out = session.execute(CommandInvocation::new(
+        "painter.text.create",
+        json!({ "body": "HI", "family": "Noto Sans", "size_pt": 48.0, "x": 10.0, "y": 50.0 }),
+    ))?;
+    let text_layer_id = text_out.data.get("layer_id").and_then(serde_json::Value::as_u64).unwrap_or(0);
+    let doc = session
+        .slot::<PainterDocumentSlot>()?
+        .active_doc()
+        .ok_or_else(|| EngineError::Failed("missing active doc".into()))?;
+    let crate::LayerKind::Text(ref tdata) =
+        doc.layer(text_layer_id).ok_or_else(|| EngineError::Failed("missing text layer".into()))?.kind
+    else {
+        return Err(EngineError::Failed("expected Text layer".into()));
+    };
+    assert!(!tdata.cache.tiles().is_empty(), "expected non-empty rasterized glyph cache");
+
+    // Rasterize Text layer into Raster pixels cleanly and undo back to Text.
+    session.execute(CommandInvocation::new("painter.layer.rasterize", json!({ "id": text_layer_id })))?;
+    let rasterized_kind = session
+        .slot::<PainterDocumentSlot>()?
+        .active_doc()
+        .and_then(|d| d.layer(text_layer_id))
+        .map(|l| l.kind.kind_name());
+    assert_eq!(rasterized_kind, Some("Raster"));
+    session.undo()?;
+    let restored_kind = session
+        .slot::<PainterDocumentSlot>()?
+        .active_doc()
+        .and_then(|d| d.layer(text_layer_id))
+        .map(|l| l.kind.kind_name());
+    assert_eq!(restored_kind, Some("Text"));
+    Ok(())
+}
+
+#[test]
+fn gradient_direct_selection_and_brush_presets_work_with_single_step_undo() -> Result<()> {
+    let mut session = boot_painter_session();
+    session.execute(CommandInvocation::new(
+        "painter.doc.new",
+        json!({ "width": 64, "height": 64, "title": "Priority6" }),
+    ))?;
+
+    // 1. Brush presets: select built-in, save custom, delete custom, reset defaults.
+    session.execute(CommandInvocation::new("painter.brushes.select", json!({ "id": "soft_airbrush" })))?;
+    assert!((session.slot::<PainterState>()?.brush_size - 72.0).abs() < 1e-3);
+    session.execute(CommandInvocation::new("painter.brush.set", json!({ "size": 33.0 })))?;
+    assert_eq!(session.slot::<PainterState>()?.active_brush_preset_id, None);
+    let added = session.execute(CommandInvocation::new("painter.brushes.add", json!({ "name": "My Ink 33" })))?;
+    let custom_id = added.data.get("id").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+    assert!(!custom_id.is_empty());
+    session.execute(CommandInvocation::new("painter.brushes.delete", json!({ "id": custom_id })))?;
+    session.execute(CommandInvocation::new("painter.brushes.add", json!({ "name": "Temp" })))?;
+    let reset_res = session.execute(CommandInvocation::new("painter.brushes.reset", json!({})))?;
+    assert_eq!(reset_res.data.get("count"), Some(&json!(10)));
+
+    // 2. Gradient tool on active raster layer + Undo.
+    session.execute(CommandInvocation::new("painter.colors.set", json!({ "color": [255, 0, 0, 255] })))?;
+    session
+        .execute(CommandInvocation::new("painter.colors.set", json!({ "target": "bg", "color": [0, 0, 255, 255] })))?;
+    session.execute(CommandInvocation::new(
+        "painter.gradient.set",
+        json!({ "kind": "linear", "preset": "fg_bg", "reverse": false, "opacity": 100.0 }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.tool.gradient",
+        json!({ "x0": 0.0, "y0": 32.0, "x1": 64.0, "y1": 32.0 }),
+    ))?;
+    let left_px = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 1.0, "y": 32.0 })))?;
+    let right_px = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 62.0, "y": 32.0 })))?;
+    assert_ne!(left_px.data.get("color"), right_px.data.get("color"));
+    session.undo()?;
+    let undone_bg = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 1.0, "y": 32.0 })))?;
+    assert_eq!(undone_bg.data.get("color"), Some(&json!([255, 255, 255, 255])));
+
+    // 3. Direct Selection anchor drag & toggleSmooth on Vector shape + single-step Undo/Redo!
+    session.execute(CommandInvocation::new("painter.colors.set", json!({ "color": [20, 180, 60, 255] })))?;
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({ "kind": "rectangle", "x0": 10.0, "y0": 10.0, "x1": 30.0, "y1": 30.0 }),
+    ))?;
+    let hit = session.execute(CommandInvocation::new(
+        "painter.path.moveNodeBegin",
+        json!({ "x": 30.0, "y": 30.0, "tolerance": 6.0 }),
+    ))?;
+    assert_eq!(hit.data.get("hit"), Some(&json!(true)));
+    session.execute(CommandInvocation::new("painter.path.moveNodeStep", json!({ "x": 55.0, "y": 55.0 })))?;
+    session.execute(CommandInvocation::new("painter.path.moveNodeEnd", json!({})))?;
+    // After extending bottom-right anchor from (30,30) to (55,55), pixel (40,40) is green!
+    let extended = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 40.0, "y": 40.0 })))?;
+    assert_eq!(extended.data.get("color"), Some(&json!([20, 180, 60, 255])));
+    // 1 Undo restores original rectangle so (40,40) is white again!
+    session.undo()?;
+    let reverted = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 40.0, "y": 40.0 })))?;
+    assert_eq!(reverted.data.get("color"), Some(&json!([255, 255, 255, 255])));
+
+    // Zero-delta anchor click must NOT push a no-op entry onto Undo history.
+    let hist_before_click = session.history_entries().len();
+    session.execute(CommandInvocation::new(
+        "painter.path.moveNodeBegin",
+        json!({ "x": 10.0, "y": 10.0, "tolerance": 6.0 }),
+    ))?;
+    let click_end = session.execute(CommandInvocation::new("painter.path.moveNodeEnd", json!({})))?;
+    assert_eq!(click_end.data.get("moved"), Some(&json!(false)));
+    assert_eq!(session.history_entries().len(), hist_before_click);
+
+    // Smooth toggle on selected node works cleanly, then Alt-break handle drag disables smooth.
+    let smooth_res = session.execute(CommandInvocation::new("painter.path.toggleSmooth", json!({})))?;
+    assert_eq!(smooth_res.data.get("smooth"), Some(&json!(true)));
+    session.execute(CommandInvocation::new(
+        "painter.path.moveNodeBegin",
+        json!({ "subpath_idx": 0, "knot_idx": 0, "handle": "out_ctrl", "x": 10.0, "y": 10.0, "break_smooth": true }),
+    ))?;
+    session.execute(CommandInvocation::new("painter.path.moveNodeStep", json!({ "x": 20.0, "y": 14.0 })))?;
+    session.execute(CommandInvocation::new("painter.path.moveNodeEnd", json!({})))?;
+    let doc = session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(|| EngineError::Failed("doc".into()))?;
+    let crate::LayerKind::Vector(ref vd) = doc.active_layer().ok_or_else(|| EngineError::Failed("layer".into()))?.kind
+    else {
+        return Err(EngineError::Failed("expected vector layer".into()));
+    };
+    assert!(!vd.path.subpaths[0].knots[0].smooth);
+    Ok(())
+}
+
+#[test]
+fn painter_open_history_persists_across_sessions_and_deduplicates_paths() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("photon_cz_painter_history_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| EngineError::Failed(e.to_string()))?;
+    let history_path = dir.join("painter_history.json");
+    let img_a = dir.join("alpha.png");
+    let img_b = dir.join("beta.png");
+    let rgba = vec![255u8; 4 * 4 * 4];
+    photon_cz_codecs::save_rgba8_png(&img_a, 4, 4, &rgba)?;
+    photon_cz_codecs::save_rgba8_png(&img_b, 4, 4, &rgba)?;
+
+    // Session 1: open alpha, open beta, re-open alpha (dedups tab + moves alpha to top)
+    let mut s1 = boot_painter_session();
+    attach_painter_history_storage(&mut s1, Some(history_path.clone()))?;
+    s1.execute(CommandInvocation::new("painter.doc.open", json!({ "path": img_a.to_string_lossy() })))?;
+    s1.execute(CommandInvocation::new("painter.doc.open", json!({ "path": img_b.to_string_lossy() })))?;
+    let reopened =
+        s1.execute(CommandInvocation::new("painter.doc.open", json!({ "path": img_a.to_string_lossy() })))?;
+    assert_eq!(reopened.data.get("format"), Some(&json!("already_open")));
+    assert_eq!(s1.slot::<PainterDocumentSlot>()?.documents.len(), 2);
+
+    // Session 2: fresh session loads persisted open history in MRU order [alpha, beta]
+    let mut s2 = boot_painter_session();
+    attach_painter_history_storage(&mut s2, Some(history_path.clone()))?;
+    let recent = &s2.slot::<PainterDocumentSlot>()?.recent_files;
+    assert_eq!(recent.len(), 2);
+    assert_eq!(recent[0].file_name, "alpha.png");
+    assert_eq!(recent[1].file_name, "beta.png");
+
+    // Remove beta and verify persistence
+    let beta_path = recent[1].path.clone();
+    s2.execute(CommandInvocation::new("painter.doc.removeRecent", json!({ "path": beta_path })))?;
+
+    let mut s3 = boot_painter_session();
+    attach_painter_history_storage(&mut s3, Some(history_path.clone()))?;
+    assert_eq!(s3.slot::<PainterDocumentSlot>()?.recent_files.len(), 1);
+    assert_eq!(s3.slot::<PainterDocumentSlot>()?.recent_files[0].file_name, "alpha.png");
+
+    // Clear all and verify persistence
+    s3.execute(CommandInvocation::new("painter.doc.clearRecent", json!({})))?;
+    let mut s4 = boot_painter_session();
+    attach_painter_history_storage(&mut s4, Some(history_path))?;
+    assert!(s4.slot::<PainterDocumentSlot>()?.recent_files.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

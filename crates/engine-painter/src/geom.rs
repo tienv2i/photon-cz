@@ -68,6 +68,10 @@ impl PixelRect {
         self.x1 <= self.x0 || self.y1 <= self.y0
     }
 
+    pub const fn contains_point(&self, x: i32, y: i32) -> bool {
+        x >= self.x0 && x < self.x1 && y >= self.y0 && y < self.y1
+    }
+
     pub fn union(&self, other: &Self) -> Self {
         if self.is_empty() {
             return *other;

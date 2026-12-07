@@ -5,21 +5,28 @@
 
 use std::collections::BTreeMap;
 
+pub use photon_cz_codecs::{decode_png_rgba8, save_rgba8_png};
 pub use photon_cz_engine_core::registry::{CommandInfo, CommandRegistry, CommandSpec, Install, SlotInit, Table};
 pub use photon_cz_engine_core::{
     CommandInvocation, CommandOutput, CommandSource, DebugLogEntry, EngineError, EngineEvent, HistoryEntryInfo,
     JournalEntry, Result, Session as CoreSession,
 };
 pub use photon_cz_engine_painter::{
-    self as painter, BlendMode, ColorMode, CompositeOutput, DocumentPreset, LayerKind, LayerNode, LazyFontCatalog,
-    PainterDocument, PainterDocumentSlot, PainterState, PainterTool, PixelRect, ScreenMode, SelectOp, SelectionMask,
-    SwatchColor, TOOL_SECTIONS, TiledSurface, WorkspacePreset, build_document_composite, built_in_presets,
-    flatten_document, flatten_document_region,
+    self as painter, BlendMode, BrushPreset, ColorMode, CompositeOutput, DocBgMode, DocBgPreset, DocUnit,
+    DocumentPreset, FillRule, GradientKind, GradientPreset, LayerKind, LayerNode, LazyFontCatalog, MAX_RECENT_FILES,
+    NewDocumentDraft, NewDocumentModalState, PainterDocument, PainterDocumentSlot, PainterHistoryStore, PainterState,
+    PainterTool, PathHandleKind, PathOp, PixelRect, PresetCategory, Rasterizer, RecentEntry, RgbHistogram256,
+    SavedDocumentPreset, ScreenMode, SelectOp, SelectedPathNode, SelectionMask, ShapeKind, ShapeStroke, SwatchColor,
+    TOOL_SECTIONS, TextAlign, TextLayerData, TiledSurface, VectorLayerData, WorkspacePreset,
+    attach_painter_history_storage, build_document_composite, built_in_presets, flatten_document,
+    flatten_document_region, format_bytes_human, format_size_label, format_unit_dim, preset_matches_search, px_to_unit,
+    unit_to_px,
 };
 pub use photon_cz_engine_ui::{
-    AppSettings, ButtonVariant, ControlSpec, ControlStatus, DesignTokens, DialogButton, DialogButtonSlot,
-    DialogFieldKind, DialogFieldSpec, DialogState, I18nCatalog, IconId, Locale, LogicalWindow, Notice, Rgba8,
-    SettingsSlot, StartupWindowFit, UiState, UiThemeMode, ViewerBackend, attach_storage,
+    AppSettings, ButtonVariant, ControlSpec, ControlStatus, DIALOG_TAB_FIELD_KEY, DebugScreenshotReport,
+    DebugScreenshotRequest, DesignTokens, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec,
+    DialogState, DialogTabSpec, I18nCatalog, IconId, Locale, LogicalWindow, Notice, Rgba8, SettingsScope, SettingsSlot,
+    StartupWindowFit, UiState, UiThemeMode, ViewerBackend, attach_storage, set_settings_scope,
 };
 pub use photon_cz_engine_viewer::{
     DecodeBudget, EDGE_NAV_ZONE_WIDTH, LoadStatus, LoadedImage, MipLevel, PaddedTileRgba, PlaylistEntry,
@@ -135,13 +142,17 @@ impl Session {
 
     /// Builds an in-memory session configured for the `PhotonCZ Painter` profile (no disk side effects).
     pub fn painter() -> Self {
-        Self(CoreSession::from_install(painter_install()))
+        let mut session = Self(CoreSession::from_install(painter_install()));
+        let _ = set_settings_scope(&mut session, SettingsScope::Painter);
+        session
     }
 
-    /// Builds a desktop painter session loaded from and persisted to [`AppSettings::default_path`].
+    /// Builds a desktop painter session loaded from and persisted to [`AppSettings::default_path`]
+    /// and [`PainterHistoryStore::default_path`].
     pub fn painter_desktop() -> Self {
         let mut session = Self::painter();
         let _ = attach_storage(&mut session, AppSettings::default_path(), None);
+        let _ = attach_painter_history_storage(&mut session, PainterHistoryStore::default_path());
         session
     }
 

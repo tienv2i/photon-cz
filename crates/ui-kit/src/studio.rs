@@ -6,43 +6,197 @@
 
 use photon_cz_engine_ui::{IconId, Rgba8};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-/// Document preset card displayed on the Splash / Start screen.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SplashPresetSpec {
-    pub id: String,
-    pub title: String,
-    pub dimensions_label: String,
-    pub width: u32,
-    pub height: u32,
-}
+use crate::menu_bar::{MenuBarModel, MenuNode};
 
-/// Recent document entry shown in Splash / Home screen.
+/// Recent document entry shown in Home / Blank Page workspace screen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecentFileItem {
     pub path: String,
     pub file_name: String,
+    pub exists: bool,
 }
 
-/// Pure view-model driving the Splash / Start screen before opening a workspace document.
+/// Pure view-model driving the centered Studio Home / Blank Page screen (`photon-painter` layout).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SplashSpec {
     pub app_title: String,
-    pub subtitle: String,
+    pub version_label: String,
+    pub app_tooltip: String,
     pub new_doc_label: String,
+    pub new_doc_tooltip: String,
+    pub from_clipboard_label: String,
+    pub from_clipboard_tooltip: String,
+    pub has_clipboard: bool,
     pub open_file_label: String,
-    pub presets_heading: String,
+    pub open_file_tooltip: String,
     pub recent_heading: String,
+    pub clear_recent_label: String,
     pub empty_recent_label: String,
-    pub font_status_label: String,
-    pub presets: Vec<SplashPresetSpec>,
+    pub missing_label: String,
+    pub remove_recent_tooltip: String,
     pub recent: Vec<RecentFileItem>,
 }
 
-/// Geometry metrics for left vertical ToolRail and right Dock Sidebar.
+/// Category chip inside the two-pane New Document modal dialog.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresetCategoryChipSpec {
+    pub key: String,
+    pub label: String,
+    pub active: bool,
+}
+
+/// Thumbnail preset card inside the New Document modal dialog (`Screen`, `Print`, `Recent`, `Saved`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresetCardSpec {
+    pub id: String,
+    pub name: String,
+    pub size_label: String,
+    pub ppi_label: String,
+    pub width_px: u32,
+    pub height_px: u32,
+    pub selected: bool,
+}
+
+/// Key/label pair used for segmented selectors inside Studio dialogs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StudioChoiceSpec {
+    pub key: String,
+    pub label: String,
+}
+
+/// Pure view-model for the two-pane `photon-painter`-style New Document modal dialog (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewDocumentDialogSpec {
+    pub title: String,
+    pub create_label: String,
+    pub cancel_label: String,
+    pub reset_label: String,
+    pub search_query: String,
+    pub search_hint: String,
+    pub recent_heading: String,
+    pub grid_heading: String,
+    pub empty_grid_label: String,
+    pub categories: Vec<PresetCategoryChipSpec>,
+    pub recent_cards: Vec<PresetCardSpec>,
+    pub grid_cards: Vec<PresetCardSpec>,
+    pub name_label: String,
+    pub width_label: String,
+    pub height_label: String,
+    pub swap_orientation_tooltip: String,
+    pub resolution_label: String,
+    pub color_model_label: String,
+    pub background_label: String,
+    pub bg_mode_label: String,
+    pub add_empty_layer_label: String,
+    pub save_preset_label: String,
+    pub delete_preset_label: String,
+    pub can_delete_preset: bool,
+    pub doc_name: String,
+    pub unit_key: String,
+    pub unit_choices: Vec<StudioChoiceSpec>,
+    pub color_model_key: String,
+    pub color_model_choices: Vec<StudioChoiceSpec>,
+    pub bg_preset_key: String,
+    pub bg_preset_choices: Vec<StudioChoiceSpec>,
+    pub bg_mode_key: String,
+    pub bg_mode_choices: Vec<StudioChoiceSpec>,
+    pub show_add_empty_layer: bool,
+    pub add_empty_layer: bool,
+    pub summary_label: String,
+    pub sync_nonce: u64,
+}
+
+/// Single open canvas tab displayed inside [`DocumentTabBarSpec`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentTabSpec {
+    pub id: u64,
+    pub title: String,
+    pub zoom_label: String,
+    pub dirty: bool,
+    pub active: bool,
+    pub close_tooltip: String,
+}
+
+/// Pure view-model for the Document Tab Strip (`[Home] | [Doc 1 x] [Doc 2 x] [+]`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentTabBarSpec {
+    pub home_active: bool,
+    pub home_tooltip: String,
+    pub new_doc_tooltip: String,
+    pub tabs: Vec<DocumentTabSpec>,
+}
+
+/// Localized labels supplied when building the document tab right-click context menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabContextLabels {
+    pub close: String,
+    pub close_others: String,
+    pub close_right: String,
+    pub close_saved: String,
+    pub close_all: String,
+}
+
+/// Builds the right-click context menu nodes for a document tab matching `photon-painter`/`photocraft` parity.
+pub fn build_tab_context_menu(tabs: &[DocumentTabSpec], target_id: u64, labels: &TabContextLabels) -> Vec<MenuNode> {
+    let Some(target_idx) = tabs.iter().position(|t| t.id == target_id) else {
+        return Vec::new();
+    };
+    let has_others = tabs.len() > 1;
+    let has_right = target_idx + 1 < tabs.len();
+    let has_saved = tabs.iter().any(|t| !t.dirty);
+    let has_any = !tabs.is_empty();
+
+    vec![
+        MenuBarModel::action(
+            "tab.close",
+            labels.close.clone(),
+            "Ctrl+W",
+            "painter.doc.close",
+            json!({ "id": target_id }),
+            true,
+        ),
+        MenuBarModel::action(
+            "tab.close_others",
+            labels.close_others.clone(),
+            "",
+            "painter.doc.closeOthers",
+            json!({ "id": target_id }),
+            has_others,
+        ),
+        MenuBarModel::action(
+            "tab.close_right",
+            labels.close_right.clone(),
+            "",
+            "painter.doc.closeRight",
+            json!({ "id": target_id }),
+            has_right,
+        ),
+        MenuNode::Separator,
+        MenuBarModel::action(
+            "tab.close_saved",
+            labels.close_saved.clone(),
+            "",
+            "painter.doc.closeSaved",
+            json!({}),
+            has_saved,
+        ),
+        MenuBarModel::action(
+            "tab.close_all",
+            labels.close_all.clone(),
+            "Ctrl+Alt+W",
+            "painter.doc.closeAll",
+            json!({}),
+            has_any,
+        ),
+    ]
+}
+
+/// Geometry metrics for left vertical ToolRail, right Dock Sidebar, Home screen, and cohesive Studio padding.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StudioChromeMetrics {
+    pub tab_bar_height: f32,
     pub options_bar_height: f32,
     pub tool_rail_1col_width: f32,
     pub tool_rail_2col_width: f32,
@@ -51,19 +205,34 @@ pub struct StudioChromeMetrics {
     pub right_panel_width: f32,
     pub right_flyout_width: f32,
     pub right_tab_height: f32,
+    pub home_max_width: f32,
+    pub home_padding: u16,
+    pub home_logo_size: f32,
+    pub home_cta_height: f32,
+    pub home_recent_empty_height: f32,
+    pub home_recent_row_height: f32,
+    pub tooltip_padding: u16,
 }
 
 impl Default for StudioChromeMetrics {
     fn default() -> Self {
         Self {
+            tab_bar_height: 28.0,
             options_bar_height: 32.0,
             tool_rail_1col_width: 40.0,
-            tool_rail_2col_width: 72.0,
+            tool_rail_2col_width: 70.0,
             tool_button_size: 28.0,
             right_icon_strip_width: 40.0,
-            right_panel_width: 268.0,
-            right_flyout_width: 244.0,
+            right_panel_width: 280.0,
+            right_flyout_width: 248.0,
             right_tab_height: 26.0,
+            home_max_width: 620.0,
+            home_padding: 24,
+            home_logo_size: 48.0,
+            home_cta_height: 32.0,
+            home_recent_empty_height: 120.0,
+            home_recent_row_height: 28.0,
+            tooltip_padding: 6,
         }
     }
 }
@@ -179,6 +348,16 @@ pub struct LayerRowSpec {
 pub struct LayersPanelSpec {
     pub add_label: String,
     pub delete_label: String,
+    #[serde(default)]
+    pub visibility_tooltip: String,
+    #[serde(default)]
+    pub blend_prev_tooltip: String,
+    #[serde(default)]
+    pub blend_next_tooltip: String,
+    #[serde(default)]
+    pub opacity_dec_tooltip: String,
+    #[serde(default)]
+    pub opacity_inc_tooltip: String,
     pub active_blend_label: String,
     pub active_opacity_pct: u8,
     pub active_layer_id: Option<u64>,
@@ -215,6 +394,31 @@ pub struct SwatchesPanelSpec {
     pub swatches: Vec<SwatchEntrySpec>,
 }
 
+/// One brush preset entry inside [`BrushesPanelSpec`] (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BrushPresetEntrySpec {
+    pub id: String,
+    pub name: String,
+    pub size: f32,
+    pub hardness: f32,
+    pub opacity: f32,
+    pub flow: f32,
+    pub spacing: f32,
+    pub selected: bool,
+    pub builtin: bool,
+}
+
+/// View-model for an interactive Studio Brushes preset panel (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BrushesPanelSpec {
+    pub add_tooltip: String,
+    pub delete_tooltip: String,
+    #[serde(default)]
+    pub reset_tooltip: String,
+    pub active_summary: String,
+    pub presets: Vec<BrushPresetEntrySpec>,
+}
+
 /// One dock panel entry inside the Right Sidebar (`Layers`, `Color`, `Properties`, ...).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SidebarPanelTab {
@@ -223,11 +427,15 @@ pub struct SidebarPanelTab {
     pub icon: IconId,
     pub summary_lines: Vec<String>,
     #[serde(default)]
+    pub histogram_bars: Vec<f32>,
+    #[serde(default)]
     pub layers_panel: Option<LayersPanelSpec>,
     #[serde(default)]
     pub color_panel: Option<ColorPanelSpec>,
     #[serde(default)]
     pub swatches_panel: Option<SwatchesPanelSpec>,
+    #[serde(default)]
+    pub brushes_panel: Option<BrushesPanelSpec>,
 }
 
 /// Stackable tab-group card in the expanded right dock column.
@@ -315,11 +523,87 @@ pub fn parse_hex_color(raw: &str) -> Option<Rgba8> {
     }
 }
 
+/// Truncates a filename to at most `max_chars` characters while preserving its `.ext` suffix
+/// (e.g., `"very_long_screenshot_2026_final.png"` -> `"very_long_screens….png"`).
+///
+/// UTF-8 safe (counts Unicode scalar values) and treats dotfiles without an extra extension
+/// (e.g., `".hidden_file"`) as extensionless names.
+pub fn truncate_filename_preserving_ext(name: &str, max_chars: usize) -> String {
+    let total = name.chars().count();
+    if total <= max_chars || max_chars == 0 {
+        return name.to_string();
+    }
+    if max_chars <= 2 {
+        return name.chars().take(max_chars).collect();
+    }
+    if let Some(dot_byte) = name.rfind('.')
+        && dot_byte > 0
+    {
+        let ext = &name[dot_byte + 1..];
+        let valid_ext = !ext.is_empty() && ext.len() <= 8 && ext.bytes().all(|b| b.is_ascii_alphanumeric());
+        if valid_ext {
+            let ext_with_dot = &name[dot_byte..];
+            let ext_chars = ext_with_dot.chars().count();
+            if max_chars > ext_chars + 2 {
+                let stem_keep = max_chars - ext_chars - 1;
+                let stem_prefix: String = name[..dot_byte].chars().take(stem_keep).collect();
+                return format!("{stem_prefix}…{ext_with_dot}");
+            }
+        }
+    }
+    let prefix: String = name.chars().take(max_chars - 1).collect();
+    format!("{prefix}…")
+}
+
+/// Truncates a long file path in the middle while preserving start and end segments
+/// (e.g., `"/home/user/…/project/photo.png"`).
+pub fn truncate_path_middle(path: &str, max_chars: usize) -> String {
+    let total = path.chars().count();
+    if total <= max_chars || max_chars == 0 {
+        return path.to_string();
+    }
+    if max_chars <= 3 {
+        return path.chars().take(max_chars).collect();
+    }
+    let head_len = (max_chars - 1) / 3;
+    let tail_len = max_chars - 1 - head_len;
+    let head: String = path.chars().take(head_len).collect();
+    let tail: String = path.chars().skip(total - tail_len).collect();
+    format!("{head}…{tail}")
+}
+
 #[cfg(test)]
 mod tests {
     use photon_cz_engine_ui::Rgba8;
 
-    use super::{format_hex_rgb, hsv_to_rgb, parse_hex_color, rgb_to_hsv};
+    use super::{
+        format_hex_rgb, hsv_to_rgb, parse_hex_color, rgb_to_hsv, truncate_filename_preserving_ext, truncate_path_middle,
+    };
+
+    #[test]
+    fn truncates_long_filenames_preserving_extension_and_utf8() {
+        assert_eq!(truncate_filename_preserving_ext("photo.png", 20), "photo.png");
+        let short = truncate_filename_preserving_ext("my_very_long_screenshot_from_2026_final_v3.png", 22);
+        assert!(short.ends_with("….png"), "got {short}");
+        assert!(short.chars().count() <= 22);
+
+        let vi = truncate_filename_preserving_ext("ảnh_chụp_màn_hình_siêu_dài_cần_chỉnh_sửa.webp", 20);
+        assert!(vi.ends_with("….webp"), "got {vi}");
+        assert!(vi.chars().count() <= 20);
+
+        let no_ext = truncate_filename_preserving_ext("extremely_long_name_without_extension", 16);
+        assert!(no_ext.ends_with('…'));
+        assert_eq!(no_ext.chars().count(), 16);
+
+        let dotfile = truncate_filename_preserving_ext(".hidden_super_long_config_name", 14);
+        assert!(dotfile.ends_with('…'));
+        assert_eq!(dotfile.chars().count(), 14);
+
+        let mid = truncate_path_middle("/home/huynhat/Projects/photon-cz/assets/icons/photoncz-painter.png", 32);
+        assert!(mid.contains('…'));
+        assert!(mid.ends_with("photoncz-painter.png"));
+        assert!(mid.chars().count() <= 32);
+    }
 
     #[test]
     fn hsv_and_hex_color_math_roundtrips() {

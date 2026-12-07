@@ -2,8 +2,8 @@ use iced::widget::{column, container, row, scrollable, space, text};
 use iced::{Alignment, Element, Length};
 use photon_cz_ui_iced_kit::KitEvent;
 use photon_cz_ui_iced_kit::kit::{
-    dialog_button, dialog_field_row, dialog_footer_strip, dialog_header_strip, dialog_resize_grip, divider,
-    toggle_control,
+    dialog_button, dialog_field_row, dialog_footer_strip, dialog_header_strip, dialog_resize_grip, dialog_tab_strip,
+    divider, toggle_control,
 };
 use photon_cz_ui_iced_kit::theme::ThemeTokens;
 use photon_cz_ui_kit::{DialogMetrics, DialogViewModel};
@@ -90,7 +90,16 @@ pub fn view<'a>(tokens: ThemeTokens, snap: &'a UiSnapshot, window_id: u64) -> Op
     .width(Length::Fill)
     .height(Length::Shrink);
 
-    let card = column![header, divider(tokens), body_scroll, divider(tokens), footer]
+    let mut card = column![header, divider(tokens)];
+    if !model.tabs.is_empty() {
+        card = card
+            .push(dialog_tab_strip(tokens, metrics, window_id, model.id, &model.tabs).map(UiMessage::Kit))
+            .push(divider(tokens));
+    }
+    let card = card
+        .push(body_scroll)
+        .push(divider(tokens))
+        .push(footer)
         .width(Length::Fill)
         .height(if resizable_height { Length::Fill } else { Length::Shrink });
     Some(

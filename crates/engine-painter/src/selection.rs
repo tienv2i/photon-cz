@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::geom::{PixelRect, PixelSize};
 use crate::surface::TILE_SIZE;
 
-const MASK_TILE_LEN: usize = TILE_SIZE * TILE_SIZE;
+pub(crate) const MASK_TILE_LEN: usize = TILE_SIZE * TILE_SIZE;
 
 /// Boolean combination mode for sequential marquee/lasso operations.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +18,7 @@ pub enum SelectOp {
     Replace,
     Add,
     Subtract,
+    Intersect,
 }
 
 impl SelectOp {
@@ -25,6 +26,7 @@ impl SelectOp {
         match raw.map(str::trim) {
             Some("add" | "union") => Self::Add,
             Some("subtract" | "diff") => Self::Subtract,
+            Some("intersect") => Self::Intersect,
             _ => Self::Replace,
         }
     }
@@ -33,8 +35,8 @@ impl SelectOp {
 /// Sparse `256x256` 8-bit coverage mask (`255` = fully selected, `0` = unselected).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelectionMask {
-    tiles: BTreeMap<(i32, i32), Arc<Vec<u8>>>,
-    bounds: Option<PixelRect>,
+    pub(crate) tiles: BTreeMap<(i32, i32), Arc<Vec<u8>>>,
+    pub(crate) bounds: Option<PixelRect>,
 }
 
 impl SelectionMask {
@@ -165,6 +167,36 @@ impl SelectionMask {
         Self { tiles, bounds: (!tight.is_empty()).then_some(tight) }
     }
 
+    /// Builds a coverage mask from normalized `0.0..=1.0` row-major canvas values (`size`).
+    pub fn from_coverage(cov: &[f32], size: PixelSize) -> Self {
+        let w = size.width as usize;
+        let h = size.height as usize;
+        if w == 0 || h == 0 || cov.len() < w * h {
+            return Self::empty();
+        }
+        let mut tiles = BTreeMap::new();
+        let mut tight = PixelRect::EMPTY;
+        for y in 0..h {
+            let row = y * w;
+            for x in 0..w {
+                let a = (cov[row + x].clamp(0.0, 1.0) * 255.0).round() as u8;
+                if a == 0 {
+                    continue;
+                }
+                let wx = x as i32;
+                let wy = y as i32;
+                let tx = wx.div_euclid(TILE_SIZE as i32);
+                let ty = wy.div_euclid(TILE_SIZE as i32);
+                let lx = wx.rem_euclid(TILE_SIZE as i32) as usize;
+                let ly = wy.rem_euclid(TILE_SIZE as i32) as usize;
+                let entry = tiles.entry((tx, ty)).or_insert_with(|| Arc::new(vec![0u8; MASK_TILE_LEN]));
+                Arc::make_mut(entry)[ly * TILE_SIZE + lx] = a;
+                tight = tight.union(&PixelRect::new(wx, wy, wx + 1, wy + 1));
+            }
+        }
+        Self { tiles, bounds: (!tight.is_empty()).then_some(tight) }
+    }
+
     /// Inverts selection coverage across `0..size.width x 0..size.height`.
     pub fn invert(&self, size: PixelSize) -> Self {
         let w = size.width as i32;
@@ -214,7 +246,89 @@ impl SelectionMask {
             SelectOp::Replace => incoming.clone(),
             SelectOp::Add => combine_masks(self, incoming, size, false),
             SelectOp::Subtract => combine_masks(self, incoming, size, true),
+            SelectOp::Intersect => self.intersect_with(incoming, size),
         }
+    }
+
+    /// Extracts coalesced horizontal/vertical document-space boundary edge segments (`([x0, y0], [x1, y1])`)
+    /// for crisp zoom-invariant marching-ants rendering. Returns `None` if empty or too fragmented (`> 8192` runs).
+    pub fn extract_outline_runs(&self, size: PixelSize) -> Option<Vec<([f32; 2], [f32; 2])>> {
+        const MAX_RUNS: usize = 8_192;
+        let bounds = self.bounds?.intersect(&PixelRect::from_size(size));
+        if bounds.is_empty() {
+            return None;
+        }
+        let mut runs = Vec::new();
+
+        // Coalesce horizontal top & bottom edges row by row.
+        for wy in bounds.y0..bounds.y1 {
+            let mut top_start: Option<i32> = None;
+            let mut bot_start: Option<i32> = None;
+            for wx in bounds.x0..=bounds.x1 {
+                let inside = wx < bounds.x1 && self.byte_at(wx, wy) > 0;
+                let top_edge = inside && (wy == 0 || self.byte_at(wx, wy - 1) == 0);
+                let bot_edge = inside && (wy + 1 == size.height as i32 || self.byte_at(wx, wy + 1) == 0);
+
+                if top_edge {
+                    if top_start.is_none() {
+                        top_start = Some(wx);
+                    }
+                } else if let Some(x0) = top_start.take() {
+                    runs.push(([x0 as f32, wy as f32], [wx as f32, wy as f32]));
+                    if runs.len() > MAX_RUNS {
+                        return None;
+                    }
+                }
+
+                if bot_edge {
+                    if bot_start.is_none() {
+                        bot_start = Some(wx);
+                    }
+                } else if let Some(x0) = bot_start.take() {
+                    let y1 = (wy + 1) as f32;
+                    runs.push(([x0 as f32, y1], [wx as f32, y1]));
+                    if runs.len() > MAX_RUNS {
+                        return None;
+                    }
+                }
+            }
+        }
+
+        // Coalesce vertical left & right edges column by column.
+        for wx in bounds.x0..bounds.x1 {
+            let mut left_start: Option<i32> = None;
+            let mut right_start: Option<i32> = None;
+            for wy in bounds.y0..=bounds.y1 {
+                let inside = wy < bounds.y1 && self.byte_at(wx, wy) > 0;
+                let left_edge = inside && (wx == 0 || self.byte_at(wx - 1, wy) == 0);
+                let right_edge = inside && (wx + 1 == size.width as i32 || self.byte_at(wx + 1, wy) == 0);
+
+                if left_edge {
+                    if left_start.is_none() {
+                        left_start = Some(wy);
+                    }
+                } else if let Some(y0) = left_start.take() {
+                    runs.push(([wx as f32, y0 as f32], [wx as f32, wy as f32]));
+                    if runs.len() > MAX_RUNS {
+                        return None;
+                    }
+                }
+
+                if right_edge {
+                    if right_start.is_none() {
+                        right_start = Some(wy);
+                    }
+                } else if let Some(y0) = right_start.take() {
+                    let x1 = (wx + 1) as f32;
+                    runs.push(([x1, y0 as f32], [x1, wy as f32]));
+                    if runs.len() > MAX_RUNS {
+                        return None;
+                    }
+                }
+            }
+        }
+
+        (!runs.is_empty()).then_some(runs)
     }
 
     /// Builds an alternating light/dark border contour overlay (`width x height` RGBA8) for GUI preview.
@@ -325,5 +439,7 @@ mod tests {
         assert_eq!(tri.byte_at(28, 16), 255);
         assert_eq!(tri.byte_at(4, 4), 0);
         assert!(tri.build_outline_rgba8(size).is_some());
+        assert_eq!(rect.extract_outline_runs(size).map(|r| r.len()), Some(4));
+        assert!(tri.extract_outline_runs(size).is_some_and(|r| r.len() >= 6));
     }
 }

@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, Locale, UiState, UiThemeMode,
+    ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, DialogTabSpec, Locale, UiState,
+    UiThemeMode,
 };
 
 /// Selectable GUI rendering backend for `PhotonCZ Viewer`.
@@ -171,13 +172,29 @@ impl AppSettings {
     }
 }
 
+/// Application profile scoping which fields appear inside the shared `Settings` modal dialog.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsScope {
+    #[default]
+    Viewer,
+    Painter,
+}
+
 /// Session slot holding active settings and optional disk storage path.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SettingsSlot {
+    pub scope: SettingsScope,
     pub settings: AppSettings,
     pub storage_path: Option<PathBuf>,
     pub boot_backend: Option<ViewerBackend>,
     pub pending_restart_backend: Option<ViewerBackend>,
+}
+
+/// Configures which application's settings fields are displayed by `settings.open`.
+pub fn set_settings_scope(session: &mut Session, scope: SettingsScope) -> Result<()> {
+    session.slot_mut::<SettingsSlot>()?.scope = scope;
+    Ok(())
 }
 
 /// Loads persisted settings from `path` into an initialized [`Session`] and enables saving on update.
@@ -298,97 +315,30 @@ fn cmd_settings_get(s: &mut Session, _: &Value) -> Result<Value> {
 }
 
 fn cmd_settings_open(s: &mut Session, _: &Value) -> Result<Value> {
-    let (settings, note_text) = {
+    let (scope, settings, note_text) = {
         let slot = s.slot::<SettingsSlot>()?;
         let ui = s.slot::<UiState>()?;
         let cur = SettingsSlotSnapshot::from_slot(slot, ui);
-        (cur.settings, cur.restart_note)
+        (slot.scope, cur.settings, cur.restart_note)
     };
-    let field_specs = vec![
-        DialogFieldSpec {
-            key: "viewer_backend".to_string(),
-            label: "Renderer Backend".to_string(),
-            label_key: Some("ui.settings.backend".to_string()),
-            kind: DialogFieldKind::Select {
-                options: ViewerBackend::ALL_IDS.iter().map(|s| (*s).to_string()).collect(),
-            },
-            disabled: false,
-        },
-        DialogFieldSpec {
-            key: "restart_note".to_string(),
-            label: String::new(),
-            label_key: None,
-            kind: DialogFieldKind::Info,
-            disabled: true,
-        },
-        DialogFieldSpec {
-            key: "startup_fit".to_string(),
-            label: "Startup Window".to_string(),
-            label_key: Some("ui.settings.startup_fit".to_string()),
-            kind: DialogFieldKind::Select {
-                options: StartupWindowFit::ALL_IDS.iter().map(|s| (*s).to_string()).collect(),
-            },
-            disabled: false,
-        },
-        DialogFieldSpec {
-            key: "theme".to_string(),
-            label: "Theme".to_string(),
-            label_key: Some("ui.settings.theme".to_string()),
-            kind: DialogFieldKind::Select {
-                options: vec!["dark".to_string(), "light".to_string(), "high_contrast".to_string()],
-            },
-            disabled: false,
-        },
-        DialogFieldSpec {
-            key: "locale".to_string(),
-            label: "Language".to_string(),
-            label_key: Some("ui.settings.locale".to_string()),
-            kind: DialogFieldKind::Select { options: Locale::ALL.iter().map(|l| l.code().to_string()).collect() },
-            disabled: false,
-        },
-        DialogFieldSpec {
-            key: "auto_hide_toolbar".to_string(),
-            label: "Auto-hide Top Toolbar".to_string(),
-            label_key: Some("ui.settings.auto_hide_toolbar".to_string()),
-            kind: DialogFieldKind::Toggle,
-            disabled: false,
-        },
-        DialogFieldSpec {
-            key: "show_viewer_controls".to_string(),
-            label: "Show Viewer Controls".to_string(),
-            label_key: Some("ui.settings.show_viewer_controls".to_string()),
-            kind: DialogFieldKind::Toggle,
-            disabled: false,
-        },
-        DialogFieldSpec {
-            key: "show_status_bar".to_string(),
-            label: "Show Status Bar".to_string(),
-            label_key: Some("ui.settings.show_status_bar".to_string()),
-            kind: DialogFieldKind::Toggle,
-            disabled: false,
-        },
-    ];
-    let mut fields = BTreeMap::new();
-    fields.insert("viewer_backend".to_string(), json!(settings.viewer_backend.as_str()));
-    fields.insert("restart_note".to_string(), json!(note_text));
-    fields.insert("startup_fit".to_string(), json!(settings.startup_fit.as_str()));
-    fields.insert("theme".to_string(), serde_json::to_value(settings.theme).unwrap_or(json!("dark")));
-    fields.insert("locale".to_string(), json!(settings.locale.code()));
-    fields.insert("auto_hide_toolbar".to_string(), json!(settings.auto_hide_toolbar));
-    fields.insert("show_viewer_controls".to_string(), json!(settings.show_viewer_controls));
-    fields.insert("show_status_bar".to_string(), json!(settings.show_status_bar));
-
     let defaults = AppSettings::default();
     let default_note = s.slot::<UiState>()?.i18n.tr(defaults.locale, "ui.settings.restart_note");
-    let mut reset_fields = BTreeMap::new();
-    reset_fields.insert("viewer_backend".to_string(), json!(defaults.viewer_backend.as_str()));
-    reset_fields.insert("restart_note".to_string(), json!(default_note));
-    reset_fields.insert("startup_fit".to_string(), json!(defaults.startup_fit.as_str()));
-    reset_fields.insert("theme".to_string(), serde_json::to_value(defaults.theme).unwrap_or(json!("dark")));
-    reset_fields.insert("locale".to_string(), json!(defaults.locale.code()));
-    reset_fields.insert("auto_hide_toolbar".to_string(), json!(defaults.auto_hide_toolbar));
-    reset_fields.insert("show_viewer_controls".to_string(), json!(defaults.show_viewer_controls));
-    reset_fields.insert("show_status_bar".to_string(), json!(defaults.show_status_bar));
+    let (field_specs, general_keys, fields, reset_fields) =
+        build_settings_dialog_schema(scope, &settings, &note_text, &defaults, &default_note);
+    let tabs = vec![
+        DialogTabSpec {
+            id: "general".to_string(),
+            label: "General".to_string(),
+            label_key: Some("ui.settings.tab.general".to_string()),
+            fields: general_keys,
+        },
+        DialogTabSpec {
+            id: "debug".to_string(),
+            label: "Debug".to_string(),
+            label_key: Some("ui.settings.tab.debug".to_string()),
+            fields: vec!["debug_ime_input".to_string()],
+        },
+    ];
 
     let buttons = vec![
         DialogButton {
@@ -436,6 +386,8 @@ fn cmd_settings_open(s: &mut Session, _: &Value) -> Result<Value> {
             "fields": fields,
             "reset_fields": reset_fields,
             "field_specs": field_specs,
+            "tabs": tabs,
+            "active_tab": "general",
             "show_live_preview": true,
             "live_preview": true,
             "preview_command": "settings.preview",
@@ -449,6 +401,131 @@ fn cmd_settings_open(s: &mut Session, _: &Value) -> Result<Value> {
 struct SettingsSlotSnapshot {
     settings: AppSettings,
     restart_note: String,
+}
+
+type SettingsDialogSchema = (Vec<DialogFieldSpec>, Vec<String>, BTreeMap<String, Value>, BTreeMap<String, Value>);
+
+fn build_settings_dialog_schema(
+    scope: SettingsScope,
+    settings: &AppSettings,
+    note_text: &str,
+    defaults: &AppSettings,
+    default_note: &str,
+) -> SettingsDialogSchema {
+    let mut field_specs = Vec::new();
+    let mut general_keys = Vec::new();
+    let mut fields = BTreeMap::new();
+    let mut reset_fields = BTreeMap::new();
+
+    if scope == SettingsScope::Viewer {
+        field_specs.extend([
+            DialogFieldSpec {
+                key: "viewer_backend".to_string(),
+                label: "Renderer Backend".to_string(),
+                label_key: Some("ui.settings.backend".to_string()),
+                kind: DialogFieldKind::Select {
+                    options: ViewerBackend::ALL_IDS.iter().map(|s| (*s).to_string()).collect(),
+                },
+                disabled: false,
+            },
+            DialogFieldSpec {
+                key: "restart_note".to_string(),
+                label: String::new(),
+                label_key: None,
+                kind: DialogFieldKind::Info,
+                disabled: true,
+            },
+            DialogFieldSpec {
+                key: "startup_fit".to_string(),
+                label: "Startup Window".to_string(),
+                label_key: Some("ui.settings.startup_fit".to_string()),
+                kind: DialogFieldKind::Select {
+                    options: StartupWindowFit::ALL_IDS.iter().map(|s| (*s).to_string()).collect(),
+                },
+                disabled: false,
+            },
+        ]);
+        general_keys.extend(["viewer_backend".to_string(), "restart_note".to_string(), "startup_fit".to_string()]);
+        fields.insert("viewer_backend".to_string(), json!(settings.viewer_backend.as_str()));
+        fields.insert("restart_note".to_string(), json!(note_text));
+        fields.insert("startup_fit".to_string(), json!(settings.startup_fit.as_str()));
+        reset_fields.insert("viewer_backend".to_string(), json!(defaults.viewer_backend.as_str()));
+        reset_fields.insert("restart_note".to_string(), json!(default_note));
+        reset_fields.insert("startup_fit".to_string(), json!(defaults.startup_fit.as_str()));
+    }
+
+    field_specs.extend([
+        DialogFieldSpec {
+            key: "theme".to_string(),
+            label: "Theme".to_string(),
+            label_key: Some("ui.settings.theme".to_string()),
+            kind: DialogFieldKind::Select {
+                options: vec!["dark".to_string(), "light".to_string(), "high_contrast".to_string()],
+            },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "locale".to_string(),
+            label: "Language".to_string(),
+            label_key: Some("ui.settings.locale".to_string()),
+            kind: DialogFieldKind::Select { options: Locale::ALL.iter().map(|l| l.code().to_string()).collect() },
+            disabled: false,
+        },
+    ]);
+    general_keys.extend(["theme".to_string(), "locale".to_string()]);
+    fields.insert("theme".to_string(), serde_json::to_value(settings.theme).unwrap_or(json!("dark")));
+    fields.insert("locale".to_string(), json!(settings.locale.code()));
+    reset_fields.insert("theme".to_string(), serde_json::to_value(defaults.theme).unwrap_or(json!("dark")));
+    reset_fields.insert("locale".to_string(), json!(defaults.locale.code()));
+
+    if scope == SettingsScope::Viewer {
+        field_specs.extend([
+            DialogFieldSpec {
+                key: "auto_hide_toolbar".to_string(),
+                label: "Auto-hide Top Toolbar".to_string(),
+                label_key: Some("ui.settings.auto_hide_toolbar".to_string()),
+                kind: DialogFieldKind::Toggle,
+                disabled: false,
+            },
+            DialogFieldSpec {
+                key: "show_viewer_controls".to_string(),
+                label: "Show Viewer Controls".to_string(),
+                label_key: Some("ui.settings.show_viewer_controls".to_string()),
+                kind: DialogFieldKind::Toggle,
+                disabled: false,
+            },
+            DialogFieldSpec {
+                key: "show_status_bar".to_string(),
+                label: "Show Status Bar".to_string(),
+                label_key: Some("ui.settings.show_status_bar".to_string()),
+                kind: DialogFieldKind::Toggle,
+                disabled: false,
+            },
+        ]);
+        general_keys.extend([
+            "auto_hide_toolbar".to_string(),
+            "show_viewer_controls".to_string(),
+            "show_status_bar".to_string(),
+        ]);
+        fields.insert("auto_hide_toolbar".to_string(), json!(settings.auto_hide_toolbar));
+        fields.insert("show_viewer_controls".to_string(), json!(settings.show_viewer_controls));
+        fields.insert("show_status_bar".to_string(), json!(settings.show_status_bar));
+        reset_fields.insert("auto_hide_toolbar".to_string(), json!(defaults.auto_hide_toolbar));
+        reset_fields.insert("show_viewer_controls".to_string(), json!(defaults.show_viewer_controls));
+        reset_fields.insert("show_status_bar".to_string(), json!(defaults.show_status_bar));
+    }
+
+    field_specs.push(DialogFieldSpec {
+        key: "debug_ime_input".to_string(),
+        label: "IME Input Test".to_string(),
+        label_key: Some("ui.settings.debug.ime_input".to_string()),
+        kind: DialogFieldKind::Text,
+        disabled: false,
+    });
+    fields.insert("debug_ime_input".to_string(), json!(""));
+    reset_fields.insert("debug_ime_input".to_string(), json!(""));
+
+    (field_specs, general_keys, fields, reset_fields)
 }
 
 impl SettingsSlotSnapshot {
@@ -571,7 +648,9 @@ fn cmd_settings_preview(s: &mut Session, params: &Value) -> Result<Value> {
         ui.show_status_bar = v;
     }
     let note = ui.tr("ui.settings.restart_note");
-    if let Some(d) = ui.dialogs.iter_mut().rev().find(|d| d.kind == "app_settings") {
+    if let Some(d) = ui.dialogs.iter_mut().rev().find(|d| d.kind == "app_settings")
+        && d.fields.contains_key("restart_note")
+    {
         d.fields.insert("restart_note".to_string(), json!(note));
     }
     ui.bump_revision();
@@ -618,6 +697,30 @@ mod tests {
         assert_eq!(ViewerBackend::IcedWgpu.viewer_executable(), "photoncz-viewer-iced-wgpu");
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn painter_settings_scope_omits_viewer_backend_and_preserves_saved_viewer_prefs()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let mut install = photon_cz_engine_core::registry::Install::new();
+        crate::register(&mut install);
+        let mut session = Session::from_install(install);
+        session.slot_mut::<SettingsSlot>()?.settings.viewer_backend = ViewerBackend::EguiGlow;
+        set_settings_scope(&mut session, SettingsScope::Painter)?;
+
+        let out = session.execute(CommandInvocation::new("settings.open", json!({})))?;
+        let specs = out.data.get("field_specs").and_then(Value::as_array).ok_or("missing field_specs")?;
+        let keys: Vec<&str> = specs.iter().filter_map(|f| f.get("key").and_then(Value::as_str)).collect();
+        assert_eq!(keys, vec!["theme", "locale", "debug_ime_input"]);
+
+        // Applying Painter settings must not clobber Viewer's saved backend
+        let _ =
+            session.execute(CommandInvocation::new("settings.apply", json!({ "theme": "light", "locale": "vi" })))?;
+        let slot = session.slot::<SettingsSlot>()?;
+        assert_eq!(slot.settings.viewer_backend, ViewerBackend::EguiGlow);
+        assert_eq!(slot.settings.theme, UiThemeMode::Light);
+        assert_eq!(slot.settings.locale, Locale::Vi);
         Ok(())
     }
 }

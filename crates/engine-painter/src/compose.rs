@@ -71,6 +71,18 @@ fn sample_stack_pixel(layers: &[LayerNode], x: i32, y: i32, dst: &mut [u8; 4]) {
                     *dst = composite_u8(layer.blend, *dst, src, opacity, x as u32, y as u32);
                 }
             }
+            LayerKind::Vector(vec_data) => {
+                let src = vec_data.cache.read_pixel(x, y);
+                if src[3] > 0 {
+                    *dst = composite_u8(layer.blend, *dst, src, opacity, x as u32, y as u32);
+                }
+            }
+            LayerKind::Text(text_data) => {
+                let src = text_data.cache.read_pixel(x, y);
+                if src[3] > 0 {
+                    *dst = composite_u8(layer.blend, *dst, src, opacity, x as u32, y as u32);
+                }
+            }
             LayerKind::SolidFill { color } => {
                 if color.a > 0 {
                     *dst = composite_u8(
@@ -94,7 +106,6 @@ fn sample_stack_pixel(layers: &[LayerNode], x: i32, y: i32, dst: &mut [u8; 4]) {
                     }
                 }
             }
-            LayerKind::Vector | LayerKind::Text { .. } => {}
         }
     }
 }
@@ -142,6 +153,12 @@ fn composite_stack_region(layers: &[LayerNode], doc_width: u32, region: PixelRec
             LayerKind::Raster(surface) => {
                 composite_surface_region(surface, layer.blend, opacity, doc_width, region, backdrop);
             }
+            LayerKind::Vector(vec_data) => {
+                composite_surface_region(&vec_data.cache, layer.blend, opacity, doc_width, region, backdrop);
+            }
+            LayerKind::Text(text_data) => {
+                composite_surface_region(&text_data.cache, layer.blend, opacity, doc_width, region, backdrop);
+            }
             LayerKind::SolidFill { color } => {
                 composite_solid_region(*color, layer.blend, opacity, doc_width, region, backdrop);
             }
@@ -154,7 +171,6 @@ fn composite_stack_region(layers: &[LayerNode], doc_width: u32, region: PixelRec
                     composite_buffer_region(&isolated, layer.blend, opacity, doc_width, region, backdrop);
                 }
             }
-            LayerKind::Vector | LayerKind::Text { .. } => {}
         }
     }
 }

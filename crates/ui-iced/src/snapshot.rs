@@ -7,6 +7,7 @@ use iced::futures::channel::mpsc;
 use iced::widget::image::Handle;
 use iced::{Point, Size, mouse, window};
 use photon_cz_engine::{AppConfig, ControlStatus, DebugLogEntry, Session, UiState, ViewerState};
+use photon_cz_system_dialog::SystemDialogResult;
 use photon_cz_ui_iced_kit::{ControlLookup, KitEvent};
 use photon_cz_ui_kit::ShortcutAction;
 use serde_json::Value;
@@ -178,14 +179,18 @@ pub enum UiMessage {
     GlobalPointerMove(Point),
     GlobalPointerReleased,
     DismissNotices { window_id: u64 },
-    FilePicked(Option<PathBuf>),
+    FilePicked(SystemDialogResult),
     SlideshowTick,
     RpcWakeReady(mpsc::Sender<u64>),
     EngineUpdated(u64),
     WindowOpened(window::Id),
     WindowResized(Size),
+    WindowRescaled(window::Id),
+    SystemScaleChanged(f32),
+    WindowChrome(window::Id, photon_cz_ui_iced_kit::WindowChromeEvent),
     WindowClosed(window::Id),
     FrameTick,
+    DebugScreenshotDone(photon_cz_ui_iced_kit::DebugScreenshotOutcome),
 }
 
 #[cfg(test)]

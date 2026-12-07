@@ -10,9 +10,9 @@ workspace = true
 
 [dependencies]
 iced = { workspace = true }
-rfd = { workspace = true }
 serde_json = { workspace = true }
 photon-cz-engine = { workspace = true }
 photon-cz-automation = { workspace = true }
+photon-cz-system-dialog = { workspace = true }
 photon-cz-ui-kit = { workspace = true }
 photon-cz-ui-iced-kit = { workspace = true }

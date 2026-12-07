@@ -1,0 +1,385 @@
+//! Command handlers for CPU adjustments, Gaussian Blur / Sharpen filters, Histogram,
+//! and Live Preview dialog sessions (`L2`, zero GUI).
+
+use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, UiState};
+use serde_json::{Value, json};
+
+use crate::adjustments::{brightness_contrast, desaturate, hue_saturation, invert, levels};
+use crate::compose::flatten_document;
+use crate::doc::PainterDocumentSlot;
+use crate::filters::{RgbHistogram256, gaussian_blur_surface, sharpen_surface};
+use crate::geom::PixelSize;
+use crate::selection::SelectionMask;
+use crate::surface::TiledSurface;
+use crate::tools::{ActiveFilterOp, ActiveFilterSession, PainterState};
+
+fn arg_f32(args: &Value, key: &str, default: f32, min: f32, max: f32) -> f32 {
+    args.get(key)
+        .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok())))
+        .map_or(default, |v| (v as f32).clamp(min, max))
+}
+
+fn eval_filter_surface(
+    op: ActiveFilterOp,
+    base: &TiledSurface,
+    size: PixelSize,
+    mask: Option<&SelectionMask>,
+    args: &Value,
+) -> TiledSurface {
+    match op {
+        ActiveFilterOp::BrightnessContrast => {
+            let b = arg_f32(args, "brightness", 0.0, -100.0, 100.0);
+            let c = arg_f32(args, "contrast", 0.0, -100.0, 100.0);
+            brightness_contrast(base, size, mask, b, c)
+        }
+        ActiveFilterOp::Levels => {
+            let blk = arg_f32(args, "black_in", 0.0, 0.0, 253.0);
+            let gam = arg_f32(args, "gamma", 1.0, 0.1, 5.0);
+            let wht = arg_f32(args, "white_in", 255.0, blk + 2.0, 255.0);
+            levels(base, size, mask, blk, gam, wht)
+        }
+        ActiveFilterOp::HueSaturation => {
+            let h = arg_f32(args, "hue", 0.0, -180.0, 180.0);
+            let s = arg_f32(args, "saturation", 0.0, -100.0, 100.0);
+            let l = arg_f32(args, "lightness", 0.0, -100.0, 100.0);
+            hue_saturation(base, size, mask, h, s, l)
+        }
+        ActiveFilterOp::GaussianBlur => {
+            let r = arg_f32(args, "radius", 3.0, 0.0, 64.0);
+            gaussian_blur_surface(base, size, mask, r)
+        }
+        ActiveFilterOp::Sharpen => {
+            let amt = arg_f32(args, "amount", 80.0, 0.0, 500.0);
+            let r = arg_f32(args, "radius", 1.2, 0.1, 16.0);
+            sharpen_surface(base, size, mask, amt, r)
+        }
+    }
+}
+
+fn apply_direct_raster(
+    session: &mut Session,
+    op: impl FnOnce(&TiledSurface, PixelSize, Option<&SelectionMask>) -> TiledSurface,
+) -> Result<(u64, u64)> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer selected".to_string()))?;
+    let size = doc.size;
+    let mask = doc.selection.clone();
+    let next = {
+        let surf = doc.raster_surface_mut(lid).map_err(EngineError::Failed)?;
+        op(surf, size, mask.as_ref())
+    };
+    let surf_mut = doc.raster_surface_mut(lid).map_err(EngineError::Failed)?;
+    *surf_mut = next;
+    doc.touch();
+    Ok((doc.id, lid))
+}
+
+fn restore_active_filter_surface(session: &mut Session, drop_session: bool) -> bool {
+    let snapshot_opt = {
+        let Ok(ws) = session.slot_mut::<PainterState>() else {
+            return false;
+        };
+        if drop_session { ws.active_filter.take() } else { ws.active_filter.clone() }
+    };
+    let Some(sess) = snapshot_opt else {
+        return false;
+    };
+    if let Ok(docs) = session.slot_mut::<PainterDocumentSlot>()
+        && let Some(doc) = docs.active_doc_mut().filter(|d| d.id == sess.doc_id)
+        && let Ok(surf) = doc.raster_surface_mut(sess.layer_id)
+    {
+        *surf = sess.base_surface;
+        doc.touch();
+        return true;
+    }
+    false
+}
+
+fn num_spec(key: &str, label: &str, label_key: &str, min: f64, max: f64, step: f64) -> DialogFieldSpec {
+    DialogFieldSpec {
+        key: key.to_string(),
+        label: label.to_string(),
+        label_key: Some(label_key.to_string()),
+        kind: DialogFieldKind::Number { min, max, step },
+        disabled: false,
+    }
+}
+
+fn live_filter_buttons() -> Vec<DialogButton> {
+    vec![
+        DialogButton {
+            id: "reset".to_string(),
+            label: "Reset".to_string(),
+            label_key: Some("ui.button.reset".to_string()),
+            command_id: "ui.dialog.reset".to_string(),
+            params: json!({}),
+            use_dialog_fields: false,
+            close_on_success: false,
+            variant: ButtonVariant::Secondary,
+            slot: DialogButtonSlot::Left,
+        },
+        DialogButton {
+            id: "cancel".to_string(),
+            label: "Cancel".to_string(),
+            label_key: Some("ui.button.cancel".to_string()),
+            command_id: "ui.dialog.cancel".to_string(),
+            params: json!({}),
+            use_dialog_fields: false,
+            close_on_success: false,
+            variant: ButtonVariant::Secondary,
+            slot: DialogButtonSlot::Right,
+        },
+        DialogButton {
+            id: "confirm".to_string(),
+            label: "OK".to_string(),
+            label_key: Some("ui.button.ok".to_string()),
+            command_id: "painter.filter.commit".to_string(),
+            params: Value::Null,
+            use_dialog_fields: true,
+            close_on_success: true,
+            variant: ButtonVariant::Primary,
+            slot: DialogButtonSlot::Right,
+        },
+    ]
+}
+
+fn open_filter_modal(
+    session: &mut Session,
+    op: ActiveFilterOp,
+    kind: &str,
+    title_key: &str,
+    fields: Value,
+    specs: Vec<DialogFieldSpec>,
+) -> Result<Value> {
+    restore_active_filter_surface(session, true);
+    let (doc_id, layer_id, base_surface) = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer selected".to_string()))?;
+        let doc_id = doc.id;
+        let base = doc.raster_surface_mut(lid).map_err(EngineError::Failed)?.clone();
+        (doc_id, lid, base)
+    };
+    session.slot_mut::<PainterState>()?.active_filter =
+        Some(ActiveFilterSession { op, doc_id, layer_id, base_surface });
+
+    session.execute(CommandInvocation::new(
+        "ui.dialog.open",
+        json!({
+            "kind": kind,
+            "title": kind,
+            "title_key": title_key,
+            "confirm_command": "painter.filter.commit",
+            "preview_command": "painter.filter.preview",
+            "cancel_command": "painter.filter.cancel",
+            "show_live_preview": true,
+            "live_preview": true,
+            "fields": fields,
+            "field_specs": specs,
+            "buttons": live_filter_buttons(),
+        }),
+    ))?;
+
+    let _ = handle_filter_preview(session, &fields);
+    Ok(json!({ "opened": kind }))
+}
+
+pub fn handle_filter_preview(session: &mut Session, args: &Value) -> Result<Value> {
+    let sess = session
+        .slot::<PainterState>()?
+        .active_filter
+        .clone()
+        .ok_or_else(|| EngineError::Failed("no active filter preview session".to_string()))?;
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot
+        .active_doc_mut()
+        .filter(|d| d.id == sess.doc_id)
+        .ok_or_else(|| EngineError::Failed("target document no longer active".to_string()))?;
+    let next = eval_filter_surface(sess.op, &sess.base_surface, doc.size, doc.selection.as_ref(), args);
+    let surf = doc.raster_surface_mut(sess.layer_id).map_err(EngineError::Failed)?;
+    *surf = next;
+    doc.touch();
+    Ok(json!({ "previewed": true }))
+}
+
+pub fn handle_filter_cancel(session: &mut Session, _args: &Value) -> Result<Value> {
+    // Keep base snapshot if dialog stays open (Live Preview toggled off); drop on dialog cancel.
+    let drop_session = session.slot::<UiState>().is_ok_and(|u| u.dialogs.is_empty());
+    let restored = restore_active_filter_surface(session, drop_session);
+    Ok(json!({ "restored": restored, "dropped": drop_session }))
+}
+
+pub fn handle_filter_commit(session: &mut Session, args: &Value) -> Result<Value> {
+    let sess = session
+        .slot_mut::<PainterState>()?
+        .active_filter
+        .take()
+        .ok_or_else(|| EngineError::Failed("no active filter session to commit".to_string()))?;
+    // Restore base surface first so the upcoming undoable `applyCommit` captures pristine pre-filter state.
+    if let Ok(docs) = session.slot_mut::<PainterDocumentSlot>()
+        && let Some(doc) = docs.active_doc_mut().filter(|d| d.id == sess.doc_id)
+        && let Ok(surf) = doc.raster_surface_mut(sess.layer_id)
+    {
+        *surf = sess.base_surface;
+        doc.touch();
+    }
+    let op_key = match sess.op {
+        ActiveFilterOp::BrightnessContrast => "brightness_contrast",
+        ActiveFilterOp::Levels => "levels",
+        ActiveFilterOp::HueSaturation => "hue_saturation",
+        ActiveFilterOp::GaussianBlur => "gaussian_blur",
+        ActiveFilterOp::Sharpen => "sharpen",
+    };
+    let mut payload = args.as_object().cloned().unwrap_or_default();
+    payload.insert("op".to_string(), json!(op_key));
+    payload.insert("layer_id".to_string(), json!(sess.layer_id));
+    session.execute(CommandInvocation::new("painter.filter.applyCommit", Value::Object(payload)))?;
+    Ok(json!({ "committed": op_key }))
+}
+
+pub fn handle_filter_apply_commit(session: &mut Session, args: &Value) -> Result<Value> {
+    let op = match args.get("op").and_then(Value::as_str).unwrap_or("") {
+        "brightness_contrast" => ActiveFilterOp::BrightnessContrast,
+        "levels" => ActiveFilterOp::Levels,
+        "hue_saturation" => ActiveFilterOp::HueSaturation,
+        "gaussian_blur" => ActiveFilterOp::GaussianBlur,
+        "sharpen" => ActiveFilterOp::Sharpen,
+        other => return Err(EngineError::Failed(format!("unknown filter op `{other}`"))),
+    };
+    let (doc_id, lid) =
+        apply_direct_raster(session, |surf, size, mask| eval_filter_surface(op, surf, size, mask, args))?;
+    Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
+}
+
+pub fn handle_dialog_brightness_contrast(session: &mut Session, _args: &Value) -> Result<Value> {
+    open_filter_modal(
+        session,
+        ActiveFilterOp::BrightnessContrast,
+        "painter.adjust.bc",
+        "painter.menu.image.adj_bc",
+        json!({ "brightness": 0, "contrast": 0 }),
+        vec![
+            num_spec("brightness", "Brightness", "painter.adjust.brightness", -100.0, 100.0, 1.0),
+            num_spec("contrast", "Contrast", "painter.adjust.contrast", -100.0, 100.0, 1.0),
+        ],
+    )
+}
+
+pub fn handle_dialog_levels(session: &mut Session, _args: &Value) -> Result<Value> {
+    open_filter_modal(
+        session,
+        ActiveFilterOp::Levels,
+        "painter.adjust.levels",
+        "painter.menu.image.adj_levels",
+        json!({ "black_in": 0, "gamma": 1.0, "white_in": 255 }),
+        vec![
+            num_spec("black_in", "Black Point", "painter.adjust.black_in", 0.0, 250.0, 1.0),
+            num_spec("gamma", "Gamma", "painter.adjust.gamma", 0.1, 3.0, 0.05),
+            num_spec("white_in", "White Point", "painter.adjust.white_in", 5.0, 255.0, 1.0),
+        ],
+    )
+}
+
+pub fn handle_dialog_hue_saturation(session: &mut Session, _args: &Value) -> Result<Value> {
+    open_filter_modal(
+        session,
+        ActiveFilterOp::HueSaturation,
+        "painter.adjust.hsl",
+        "painter.menu.image.adj_hsl",
+        json!({ "hue": 0, "saturation": 0, "lightness": 0 }),
+        vec![
+            num_spec("hue", "Hue", "painter.adjust.hue", -180.0, 180.0, 1.0),
+            num_spec("saturation", "Saturation", "painter.adjust.saturation", -100.0, 100.0, 1.0),
+            num_spec("lightness", "Lightness", "painter.adjust.lightness", -100.0, 100.0, 1.0),
+        ],
+    )
+}
+
+pub fn handle_dialog_gaussian_blur(session: &mut Session, _args: &Value) -> Result<Value> {
+    open_filter_modal(
+        session,
+        ActiveFilterOp::GaussianBlur,
+        "painter.filter.blur",
+        "painter.menu.filter.blur",
+        json!({ "radius": 3.0 }),
+        vec![num_spec("radius", "Radius (px)", "painter.filter.radius", 0.0, 32.0, 0.25)],
+    )
+}
+
+pub fn handle_dialog_sharpen(session: &mut Session, _args: &Value) -> Result<Value> {
+    open_filter_modal(
+        session,
+        ActiveFilterOp::Sharpen,
+        "painter.filter.sharpen",
+        "painter.menu.filter.sharpen",
+        json!({ "amount": 80, "radius": 1.2 }),
+        vec![
+            num_spec("amount", "Amount (%)", "painter.filter.amount", 0.0, 300.0, 5.0),
+            num_spec("radius", "Radius (px)", "painter.filter.radius", 0.1, 16.0, 0.1),
+        ],
+    )
+}
+
+pub fn handle_adjust_brightness_contrast(session: &mut Session, args: &Value) -> Result<Value> {
+    let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
+        eval_filter_surface(ActiveFilterOp::BrightnessContrast, surf, size, mask, args)
+    })?;
+    Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
+}
+
+pub fn handle_adjust_levels(session: &mut Session, args: &Value) -> Result<Value> {
+    let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
+        eval_filter_surface(ActiveFilterOp::Levels, surf, size, mask, args)
+    })?;
+    Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
+}
+
+pub fn handle_adjust_hue_saturation(session: &mut Session, args: &Value) -> Result<Value> {
+    let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
+        eval_filter_surface(ActiveFilterOp::HueSaturation, surf, size, mask, args)
+    })?;
+    Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
+}
+
+pub fn handle_adjust_desaturate(session: &mut Session, _args: &Value) -> Result<Value> {
+    let (doc_id, lid) = apply_direct_raster(session, desaturate)?;
+    Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
+}
+
+pub fn handle_adjust_invert(session: &mut Session, _args: &Value) -> Result<Value> {
+    let (doc_id, lid) = apply_direct_raster(session, invert)?;
+    Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
+}
+
+pub fn handle_filter_gaussian_blur(session: &mut Session, args: &Value) -> Result<Value> {
+    let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
+        eval_filter_surface(ActiveFilterOp::GaussianBlur, surf, size, mask, args)
+    })?;
+    Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
+}
+
+pub fn handle_filter_sharpen(session: &mut Session, args: &Value) -> Result<Value> {
+    let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
+        eval_filter_surface(ActiveFilterOp::Sharpen, surf, size, mask, args)
+    })?;
+    Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
+}
+
+pub fn handle_panel_histogram(session: &mut Session, _args: &Value) -> Result<Value> {
+    let slot = session.slot::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let rgba = flatten_document(doc);
+    let hist = RgbHistogram256::from_rgba8(&rgba);
+    let bars = hist.normalized_luma_bars(32);
+    Ok(json!({
+        "sample_count": hist.sample_count,
+        "transparent_count": hist.transparent_count,
+        "mean_luma": hist.mean_luma,
+        "shadow_clip_pct": hist.shadow_clip_pct,
+        "highlight_clip_pct": hist.highlight_clip_pct,
+        "luma_bars_32": bars,
+        "bins_luma": hist.bins_luma,
+    }))
+}

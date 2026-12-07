@@ -5,14 +5,15 @@ use iced::advanced::layout::{self, Layout, Limits, Node};
 use iced::advanced::renderer::{self, Quad, Renderer as CoreRenderer};
 use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::{Clipboard, Shell, Widget};
-use iced::widget::{button, column, container, row, scrollable, slider, space, text};
+use iced::widget::{button, column, container, row, scrollable, slider, space, text, tooltip};
 use iced::{
     Alignment, Background, Border, Color, Element, Length, Point, Radians, Rectangle, Shadow, Size, Theme, mouse,
 };
 use photon_cz_engine_ui::{ButtonVariant, IconId, Rgba8};
-use photon_cz_ui_kit::{ColorPanelSpec, SwatchesPanelSpec, hsv_to_rgb};
+use photon_cz_ui_kit::{ColorPanelSpec, StudioChromeMetrics, SwatchesPanelSpec, hsv_to_rgb};
 
 use crate::kit::icon_button_enabled;
+use crate::pill::vector_icon_widget;
 use crate::studio::StudioEvent;
 use crate::theme::ThemeTokens;
 
@@ -93,14 +94,14 @@ where
 
     fn size(&self) -> Size<Length> {
         match self.field {
-            GradientField::SvBox { .. } => Size::new(Length::Fill, Length::Fixed(82.0)),
+            GradientField::SvBox { .. } => Size::new(Length::Fill, Length::Fixed(64.0)),
             GradientField::HueBar { .. } => Size::new(Length::Fill, Length::Fixed(14.0)),
         }
     }
 
     fn layout(&mut self, _tree: &mut Tree, _renderer: &Renderer, limits: &Limits) -> Node {
         let h = match self.field {
-            GradientField::SvBox { .. } => Length::Fixed(82.0),
+            GradientField::SvBox { .. } => Length::Fixed(64.0),
             GradientField::HueBar { .. } => Length::Fixed(14.0),
         };
         layout::atomic(limits, Length::Fill, h)
@@ -251,9 +252,18 @@ pub fn color_panel_body<'a>(tokens: ThemeTokens, spec: &'a ColorPanelSpec) -> El
             ..container::Style::default()
         });
 
+    let tip_pad = StudioChromeMetrics::default().tooltip_padding;
+    let swap_btn = tooltip(
+        icon_button_enabled(tokens, IconId::Swap, ButtonVariant::Ghost, true, StudioEvent::SwapColors),
+        container(text(spec.swap_label.clone()).size(tokens.raw.font_size_sm).color(tokens.text))
+            .padding(tip_pad)
+            .style(move |_| tokens.panel_style()),
+        tooltip::Position::Top,
+    );
+
     let header_bar = row![
         fg_chip,
-        icon_button_enabled(tokens, IconId::Swap, ButtonVariant::Ghost, true, StudioEvent::SwapColors),
+        swap_btn,
         bg_chip,
         space::horizontal(),
         text(spec.hex_label.clone()).size(tokens.raw.font_size_sm).color(tokens.text),
@@ -274,10 +284,10 @@ pub fn color_panel_body<'a>(tokens: ThemeTokens, spec: &'a ColorPanelSpec) -> El
         b_row,
     ]
     .spacing(5)
-    .padding([6, 8])
+    .padding(iced::Padding { top: 8.0, right: 12.0, bottom: 8.0, left: 8.0 })
     .width(Length::Fill);
 
-    scrollable(content).width(Length::Fill).height(Length::Fill).into()
+    container(content).width(Length::Fill).height(Length::Fill).into()
 }
 
 fn rgb_slider_row<'a>(
@@ -313,10 +323,24 @@ pub fn swatches_panel_body<'a>(tokens: ThemeTokens, spec: &'a SwatchesPanelSpec)
             border: Border { color: tokens.border, width: 1.0, radius: 2.0.into() },
             ..container::Style::default()
         });
-    let add_btn = button(text(spec.add_current_label.clone()).size(tokens.raw.font_size_sm))
-        .padding([3, 8])
+    let tip_pad = StudioChromeMetrics::default().tooltip_padding;
+    let add_btn = tooltip(
+        button(
+            row![
+                vector_icon_widget(IconId::NewFile, 12.0, tokens.text),
+                text(spec.add_current_label.clone()).size(tokens.raw.font_size_sm),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        )
+        .padding(tokens.raw.chip_padding())
         .style(move |_, st| tokens.button_style(st, ButtonVariant::Secondary, false))
-        .on_press(StudioEvent::AddSwatch);
+        .on_press(StudioEvent::AddSwatch),
+        container(text(spec.add_current_label.clone()).size(tokens.raw.font_size_sm).color(tokens.text))
+            .padding(tip_pad)
+            .style(move |_| tokens.panel_style()),
+        tooltip::Position::Top,
+    );
 
     let head = row![preview, space::horizontal(), add_btn].spacing(6).align_y(Alignment::Center);
 
@@ -328,18 +352,24 @@ pub fn swatches_panel_body<'a>(tokens: ThemeTokens, spec: &'a SwatchesPanelSpec)
             let active = c == spec.active_fg;
             let border_color = if active { tokens.accent } else { tokens.border };
             let border_w = if active { 2.0 } else { 1.0 };
-            let chip = button(space())
-                .width(Length::Fixed(24.0))
-                .height(Length::Fixed(20.0))
-                .padding(0)
-                .style(move |_, _| button::Style {
-                    background: Some(Background::Color(rgba(c))),
-                    text_color: Color::TRANSPARENT,
-                    border: Border { color: border_color, width: border_w, radius: 2.0.into() },
-                    shadow: Shadow::default(),
-                    snap: true,
-                })
-                .on_press(StudioEvent::SelectSwatch(c));
+            let chip = tooltip(
+                button(space())
+                    .width(Length::Fixed(24.0))
+                    .height(Length::Fixed(20.0))
+                    .padding(0)
+                    .style(move |_, _| button::Style {
+                        background: Some(Background::Color(rgba(c))),
+                        text_color: Color::TRANSPARENT,
+                        border: Border { color: border_color, width: border_w, radius: 2.0.into() },
+                        shadow: Shadow::default(),
+                        snap: true,
+                    })
+                    .on_press(StudioEvent::SelectSwatch(c)),
+                container(text(item.name.clone()).size(11.0).color(tokens.text))
+                    .padding(tip_pad)
+                    .style(move |_| tokens.panel_style()),
+                tooltip::Position::Top,
+            );
             r = r.push(chip);
         }
         grid = grid.push(r);
@@ -347,7 +377,7 @@ pub fn swatches_panel_body<'a>(tokens: ThemeTokens, spec: &'a SwatchesPanelSpec)
 
     let body = column![head, scrollable(grid).width(Length::Fill).height(Length::Fill)]
         .spacing(6)
-        .padding([6, 8])
+        .padding(iced::Padding { top: 8.0, right: 12.0, bottom: 8.0, left: 8.0 })
         .width(Length::Fill)
         .height(Length::Fill);
 

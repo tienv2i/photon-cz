@@ -13,7 +13,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 kurbo = "0.13"
 fontdb = "0.23"
+ttf-parser = "0.25"
 image = { workspace = true }
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 zip = { version = "2.6", default-features = false, features = ["flate2", "deflate-flate2"] }
 roxmltree = "0.21"
 photon-cz-engine-core = { workspace = true }

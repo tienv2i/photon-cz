@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use crate::settings::{SettingsSlot, persist_if_attached};
 use crate::{
-    ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldSpec, DialogState, Locale, LogicalWindow, Notice,
-    UiState, UiThemeMode,
+    ButtonVariant, DIALOG_TAB_FIELD_KEY, DialogButton, DialogButtonSlot, DialogFieldSpec, DialogState, DialogTabSpec,
+    Locale, LogicalWindow, Notice, UiState, UiThemeMode,
 };
 
 pub(crate) fn has_open_dialog(s: &Session) -> std::result::Result<(), String> {
@@ -162,6 +162,10 @@ pub(crate) fn cmd_dialog_open(s: &mut Session, params: &Value) -> Result<Value> 
         #[serde(default)]
         field_specs: Vec<DialogFieldSpec>,
         #[serde(default)]
+        tabs: Vec<DialogTabSpec>,
+        #[serde(default)]
+        active_tab: Option<String>,
+        #[serde(default)]
         show_live_preview: bool,
         #[serde(default)]
         live_preview: bool,
@@ -180,6 +184,8 @@ pub(crate) fn cmd_dialog_open(s: &mut Session, params: &Value) -> Result<Value> 
     let id = ui.fresh_id();
     let buttons = if p.buttons.is_empty() { default_dialog_buttons(id, &p.confirm_command) } else { p.buttons };
     let reset_fields = if p.reset_fields.is_empty() { p.fields.clone() } else { p.reset_fields };
+    let active_tab =
+        p.active_tab.filter(|id| p.tabs.iter().any(|t| &t.id == id)).or_else(|| p.tabs.first().map(|t| t.id.clone()));
     let dialog = DialogState {
         id,
         title: p.title.unwrap_or_else(|| p.kind.clone()),
@@ -189,6 +195,8 @@ pub(crate) fn cmd_dialog_open(s: &mut Session, params: &Value) -> Result<Value> 
         fields: p.fields,
         reset_fields,
         field_specs: p.field_specs,
+        tabs: p.tabs,
+        active_tab,
         show_live_preview: p.show_live_preview,
         live_preview: p.live_preview,
         preview_command: p.preview_command,
@@ -262,6 +270,16 @@ pub(crate) fn cmd_dialog_set_field(s: &mut Session, params: &Value) -> Result<Va
         let ui = s.slot_mut::<UiState>()?;
         let idx = ui.find_dialog_index(p.dialog_id)?;
         let dialog = &mut ui.dialogs[idx];
+        if p.field == DIALOG_TAB_FIELD_KEY {
+            if let Some(tab_id) = p.value.as_str()
+                && dialog.tabs.iter().any(|t| t.id == tab_id)
+            {
+                dialog.active_tab = Some(tab_id.to_string());
+                ui.bump_revision();
+            }
+            let updated = ui.dialogs[idx].clone();
+            return Ok(serde_json::to_value(updated).unwrap_or(Value::Null));
+        }
         dialog.fields.insert(p.field, p.value);
         dialog.error = None;
         let preview = dialog.live_preview.then(|| dialog.preview_command.clone()).flatten().map(|cmd| {
@@ -468,4 +486,42 @@ pub(crate) fn cmd_notice_push(s: &mut Session, params: &Value) -> Result<Value> 
     ui.notices.push(notice.clone());
     ui.bump_revision();
     Ok(serde_json::to_value(notice).unwrap_or(Value::Null))
+}
+
+pub(crate) fn cmd_debug_screenshot(s: &mut Session, params: &Value) -> Result<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        path: String,
+    }
+    let p: P = parse_params("ui.debug.screenshot", params)?;
+    if p.path.trim().is_empty() {
+        return Err(EngineError::InvalidParams {
+            command: "ui.debug.screenshot".to_string(),
+            message: "path must not be empty".to_string(),
+        });
+    }
+    let report = {
+        let ui = s.slot_mut::<UiState>()?;
+        let id = ui.fresh_id();
+        let req = crate::DebugScreenshotRequest { id, path: p.path };
+        ui.pending_screenshot = Some(req.clone());
+        ui.bump_revision();
+        req
+    };
+    s.bump_revision();
+    Ok(serde_json::to_value(report).unwrap_or(Value::Null))
+}
+
+pub(crate) fn cmd_debug_complete_screenshot(s: &mut Session, params: &Value) -> Result<Value> {
+    let report: crate::DebugScreenshotReport = parse_params("ui.debug.completeScreenshot", params)?;
+    {
+        let ui = s.slot_mut::<UiState>()?;
+        if ui.pending_screenshot.as_ref().is_some_and(|r| r.id == report.id) {
+            ui.pending_screenshot = None;
+        }
+        ui.last_screenshot = Some(report.clone());
+        ui.bump_revision();
+    }
+    s.bump_revision();
+    Ok(serde_json::to_value(report).unwrap_or(Value::Null))
 }

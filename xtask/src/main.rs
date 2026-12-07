@@ -12,6 +12,8 @@ struct InstallTarget {
     bin: &'static str,
     label: &'static str,
     desktop: bool,
+    icon_svg: Option<&'static str>,
+    categories: &'static str,
 }
 
 const TARGETS: &[InstallTarget] = &[
@@ -21,6 +23,8 @@ const TARGETS: &[InstallTarget] = &[
         bin: "photoncz-viewer-launcher",
         label: "PhotonCZ Viewer",
         desktop: true,
+        icon_svg: Some("assets/icons/photoncz-viewer.svg"),
+        categories: "Graphics;Viewer;Photography;",
     },
     InstallTarget {
         key: "viewer-iced",
@@ -28,6 +32,8 @@ const TARGETS: &[InstallTarget] = &[
         bin: "photoncz-viewer-iced-wgpu",
         label: "PhotonCZ Viewer (iced+wgpu)",
         desktop: false,
+        icon_svg: None,
+        categories: "Graphics;Viewer;",
     },
     InstallTarget {
         key: "viewer-egui",
@@ -35,6 +41,8 @@ const TARGETS: &[InstallTarget] = &[
         bin: "photoncz-viewer-egui-glow",
         label: "PhotonCZ Viewer (egui+glow)",
         desktop: false,
+        icon_svg: None,
+        categories: "Graphics;Viewer;",
     },
     InstallTarget {
         key: "iced",
@@ -42,6 +50,8 @@ const TARGETS: &[InstallTarget] = &[
         bin: "photon-cz-gui",
         label: "PhotonCZ Viewer (iced+wgpu)",
         desktop: false,
+        icon_svg: None,
+        categories: "Graphics;Viewer;",
     },
     InstallTarget {
         key: "egui-wgpu",
@@ -49,6 +59,8 @@ const TARGETS: &[InstallTarget] = &[
         bin: "photon-cz-egui-wgpu",
         label: "PhotonCZ Viewer (egui+wgpu)",
         desktop: false,
+        icon_svg: None,
+        categories: "Graphics;Viewer;",
     },
     InstallTarget {
         key: "egui-glow",
@@ -56,6 +68,8 @@ const TARGETS: &[InstallTarget] = &[
         bin: "photon-cz-egui-glow",
         label: "PhotonCZ Viewer (egui+glow)",
         desktop: false,
+        icon_svg: None,
+        categories: "Graphics;Viewer;",
     },
     InstallTarget {
         key: "painter",
@@ -63,6 +77,8 @@ const TARGETS: &[InstallTarget] = &[
         bin: "photoncz-painter",
         label: "PhotonCZ Painter",
         desktop: true,
+        icon_svg: Some("assets/icons/photoncz-painter.svg"),
+        categories: "Graphics;2DGraphics;RasterGraphics;Photography;",
     },
     InstallTarget {
         key: "cli",
@@ -70,6 +86,8 @@ const TARGETS: &[InstallTarget] = &[
         bin: "photon-cz-cli",
         label: "Photon CZ CLI",
         desktop: false,
+        icon_svg: None,
+        categories: "",
     },
 ];
 
@@ -278,24 +296,44 @@ fn remove_desktop_entry(target: &InstallTarget) -> Result<(), String> {
     let Ok(home) = std::env::var("HOME") else {
         return Ok(());
     };
-    let path = PathBuf::from(home).join(".local/share/applications").join(format!("{}.desktop", target.bin));
+    let path = PathBuf::from(&home).join(".local/share/applications").join(format!("{}.desktop", target.bin));
     if path.exists() {
         std::fs::remove_file(&path).map_err(|e| e.to_string())?;
         println!("removed desktop entry {}", path.display());
+    }
+    let icon_path =
+        PathBuf::from(&home).join(".local/share/icons/hicolor/scalable/apps").join(format!("{}.svg", target.bin));
+    if icon_path.exists() {
+        std::fs::remove_file(&icon_path).map_err(|e| e.to_string())?;
+        println!("removed icon {}", icon_path.display());
     }
     Ok(())
 }
 
 fn write_desktop_entry(target: &InstallTarget, bin_dir: &std::path::Path) -> Result<(), String> {
     let home = std::env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
-    let dir = PathBuf::from(home).join(".local/share/applications");
+    let dir = PathBuf::from(&home).join(".local/share/applications");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
+    let mut icon_value = "image-x-generic".to_string();
+    if let Some(rel_svg) = target.icon_svg {
+        let src = PathBuf::from(rel_svg);
+        if src.exists() {
+            let icon_dir = PathBuf::from(&home).join(".local/share/icons/hicolor/scalable/apps");
+            std::fs::create_dir_all(&icon_dir).map_err(|e| e.to_string())?;
+            let dst = icon_dir.join(format!("{}.svg", target.bin));
+            std::fs::copy(&src, &dst).map_err(|e| e.to_string())?;
+            println!("installed icon {}", dst.display());
+            icon_value = target.bin.to_string();
+        }
+    }
+
     let path = dir.join(format!("{}.desktop", target.bin));
     let full_bin = bin_dir.join(exe_name(target.bin));
     let bin_str = full_bin.display();
     let body = format!(
-        "[Desktop Entry]\nType=Application\nName={}\nIcon=image-x-generic\nTryExec={}\nExec={} %f\nTerminal=false\nCategories=Graphics;Viewer;\nMimeType=image/png;image/apng;image/jpeg;image/webp;image/gif;image/bmp;image/x-bmp;image/x-ms-bmp;image/tiff;image/avif;image/avif-sequence;image/heic;image/heic-sequence;image/heif;image/heif-sequence;image/icns;image/x-icns;image/vnd.microsoft.icon;image/x-icon;\n",
-        target.label, bin_str, bin_str
+        "[Desktop Entry]\nType=Application\nName={}\nIcon={}\nStartupWMClass={}\nTryExec={}\nExec={} %f\nTerminal=false\nCategories={}\nMimeType=image/png;image/apng;image/jpeg;image/webp;image/gif;image/bmp;image/x-bmp;image/x-ms-bmp;image/tiff;image/avif;image/avif-sequence;image/heic;image/heic-sequence;image/heif;image/heif-sequence;image/icns;image/x-icns;image/vnd.microsoft.icon;image/x-icon;\n",
+        target.label, icon_value, target.bin, bin_str, bin_str, target.categories
     );
     std::fs::write(&path, body).map_err(|e| e.to_string())?;
     println!("wrote desktop entry {}", path.display());
@@ -348,8 +386,10 @@ fn refresh_desktop_db() {
     let Ok(home) = std::env::var("HOME") else {
         return;
     };
-    let dir = PathBuf::from(home).join(".local/share/applications");
+    let dir = PathBuf::from(&home).join(".local/share/applications");
     let _ = Command::new("update-desktop-database").arg(&dir).status();
+    let icon_theme = PathBuf::from(&home).join(".local/share/icons/hicolor");
+    let _ = Command::new("gtk-update-icon-cache").args(["-f", "-t"]).arg(&icon_theme).status();
 }
 
 fn run_cmd(bin: &str, args: &[&str]) -> Result<(), String> {

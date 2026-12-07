@@ -1,6 +1,8 @@
 //! RGBA8 image encoding and 90-degree rotation helpers (`L1`, zero GUI).
 
-use std::io::Cursor;
+use std::fs;
+use std::io::{Cursor, Write};
+use std::path::Path;
 
 use image::codecs::bmp::BmpEncoder;
 use image::codecs::jpeg::JpegEncoder;
@@ -12,6 +14,30 @@ use image::{ExtendedColorType, ImageEncoder, RgbaImage};
 use photon_cz_engine_core::{EngineError, Result};
 
 pub const EXPORT_FORMATS: &[&str] = &["png", "jpeg", "webp", "bmp", "tiff"];
+
+/// Writes raw straight-alpha RGBA8 pixels to a PNG file (creating parent directories if absent).
+pub fn save_rgba8_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<usize> {
+    let img = RgbaImage::from_raw(width, height, rgba.to_vec())
+        .ok_or_else(|| EngineError::Failed("screenshot RGBA8 buffer dimension mismatch".to_string()))?;
+    let bytes = encode_rgba_image(&img, "png", 100)?;
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| EngineError::Failed(format!("failed creating `{}`: {e}", parent.display())))?;
+    }
+    let tmp = path.with_extension("png.tmp");
+    {
+        let mut f = fs::File::create(&tmp)
+            .map_err(|e| EngineError::Failed(format!("failed creating `{}`: {e}", tmp.display())))?;
+        f.write_all(&bytes)
+            .and_then(|()| f.flush())
+            .map_err(|e| EngineError::Failed(format!("failed writing `{}`: {e}", tmp.display())))?;
+    }
+    fs::rename(&tmp, path)
+        .map_err(|e| EngineError::Failed(format!("failed moving `{}` into place: {e}", path.display())))?;
+    Ok(bytes.len())
+}
 
 /// Rotates an [`RgbaImage`] clockwise by `quadrant * 90` degrees (`quadrant % 4`).
 pub fn rotate_rgba_quadrant(img: RgbaImage, quadrant: u32) -> RgbaImage {

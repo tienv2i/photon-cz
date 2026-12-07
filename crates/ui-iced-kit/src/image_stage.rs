@@ -169,17 +169,37 @@ impl<'a, Message: 'a> From<ImageStage> for Element<'a, Message> {
     }
 }
 
-/// Non-destructive canvas overlay rendered over [`InteractiveImageStage`] (selections, marquee/crop drag).
+/// Anchor or Bézier control handle marker in normalized image UV coordinates `[0..1]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StageAnchorMarker {
+    pub pos_uv: [f32; 2],
+    pub selected: bool,
+    pub is_handle: bool,
+}
+
+/// Non-destructive canvas overlay rendered over [`InteractiveImageStage`] (selections, marquee/crop drag, vector nodes, gradient vector).
 #[derive(Clone, Debug, Default)]
 pub struct StageOverlay {
-    /// Active selection contour image (`doc_width x doc_height` RGBA8).
+    /// Active selection contour image fallback (`doc_width x doc_height` RGBA8).
     pub selection_outline: Option<Handle>,
+    /// Vector selection boundary edge runs in normalized image UVs `([u0, v0], [u1, v1])`.
+    pub selection_edges_uv: Vec<([f32; 2], [f32; 2])>,
     /// Live rubber-band box in normalized image UVs `[u0, v0, u1, v1]`.
     pub preview_rect_uv: Option<[f32; 4]>,
+    /// Live rubber-band line in normalized image UVs `([u0, v0], [u1, v1])` (e.g. Gradient tool).
+    pub preview_line_uv: Option<([f32; 2], [f32; 2])>,
     /// Live Lasso polyline points in normalized image UVs `[u, v]`.
     pub preview_poly_uv: Vec<[f32; 2]>,
+    /// Vector Bézier handle arms and guide lines in normalized image UVs.
+    pub vector_lines_uv: Vec<([f32; 2], [f32; 2])>,
+    /// Vector anchor and handle markers in normalized image UVs.
+    pub vector_markers_uv: Vec<StageAnchorMarker>,
     /// Highlight color for rubber-band borders.
     pub accent: Option<Color>,
+    /// Quick Mask tint image (`doc_width x doc_height` RGBA8) drawn above the canvas, below selection/vector overlays.
+    pub quick_mask_overlay: Option<Handle>,
+    /// Clone Stamp source anchor in normalized image UVs (crosshair + ring reticle).
+    pub clone_source_uv: Option<[f32; 2]>,
 }
 
 #[derive(Default)]
@@ -358,6 +378,43 @@ impl<'a, Message: 'a> From<InteractiveImageStage<'a, Message>> for Element<'a, M
     }
 }
 
+/// Maps normalized image UVs to rotated stage screen coordinates (matches `draw_image` rotation about the image center).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UvMap {
+    pub cx: f32,
+    pub cy: f32,
+    pub draw_w: f32,
+    pub draw_h: f32,
+    pub cos: f32,
+    pub sin: f32,
+}
+
+impl UvMap {
+    /// Builds the map for `stage` drawn inside `bounds` (screen space).
+    pub fn new(stage: &ImageStage, bounds: Rectangle) -> Self {
+        let (sin, cos) = stage.rad.sin_cos();
+        Self {
+            cx: bounds.x + bounds.width * 0.5 + stage.pan[0],
+            cy: bounds.y + bounds.height * 0.5 + stage.pan[1],
+            draw_w: stage.draw_w,
+            draw_h: stage.draw_h,
+            cos,
+            sin,
+        }
+    }
+
+    /// Maps `[u, v]` (0..=1) to rotated screen `(x, y)`.
+    pub fn map(&self, uv: [f32; 2]) -> (f32, f32) {
+        let dx = (uv[0] - 0.5) * self.draw_w;
+        let dy = (uv[1] - 0.5) * self.draw_h;
+        (self.cx + dx * self.cos - dy * self.sin, self.cy + dx * self.sin + dy * self.cos)
+    }
+
+    fn is_rotated(&self) -> bool {
+        self.sin.abs() > 1e-4
+    }
+}
+
 fn draw_stage_overlay<Renderer>(
     renderer: &mut Renderer,
     stage: &ImageStage,
@@ -371,40 +428,48 @@ fn draw_stage_overlay<Renderer>(
     let img_y = bounds.y + (bounds.height - stage.draw_h) * 0.5 + stage.pan[1];
     let img_bounds = Rectangle::new(Point::new(img_x, img_y), Size::new(stage.draw_w, stage.draw_h));
     let border_col = overlay.accent.unwrap_or_else(|| Color::from_rgb(0.35, 0.68, 1.0));
+    let m = UvMap::new(stage, bounds);
 
     renderer.with_layer(clip, |renderer| {
-        if let Some(sel_handle) = &overlay.selection_outline {
-            renderer.draw_image(
-                RenderImage {
-                    handle: sel_handle.clone(),
-                    border_radius: Default::default(),
-                    filter_method: image::FilterMethod::Nearest,
-                    rotation: Radians(stage.rad),
-                    opacity: 1.0,
-                    snap: true,
-                },
-                img_bounds,
-                clip,
-            );
+        if let Some(mask) = &overlay.quick_mask_overlay {
+            draw_rotated_image(renderer, mask, stage.rad, img_bounds, clip);
+        }
+        if overlay.selection_edges_uv.is_empty() {
+            if let Some(sel_handle) = &overlay.selection_outline {
+                draw_rotated_image(renderer, sel_handle, stage.rad, img_bounds, clip);
+            }
+        } else {
+            for &(a, b) in &overlay.selection_edges_uv {
+                draw_selection_edge(renderer, &m, a, b, clip);
+            }
         }
         if let Some([u0, v0, u1, v1]) = overlay.preview_rect_uv {
-            let rx0 = img_x + u0.min(u1) * stage.draw_w;
-            let ry0 = img_y + v0.min(v1) * stage.draw_h;
-            let rw = (u1 - u0).abs() * stage.draw_w;
-            let rh = (v1 - v0).abs() * stage.draw_h;
-            renderer.fill_quad(
-                Quad {
-                    bounds: Rectangle::new(Point::new(rx0, ry0), Size::new(rw.max(1.0), rh.max(1.0))),
-                    border: Border { color: border_col, width: 1.5, radius: 0.0.into() },
-                    shadow: Shadow::default(),
-                    snap: true,
-                },
-                Color::from_rgba(border_col.r, border_col.g, border_col.b, 0.10),
-            );
+            if m.is_rotated() {
+                let (l, r, t, b) = (u0.min(u1), u0.max(u1), v0.min(v1), v0.max(v1));
+                let corners = [[l, t], [r, t], [r, b], [l, b], [l, t]];
+                for pair in corners.windows(2) {
+                    draw_uv_segment(renderer, &m, pair[0], pair[1], border_col);
+                }
+            } else {
+                let (rx0, ry0) = m.map([u0.min(u1), v0.min(v1)]);
+                let rw = (u1 - u0).abs() * stage.draw_w;
+                let rh = (v1 - v0).abs() * stage.draw_h;
+                renderer.fill_quad(
+                    Quad {
+                        bounds: Rectangle::new(Point::new(rx0, ry0), Size::new(rw.max(1.0), rh.max(1.0))),
+                        border: Border { color: border_col, width: 1.5, radius: 0.0.into() },
+                        shadow: Shadow::default(),
+                        snap: true,
+                    },
+                    Color::from_rgba(border_col.r, border_col.g, border_col.b, 0.10),
+                );
+            }
         }
-        for &[u, v] in &overlay.preview_poly_uv {
-            let px = img_x + u * stage.draw_w;
-            let py = img_y + v * stage.draw_h;
+        for pair in overlay.preview_poly_uv.windows(2) {
+            draw_uv_segment(renderer, &m, pair[0], pair[1], border_col);
+        }
+        for &uv in &overlay.preview_poly_uv {
+            let (px, py) = m.map(uv);
             renderer.fill_quad(
                 Quad {
                     bounds: Rectangle::new(Point::new(px - 2.0, py - 2.0), Size::new(4.0, 4.0)),
@@ -415,14 +480,229 @@ fn draw_stage_overlay<Renderer>(
                 Color::WHITE,
             );
         }
+        if let Some((a, b)) = overlay.preview_line_uv {
+            draw_uv_segment(renderer, &m, a, b, border_col);
+            draw_uv_marker(renderer, &m, a, 7.0, true, border_col);
+            draw_uv_marker(renderer, &m, b, 7.0, false, border_col);
+        }
+        for &(a, b) in &overlay.vector_lines_uv {
+            draw_uv_segment(renderer, &m, a, b, Color::from_rgba(border_col.r, border_col.g, border_col.b, 0.85));
+        }
+        for marker in &overlay.vector_markers_uv {
+            let size = if marker.is_handle { 6.0 } else { 7.0 };
+            draw_uv_marker(renderer, &m, marker.pos_uv, size, marker.selected, border_col);
+        }
+        if let Some(uv) = overlay.clone_source_uv {
+            draw_clone_reticle(renderer, &m, uv);
+        }
     });
+}
+
+fn draw_rotated_image<Renderer>(renderer: &mut Renderer, handle: &Handle, rad: f32, bounds: Rectangle, clip: Rectangle)
+where
+    Renderer: ImageRenderer<Handle = Handle> + CoreRenderer,
+{
+    renderer.draw_image(
+        RenderImage {
+            handle: handle.clone(),
+            border_radius: Default::default(),
+            filter_method: image::FilterMethod::Nearest,
+            rotation: Radians(rad),
+            opacity: 1.0,
+            snap: true,
+        },
+        bounds,
+        clip,
+    );
+}
+
+fn dot<Renderer: CoreRenderer>(renderer: &mut Renderer, x: f32, y: f32, size: f32, color: Color) {
+    renderer.fill_quad(
+        Quad {
+            bounds: Rectangle::new(Point::new(x - size * 0.5, y - size * 0.5), Size::new(size, size)),
+            border: Border::default(),
+            shadow: Shadow::default(),
+            snap: false,
+        },
+        color,
+    );
+}
+
+/// Crosshair + ring reticle marking the Clone Stamp source.
+fn draw_clone_reticle<Renderer: CoreRenderer>(renderer: &mut Renderer, m: &UvMap, uv: [f32; 2]) {
+    let (px, py) = m.map(uv);
+    let dark = Color::from_rgba8(18, 20, 26, 0.95);
+    let light = Color::WHITE;
+    let ring = 6.0_f32;
+    for (w, col) in [(3.0_f32, dark), (1.5, light)] {
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle::new(Point::new(px - ring, py - ring), Size::new(ring * 2.0, ring * 2.0)),
+                border: Border { color: col, width: w * 0.5 + 0.5, radius: ring.into() },
+                shadow: Shadow::default(),
+                snap: false,
+            },
+            Color::TRANSPARENT,
+        );
+    }
+    for i in -12_i32..=12 {
+        if i.abs() <= 3 {
+            continue;
+        }
+        let t = i as f32;
+        dot(renderer, px + t, py, 2.5, dark);
+        dot(renderer, px, py + t, 2.5, dark);
+    }
+    for i in -12_i32..=12 {
+        if i.abs() <= 3 {
+            continue;
+        }
+        let t = i as f32;
+        dot(renderer, px + t, py, 1.2, light);
+        dot(renderer, px, py + t, 1.2, light);
+    }
+}
+
+fn draw_selection_edge<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    m: &UvMap,
+    a: [f32; 2],
+    b: [f32; 2],
+    clip: Rectangle,
+) {
+    let dark = Color::from_rgba8(18, 20, 26, 0.92);
+    let light = Color::from_rgba8(255, 255, 255, 0.96);
+    if m.is_rotated() {
+        let (x0, y0) = m.map(a);
+        let (x1, y1) = m.map(b);
+        let dist = (x1 - x0).hypot(y1 - y0);
+        let steps = (dist / 1.5).ceil().clamp(1.0, 512.0) as usize;
+        for i in 0..=steps {
+            let t = (i as f32) / (steps as f32);
+            let (px, py) = (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+            let on = ((t * dist / 5.0) as usize).is_multiple_of(2);
+            dot(renderer, px, py, 1.5, if on { light } else { dark });
+        }
+        return;
+    }
+    let (x0, y0) = m.map(a);
+    let (x1, y1) = m.map(b);
+    let (x0, y0, x1, y1) = (x0.round(), y0.round(), x1.round(), y1.round());
+    let horizontal = (y1 - y0).abs() <= (x1 - x0).abs();
+    let thickness = 1.5_f32;
+    let dash = 5.0_f32;
+    let period = 10.0_f32;
+
+    let (rx, ry, rw, rh) = if horizontal {
+        let sx = x0.min(x1);
+        let len = (x1 - x0).abs().max(1.0);
+        (sx, y0 - thickness * 0.5, len, thickness)
+    } else {
+        let sy = y0.min(y1);
+        let len = (y1 - y0).abs().max(1.0);
+        (x0 - thickness * 0.5, sy, thickness, len)
+    };
+    let full_rect = Rectangle::new(Point::new(rx, ry), Size::new(rw, rh));
+    if full_rect.intersection(&clip).is_none() {
+        return;
+    }
+    renderer
+        .fill_quad(Quad { bounds: full_rect, border: Border::default(), shadow: Shadow::default(), snap: true }, dark);
+
+    let span = if horizontal { rw } else { rh };
+    if span < 3.0 {
+        return;
+    }
+    let mut pos = 0.0_f32;
+    let mut count = 0usize;
+    while pos < span && count < 256 {
+        let dlen = dash.min(span - pos);
+        let drect = if horizontal {
+            Rectangle::new(Point::new(rx + pos, ry), Size::new(dlen, thickness))
+        } else {
+            Rectangle::new(Point::new(rx, ry + pos), Size::new(thickness, dlen))
+        };
+        renderer
+            .fill_quad(Quad { bounds: drect, border: Border::default(), shadow: Shadow::default(), snap: true }, light);
+        pos += period;
+        count += 1;
+    }
+}
+
+fn draw_uv_segment<Renderer: CoreRenderer>(renderer: &mut Renderer, m: &UvMap, a: [f32; 2], b: [f32; 2], color: Color) {
+    let (x0, y0) = m.map(a);
+    let (x1, y1) = m.map(b);
+    let dist = (x1 - x0).hypot(y1 - y0);
+    let steps = (dist / 3.0).ceil().clamp(1.0, 96.0) as usize;
+    for i in 0..=steps {
+        let t = (i as f32) / (steps as f32);
+        dot(renderer, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 1.5, color);
+    }
+}
+
+fn draw_uv_marker<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    m: &UvMap,
+    uv: [f32; 2],
+    size: f32,
+    selected: bool,
+    accent: Color,
+) {
+    let (px, py) = m.map(uv);
+    let half = size * 0.5;
+    renderer.fill_quad(
+        Quad {
+            bounds: Rectangle::new(Point::new(px - half, py - half), Size::new(size, size)),
+            border: Border {
+                color: if selected { Color::WHITE } else { accent },
+                width: 1.5,
+                radius: if selected { 0.0.into() } else { (size * 0.5).into() },
+            },
+            shadow: Shadow::default(),
+            snap: true,
+        },
+        if selected { accent } else { Color::WHITE },
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use iced::{Point, Size};
 
-    use super::StageCoordSpace;
+    use super::{ImageStage, StageCoordSpace, UvMap};
+    use iced::Rectangle;
+
+    #[test]
+    fn uv_round_trips_through_rotation_and_to_doc() {
+        for deg in [0.0_f32, 30.0, 90.0, -45.0] {
+            let rad = deg.to_radians();
+            let bounds = Rectangle::new(Point::new(0.0, 0.0), Size::new(1000.0, 800.0));
+            let stage = ImageStage {
+                overview: iced::advanced::image::Handle::from_rgba(1, 1, vec![0u8; 4]),
+                draw_w: 400.0,
+                draw_h: 200.0,
+                pan: [40.0, -20.0],
+                rad,
+                tiles: Vec::new(),
+            };
+            let m = UvMap::new(&stage, bounds);
+            let space = StageCoordSpace {
+                stage_size: bounds.size(),
+                draw_w: 400.0,
+                draw_h: 200.0,
+                pan: [40.0, -20.0],
+                rad,
+                doc_width: 200,
+                doc_height: 100,
+            };
+            for uv in [[0.0, 0.0], [1.0, 0.0], [0.25, 0.8], [0.5, 0.5]] {
+                let (x, y) = m.map(uv);
+                let d = space.to_doc(Point::new(x, y));
+                assert!((d[0] - f64::from(uv[0]) * 200.0).abs() < 1e-2, "{deg} {uv:?} {d:?}");
+                assert!((d[1] - f64::from(uv[1]) * 100.0).abs() < 1e-2, "{deg} {uv:?} {d:?}");
+            }
+        }
+    }
 
     #[test]
     fn stage_to_doc_maps_center_and_corners_with_pan_and_zoom() {

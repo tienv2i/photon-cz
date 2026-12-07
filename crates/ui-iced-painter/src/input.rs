@@ -1,0 +1,491 @@
+//! Pointer / canvas interaction dispatch.
+
+use iced::{Task, mouse};
+use photon_cz_engine::{CommandInvocation, PainterState, PainterTool};
+use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+use crate::PainterApp;
+use crate::components::workspace::PainterMsg;
+
+impl PainterApp {
+    pub(crate) fn handle_stage_pointer(&mut self, ev: StagePointerEvent) -> Task<PainterMsg> {
+        if self.system_dialogs.is_open() {
+            return Task::none();
+        }
+        if self.open_menu_id.is_some() {
+            if matches!(ev.kind, StagePointerKind::Pressed(_)) {
+                self.open_menu_id = None;
+                self.hovered_submenu_id = None;
+                self.refresh_snapshot();
+            }
+            return Task::none();
+        }
+        match ev.kind {
+            StagePointerKind::Pressed(btn) => self.on_stage_press(btn, ev),
+            StagePointerKind::Moved => self.on_stage_move(ev),
+            StagePointerKind::Released(btn) => self.on_stage_release(btn),
+            StagePointerKind::Scrolled(delta) => self.handle_canvas_scroll(delta),
+        }
+    }
+
+    pub(crate) fn on_stage_press(&mut self, btn: mouse::Button, ev: StagePointerEvent) -> Task<PainterMsg> {
+        self.last_pointer = Some(ev.stage_pos);
+        self.last_doc_pointer = Some(ev.doc_pos);
+        if btn == mouse::Button::Middle
+            || (btn == mouse::Button::Left && self.snapshot.active_tool == PainterTool::Hand)
+        {
+            self.panning = true;
+            return Task::none();
+        }
+        if btn == mouse::Button::Right && self.snapshot.active_tool == PainterTool::Zoom {
+            self.exec(
+                "canvas.zoom",
+                CommandInvocation::new("painter.view.zoomStep", serde_json::json!({ "delta": -120.0 })),
+            );
+            return Task::none();
+        }
+        if btn != mouse::Button::Left {
+            return Task::none();
+        }
+        match self.snapshot.active_tool {
+            PainterTool::Brush | PainterTool::Eraser => {
+                self.painting = true;
+                self.exec(
+                    "canvas.stroke.begin",
+                    CommandInvocation::new(
+                        "painter.stroke.begin",
+                        serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                    ),
+                );
+            }
+            PainterTool::Move => {
+                self.moving_layer = true;
+                self.exec(
+                    "canvas.move.begin",
+                    CommandInvocation::new("painter.layer.moveBegin", serde_json::json!({})),
+                );
+            }
+            PainterTool::PathSelect => {
+                let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+                let tol = (10.0 / f64::from(zoom)).clamp(4.0, 48.0);
+                self.exec(
+                    "canvas.path.node_begin",
+                    CommandInvocation::new(
+                        "painter.path.moveNodeBegin",
+                        serde_json::json!({
+                            "x": ev.doc_pos[0],
+                            "y": ev.doc_pos[1],
+                            "tolerance": tol,
+                            "break_smooth": self.modifiers.alt(),
+                        }),
+                    ),
+                );
+                let hit = self
+                    .session
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.active_path_edit.is_some()))
+                    .unwrap_or(false);
+                if hit {
+                    self.editing_path_node = true;
+                } else {
+                    self.moving_layer = true;
+                    self.exec(
+                        "canvas.move.begin",
+                        CommandInvocation::new("painter.layer.moveBegin", serde_json::json!({})),
+                    );
+                }
+            }
+            PainterTool::MarqueeRect | PainterTool::Crop | PainterTool::Shape | PainterTool::Gradient => {
+                self.drag_box = Some((self.snapshot.active_tool, ev.doc_pos, ev.doc_pos));
+                if self.snapshot.active_tool == PainterTool::Crop {
+                    self.crop_draft = None;
+                }
+            }
+            PainterTool::Pen => {
+                let close_snap = self.snapshot.pen_points.first().filter(|&&[fx, fy]| {
+                    self.snapshot.pen_points.len() >= 3 && (ev.doc_pos[0] - fx).hypot(ev.doc_pos[1] - fy) <= 10.0
+                });
+                if close_snap.is_some() {
+                    self.exec(
+                        "canvas.pen.close",
+                        CommandInvocation::new("painter.pen.close", serde_json::json!({ "closed": true })),
+                    );
+                } else {
+                    self.exec(
+                        "canvas.pen.add",
+                        CommandInvocation::new(
+                            "painter.pen.addPoint",
+                            serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                        ),
+                    );
+                }
+            }
+            PainterTool::Type => {
+                self.exec(
+                    "canvas.type",
+                    CommandInvocation::new(
+                        "painter.dialog.type",
+                        serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                    ),
+                );
+            }
+            PainterTool::Lasso => {
+                self.lasso_pts.clear();
+                self.lasso_pts.push(ev.doc_pos);
+            }
+            PainterTool::QuickSelect => {
+                self.quick_select_pts.clear();
+                self.quick_select_pts.push(ev.doc_pos);
+            }
+            PainterTool::CloneStamp => {
+                if self.modifiers.alt() {
+                    self.exec(
+                        "canvas.retouch.source",
+                        CommandInvocation::new(
+                            "painter.retouch.set_source",
+                            serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                        ),
+                    );
+                } else {
+                    self.begin_retouch_stroke("clone_stamp", ev.doc_pos);
+                }
+            }
+            PainterTool::SpotHealing => self.begin_retouch_stroke("spot_healing", ev.doc_pos),
+            PainterTool::Blur => self.begin_retouch_stroke("blur", ev.doc_pos),
+            PainterTool::Dodge => self.begin_retouch_stroke("dodge", ev.doc_pos),
+            PainterTool::RotateView => {
+                self.rotating_view = true;
+            }
+            PainterTool::FillBucket => {
+                self.exec(
+                    "canvas.fill",
+                    CommandInvocation::new(
+                        "painter.tool.fill",
+                        serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                    ),
+                );
+            }
+            PainterTool::Eyedropper => {
+                self.eyedropping = true;
+                self.exec(
+                    "canvas.eyedrop",
+                    CommandInvocation::new(
+                        "painter.tool.eyedrop",
+                        serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                    ),
+                );
+            }
+            PainterTool::Zoom => {
+                self.exec(
+                    "canvas.zoom",
+                    CommandInvocation::new("painter.view.zoomStep", serde_json::json!({ "delta": 120.0 })),
+                );
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    pub(crate) fn on_stage_move(&mut self, ev: StagePointerEvent) -> Task<PainterMsg> {
+        let prev_doc = self.last_doc_pointer.replace(ev.doc_pos);
+        if let Some(prev) = self.last_pointer.replace(ev.stage_pos) {
+            if self.panning {
+                let dx = ev.stage_pos.x - prev.x;
+                let dy = ev.stage_pos.y - prev.y;
+                if dx.abs() > 0.1 || dy.abs() > 0.1 {
+                    self.exec(
+                        "pan",
+                        CommandInvocation::new("painter.view.pan", serde_json::json!({ "dx": dx, "dy": dy })),
+                    );
+                }
+                return Task::none();
+            }
+            if self.rotating_view {
+                self.step_rotate_view(prev, ev.stage_pos, ev.stage_size);
+                return Task::none();
+            }
+        }
+        if self.painting {
+            self.exec(
+                "canvas.stroke.move",
+                CommandInvocation::new(
+                    "painter.stroke.move",
+                    serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                ),
+            );
+        } else if self.retouching {
+            self.exec(
+                "canvas.retouch.move",
+                CommandInvocation::new(
+                    "painter.retouch.move",
+                    serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                ),
+            );
+        } else if self.editing_path_node {
+            self.exec(
+                "canvas.path.node_step",
+                CommandInvocation::new(
+                    "painter.path.moveNodeStep",
+                    serde_json::json!({
+                        "x": ev.doc_pos[0],
+                        "y": ev.doc_pos[1],
+                        "break_smooth": self.modifiers.alt(),
+                    }),
+                ),
+            );
+        } else if self.moving_layer
+            && let Some(prev) = prev_doc
+        {
+            let dx = ev.doc_pos[0] - prev[0];
+            let dy = ev.doc_pos[1] - prev[1];
+            if dx.abs() > 0.05 || dy.abs() > 0.05 {
+                self.exec(
+                    "canvas.move.step",
+                    CommandInvocation::new("painter.layer.moveStep", serde_json::json!({ "dx": dx, "dy": dy })),
+                );
+            }
+        } else if let Some((tool, start, end)) = &mut self.drag_box {
+            *end = constrain_drag_end(*tool, *start, ev.doc_pos, self.modifiers.shift());
+        } else if !self.lasso_pts.is_empty() {
+            let push = self
+                .lasso_pts
+                .last()
+                .is_none_or(|&[lx, ly]| (ev.doc_pos[0] - lx).powi(2) + (ev.doc_pos[1] - ly).powi(2) >= 9.0);
+            if push {
+                self.lasso_pts.push(ev.doc_pos);
+            }
+        } else if !self.quick_select_pts.is_empty() {
+            let push = self
+                .quick_select_pts
+                .last()
+                .is_none_or(|&[lx, ly]| (ev.doc_pos[0] - lx).powi(2) + (ev.doc_pos[1] - ly).powi(2) >= 9.0);
+            if push {
+                self.quick_select_pts.push(ev.doc_pos);
+            }
+        } else if self.eyedropping {
+            self.exec(
+                "canvas.eyedrop.drag",
+                CommandInvocation::new(
+                    "painter.tool.eyedrop",
+                    serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                ),
+            );
+        }
+        Task::none()
+    }
+
+    pub(crate) fn on_stage_release(&mut self, _btn: mouse::Button) -> Task<PainterMsg> {
+        self.panning = false;
+        self.rotating_view = false;
+        self.eyedropping = false;
+        if self.painting {
+            self.painting = false;
+            self.exec("canvas.stroke.end", CommandInvocation::new("painter.stroke.end", serde_json::json!({})));
+        }
+        if self.retouching {
+            self.retouching = false;
+            self.exec("canvas.retouch.end", CommandInvocation::new("painter.retouch.end", serde_json::json!({})));
+        }
+        if self.editing_path_node {
+            self.editing_path_node = false;
+            self.exec(
+                "canvas.path.node_end",
+                CommandInvocation::new("painter.path.moveNodeEnd", serde_json::json!({})),
+            );
+        }
+        if self.moving_layer {
+            self.moving_layer = false;
+            self.exec("canvas.move.end", CommandInvocation::new("painter.layer.moveEnd", serde_json::json!({})));
+        }
+        if let Some((tool, a, b)) = self.drag_box.take() {
+            let bw = (b[0] - a[0]).abs();
+            let bh = (b[1] - a[1]).abs();
+            if bw >= 2.0 || bh >= 2.0 {
+                if tool == PainterTool::Crop && bw >= 2.0 && bh >= 2.0 {
+                    self.crop_draft = Some([a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]);
+                } else if tool == PainterTool::Shape {
+                    self.exec(
+                        "canvas.shape",
+                        CommandInvocation::new(
+                            "painter.shape.create",
+                            serde_json::json!({ "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1] }),
+                        ),
+                    );
+                } else if tool == PainterTool::Gradient {
+                    self.exec(
+                        "canvas.gradient",
+                        CommandInvocation::new(
+                            "painter.tool.gradient",
+                            serde_json::json!({ "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1] }),
+                        ),
+                    );
+                } else if tool == PainterTool::MarqueeRect && bw >= 2.0 && bh >= 2.0 {
+                    self.exec(
+                        "canvas.marquee",
+                        CommandInvocation::new(
+                            "painter.select.rect",
+                            serde_json::json!({ "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1] }),
+                        ),
+                    );
+                }
+            } else if tool == PainterTool::MarqueeRect {
+                self.exec(
+                    "canvas.marquee.clear",
+                    CommandInvocation::new("painter.select.deselect", serde_json::json!({})),
+                );
+            }
+        }
+        if !self.lasso_pts.is_empty() {
+            let pts = std::mem::take(&mut self.lasso_pts);
+            if pts.len() >= 3 {
+                self.exec(
+                    "canvas.lasso",
+                    CommandInvocation::new("painter.select.lasso", serde_json::json!({ "points": pts })),
+                );
+            } else {
+                self.exec(
+                    "canvas.lasso.clear",
+                    CommandInvocation::new("painter.select.deselect", serde_json::json!({})),
+                );
+            }
+        }
+        if !self.quick_select_pts.is_empty() {
+            let pts = std::mem::take(&mut self.quick_select_pts);
+            self.finish_quick_select(pts);
+        }
+        Task::none()
+    }
+
+    fn begin_retouch_stroke(&mut self, tool: &str, doc_pos: [f64; 2]) {
+        self.retouching = true;
+        self.exec(
+            "canvas.retouch.begin",
+            CommandInvocation::new(
+                "painter.retouch.begin",
+                serde_json::json!({ "x": doc_pos[0], "y": doc_pos[1], "tool": tool }),
+            ),
+        );
+    }
+
+    fn step_rotate_view(&mut self, prev: iced::Point, cur: iced::Point, stage_size: iced::Size) {
+        let cx = stage_size.width * 0.5;
+        let cy = stage_size.height * 0.5;
+        let a0 = (prev.y - cy).atan2(prev.x - cx);
+        let a1 = (cur.y - cy).atan2(cur.x - cx);
+        let mut delta = (a1 - a0).to_degrees();
+        if delta > 180.0 {
+            delta -= 360.0;
+        } else if delta <= -180.0 {
+            delta += 360.0;
+        }
+        if delta.abs() > 0.05 {
+            self.exec(
+                "canvas.view.rotate",
+                CommandInvocation::new("painter.view.rotate", serde_json::json!({ "delta_deg": delta })),
+            );
+        }
+    }
+
+    fn finish_quick_select(&mut self, pts: Vec<[f64; 2]>) {
+        let (tol, contiguous, anti_alias, sample_all) = self
+            .session
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.slot::<PainterState>().ok().map(|ws| {
+                    (
+                        ws.quick_select_tolerance,
+                        ws.quick_select_contiguous,
+                        ws.quick_select_anti_alias,
+                        ws.quick_select_sample_all,
+                    )
+                })
+            })
+            .unwrap_or((32, true, true, false));
+        let shift = self.modifiers.shift();
+        let alt = self.modifiers.alt();
+        if pts.len() <= 1 {
+            let op = match (shift, alt) {
+                (true, true) => "intersect",
+                (true, false) => "add",
+                (false, true) => "subtract",
+                (false, false) => "replace",
+            };
+            if let Some(&[x, y]) = pts.first() {
+                self.exec(
+                    "canvas.magic_wand",
+                    CommandInvocation::new(
+                        "painter.select.magic_wand",
+                        serde_json::json!({
+                            "x": x,
+                            "y": y,
+                            "tolerance": tol,
+                            "contiguous": contiguous,
+                            "anti_alias": anti_alias,
+                            "sample_all_layers": sample_all,
+                            "op": op,
+                        }),
+                    ),
+                );
+            }
+        } else {
+            let op = match (shift, alt) {
+                (true, true) => "intersect",
+                (true, false) => "add",
+                (false, true) => "subtract",
+                (false, false) => "add",
+            };
+            self.exec(
+                "canvas.quick_select",
+                CommandInvocation::new(
+                    "painter.select.quick",
+                    serde_json::json!({
+                        "points": pts,
+                        "tolerance": tol,
+                        "sample_all_layers": sample_all,
+                        "op": op,
+                    }),
+                ),
+            );
+        }
+    }
+
+    pub(crate) fn handle_canvas_scroll(&mut self, delta: mouse::ScrollDelta) -> Task<PainterMsg> {
+        let y = match delta {
+            mouse::ScrollDelta::Lines { y, .. } => y * 60.0,
+            mouse::ScrollDelta::Pixels { y, .. } => y,
+        };
+        if y.abs() > 0.1 {
+            self.exec(
+                "canvas.zoom",
+                CommandInvocation::new("painter.view.zoomStep", serde_json::json!({ "delta": y })),
+            );
+        }
+        Task::none()
+    }
+}
+
+pub(crate) fn constrain_drag_end(tool: PainterTool, start: [f64; 2], pos: [f64; 2], shift: bool) -> [f64; 2] {
+    if !shift {
+        return pos;
+    }
+    let dx = pos[0] - start[0];
+    let dy = pos[1] - start[1];
+    match tool {
+        PainterTool::Gradient => {
+            let len = dx.hypot(dy);
+            if len < 1e-6 {
+                return pos;
+            }
+            let step = std::f64::consts::FRAC_PI_4;
+            let snapped = (dy.atan2(dx) / step).round() * step;
+            [start[0] + len * snapped.cos(), start[1] + len * snapped.sin()]
+        }
+        PainterTool::Shape | PainterTool::MarqueeRect => {
+            let side = dx.abs().max(dy.abs());
+            [start[0] + side * dx.signum(), start[1] + side * dy.signum()]
+        }
+        _ => pos,
+    }
+}

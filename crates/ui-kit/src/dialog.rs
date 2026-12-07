@@ -100,11 +100,21 @@ pub struct DialogButtonModel {
     pub slot: DialogButtonSlot,
 }
 
+/// Resolved tab entry in a tabbed modal dialog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DialogTabModel {
+    pub id: String,
+    pub label: String,
+    pub active: bool,
+}
+
 /// Complete domain-agnostic modal dialog model consumed identically by `ui-iced` and `ui-egui`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DialogViewModel {
     pub id: u64,
     pub title: String,
+    pub tabs: Vec<DialogTabModel>,
+    pub active_tab: Option<String>,
     pub fields: Vec<DialogFieldModel>,
     pub error: Option<String>,
     pub show_live_preview: bool,
@@ -124,9 +134,27 @@ impl DialogViewModel {
     /// Builds a localized, ready-to-render dialog model from a specific [`DialogState`].
     pub fn from_dialog(ui: &UiState, dialog: &DialogState) -> Self {
         let title = dialog.resolved_title(&ui.i18n, ui.locale);
+        let active_tab = dialog
+            .active_tab
+            .as_ref()
+            .filter(|id| dialog.tabs.iter().any(|t| &t.id == *id))
+            .cloned()
+            .or_else(|| dialog.tabs.first().map(|t| t.id.clone()));
+        let tabs: Vec<DialogTabModel> = dialog
+            .tabs
+            .iter()
+            .map(|t| DialogTabModel {
+                id: t.id.clone(),
+                label: t.resolved_label(&ui.i18n, ui.locale),
+                active: active_tab.as_deref() == Some(t.id.as_str()),
+            })
+            .collect();
+        let active_tab_fields: Option<&[String]> =
+            active_tab.as_deref().and_then(|id| dialog.tabs.iter().find(|t| t.id == id)).map(|t| t.fields.as_slice());
         let specs = dialog.resolved_fields(&ui.i18n, ui.locale);
         let fields = specs
             .into_iter()
+            .filter(|spec| active_tab_fields.is_none_or(|allowed| allowed.iter().any(|k| k == &spec.key)))
             .map(|spec| {
                 let raw = dialog.fields.get(&spec.key);
                 let text_value = match raw {
@@ -139,7 +167,9 @@ impl DialogViewModel {
                     DialogFieldKind::Number { min, .. } => min,
                     _ => 0.0,
                 };
-                let number_value = raw.and_then(Value::as_f64).unwrap_or(default_num);
+                let number_value = raw
+                    .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok())))
+                    .unwrap_or(default_num);
                 DialogFieldModel {
                     key: spec.key,
                     label: spec.label,
@@ -171,6 +201,8 @@ impl DialogViewModel {
         Self {
             id: dialog.id,
             title,
+            tabs,
+            active_tab,
             fields,
             error,
             show_live_preview: dialog.show_live_preview,
@@ -207,6 +239,13 @@ mod tests {
         assert!(vm.is_some());
         if let Some(model) = vm {
             assert_eq!(model.title, "Cài đặt");
+            assert_eq!(model.tabs.len(), 2);
+            assert_eq!(model.tabs[0].id, "general");
+            assert_eq!(model.tabs[0].label, "Chung");
+            assert!(model.tabs[0].active);
+            assert_eq!(model.tabs[1].id, "debug");
+            assert_eq!(model.tabs[1].label, "Debug");
+            assert!(!model.tabs[1].active);
             assert_eq!(model.fields.len(), 8);
             assert!(
                 model.fields.iter().filter(|f| f.key == "theme").all(DialogFieldModel::is_inline_row),
@@ -224,6 +263,41 @@ mod tests {
             assert_eq!(model.right_buttons.len(), 2);
             assert_eq!(model.right_buttons[0].label, "OK");
             assert_eq!(model.right_buttons[1].label, "Huỷ");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn settings_debug_tab_exposes_ime_text_input() -> Result<(), Box<dyn std::error::Error>> {
+        let mut install = Install::new();
+        photon_cz_engine_ui::register(&mut install);
+        let mut session = Session::from_install(install);
+
+        let _ = session.execute(photon_cz_engine_core::CommandInvocation::new(
+            "ui.locale.set",
+            serde_json::json!({ "locale": "vi" }),
+        ))?;
+        let _ =
+            session.execute(photon_cz_engine_core::CommandInvocation::new("settings.open", serde_json::json!({})))?;
+        let _ = session.execute(photon_cz_engine_core::CommandInvocation::new(
+            "ui.dialog.setField",
+            serde_json::json!({ "field": photon_cz_engine_ui::DIALOG_TAB_FIELD_KEY, "value": "debug" }),
+        ))?;
+        let _ = session.execute(photon_cz_engine_core::CommandInvocation::new(
+            "ui.dialog.setField",
+            serde_json::json!({ "field": "debug_ime_input", "value": "Tiếng Việt có dấu" }),
+        ))?;
+
+        let ui = session.slot::<UiState>()?;
+        let dbg_vm = DialogViewModel::from_active(ui);
+        assert!(dbg_vm.is_some());
+        if let Some(model) = dbg_vm {
+            assert_eq!(model.active_tab.as_deref(), Some("debug"));
+            assert!(model.tabs[1].active);
+            assert_eq!(model.fields.len(), 1);
+            assert_eq!(model.fields[0].key, "debug_ime_input");
+            assert_eq!(model.fields[0].label, "Ô nhập kiểm tra IME");
+            assert_eq!(model.fields[0].text_value, "Tiếng Việt có dấu");
         }
         Ok(())
     }

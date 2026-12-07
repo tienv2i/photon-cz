@@ -43,7 +43,7 @@ pub struct ExportDocumentReport {
     pub warnings: Vec<String>,
 }
 
-/// Imports an `.ora` multi-layer archive or any raster image supported by `photon-cz-codecs`.
+/// Imports an `.ora`, `.psd`, `.svg` multi-layer archive/file or any raster image supported by `photon-cz-codecs`.
 pub fn open_document_from_path(path: &Path, doc_id: u64) -> Result<ImportDocumentReport> {
     if !path.is_file() {
         return Err(EngineError::Failed(format!("file not found: `{}`", path.display())));
@@ -51,16 +51,31 @@ pub fn open_document_from_path(path: &Path, doc_id: u64) -> Result<ImportDocumen
     if is_ora_file(path)? {
         return open_ora_file(path, doc_id);
     }
+    if is_psd_file(path) {
+        return crate::psd::open_psd_file(path, doc_id);
+    }
+    if is_svg_file(path) {
+        return crate::svg::open_svg_file(path, doc_id);
+    }
     open_flat_raster_file(path, doc_id)
 }
 
-/// Exports `doc` as OpenRaster `.ora` (layers preserved) or flat `.png`/`.jpg`/`.webp`/`.bmp`/`.tiff`.
+/// Exports `doc` as OpenRaster `.ora`, `.psd`, `.svg` (layers preserved), `.pdf`, or flat raster images.
 pub fn save_document_to_path(doc: &PainterDocument, path: &Path, quality: u8) -> Result<ExportDocumentReport> {
     let ext =
         path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_else(|| "png".to_string());
 
     if ext == "ora" {
         return write_ora_file(doc, path);
+    }
+    if ext == "psd" {
+        return crate::psd::write_psd_file(doc, path);
+    }
+    if ext == "svg" {
+        return crate::svg::write_svg_file(doc, path);
+    }
+    if ext == "pdf" {
+        return crate::pdf::write_pdf_file(doc, path);
     }
     let fmt = normalize_flat_export_format(&ext)?;
     let flat = flatten_document(doc);
@@ -109,6 +124,21 @@ fn open_flat_raster_file(path: &Path, doc_id: u64) -> Result<ImportDocumentRepor
         vec![layer],
     );
     Ok(ImportDocumentReport { document: doc, format: decoded.mime_type, layer_count: 1, warnings: Vec::new() })
+}
+
+fn is_psd_file(path: &Path) -> bool {
+    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("psd")) {
+        return true;
+    }
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    file.read(&mut magic).is_ok_and(|n| n == 4 && &magic == b"8BPS")
+}
+
+fn is_svg_file(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("svg"))
 }
 
 fn is_ora_file(path: &Path) -> Result<bool> {
@@ -340,7 +370,7 @@ fn write_ora_file(doc: &PainterDocument, path: &Path) -> Result<ExportDocumentRe
 
         let mut layer_seq = 0usize;
         // Write XML top-to-bottom (reversed from `doc.layers` bottom-to-top).
-        write_stack_nodes(&doc.layers, doc.size, &mut zip, deflated, &mut stack_xml, 4, &mut layer_seq, &mut warnings)?;
+        write_stack_nodes(&doc.layers, doc.size, &mut zip, deflated, &mut stack_xml, 4, &mut layer_seq)?;
         layer_count = layer_seq;
 
         stack_xml.push_str("  </stack>\n");
@@ -382,7 +412,6 @@ fn write_ora_file(doc: &PainterDocument, path: &Path) -> Result<ExportDocumentRe
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn write_stack_nodes(
     layers: &[LayerNode],
     canvas: PixelSize,
@@ -391,7 +420,6 @@ fn write_stack_nodes(
     xml: &mut String,
     indent: usize,
     layer_seq: &mut usize,
-    warnings: &mut Vec<String>,
 ) -> Result<()> {
     let pad = " ".repeat(indent);
     for layer in layers.iter().rev() {
@@ -406,7 +434,7 @@ fn write_stack_nodes(
                     "{pad}<stack name=\"{name_esc}\" composite-op=\"{op}\" opacity=\"{:.4}\" visibility=\"{vis}\" isolation=\"{iso}\"{locked_attr}>\n",
                     layer.opacity.clamp(0.0, 1.0)
                 ));
-                write_stack_nodes(children, canvas, zip, opts, xml, indent + 2, layer_seq, warnings)?;
+                write_stack_nodes(children, canvas, zip, opts, xml, indent + 2, layer_seq)?;
                 xml.push_str(&format!("{pad}</stack>\n"));
             }
             other => {
@@ -414,16 +442,13 @@ fn write_stack_nodes(
                 let entry_name = format!("data/layer_{}.png", *layer_seq);
                 let rgba = match other {
                     LayerKind::Raster(surface) => surface.to_rgba8(canvas.width, canvas.height),
+                    LayerKind::Vector(vec_data) => vec_data.cache.to_rgba8(canvas.width, canvas.height),
+                    LayerKind::Text(text_data) => text_data.cache.to_rgba8(canvas.width, canvas.height),
                     LayerKind::SolidFill { color } => TiledSurface::solid_rect(
                         crate::geom::PixelRect { x0: 0, y0: 0, x1: canvas.width as i32, y1: canvas.height as i32 },
                         *color,
                     )
                     .to_rgba8(canvas.width, canvas.height),
-                    LayerKind::Vector | LayerKind::Text { .. } => {
-                        warnings
-                            .push(format!("Non-raster layer `{}` saved as blank PNG placeholder in ORA", layer.name));
-                        vec![0u8; (canvas.width as usize).saturating_mul(canvas.height as usize).saturating_mul(4)]
-                    }
                     LayerKind::Group { .. } => unreachable_guard(),
                 };
                 let img = RgbaImage::from_raw(canvas.width, canvas.height, rgba)
@@ -468,12 +493,12 @@ fn normalize_flat_export_format(ext: &str) -> Result<&'static str> {
         "bmp" => Ok("bmp"),
         "tif" | "tiff" => Ok("tiff"),
         other => Err(EngineError::Failed(format!(
-            "unsupported export extension `.{other}` (use .ora, .png, .jpg, .webp, .bmp, or .tiff)"
+            "unsupported export extension `.{other}` (use .ora, .psd, .svg, .pdf, .png, .jpg, .webp, .bmp, or .tiff)"
         ))),
     }
 }
 
-fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -483,7 +508,7 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     fs::write(path, bytes).map_err(|e| EngineError::Failed(format!("failed writing `{}`: {e}", path.display())))
 }
 
-fn xml_escape(input: &str) -> String {
+pub(crate) fn xml_escape(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
         match ch {

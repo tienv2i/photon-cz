@@ -33,6 +33,7 @@ photon-cz-engine-viewer = { path = "crates/engine-viewer" }
 photon-cz-engine-painter = { path = "crates/engine-painter" }
 photon-cz-engine = { path = "crates/engine" }
 photon-cz-automation = { path = "crates/automation" }
+photon-cz-system-dialog = { path = "crates/system-dialog" }
 photon-cz-ui-kit = { path = "crates/ui-kit" }
 photon-cz-ui-iced-kit = { path = "crates/ui-iced-kit" }
 photon-cz-ui-iced = { path = "crates/ui-iced" }

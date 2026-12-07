@@ -526,8 +526,10 @@ pub fn eyedrop_document_pixel(doc: &PainterDocument, x: i32, y: i32, sample_all_
         match doc.active_layer() {
             Some(layer) => match &layer.kind {
                 crate::doc::LayerKind::Raster(surf) => surf.read_pixel(x, y),
+                crate::doc::LayerKind::Vector(v) => v.cache.read_pixel(x, y),
+                crate::doc::LayerKind::Text(t) => t.cache.read_pixel(x, y),
                 crate::doc::LayerKind::SolidFill { color } => [color.r, color.g, color.b, color.a],
-                _ => [0, 0, 0, 0],
+                crate::doc::LayerKind::Group { .. } => [0, 0, 0, 0],
             },
             None => [0, 0, 0, 0],
         }

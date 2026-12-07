@@ -5,10 +5,13 @@ Standalone, zero-GUI (`L4`) UI-Kit crate containing shared button, switch, segme
 ## Modules
 
 - `button`: `ButtonSize`, `ButtonModel`, `ButtonStyle`, `ButtonInteractState`, `SegmentEdge` (`segment_edge`), `ToggleSwitchMetrics`, `resolve_button_style`.
-- `dialog`: `DialogMetrics` (including `clamp_size` & `clamp_offset`), `DialogViewModel`, `DialogFieldModel` (`is_inline_row`), `DialogButtonModel`.
+- `desktop`: `WindowChromeConfig`, `WindowChromeMetrics`, `WindowButtonLayout`, `TitlebarDoubleClickAction`, `WindowResizeEdge`, `detect_window_chrome_config`, `effective_ui_scale_multiplier`, `spawn_wayland_font_scale_watcher` (Wayland `text-scaling-factor` / `GDK_DPI_SCALE` + GNOME `button-layout` CSD config).
+- `dialog`: `DialogMetrics` (including `clamp_size` & `clamp_offset`), `DialogViewModel`, `DialogTabModel`, `DialogFieldModel` (`is_inline_row`), `DialogButtonModel`.
 - `toolbar`: `ToolbarMetrics`, `PillActionItem`, `PillBarSpec`, `PillBarMetrics`, `PillBarLayout` (`PillBarLayout::compute` locks pixel alignment across immediate-mode `egui` and flexbox `iced` shells).
 - `icons`: Normalized `[0..1]` vector geometry (`IconPrimitive`, `icon_primitives`) and 4x4 SSAA RGBA8 rasterizer (`rasterize_icon_rgba`).
-- `menu`: `ContextMenuEntry`, `ContextMenuMetrics`, and preset `build_canvas_context_menu`.
+- `menu` / `menu_bar`: `ContextMenuEntry`, `ContextMenuMetrics`, `build_canvas_context_menu`, `MenuBarModel`, `MenuNode`, `TopMenuSpec`.
+- `shortcuts`: Viewer keyboard shortcut mapping (`ShortcutAction`, `ShortcutKey`, `ShortcutModifiers`, `resolve_viewer_shortcut`).
+- `studio`: Studio layout specs, HSV/Hex color helpers, `build_tab_context_menu`, `truncate_filename_preserving_ext`, and `truncate_path_middle`.
 - Root (`lib`): `InputStyle`, `resolve_input_style`.
 
 ## Reusing in Another App

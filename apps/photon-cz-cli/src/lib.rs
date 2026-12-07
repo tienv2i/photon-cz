@@ -49,6 +49,14 @@ enum SubCmd {
     },
     /// Run a JSON-lines RPC server over stdin/stdout
     Serve,
+    /// Trigger an attached GUI window to capture a PNG screenshot (window-focus independent)
+    Screenshot {
+        /// Output PNG file path
+        path: PathBuf,
+        /// Timeout in milliseconds waiting for GUI framebuffer capture
+        #[arg(long, default_value_t = 5000)]
+        timeout_ms: u64,
+    },
 }
 
 /// Runs the CLI without panicking on invalid arguments.
@@ -108,6 +116,9 @@ fn dispatch<R: BufRead, W: Write>(
         }
         SubCmd::Batch { file } => run_batch(&runner, &file, reader, out)?,
         SubCmd::Serve => runner.serve(reader, out).map_err(|e| e.to_string())?,
+        SubCmd::Screenshot { .. } => {
+            return Err("`screenshot` requires `--attach <control_addr>` targeting a live GUI window (for headless raster export use `run` or `batch` with `painter.doc.export`)".to_string());
+        }
     }
     Ok(())
 }
@@ -125,10 +136,37 @@ fn dispatch_remote<R: BufRead, W: Write>(addr: &str, cmd: SubCmd, reader: R, out
             client.call("command.batch", json!({ "commands": cmds })).map_err(|e| e.to_string())?
         }
         SubCmd::Serve => return Err("cannot run `serve` with `--attach`".to_string()),
+        SubCmd::Screenshot { path, timeout_ms } => capture_remote_screenshot(&client, path, timeout_ms)?,
     };
     let json = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;
     writeln!(out, "{json}").map_err(|e| e.to_string())?;
     Ok(())
+}
+
+fn capture_remote_screenshot(client: &RpcClient, path: PathBuf, timeout_ms: u64) -> Result<Value, String> {
+    let abs_path =
+        if path.is_absolute() { path } else { std::env::current_dir().map_err(|e| e.to_string())?.join(path) };
+    let abs_str = abs_path.to_string_lossy().into_owned();
+    let queued = client
+        .call("command.run", json!({ "command": "ui.debug.screenshot", "params": { "path": abs_str } }))
+        .map_err(|e| e.to_string())?;
+    let req_id = queued["data"]["id"].as_u64().ok_or_else(|| "missing screenshot request id".to_string())?;
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms.max(200));
+    while std::time::Instant::now() < deadline {
+        let ui_val = client.call("ui.snapshot", json!({})).map_err(|e| e.to_string())?;
+        if let Some(report) = ui_val.get("last_screenshot")
+            && report.get("id").and_then(Value::as_u64) == Some(req_id)
+        {
+            if report.get("ok").and_then(Value::as_bool) != Some(true) {
+                let err = report.get("error").and_then(Value::as_str).unwrap_or("screenshot capture failed");
+                return Err(err.to_string());
+            }
+            return Ok(report.clone());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    Err(format!("timed out after {timeout_ms} ms waiting for GUI screenshot `{abs_str}`"))
 }
 
 fn read_batch_file<R: BufRead>(file: &PathBuf, mut reader: R) -> Result<Vec<CommandInvocation>, String> {
@@ -184,6 +222,31 @@ mod tests {
         assert_eq!(code, 0);
         let outputs: Value = serde_json::from_slice(&batch_out)?;
         assert_eq!(outputs[4]["data"]["values"]["mode"], serde_json::json!("headless"));
+
+        // Verify `ui.debug.screenshot` + `ui.debug.completeScreenshot` round-trip via RPC server & CLI screenshot helper
+        let session = Arc::new(Mutex::new(Session::new()));
+        let srv = photon_cz_automation::LiveControlServer::start(0, Arc::clone(&session), Arc::new(|_| {}))?;
+        let client = RpcClient::new(srv.addr().to_string());
+        let session_clone = Arc::clone(&session);
+        std::thread::spawn(move || {
+            for _ in 0..100 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                if let Ok(mut g) = session_clone.lock()
+                    && let Some(req) =
+                        g.slot::<photon_cz_engine::UiState>().ok().and_then(|u| u.pending_screenshot.clone())
+                {
+                    let _ = g.execute(CommandInvocation::new(
+                        "ui.debug.completeScreenshot",
+                        json!({ "id": req.id, "path": req.path, "width": 800, "height": 600, "ok": true }),
+                    ));
+                    break;
+                }
+            }
+        });
+        let report = capture_remote_screenshot(&client, PathBuf::from("/tmp/a.png"), 2000)?;
+        assert_eq!(report["ok"], json!(true));
+        assert_eq!(report["width"], json!(800));
+        assert_eq!(report["height"], json!(600));
         Ok(())
     }
 }

@@ -3227,6 +3227,7 @@ name = "photon-cz-engine"
 version = "1.0.0"
 dependencies = [
  "image",
+ "photon-cz-codecs",
  "photon-cz-engine-core",
  "photon-cz-engine-painter",
  "photon-cz-engine-ui",
@@ -3248,6 +3249,7 @@ dependencies = [
 name = "photon-cz-engine-painter"
 version = "1.0.0"
 dependencies = [
+ "flate2",
  "fontdb",
  "image",
  "kurbo 0.13.1",
@@ -3257,6 +3259,7 @@ dependencies = [
  "roxmltree",
  "serde",
  "serde_json",
+ "ttf-parser",
  "zip",
 ]
 
@@ -3290,6 +3293,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "photon-cz-system-dialog"
+version = "1.0.0"
+dependencies = [
+ "rfd",
+]
+
+[[package]]
 name = "photon-cz-ui-egui"
 version = "1.0.0"
 dependencies = [
@@ -3298,8 +3308,8 @@ dependencies = [
  "photon-cz-automation",
  "photon-cz-codecs",
  "photon-cz-engine",
+ "photon-cz-system-dialog",
  "photon-cz-ui-kit",
- "rfd",
  "serde_json",
 ]
 
@@ -3311,9 +3321,9 @@ dependencies = [
  "photon-cz-automation",
  "photon-cz-codecs",
  "photon-cz-engine",
+ "photon-cz-system-dialog",
  "photon-cz-ui-iced-kit",
  "photon-cz-ui-kit",
- "rfd",
  "serde_json",
 ]
 
@@ -3322,6 +3332,7 @@ name = "photon-cz-ui-iced-kit"
 version = "1.0.0"
 dependencies = [
  "iced",
+ "photon-cz-codecs",
  "photon-cz-engine-ui",
  "photon-cz-ui-kit",
  "serde_json",
@@ -3334,9 +3345,9 @@ dependencies = [
  "iced",
  "photon-cz-automation",
  "photon-cz-engine",
+ "photon-cz-system-dialog",
  "photon-cz-ui-iced-kit",
  "photon-cz-ui-kit",
- "rfd",
  "serde_json",
 ]
 

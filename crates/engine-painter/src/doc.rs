@@ -1,7 +1,8 @@
 //! Document, layered tree, recent-file tracking, and startup lazy font catalog (`L2`, zero GUI).
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use photon_cz_engine_ui::Rgba8;
@@ -9,11 +10,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::color::BlendMode;
 use crate::geom::{PixelRect, PixelSize};
+use crate::new_doc::{DocBgMode, NewDocumentDraft, NewDocumentModalState, PresetCategory, SavedDocumentPreset};
 use crate::selection::SelectionMask;
+use crate::shapes::VectorLayerData;
 use crate::surface::TiledSurface;
+use crate::text::TextLayerData;
 
 /// Document color workspace model.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ColorMode {
     #[default]
@@ -24,12 +28,57 @@ pub enum ColorMode {
     Grayscale8,
 }
 
+impl ColorMode {
+    pub const ALL: [Self; 5] = [Self::Rgb8, Self::Rgb16, Self::Rgb32f, Self::Cmyk8, Self::Grayscale8];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Rgb8 => "rgb8",
+            Self::Rgb16 => "rgb16",
+            Self::Rgb32f => "rgb32f",
+            Self::Cmyk8 => "cmyk8",
+            Self::Grayscale8 => "gray8",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Rgb8 => "RGB 8-bit",
+            Self::Rgb16 => "RGB 16-bit",
+            Self::Rgb32f => "RGB 32f HDR",
+            Self::Cmyk8 => "CMYK 8-bit",
+            Self::Grayscale8 => "Gray 8-bit",
+        }
+    }
+
+    pub const fn bytes_per_pixel(self) -> u64 {
+        match self {
+            Self::Rgb8 => 4,
+            Self::Rgb16 => 8,
+            Self::Rgb32f => 16,
+            Self::Cmyk8 => 5,
+            Self::Grayscale8 => 2,
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "rgb8" => Some(Self::Rgb8),
+            "rgb16" => Some(Self::Rgb16),
+            "rgb32f" | "hdr" => Some(Self::Rgb32f),
+            "cmyk8" | "cmyk" => Some(Self::Cmyk8),
+            "gray8" | "grayscale8" | "grayscale" | "gray" => Some(Self::Grayscale8),
+            _ => None,
+        }
+    }
+}
+
 /// Content carried by a [`LayerNode`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum LayerKind {
     Raster(TiledSurface),
-    Vector,
-    Text { body: String, family: String, size_pt: u16 },
+    Vector(VectorLayerData),
+    Text(TextLayerData),
     Group { children: Vec<LayerNode>, pass_through: bool },
     SolidFill { color: Rgba8 },
 }
@@ -38,8 +87,8 @@ impl LayerKind {
     pub fn kind_name(&self) -> &'static str {
         match self {
             Self::Raster(_) => "Raster",
-            Self::Vector => "Vector",
-            Self::Text { .. } => "Text",
+            Self::Vector(_) => "Vector",
+            Self::Text(_) => "Text",
             Self::Group { .. } => "Group",
             Self::SolidFill { .. } => "Fill",
         }
@@ -76,6 +125,9 @@ pub struct PainterDocument {
     pub revision: u64,
     pub zoom_override: Option<f32>,
     pub pan: [f32; 2],
+    /// Non-destructive canvas view rotation in degrees, normalized to `(-180, 180]`.
+    #[serde(default)]
+    pub view_rotation_deg: f32,
     next_layer_id: u64,
 }
 
@@ -114,8 +166,30 @@ impl PainterDocument {
             revision: 1,
             zoom_override: None,
             pan: [0.0, 0.0],
+            view_rotation_deg: 0.0,
             next_layer_id: 2,
         }
+    }
+
+    /// Creates a new canvas document with full New Document options (background mode & extra paint layer).
+    pub fn new_with_draft(id: u64, draft: &NewDocumentDraft) -> Self {
+        let size = PixelSize { width: draft.width_px.max(1), height: draft.height_px.max(1) };
+        let background = draft.bg_preset.rgba();
+        let title = if draft.name.trim().is_empty() { "Untitled-1" } else { draft.name.trim() };
+        let mut doc = Self::new(id, title, size, draft.ppi.max(1), background);
+        doc.color_mode = draft.color_mode;
+        if draft.bg_mode == DocBgMode::AsCanvasColor {
+            // Paint directly onto an empty Layer 1 above an implicit canvas color if opaque, or transparent canvas.
+            if let Some(bg) = doc.layers.first_mut() {
+                bg.name = "Canvas Color".to_string();
+            }
+            doc.add_raster_layer(Some("Layer 1".to_string()));
+            doc.dirty = false;
+        } else if draft.add_empty_layer {
+            doc.add_raster_layer(Some("Layer 1".to_string()));
+            doc.dirty = false;
+        }
+        doc
     }
 
     /// Creates a document with caller-supplied bottom-to-top layers (used by `.ora` and image import).
@@ -144,11 +218,22 @@ impl PainterDocument {
             revision: 1,
             zoom_override: None,
             pan: [0.0, 0.0],
+            view_rotation_deg: 0.0,
             next_layer_id: next_id.max(1),
         }
     }
 
     /// Marks pixel/layer tree changed and advances `revision` for GPU cache invalidation.
+    /// View rotation in radians (non-destructive, display only).
+    pub fn view_rotation_rad(&self) -> f32 {
+        self.view_rotation_deg.to_radians()
+    }
+
+    /// Sets view rotation, normalizing into `(-180, 180]`.
+    pub fn set_view_rotation_deg(&mut self, deg: f32) {
+        self.view_rotation_deg = normalize_deg(deg);
+    }
+
     pub fn touch(&mut self) {
         self.dirty = true;
         self.revision = self.revision.saturating_add(1);
@@ -236,14 +321,107 @@ impl PainterDocument {
         self.touch();
         true
     }
+
+    /// Resamples the entire document (raster layers & metadata) to `(new_w, new_h, new_dpi)`.
+    pub fn resize_image(&mut self, new_w: u32, new_h: u32, new_dpi: u16) {
+        let clamped_w = new_w.clamp(1, 32_768);
+        let clamped_h = new_h.clamp(1, 32_768);
+        let old_size = self.size;
+        let new_size = PixelSize { width: clamped_w, height: clamped_h };
+        if old_size != new_size {
+            resize_layers_rec(&mut self.layers, old_size, new_size);
+            self.selection = None;
+            self.pan = [0.0, 0.0];
+        }
+        self.size = new_size;
+        self.dpi = new_dpi.clamp(1, 2400);
+        self.touch();
+    }
+
+    /// Expands or trims canvas bounds without scaling layer pixels, anchored by `anchor`.
+    pub fn resize_canvas(&mut self, new_w: u32, new_h: u32, anchor: CanvasAnchor) {
+        let clamped_w = new_w.clamp(1, 32_768);
+        let clamped_h = new_h.clamp(1, 32_768);
+        let new_size = PixelSize { width: clamped_w, height: clamped_h };
+        let new_bounds = PixelRect::from_size(new_size);
+        let (dx, dy) = anchor.offset(self.size, new_size);
+        translate_layers_rec(&mut self.layers, dx, dy, Some(new_bounds));
+        self.size = new_size;
+        self.selection = None;
+        self.pan = [0.0, 0.0];
+        self.touch();
+    }
+}
+
+/// Anchor placement when expanding or cropping canvas bounds via `Canvas Size…`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CanvasAnchor {
+    #[default]
+    Center,
+    TopLeft,
+    BottomRight,
+}
+
+impl CanvasAnchor {
+    pub fn from_key(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "top_left" | "top-left" | "topleft" => Self::TopLeft,
+            "bottom_right" | "bottom-right" | "bottomright" => Self::BottomRight,
+            _ => Self::Center,
+        }
+    }
+
+    fn offset(self, old_size: PixelSize, new_size: PixelSize) -> (i32, i32) {
+        let dw = (new_size.width as i32) - (old_size.width as i32);
+        let dh = (new_size.height as i32) - (old_size.height as i32);
+        match self {
+            Self::Center => (dw / 2, dh / 2),
+            Self::TopLeft => (0, 0),
+            Self::BottomRight => (dw, dh),
+        }
+    }
+}
+
+fn resize_layers_rec(layers: &mut [LayerNode], old_size: PixelSize, new_size: PixelSize) {
+    let sx = f64::from(new_size.width) / f64::from(old_size.width.max(1));
+    let sy = f64::from(new_size.height) / f64::from(old_size.height.max(1));
+    let clip = PixelRect::from_size(new_size);
+    for l in layers {
+        match &mut l.kind {
+            LayerKind::Raster(surf) => *surf = surf.resized_bilinear(old_size, new_size),
+            LayerKind::Vector(vec_data) => {
+                for sub in &mut vec_data.path.subpaths {
+                    for k in &mut sub.knots {
+                        k.anchor[0] *= sx;
+                        k.anchor[1] *= sy;
+                        k.in_ctrl[0] *= sx;
+                        k.in_ctrl[1] *= sy;
+                        k.out_ctrl[0] *= sx;
+                        k.out_ctrl[1] *= sy;
+                    }
+                }
+                vec_data.rebuild_cache(clip);
+            }
+            LayerKind::Text(text_data) => {
+                text_data.origin[0] *= sx;
+                text_data.origin[1] *= sy;
+                text_data.size_pt = (text_data.size_pt as f64 * sy.max(0.01)).clamp(4.0, 600.0) as f32;
+                text_data.rebuild_cache(clip, 72, true);
+            }
+            LayerKind::Group { children, .. } => resize_layers_rec(children, old_size, new_size),
+            LayerKind::SolidFill { .. } => {}
+        }
+    }
 }
 
 fn translate_layers_rec(layers: &mut [LayerNode], dx: i32, dy: i32, clip: Option<PixelRect>) {
     for l in layers {
         match &mut l.kind {
             LayerKind::Raster(surf) => *surf = surf.translated(dx, dy, clip),
+            LayerKind::Vector(vec_data) => vec_data.translate(f64::from(dx), f64::from(dy), clip),
+            LayerKind::Text(text_data) => text_data.translate(f64::from(dx), f64::from(dy), clip, 72, true),
             LayerKind::Group { children, .. } => translate_layers_rec(children, dx, dy, clip),
-            _ => {}
+            LayerKind::SolidFill { .. } => {}
         }
     }
 }
@@ -300,31 +478,93 @@ fn remove_layer_rec(layers: &mut Vec<LayerNode>, id: u64) -> bool {
     false
 }
 
-/// Standard canvas dimension preset shown on the Splash screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DocumentPreset {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub size: PixelSize,
-    pub dpi: u16,
-}
+/// Maximum number of recently opened/exported files persisted in Painter open history.
+pub const MAX_RECENT_FILES: usize = 12;
 
-const BUILT_IN_PRESETS: &[DocumentPreset] = &[
-    DocumentPreset { id: "hd_1080p", title: "HD 1080p", size: PixelSize { width: 1920, height: 1080 }, dpi: 72 },
-    DocumentPreset { id: "4k_uhd", title: "4K UHD", size: PixelSize { width: 3840, height: 2160 }, dpi: 72 },
-    DocumentPreset { id: "a4_print", title: "A4 Print", size: PixelSize { width: 2480, height: 3508 }, dpi: 300 },
-    DocumentPreset { id: "square_2k", title: "Square 2048", size: PixelSize { width: 2048, height: 2048 }, dpi: 150 },
-];
-
-pub fn built_in_presets() -> &'static [DocumentPreset] {
-    BUILT_IN_PRESETS
-}
-
-/// Recent file path remembered on the Splash screen.
+/// Recent file path remembered on the Splash screen and `File -> Open Recent` menu.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecentEntry {
     pub path: String,
     pub file_name: String,
+}
+
+/// Persisted Painter open history & custom New Document presets (`$XDG_CONFIG_HOME/photon-cz/painter_history.json`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PainterHistoryStore {
+    #[serde(default)]
+    pub recent_files: Vec<RecentEntry>,
+    #[serde(default)]
+    pub recent_presets: Vec<SavedDocumentPreset>,
+    #[serde(default)]
+    pub user_presets: Vec<SavedDocumentPreset>,
+    #[serde(default = "default_next_preset_id")]
+    pub next_user_preset_id: u64,
+}
+
+impl Default for PainterHistoryStore {
+    fn default() -> Self {
+        Self {
+            recent_files: Vec::new(),
+            recent_presets: Vec::new(),
+            user_presets: Vec::new(),
+            next_user_preset_id: default_next_preset_id(),
+        }
+    }
+}
+
+impl PainterHistoryStore {
+    /// Resolves the default persistence path (`$XDG_CONFIG_HOME/photon-cz/painter_history.json`).
+    pub fn default_path() -> Option<PathBuf> {
+        if let Ok(custom) = std::env::var("PHOTON_CZ_PAINTER_HISTORY")
+            && !custom.trim().is_empty()
+        {
+            return Some(PathBuf::from(custom));
+        }
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+            && !xdg.trim().is_empty()
+        {
+            return Some(PathBuf::from(xdg).join("photon-cz/painter_history.json"));
+        }
+        if let Ok(home) = std::env::var("HOME")
+            && !home.trim().is_empty()
+        {
+            return Some(PathBuf::from(home).join(".config/photon-cz/painter_history.json"));
+        }
+        std::env::var("APPDATA")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(|a| PathBuf::from(a).join("photon-cz/painter_history.json"))
+    }
+
+    /// Loads persisted history from `path`, gracefully falling back to empty on missing/corrupt files.
+    pub fn load(path: &Path) -> Self {
+        let Ok(raw) = fs::read_to_string(path) else {
+            return Self::default();
+        };
+        let mut store: Self = serde_json::from_str(&raw).unwrap_or_default();
+        let mut deduped = Vec::with_capacity(store.recent_files.len());
+        for entry in store.recent_files {
+            if !entry.path.trim().is_empty() && !deduped.iter().any(|e: &RecentEntry| e.path == entry.path) {
+                deduped.push(entry);
+            }
+        }
+        deduped.truncate(MAX_RECENT_FILES);
+        store.recent_files = deduped;
+        store.recent_presets.truncate(4);
+        store.next_user_preset_id = store.next_user_preset_id.max(1);
+        store
+    }
+
+    /// Saves persisted history atomically (`temp file + rename`) to `path`.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let body = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, body)?;
+        fs::rename(&tmp, path)
+    }
 }
 
 /// Startup font strategy: loads **0 OS fonts** during startup (`Noto Sans` embedded only),
@@ -364,7 +604,7 @@ impl LazyFontCatalog {
     }
 }
 
-/// Engine state slot owning open documents, Splash state, and lazy font catalog.
+/// Engine state slot owning open documents, Splash state, New Document modal state, and lazy font catalog.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PainterDocumentSlot {
     pub documents: Vec<PainterDocument>,
@@ -376,6 +616,24 @@ pub struct PainterDocumentSlot {
     pub right_flyout: Option<String>,
     pub next_doc_id: u64,
     pub fonts: LazyFontCatalog,
+    #[serde(default)]
+    pub new_doc_modal: Option<NewDocumentModalState>,
+    #[serde(default)]
+    pub modal_sync_seq: u64,
+    #[serde(default)]
+    pub last_preset_category: PresetCategory,
+    #[serde(default)]
+    pub recent_presets: Vec<SavedDocumentPreset>,
+    #[serde(default)]
+    pub user_presets: Vec<SavedDocumentPreset>,
+    #[serde(default = "default_next_preset_id")]
+    pub next_user_preset_id: u64,
+    #[serde(skip)]
+    pub history_storage_path: Option<PathBuf>,
+}
+
+const fn default_next_preset_id() -> u64 {
+    1
 }
 
 impl Default for PainterDocumentSlot {
@@ -390,6 +648,13 @@ impl Default for PainterDocumentSlot {
             right_flyout: None,
             next_doc_id: 1,
             fonts: LazyFontCatalog::default(),
+            new_doc_modal: None,
+            modal_sync_seq: 0,
+            last_preset_category: PresetCategory::Screen,
+            recent_presets: Vec::new(),
+            user_presets: Vec::new(),
+            next_user_preset_id: 1,
+            history_storage_path: None,
         }
     }
 }
@@ -412,7 +677,134 @@ impl PainterDocumentSlot {
         self.documents.push(doc);
         self.active_id = Some(id);
         self.splash_open = false;
+        self.new_doc_modal = None;
         id
+    }
+
+    pub fn create_document_with_draft(&mut self, draft: &NewDocumentDraft) -> u64 {
+        let id = self.next_doc_id;
+        self.next_doc_id = self.next_doc_id.saturating_add(1);
+        let doc = PainterDocument::new_with_draft(id, draft);
+        self.record_recent_preset(draft);
+        self.documents.push(doc);
+        self.active_id = Some(id);
+        self.splash_open = false;
+        self.new_doc_modal = None;
+        id
+    }
+
+    pub fn open_new_doc_modal(&mut self) {
+        let idx = self.next_doc_id;
+        let default_name = format!("Untitled-{idx}");
+        let category = if self.last_preset_category == PresetCategory::Saved && self.user_presets.is_empty() {
+            PresetCategory::Screen
+        } else {
+            self.last_preset_category
+        };
+        let mut draft = NewDocumentDraft { name: default_name, ..NewDocumentDraft::default() };
+        let selected_preset_id = if let Some(last) = self.recent_presets.first() {
+            last.apply_to(&mut draft);
+            "recent-0".to_string()
+        } else {
+            "screen-1080p".to_string()
+        };
+        self.modal_sync_seq = self.modal_sync_seq.saturating_add(1);
+        self.new_doc_modal = Some(NewDocumentModalState {
+            search: String::new(),
+            category,
+            selected_preset_id,
+            draft,
+            sync_nonce: self.modal_sync_seq,
+        });
+    }
+
+    pub fn close_new_doc_modal(&mut self) {
+        self.new_doc_modal = None;
+    }
+
+    /// Attaches a disk backing file for Painter open history (`recent_files`, `recent_presets`, `user_presets`)
+    /// and immediately hydrates existing entries from disk if present.
+    pub fn attach_history_storage(&mut self, path: Option<PathBuf>) {
+        if let Some(ref p) = path {
+            let loaded = PainterHistoryStore::load(p);
+            self.recent_files = loaded.recent_files;
+            self.recent_presets = loaded.recent_presets;
+            self.user_presets = loaded.user_presets;
+            self.next_user_preset_id = self.next_user_preset_id.max(loaded.next_user_preset_id);
+        }
+        self.history_storage_path = path;
+    }
+
+    /// Writes current open history & presets to the attached storage path (no-op when headless/unattached).
+    pub fn persist_history(&self) {
+        let Some(ref path) = self.history_storage_path else {
+            return;
+        };
+        let store = PainterHistoryStore {
+            recent_files: self.recent_files.clone(),
+            recent_presets: self.recent_presets.clone(),
+            user_presets: self.user_presets.clone(),
+            next_user_preset_id: self.next_user_preset_id,
+        };
+        let _ = store.save(path);
+    }
+
+    pub fn record_recent_preset(&mut self, draft: &NewDocumentDraft) {
+        if let Some(pos) = self.recent_presets.iter().position(|r| r.matches_draft(draft)) {
+            let item = self.recent_presets.remove(pos);
+            self.recent_presets.insert(0, item);
+            self.persist_history();
+            return;
+        }
+        let label = format!("{} × {}", draft.width_px, draft.height_px);
+        let entry = SavedDocumentPreset::from_draft(format!("recent-{}", self.next_doc_id), label, draft);
+        self.recent_presets.insert(0, entry);
+        self.recent_presets.truncate(4);
+        self.persist_history();
+    }
+
+    pub fn save_user_preset(&mut self, draft: &NewDocumentDraft) -> String {
+        let id = format!("user-{}", self.next_user_preset_id);
+        self.next_user_preset_id = self.next_user_preset_id.saturating_add(1);
+        let name = if draft.name.trim().is_empty() || draft.name.starts_with("Untitled") {
+            format!("Custom {}×{}", draft.width_px, draft.height_px)
+        } else {
+            draft.name.trim().to_string()
+        };
+        self.user_presets.push(SavedDocumentPreset::from_draft(id.clone(), name, draft));
+        self.last_preset_category = PresetCategory::Saved;
+        self.persist_history();
+        id
+    }
+
+    pub fn delete_user_preset(&mut self, id: &str) -> bool {
+        let before = self.user_presets.len();
+        self.user_presets.retain(|p| p.id != id);
+        let removed = self.user_presets.len() != before;
+        if removed && self.user_presets.is_empty() && self.last_preset_category == PresetCategory::Saved {
+            self.last_preset_category = PresetCategory::Screen;
+        }
+        if removed {
+            self.persist_history();
+        }
+        removed
+    }
+
+    pub fn remove_recent(&mut self, path: &str) -> bool {
+        let before = self.recent_files.len();
+        self.recent_files.retain(|e| e.path != path);
+        let removed = self.recent_files.len() != before;
+        if removed {
+            self.persist_history();
+        }
+        removed
+    }
+
+    pub fn clear_recent(&mut self) {
+        if !self.recent_files.is_empty() {
+            self.recent_files.clear();
+            self.persist_history();
+        }
     }
 
     pub fn push_document(&mut self, doc: PainterDocument) -> u64 {
@@ -428,29 +820,129 @@ impl PainterDocumentSlot {
     }
 
     pub fn record_recent(&mut self, path: &Path) {
-        let path_str = path.to_string_lossy().into_owned();
-        let file_name = path.file_name().map_or_else(|| path_str.clone(), |n| n.to_string_lossy().into_owned());
+        let normalized = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let path_str = normalized.to_string_lossy().into_owned();
+        let file_name = normalized.file_name().map_or_else(|| path_str.clone(), |n| n.to_string_lossy().into_owned());
         self.recent_files.retain(|e| e.path != path_str);
         self.recent_files.insert(0, RecentEntry { path: path_str, file_name });
-        self.recent_files.truncate(8);
+        self.recent_files.truncate(MAX_RECENT_FILES);
+        self.persist_history();
     }
 
     pub fn open_splash(&mut self) {
         self.splash_open = true;
     }
 
-    pub fn close_active(&mut self) -> bool {
-        let Some(id) = self.active_id else {
-            return false;
-        };
-        self.documents.retain(|d| d.id != id);
-        self.active_id = self.documents.last().map(|d| d.id);
+    pub fn select_document(&mut self, id: u64) -> bool {
+        if self.documents.iter().any(|d| d.id == id) {
+            self.active_id = Some(id);
+            self.splash_open = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn reconcile_active_after_close(&mut self, fallback_index: usize) {
+        if let Some(active) = self.active_id
+            && self.documents.iter().any(|d| d.id == active)
+        {
+            return;
+        }
+        let clamped = fallback_index.min(self.documents.len());
+        self.active_id = self
+            .documents
+            .get(clamped)
+            .or_else(|| clamped.checked_sub(1).and_then(|i| self.documents.get(i)))
+            .map(|d| d.id);
         if self.active_id.is_none() {
             self.splash_open = true;
         }
+    }
+
+    pub fn close_by_id(&mut self, target_id: Option<u64>) -> bool {
+        let Some(id) = target_id.or(self.active_id) else {
+            return false;
+        };
+        let Some(idx) = self.documents.iter().position(|d| d.id == id) else {
+            return false;
+        };
+        self.documents.remove(idx);
+        if self.active_id == Some(id) {
+            self.active_id = None;
+            self.reconcile_active_after_close(idx);
+        }
         true
+    }
+
+    pub fn close_active(&mut self) -> bool {
+        self.close_by_id(None)
+    }
+
+    pub fn close_others(&mut self, keep_id: Option<u64>) -> usize {
+        let Some(keep) = keep_id.or(self.active_id) else {
+            return 0;
+        };
+        if !self.documents.iter().any(|d| d.id == keep) {
+            return 0;
+        }
+        let before = self.documents.len();
+        self.documents.retain(|d| d.id == keep);
+        if self.active_id.is_some_and(|a| !self.documents.iter().any(|d| d.id == a)) {
+            self.active_id = Some(keep);
+        }
+        before.saturating_sub(self.documents.len())
+    }
+
+    pub fn close_to_right(&mut self, target_id: Option<u64>) -> usize {
+        let Some(anchor) = target_id.or(self.active_id) else {
+            return 0;
+        };
+        let Some(pos) = self.documents.iter().position(|d| d.id == anchor) else {
+            return 0;
+        };
+        let closed = self.documents.len().saturating_sub(pos + 1);
+        self.documents.truncate(pos + 1);
+        if self.active_id.is_some_and(|a| !self.documents.iter().any(|d| d.id == a)) {
+            self.active_id = Some(anchor);
+        }
+        closed
+    }
+
+    pub fn close_saved(&mut self) -> usize {
+        let prev_idx = self.active_id.and_then(|a| self.documents.iter().position(|d| d.id == a)).unwrap_or(0);
+        let before = self.documents.len();
+        self.documents.retain(|d| d.dirty);
+        if self.active_id.is_some_and(|a| !self.documents.iter().any(|d| d.id == a)) {
+            self.active_id = None;
+            self.reconcile_active_after_close(prev_idx);
+        } else if self.documents.is_empty() {
+            self.active_id = None;
+            self.splash_open = true;
+        }
+        before.saturating_sub(self.documents.len())
+    }
+
+    pub fn close_all(&mut self) -> usize {
+        let closed = self.documents.len();
+        self.documents.clear();
+        self.active_id = None;
+        self.splash_open = true;
+        closed
     }
 }
 
 /// Convenience helper for wrapping pre-decoded RGBA buffers as [`Arc<Vec<u8>>`] when caching.
 pub type SharedRgbaBuffer = Arc<Vec<u8>>;
+
+/// Normalizes an angle in degrees into `(-180.0, 180.0]` (non-finite becomes `0.0`).
+pub fn normalize_deg(deg: f32) -> f32 {
+    if !deg.is_finite() {
+        return 0.0;
+    }
+    let mut a = deg.rem_euclid(360.0);
+    if a > 180.0 {
+        a -= 360.0;
+    }
+    a
+}

@@ -8,14 +8,14 @@ use iced::advanced::widget::Tree;
 use iced::advanced::{Clipboard, Layout, Shell, Widget};
 use iced::widget::image::Handle;
 use iced::widget::{
-    button, center, column, container, image, mouse_area, opaque, pin, row, space, stack, text, text_input, toggler,
-    tooltip,
+    button, center, column, container, image, mouse_area, opaque, pick_list, pin, row, scrollable, slider, space,
+    stack, text, text_input, toggler, tooltip,
 };
 use iced::{Alignment, Border, Color, Element, Length, Padding, Point, Rectangle, Shadow, Size, Theme, mouse};
-use photon_cz_engine_ui::{ButtonVariant, DialogFieldKind, IconId};
+use photon_cz_engine_ui::{ButtonVariant, DIALOG_TAB_FIELD_KEY, DialogFieldKind, IconId};
 use photon_cz_ui_kit::{
-    ButtonModel, ButtonSize, ContextMenuEntry, ContextMenuMetrics, DialogFieldModel, DialogMetrics,
-    ToggleSwitchMetrics, segment_edge,
+    ButtonModel, ButtonSize, ContextMenuEntry, ContextMenuMetrics, DialogFieldModel, DialogMetrics, DialogTabModel,
+    DialogViewModel, ToggleSwitchMetrics, segment_edge,
 };
 use serde_json::{Value, json};
 
@@ -140,27 +140,60 @@ pub fn dialog_field_row<'a>(
             KitEvent::DialogFieldChanged { window_id, dialog_id, field: fld.clone(), value: json!(next) }
         }),
         DialogFieldKind::Select { options } => {
+            if options.len() > 5 {
+                let selected =
+                    options.iter().find(|o| **o == field.text_value).cloned().or_else(|| options.first().cloned());
+                let pl = pick_list(options, selected, move |chosen: String| KitEvent::DialogFieldChanged {
+                    window_id,
+                    dialog_id,
+                    field: fld.clone(),
+                    value: json!(chosen),
+                })
+                .width(Length::Fill)
+                .text_size(tokens.raw.font_size_md)
+                .padding([metrics.input_padding[1] as u16, metrics.input_padding[0] as u16])
+                .style(move |_, st| tokens.pick_list_style(st))
+                .menu_style(move |_| tokens.pick_menu_style());
+                return pl.into();
+            }
             segmented_group(tokens, &options, &field.text_value, !field.disabled, move |chosen| {
                 KitEvent::DialogFieldChanged { window_id, dialog_id, field: fld.clone(), value: json!(chosen) }
             })
         }
-        DialogFieldKind::Number { .. } => {
+        DialogFieldKind::Number { min, max, step } => {
             let placeholder = fld.clone();
             let mut ti = text_input(&placeholder, &field.text_value)
-                .width(Length::Fill)
+                .width(if (max - min) <= 400.0 { Length::Fixed(64.0) } else { Length::Fill })
                 .size(tokens.raw.font_size_md)
                 .padding([metrics.input_padding[1] as u16, metrics.input_padding[0] as u16])
                 .style(move |_, st| tokens.input_style(st));
             if !field.disabled {
+                let fld_txt = fld.clone();
                 ti = ti.on_input(move |next| {
                     let parsed = next.parse::<f64>().map_or_else(|_| Value::String(next.clone()), |n| json!(n));
-                    KitEvent::DialogFieldChanged { window_id, dialog_id, field: fld.clone(), value: parsed }
+                    KitEvent::DialogFieldChanged { window_id, dialog_id, field: fld_txt.clone(), value: parsed }
                 });
+            }
+            if (max - min) <= 400.0 && max > min {
+                let val = field.number_value.clamp(min, max);
+                let sl = slider(min..=max, val, move |next| {
+                    let rounded = ((next - min) / step).round() * step + min;
+                    let snapped = (rounded * 100.0).round() / 100.0;
+                    KitEvent::DialogFieldChanged {
+                        window_id,
+                        dialog_id,
+                        field: fld.clone(),
+                        value: json!(snapped.clamp(min, max)),
+                    }
+                })
+                .step(step)
+                .width(Length::Fill);
+                return row![sl, ti].spacing(8).align_y(Alignment::Center).into();
             }
             ti.into()
         }
         DialogFieldKind::Text => {
-            let placeholder = fld.clone();
+            let placeholder = if field.label.trim().is_empty() { fld.clone() } else { field.label.clone() };
             let mut ti = text_input(&placeholder, &field.text_value)
                 .width(Length::Fill)
                 .size(tokens.raw.font_size_md)
@@ -407,6 +440,51 @@ pub fn dialog_header_strip<'a>(
         .into()
 }
 
+/// Renders a seamless horizontal tab switcher strip directly below a modal dialog's titlebar.
+pub fn dialog_tab_strip<'a>(
+    tokens: ThemeTokens,
+    metrics: DialogMetrics,
+    window_id: u64,
+    dialog_id: u64,
+    tabs: &[DialogTabModel],
+) -> Element<'a, KitEvent> {
+    let count = tabs.len();
+    let mut r = row![].spacing(0).width(Length::Fill).height(Length::Fixed(ButtonSize::Compact.min_height()));
+    for (idx, tab) in tabs.iter().enumerate() {
+        if idx > 0 {
+            r = r.push(
+                container(space::vertical())
+                    .width(Length::Fixed(1.0))
+                    .height(Length::Fill)
+                    .style(move |_| tokens.divider_style()),
+            );
+        }
+        let active = tab.active;
+        let edge = segment_edge(idx, count);
+        let tab_id = tab.id.clone();
+        let b = button(center(
+            text(tab.label.clone()).size(ButtonSize::Compact.font_size(&tokens.raw)).wrapping(text::Wrapping::None),
+        ))
+        .width(Length::FillPortion(1))
+        .height(Length::Fill)
+        .padding([0, 6])
+        .style(move |_, st| tokens.segment_button_style(st, active, edge))
+        .on_press(KitEvent::DialogFieldChanged {
+            window_id,
+            dialog_id,
+            field: DIALOG_TAB_FIELD_KEY.to_string(),
+            value: Value::String(tab_id),
+        });
+        r = r.push(b);
+    }
+    let bar = container(r).width(Length::Fill).padding(1).clip(true).style(move |_| tokens.segmented_frame_style());
+    container(bar)
+        .width(Length::Fill)
+        .padding([6, metrics.header_padding[0] as u16])
+        .style(move |_| tokens.toolbar_style())
+        .into()
+}
+
 /// Wraps a dialog footer strip cleanly at the bottom edge of a modal card.
 pub fn dialog_footer_strip<'a, Message: 'a>(
     tokens: ThemeTokens,
@@ -559,4 +637,91 @@ pub fn edge_nav_pill<'a>(
         tooltip::Position::Top,
     )
     .into()
+}
+
+/// Renders an engine-driven [`DialogViewModel`] (e.g., Settings/Preferences) over a locking modal backdrop.
+pub fn dialog_model_overlay<'a, Message: 'a>(
+    tokens: ThemeTokens,
+    base: Element<'a, Message>,
+    model: DialogViewModel,
+    window_id: u64,
+    map_event: fn(KitEvent) -> Message,
+) -> Element<'a, Message> {
+    let metrics = DialogMetrics::from_tokens(&tokens.raw);
+    let header = dialog_header_strip(
+        tokens,
+        metrics,
+        model.title,
+        KitEvent::DialogButtonPressed { window_id, dialog_id: model.id, button_id: "cancel".to_string() },
+    );
+
+    let mut body = column![].spacing(metrics.section_spacing);
+    for field in model.fields {
+        let label = field.label.clone();
+        let inline = field.is_inline_row();
+        let is_toggle = matches!(field.kind, DialogFieldKind::Toggle);
+        let control = dialog_field_row(tokens, window_id, model.id, field, metrics);
+        if inline {
+            let mut r = row![
+                container(text(label).size(metrics.label_font_size).color(tokens.text_muted))
+                    .width(Length::Fixed(metrics.inline_label_width)),
+            ]
+            .spacing(10)
+            .width(Length::Fill)
+            .align_y(Alignment::Center);
+            if is_toggle {
+                r = r.push(space::horizontal());
+            }
+            body = body.push(r.push(control));
+        } else if label.trim().is_empty() {
+            body = body.push(control);
+        } else {
+            body = body.push(
+                column![text(label).size(metrics.label_font_size).color(tokens.text_muted), control]
+                    .spacing(metrics.field_spacing),
+            );
+        }
+    }
+    if let Some(err) = model.error {
+        body = body.push(text(err).size(metrics.label_font_size).color(tokens.danger));
+    }
+
+    let body_scroll = container(scrollable(container(body).padding(metrics.body_padding as u16).width(Length::Fill)))
+        .width(Length::Fill)
+        .height(Length::Shrink);
+
+    let mut footer_row = row![].spacing(metrics.footer_spacing).align_y(Alignment::Center);
+    for btn in model.left_buttons {
+        footer_row = footer_row.push(dialog_button(tokens, window_id, model.id, btn.id, btn.label, btn.variant));
+    }
+    if model.show_live_preview {
+        let did = model.id;
+        let sw = toggler(model.live_preview)
+            .size(16.0)
+            .style(move |_, st| tokens.toggler_style(st))
+            .on_toggle(move |enabled| KitEvent::DialogLivePreviewToggled { window_id, dialog_id: did, enabled });
+        footer_row = footer_row.push(space::horizontal().width(4)).push(
+            row![sw, text(model.live_preview_label).size(metrics.label_font_size).color(tokens.text_muted)]
+                .spacing(6)
+                .align_y(Alignment::Center),
+        );
+    }
+    footer_row = footer_row.push(space::horizontal());
+    for btn in model.right_buttons {
+        footer_row = footer_row.push(dialog_button(tokens, window_id, model.id, btn.id, btn.label, btn.variant));
+    }
+    let footer = dialog_footer_strip(tokens, metrics, footer_row);
+
+    let mut card_col = column![header, divider(tokens)];
+    if !model.tabs.is_empty() {
+        card_col =
+            card_col.push(dialog_tab_strip(tokens, metrics, window_id, model.id, &model.tabs)).push(divider(tokens));
+    }
+    card_col = card_col.push(body_scroll).push(divider(tokens)).push(footer);
+
+    let card: Element<'a, Message> = Element::from(
+        container(card_col).width(Length::Fill).padding(1).clip(true).style(move |_| tokens.dialog_style()),
+    )
+    .map(map_event);
+    modal_overlay(tokens, base, card, [0.0, 0.0], None)
 }

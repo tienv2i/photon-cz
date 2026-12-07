@@ -2,12 +2,14 @@
 
 use std::collections::BTreeMap;
 
-use iced::widget::{column, container, responsive, row, space, text};
-use iced::{Alignment, Background, Element, Length, Size, keyboard, mouse};
+use iced::widget::{column, container, mouse_area, opaque, responsive, row, space, stack, text};
+use iced::{Alignment, Background, Element, Length, Point, Size, keyboard, mouse};
 use photon_cz_engine::{MipLevel, PainterTool, TILE_CONTENT_PX, choose_lod};
+use photon_cz_system_dialog::SystemDialogResult;
 use photon_cz_ui_iced_kit::{
-    ImageStage, InteractiveImageStage, StageOverlay, StagePointerEvent, StudioEvent, ThemeTokens, TileQuad,
-    kit::divider, studio,
+    DebugScreenshotOutcome, ImageStage, InteractiveImageStage, KitEvent, NewDocDraftInputs, StageAnchorMarker,
+    StageOverlay, StagePointerEvent, StudioEvent, ThemeTokens, TileQuad, kit::dialog_model_overlay, kit::divider,
+    new_document_dialog_overlay, studio,
 };
 
 use crate::snapshot::{ActiveDocSummary, PainterSnapshot};
@@ -16,12 +18,19 @@ use crate::snapshot::{ActiveDocSummary, PainterSnapshot};
 #[derive(Clone, Debug)]
 pub enum PainterMsg {
     Studio(StudioEvent),
+    Kit(KitEvent),
     StagePointer(StagePointerEvent),
+    PointerMoved(Point),
     KeyPressed { key: keyboard::Key, modifiers: keyboard::Modifiers },
+    ModifiersChanged(keyboard::Modifiers),
     StageResized(Size),
-    OpenPickedPath(Option<String>),
-    ExportPickedPath(Option<String>),
+    WindowRescaled(iced::window::Id),
+    SystemScaleChanged(f32),
+    WindowChrome(photon_cz_ui_iced_kit::WindowChromeEvent),
+    SystemDialogFinished(SystemDialogResult),
+    RpcWakeReady(iced::futures::channel::mpsc::Sender<u64>),
     EngineWake,
+    DebugScreenshotDone(DebugScreenshotOutcome),
 }
 
 /// Map `(lod, tx, ty) -> (content_w, content_h, gpu_handle)` for large tiled canvases.
@@ -32,7 +41,11 @@ pub struct CanvasGpuView<'a> {
     pub mip_levels: Option<&'a [MipLevel]>,
     pub tile_handles: Option<&'a TileHandleMap>,
     pub preview_rect_uv: Option<[f32; 4]>,
+    pub preview_line_uv: Option<([f32; 2], [f32; 2])>,
     pub preview_poly_uv: Vec<[f32; 2]>,
+    pub vector_lines_uv: Vec<([f32; 2], [f32; 2])>,
+    pub vector_markers_uv: Vec<StageAnchorMarker>,
+    pub new_doc_inputs: &'a NewDocDraftInputs,
 }
 
 /// Renders the maximized Photoshop/PhotoCraft Studio workspace or centered Splash screen.
@@ -45,53 +58,82 @@ pub fn view<'a>(
     let menu_bar =
         studio::themed_menubar(tokens, &snap.menu_bar, snap.open_menu_id.as_deref(), &snap.window_title, 1, None)
             .map(PainterMsg::Studio);
+    let options_bar = studio::themed_options_bar(tokens, &snap.options_bar).map(PainterMsg::Studio);
+    let tool_rail = studio::themed_tool_rail(tokens, &snap.tool_rail).map(PainterMsg::Studio);
+    let tab_bar = studio::themed_document_tab_bar(tokens, &snap.doc_tabs).map(PainterMsg::Studio);
+    let right_dock = studio::themed_right_sidebar(tokens, &snap.right_sidebar).map(PainterMsg::Studio);
 
-    let body: Element<'a, PainterMsg> = if snap.splash_open {
+    let new_doc_inputs = gpu.new_doc_inputs;
+    let center_surface: Element<'a, PainterMsg> = if snap.splash_open {
         studio::splash_workspace_screen(tokens, &snap.splash).map(PainterMsg::Studio)
     } else {
-        let options_bar = studio::themed_options_bar(tokens, &snap.options_bar).map(PainterMsg::Studio);
-        let tool_rail = studio::themed_tool_rail(tokens, &snap.tool_rail).map(PainterMsg::Studio);
-        let center_stage = canvas_stage(tokens, snap, gpu);
-        let right_dock = studio::themed_right_sidebar(tokens, &snap.right_sidebar).map(PainterMsg::Studio);
-
-        column![
-            options_bar,
-            divider(tokens),
-            row![tool_rail, center_stage, right_dock].height(Length::Fill).width(Length::Fill),
-        ]
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        canvas_stage(tokens, snap, gpu)
     };
-
-    let status_footer: Element<'a, PainterMsg> = match snap.status_message.as_deref() {
-        Some(msg) if !msg.is_empty() => {
-            container(row![text(msg.to_string()).size(11.0).color(tokens.text_muted), space::horizontal()])
-                .padding([3, 10])
-                .width(Length::Fill)
-                .style(move |_| tokens.toolbar_style())
-                .into()
-        }
-        _ => space().height(0).into(),
-    };
-
-    let root = column![menu_bar, divider(tokens), body, divider(tokens), status_footer]
+    // Match photon-painter & photocraft layout: MenuBar -> Options Toolbar -> [ToolRail | (TabBar / Canvas) | Sidebar].
+    let center_pane = column![tab_bar, center_surface].width(Length::Fill).height(Length::Fill);
+    let body = column![options_bar, row![tool_rail, center_pane, right_dock].height(Length::Fill).width(Length::Fill)]
         .width(Length::Fill)
         .height(Length::Fill);
 
-    if let Some(open_id) = snap.open_menu_id.as_deref() {
-        return studio::menubar_dropdown_overlay(
+    let mut root = column![menu_bar, body].width(Length::Fill).height(Length::Fill);
+    if let Some(msg) = snap.status_message.as_deref()
+        && !msg.is_empty()
+    {
+        let status_footer =
+            container(row![text(msg.to_string()).size(11.0).color(tokens.text_muted), space::horizontal()])
+                .padding([4, 10])
+                .width(Length::Fill)
+                .style(move |_| tokens.toolbar_style());
+        root = root.push(divider(tokens)).push(status_footer);
+    }
+
+    let base_with_tab_menu: Element<'a, PainterMsg> = if let Some((_, anchor)) = snap.tab_context_menu {
+        studio::tab_context_menu_overlay(
             tokens,
             root.into(),
+            anchor,
+            &snap.tab_context_items,
+            window_size,
+            PainterMsg::Studio,
+        )
+    } else {
+        root.into()
+    };
+
+    let base: Element<'a, PainterMsg> = if let Some(open_id) = snap.open_menu_id.as_deref() {
+        studio::menubar_dropdown_overlay(
+            tokens,
+            base_with_tab_menu,
             &snap.menu_bar,
             open_id,
             snap.hovered_submenu_id.as_deref(),
             window_size,
             PainterMsg::Studio,
-        );
+        )
+    } else {
+        base_with_tab_menu
+    };
+
+    if let Some(dialog_spec) = snap.new_doc_dialog.as_ref() {
+        return new_document_dialog_overlay(tokens, base, dialog_spec, new_doc_inputs, window_size, PainterMsg::Studio);
     }
 
-    root.into()
+    if let Some(model) = snap.ui_dialog.clone() {
+        return dialog_model_overlay(tokens, base, model, 1, PainterMsg::Kit);
+    }
+
+    if snap.system_dialog_open {
+        let lock_shield: Element<'a, PainterMsg> = opaque(
+            mouse_area(
+                container(space()).width(Length::Fill).height(Length::Fill).style(move |_| tokens.backdrop_style()),
+            )
+            .on_press(PainterMsg::EngineWake)
+            .on_right_press(PainterMsg::EngineWake),
+        );
+        return stack![base, lock_shield].width(Length::Fill).height(Length::Fill).into();
+    }
+
+    base
 }
 
 fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasGpuView<'a>) -> Element<'a, PainterMsg> {
@@ -101,17 +143,29 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let handle_clone = handle.clone();
             let doc_owned = doc.clone();
             let sel_outline = snap.selection_outline.clone();
+            let sel_edges_uv = snap.selection_edges_uv.clone();
+            let quick_mask_overlay = snap.quick_mask_overlay.clone();
+            let clone_source_uv = snap.clone_source_uv;
             let preview_rect_uv = gpu.preview_rect_uv;
+            let preview_line_uv = gpu.preview_line_uv;
             let preview_poly_uv = gpu.preview_poly_uv;
+            let vector_lines_uv = gpu.vector_lines_uv;
+            let vector_markers_uv = gpu.vector_markers_uv;
             let mips = gpu.mip_levels;
             let tiles_map = gpu.tile_handles;
 
             responsive(move |bounds| {
                 let ov = StageOverlay {
                     selection_outline: sel_outline.clone(),
+                    selection_edges_uv: sel_edges_uv.clone(),
                     preview_rect_uv,
+                    preview_line_uv,
                     preview_poly_uv: preview_poly_uv.clone(),
+                    vector_lines_uv: vector_lines_uv.clone(),
+                    vector_markers_uv: vector_markers_uv.clone(),
                     accent: Some(tokens.accent),
+                    quick_mask_overlay: quick_mask_overlay.clone(),
+                    clone_source_uv,
                 };
                 render_pixel_stage(&doc_owned, active_tool, &handle_clone, Some(ov), mips, tiles_map, bounds)
             })
@@ -179,6 +233,10 @@ fn render_pixel_stage<'a>(
     let draw_h = h * zoom;
     let img_x = (bounds.width - draw_w) * 0.5 + doc.pan[0];
     let img_y = (bounds.height - draw_h) * 0.5 + doc.pan[1];
+    let img_cx = img_x + draw_w * 0.5;
+    let img_cy = img_y + draw_h * 0.5;
+    let rad = doc.view_rotation_rad;
+    let (sin, cos) = rad.sin_cos();
 
     let mut tiles = Vec::new();
     if let (Some(levels), Some(tile_map)) = (mip_levels, tile_handles)
@@ -196,10 +254,12 @@ fn render_pixel_stage<'a>(
                 let v0 = (ty * TILE_CONTENT_PX) as f32 / lvl_h;
                 let uw = (*cw as f32) / lvl_w;
                 let vh = (*ch as f32) / lvl_h;
-                let tile_x = img_x + u0 * draw_w;
-                let tile_y = img_y + v0 * draw_h;
                 let tw = draw_w * uw;
                 let th = draw_h * vh;
+                let local_cx = (u0 + uw * 0.5 - 0.5) * draw_w;
+                let local_cy = (v0 + vh * 0.5 - 0.5) * draw_h;
+                let tile_x = img_cx + local_cx * cos - local_cy * sin - tw * 0.5;
+                let tile_y = img_cy + local_cx * sin + local_cy * cos - th * 0.5;
                 if tile_x > bounds.width + 64.0
                     || tile_y > bounds.height + 64.0
                     || tile_x + tw < -64.0
@@ -210,9 +270,36 @@ fn render_pixel_stage<'a>(
                 tiles.push(TileQuad { handle: handle.clone(), rel_x: tile_x, rel_y: tile_y, width: tw, height: th });
             }
         }
+    } else if let Some(tile_map) = tile_handles
+        && !tile_map.is_empty()
+    {
+        const GPU_TILE_PX: u32 = 256;
+        for (&(k_lod, tx, ty), (cw, ch, handle)) in tile_map {
+            if k_lod != 0 {
+                continue;
+            }
+            let u0 = (tx * GPU_TILE_PX) as f32 / w;
+            let v0 = (ty * GPU_TILE_PX) as f32 / h;
+            let uw = (*cw as f32) / w;
+            let vh = (*ch as f32) / h;
+            let tw = draw_w * uw;
+            let th = draw_h * vh;
+            let local_cx = (u0 + uw * 0.5 - 0.5) * draw_w;
+            let local_cy = (v0 + vh * 0.5 - 0.5) * draw_h;
+            let tile_x = img_cx + local_cx * cos - local_cy * sin - tw * 0.5;
+            let tile_y = img_cy + local_cx * sin + local_cy * cos - th * 0.5;
+            if tile_x > bounds.width + 64.0
+                || tile_y > bounds.height + 64.0
+                || tile_x + tw < -64.0
+                || tile_y + th < -64.0
+            {
+                continue;
+            }
+            tiles.push(TileQuad { handle: handle.clone(), rel_x: tile_x, rel_y: tile_y, width: tw, height: th });
+        }
     }
 
-    let stage = ImageStage { overview: overview.clone(), draw_w, draw_h, pan: doc.pan, rad: 0.0, tiles };
+    let stage = ImageStage { overview: overview.clone(), draw_w, draw_h, pan: doc.pan, rad, tiles };
     InteractiveImageStage {
         stage,
         doc_width: doc.width,

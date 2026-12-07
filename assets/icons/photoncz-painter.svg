@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg-painter" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#31245C"/>
+      <stop offset="55%" stop-color="#1F1A3F"/>
+      <stop offset="100%" stop-color="#120F26"/>
+    </linearGradient>
+    <linearGradient id="rim-painter" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C084FC" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="stroke-ribbon" x1="24" y1="96" x2="66" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#A855F7"/>
+      <stop offset="100%" stop-color="#F472B6"/>
+    </linearGradient>
+    <linearGradient id="stylus-body" x1="60" y1="68" x2="104" y2="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CBD5E1"/>
+      <stop offset="100%" stop-color="#F8FAFC"/>
+    </linearGradient>
+    <linearGradient id="stylus-tip" x1="48" y1="78" x2="64" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F472B6"/>
+      <stop offset="100%" stop-color="#EC4899"/>
+    </linearGradient>
+    <radialGradient id="spark-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FDE047" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#FDE047" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Squircle body -->
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#bg-painter)"/>
+  <rect x="9" y="9" width="110" height="110" rx="27" fill="none" stroke="url(#rim-painter)" stroke-width="2"/>
+
+  <!-- Subtle dark canvas frame matching Viewer geometry -->
+  <rect x="20" y="24" width="88" height="80" rx="14" fill="#0F0C22" fill-opacity="0.65" stroke="#E9D5FF" stroke-opacity="0.24" stroke-width="2"/>
+
+  <!-- Clean flowing brush stroke trailing behind the tip -->
+  <path d="M 32 90 C 34 74, 48 80, 56 68"
+        fill="none" stroke="url(#stroke-ribbon)" stroke-width="11" stroke-linecap="round"/>
+
+  <!-- Soft shadow behind stylus -->
+  <g transform="translate(0 3) rotate(-45 78 48)" opacity="0.35">
+    <rect x="64" y="42" width="44" height="12" rx="6" fill="#000000"/>
+    <path d="M 64 43 L 49 48 L 64 53 Z" fill="#000000"/>
+  </g>
+
+  <!-- Sleek diagonal stylus / brush -->
+  <g transform="rotate(-45 78 48)">
+    <!-- Barrel -->
+    <rect x="65" y="42" width="43" height="12" rx="6" fill="url(#stylus-body)"/>
+    <!-- Metallic ferrule -->
+    <rect x="64" y="42" width="8" height="12" rx="1.5" fill="#64748B"/>
+    <!-- Tapered brush tip -->
+    <path d="M 64 43 C 58 43, 53 46, 48 48 C 53 50, 58 53, 64 53 Z" fill="url(#stylus-tip)"/>
+  </g>
+
+  <!-- Warm photon accent dot -->
+  <circle cx="38" cy="44" r="12" fill="url(#spark-glow)"/>
+  <circle cx="38" cy="44" r="5" fill="#FDE047"/>
+</svg>

@@ -230,21 +230,54 @@ pub fn handle_edit_paste(session: &mut Session, _args: &Value) -> Result<Value> 
     Ok(json!({ "layer_id": id, "width": clip.width, "height": clip.height, "layer_count": doc.layers.len() }))
 }
 
+fn translate_kind_from_base(
+    base: &LayerKind,
+    dx: f64,
+    dy: f64,
+    bounds: PixelRect,
+    dpi: u16,
+    fonts_loaded: bool,
+) -> std::result::Result<LayerKind, String> {
+    let ix = dx.round() as i32;
+    let iy = dy.round() as i32;
+    match base {
+        LayerKind::Raster(surf) => Ok(LayerKind::Raster(surf.translated(ix, iy, None))),
+        LayerKind::Vector(vec_data) => {
+            let mut next = vec_data.clone();
+            next.translate(dx, dy, Some(bounds));
+            Ok(LayerKind::Vector(next))
+        }
+        LayerKind::Text(text_data) => {
+            let mut next = text_data.clone();
+            next.translate(dx, dy, Some(bounds), dpi, fonts_loaded);
+            Ok(LayerKind::Text(next))
+        }
+        other => Err(format!("layer ({}) cannot be moved directly", other.kind_name())),
+    }
+}
+
 pub fn handle_layer_move(session: &mut Session, args: &Value) -> Result<Value> {
-    let dx = args.get("dx").and_then(Value::as_f64).unwrap_or(0.0).round() as i32;
-    let dy = args.get("dy").and_then(Value::as_f64).unwrap_or(0.0).round() as i32;
+    let dx = args.get("dx").and_then(Value::as_f64).unwrap_or(0.0);
+    let dy = args.get("dy").and_then(Value::as_f64).unwrap_or(0.0);
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let fonts_loaded = slot.fonts.system_loaded;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     let layer_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
-    let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
-    *surf = surf.translated(dx, dy, None);
+    let bounds = PixelRect::from_size(doc.size);
+    let dpi = doc.dpi;
+    let layer = doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
+    if layer.locked {
+        return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+    }
+    layer.kind =
+        translate_kind_from_base(&layer.kind, dx, dy, bounds, dpi, fonts_loaded).map_err(EngineError::Failed)?;
     doc.touch();
-    Ok(json!({ "layer_id": layer_id, "dx": dx, "dy": dy }))
+    Ok(json!({ "layer_id": layer_id, "dx": dx.round() as i32, "dy": dy.round() as i32 }))
 }
 
 pub fn handle_layer_move_begin(session: &mut Session, _args: &Value) -> Result<Value> {
     let _ = handle_layer_move_cancel(session, &json!({}));
-    let (doc_id, layer_id, start_surface) = {
+    let (doc_id, layer_id, start_kind) = {
         let slot = session.slot::<PainterDocumentSlot>()?;
         let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let layer_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
@@ -252,13 +285,17 @@ pub fn handle_layer_move_begin(session: &mut Session, _args: &Value) -> Result<V
         if layer.locked {
             return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
         }
-        let LayerKind::Raster(surf) = &layer.kind else {
-            return Err(EngineError::Failed(format!("layer `{}` is not a raster layer", layer.name)));
-        };
-        (doc.id, layer_id, surf.clone())
+        if !matches!(layer.kind, LayerKind::Raster(_) | LayerKind::Vector(_) | LayerKind::Text(_)) {
+            return Err(EngineError::Failed(format!(
+                "layer `{}` ({}) cannot be moved",
+                layer.name,
+                layer.kind.kind_name()
+            )));
+        }
+        (doc.id, layer_id, layer.kind.clone())
     };
     session.slot_mut::<PainterState>()?.active_move =
-        Some(ActiveMoveSession { doc_id, layer_id, start_surface, total_dx: 0.0, total_dy: 0.0 });
+        Some(ActiveMoveSession { doc_id, layer_id, start_kind, total_dx: 0.0, total_dy: 0.0 });
     Ok(json!({ "layer_id": layer_id }))
 }
 
@@ -277,12 +314,16 @@ pub fn handle_layer_move_step(session: &mut Session, args: &Value) -> Result<Val
 
     let res = {
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let fonts_loaded = slot.fonts.system_loaded;
         let doc = slot
             .active_doc_mut()
             .filter(|d| d.id == mv.doc_id)
             .ok_or_else(|| EngineError::Failed("move document closed".to_string()))?;
-        let surf = doc.raster_surface_mut(mv.layer_id).map_err(EngineError::Failed)?;
-        *surf = mv.start_surface.translated(ix, iy, None);
+        let bounds = PixelRect::from_size(doc.size);
+        let dpi = doc.dpi;
+        let layer = doc.layer_mut(mv.layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
+        layer.kind = translate_kind_from_base(&mv.start_kind, mv.total_dx, mv.total_dy, bounds, dpi, fonts_loaded)
+            .map_err(EngineError::Failed)?;
         doc.touch();
         Ok(())
     };
@@ -310,9 +351,9 @@ pub fn handle_layer_move_cancel(session: &mut Session, _args: &Value) -> Result<
     };
     if let Ok(slot) = session.slot_mut::<PainterDocumentSlot>()
         && let Some(doc) = slot.active_doc_mut().filter(|d| d.id == mv.doc_id)
-        && let Ok(surf) = doc.raster_surface_mut(mv.layer_id)
+        && let Some(layer) = doc.layer_mut(mv.layer_id)
     {
-        *surf = mv.start_surface;
+        layer.kind = mv.start_kind;
         doc.touch();
         return Ok(json!({ "cancelled": true }));
     }
@@ -320,9 +361,17 @@ pub fn handle_layer_move_cancel(session: &mut Session, _args: &Value) -> Result<
 }
 
 pub fn handle_doc_crop(session: &mut Session, args: &Value) -> Result<Value> {
-    let rect = parse_rect_arg(args, "painter.doc.crop")?;
+    let explicit = if args.get("x0").is_some() { Some(parse_rect_arg(args, "painter.doc.crop")?) } else { None };
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let rect = match explicit {
+        Some(r) => r,
+        None => doc
+            .selection
+            .as_ref()
+            .and_then(|s| s.bounds())
+            .ok_or_else(|| invalid("painter.doc.crop", "missing crop rectangle or active selection"))?,
+    };
     if !doc.crop_to(rect) {
         return Err(invalid("painter.doc.crop", "crop rectangle does not intersect canvas bounds"));
     }

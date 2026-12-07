@@ -6,10 +6,11 @@ use serde_json::{Value, json};
 
 use crate::doc::PainterDocumentSlot;
 use crate::geom::PixelRect;
+use crate::gradient::{GradientKind, GradientParams, GradientPreset, apply_gradient_surface};
 use crate::paint::{
     ActiveStrokeSession, BrushParams, FillConfig, StrokePoint, eyedrop_document_pixel, flood_fill_surface,
 };
-use crate::tools::{PainterState, PainterTool};
+use crate::tools::{BrushPreset, PainterState, PainterTool, default_brush_presets};
 
 fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
     EngineError::InvalidParams { command: command.to_string(), message: msg.into() }
@@ -90,19 +91,33 @@ fn dirty_json(rect: PixelRect) -> Value {
     json!({ "x0": rect.x0, "y0": rect.y0, "x1": rect.x1, "y1": rect.y1 })
 }
 
+fn is_quick_mask_brush(ws: &PainterState, args: &Value) -> bool {
+    if !ws.quick_mask {
+        return false;
+    }
+    if let Some(t) = args.get("tool").and_then(Value::as_str).and_then(PainterTool::from_id) {
+        return matches!(t, PainterTool::Brush | PainterTool::Eraser);
+    }
+    matches!(ws.active_tool, PainterTool::Brush | PainterTool::Eraser)
+}
+
 pub fn handle_stroke_begin(session: &mut Session, args: &Value) -> Result<Value> {
     let pt = parse_point_value(args, "painter.stroke.begin")?;
-    let (doc_id, layer_id) = active_doc_and_layer(session)?;
 
     // Restore any orphaned mid-stroke state cleanly before starting a new stroke.
     cancel_orphaned_stroke(session);
 
-    let (params, tool) = {
+    let (params, tool, quick_mask) = {
         let ws = session.slot::<PainterState>()?;
         let p = resolve_brush_params(ws, args);
         let t = if p.erase { PainterTool::Eraser } else { PainterTool::Brush };
-        (p, t)
+        (p, t, is_quick_mask_brush(ws, args))
     };
+    if quick_mask {
+        return crate::quick_mask::begin(session, pt, &params);
+    }
+
+    let (doc_id, layer_id) = active_doc_and_layer(session)?;
 
     let (mut stroke_session, doc_size) = {
         let docs = session.slot::<PainterDocumentSlot>()?;
@@ -131,6 +146,9 @@ pub fn handle_stroke_begin(session: &mut Session, args: &Value) -> Result<Value>
 
 pub fn handle_stroke_move(session: &mut Session, args: &Value) -> Result<Value> {
     let pts = parse_points_arg(args, "painter.stroke.move")?;
+    if session.slot::<PainterState>()?.active_mask_stroke.is_some() {
+        return crate::quick_mask::push(session, &pts);
+    }
     let mut active = session
         .slot_mut::<PainterState>()?
         .active_stroke
@@ -169,6 +187,9 @@ pub fn handle_stroke_move(session: &mut Session, args: &Value) -> Result<Value> 
 }
 
 pub fn handle_stroke_end(session: &mut Session, _args: &Value) -> Result<Value> {
+    if let Some(mask_stroke) = session.slot_mut::<PainterState>()?.active_mask_stroke.take() {
+        return Ok(crate::quick_mask::end(mask_stroke));
+    }
     let active = session
         .slot_mut::<PainterState>()?
         .active_stroke
@@ -189,6 +210,9 @@ pub fn handle_stroke_cancel(session: &mut Session, _args: &Value) -> Result<Valu
 }
 
 fn cancel_orphaned_stroke(session: &mut Session) -> bool {
+    if crate::quick_mask::cancel(session) {
+        return true;
+    }
     let Ok(ws) = session.slot_mut::<PainterState>() else {
         return false;
     };
@@ -222,13 +246,16 @@ pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value>
     if pts.is_empty() {
         return Err(invalid("painter.stroke.apply", "`points` must contain at least one point"));
     }
-    let (doc_id, layer_id) = active_doc_and_layer(session)?;
-    let (params, tool) = {
+    let (params, tool, quick_mask) = {
         let ws = session.slot::<PainterState>()?;
         let p = resolve_brush_params(ws, args);
         let t = if p.erase { PainterTool::Eraser } else { PainterTool::Brush };
-        (p, t)
+        (p, t, is_quick_mask_brush(ws, args))
     };
+    if quick_mask {
+        return crate::quick_mask::apply_stroke(session, &pts, &params);
+    }
+    let (doc_id, layer_id) = active_doc_and_layer(session)?;
 
     let (dirty, dab_count, revision) = {
         let docs = session.slot_mut::<PainterDocumentSlot>()?;
@@ -341,6 +368,15 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
     if let Some(fg) = args.get("color").and_then(parse_rgba) {
         ws.fg_color = fg;
     }
+    if args.get("size").is_some()
+        || args.get("delta_size").is_some()
+        || args.get("hardness").is_some()
+        || args.get("opacity").is_some()
+        || args.get("flow").is_some()
+        || args.get("spacing").is_some()
+    {
+        ws.active_brush_preset_id = None;
+    }
     Ok(json!({
         "size": ws.brush_size,
         "hardness": ws.brush_hardness,
@@ -349,4 +385,162 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
         "spacing": ws.brush_spacing,
         "fg_color": [ws.fg_color.r, ws.fg_color.g, ws.fg_color.b, ws.fg_color.a],
     }))
+}
+
+pub fn handle_gradient_set(session: &mut Session, args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    if let Some(raw_kind) = args.get("kind").and_then(Value::as_str) {
+        ws.gradient_kind = GradientKind::from_id(raw_kind)
+            .ok_or_else(|| invalid("painter.gradient.set", format!("unknown gradient kind `{raw_kind}`")))?;
+    }
+    if let Some(raw_preset) = args.get("preset").and_then(Value::as_str) {
+        ws.gradient_preset = GradientPreset::from_id(raw_preset)
+            .ok_or_else(|| invalid("painter.gradient.set", format!("unknown gradient preset `{raw_preset}`")))?;
+    }
+    if let Some(rev) = args.get("reverse").and_then(Value::as_bool) {
+        ws.gradient_reverse = rev;
+    }
+    if let Some(op) = args.get("opacity").and_then(Value::as_f64) {
+        ws.gradient_opacity = (op as f32).clamp(1.0, 100.0);
+    }
+    Ok(json!({
+        "kind": ws.gradient_kind.id(),
+        "preset": ws.gradient_preset.id(),
+        "reverse": ws.gradient_reverse,
+        "opacity": ws.gradient_opacity,
+    }))
+}
+
+pub fn handle_tool_gradient(session: &mut Session, args: &Value) -> Result<Value> {
+    let x0 = args.get("x0").and_then(Value::as_f64).ok_or_else(|| invalid("painter.tool.gradient", "missing `x0`"))?;
+    let y0 = args.get("y0").and_then(Value::as_f64).ok_or_else(|| invalid("painter.tool.gradient", "missing `y0`"))?;
+    let x1 = args.get("x1").and_then(Value::as_f64).ok_or_else(|| invalid("painter.tool.gradient", "missing `x1`"))?;
+    let y1 = args.get("y1").and_then(Value::as_f64).ok_or_else(|| invalid("painter.tool.gradient", "missing `y1`"))?;
+
+    let (doc_id, layer_id) = active_doc_and_layer(session)?;
+    let (kind, start, end, reverse, opacity) = {
+        let ws = session.slot::<PainterState>()?;
+        let kind = args.get("kind").and_then(Value::as_str).and_then(GradientKind::from_id).unwrap_or(ws.gradient_kind);
+        let preset =
+            args.get("preset").and_then(Value::as_str).and_then(GradientPreset::from_id).unwrap_or(ws.gradient_preset);
+        let (def_s, def_e) = preset.endpoints(ws.fg_color, ws.bg_color);
+        let start = args.get("start_color").and_then(parse_rgba).unwrap_or(def_s);
+        let end = args.get("end_color").and_then(parse_rgba).unwrap_or(def_e);
+        let reverse = args.get("reverse").and_then(Value::as_bool).unwrap_or(ws.gradient_reverse);
+        let opacity = args
+            .get("opacity")
+            .and_then(Value::as_f64)
+            .map_or(ws.gradient_opacity / 100.0, |v| (v as f32 / 100.0).clamp(0.01, 1.0));
+        (kind, start, end, reverse, opacity)
+    };
+
+    let (dirty, revision) = {
+        let docs = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let doc_size = doc.size;
+        let mask = doc.selection.clone();
+        let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
+        let rect = apply_gradient_surface(
+            surf,
+            doc_size,
+            mask.as_ref(),
+            GradientParams { x0, y0, x1, y1, kind, start, end, reverse, opacity },
+        );
+        if !rect.is_empty() {
+            doc.touch();
+        }
+        (rect, doc.revision)
+    };
+
+    let ws = session.slot_mut::<PainterState>()?;
+    record_dirty(ws, doc_id, revision, dirty);
+    Ok(json!({ "layer_id": layer_id, "kind": kind.id(), "dirty": dirty_json(dirty) }))
+}
+
+pub fn handle_brushes_select(session: &mut Session, args: &Value) -> Result<Value> {
+    let id = args.get("id").and_then(Value::as_str).ok_or_else(|| invalid("painter.brushes.select", "missing `id`"))?;
+    let ws = session.slot_mut::<PainterState>()?;
+    let preset = ws
+        .brush_presets
+        .iter()
+        .find(|p| p.id == id)
+        .cloned()
+        .ok_or_else(|| EngineError::Failed(format!("unknown brush preset `{id}`")))?;
+    ws.brush_size = preset.size;
+    ws.brush_hardness = preset.hardness;
+    ws.brush_opacity = preset.opacity;
+    ws.brush_flow = preset.flow;
+    ws.brush_spacing = preset.spacing;
+    ws.active_brush_preset_id = Some(preset.id.clone());
+    if !matches!(ws.active_tool, PainterTool::Brush | PainterTool::Eraser) {
+        ws.active_tool = PainterTool::Brush;
+    }
+    Ok(json!({
+        "id": preset.id,
+        "name": preset.name,
+        "size": ws.brush_size,
+        "hardness": ws.brush_hardness,
+    }))
+}
+
+pub fn handle_brushes_add(session: &mut Session, args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    let custom_idx = ws.brush_presets.iter().filter(|p| !p.builtin).count() + 1;
+    let name = args
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| format!("Custom Brush {custom_idx} ({:.0}px)", ws.brush_size), str::to_string);
+    let mut seq = custom_idx;
+    let id = loop {
+        let cand = format!("custom_{seq}");
+        if ws.brush_presets.iter().all(|p| p.id != cand) {
+            break cand;
+        }
+        seq += 1;
+    };
+    let preset = BrushPreset {
+        id: id.clone(),
+        name: name.clone(),
+        size: ws.brush_size,
+        hardness: ws.brush_hardness,
+        opacity: ws.brush_opacity,
+        flow: ws.brush_flow,
+        spacing: ws.brush_spacing,
+        builtin: false,
+    };
+    ws.brush_presets.push(preset);
+    ws.active_brush_preset_id = Some(id.clone());
+    Ok(json!({ "id": id, "name": name }))
+}
+
+pub fn handle_brushes_delete(session: &mut Session, args: &Value) -> Result<Value> {
+    let id = args.get("id").and_then(Value::as_str).ok_or_else(|| invalid("painter.brushes.delete", "missing `id`"))?;
+    let ws = session.slot_mut::<PainterState>()?;
+    let Some(idx) = ws.brush_presets.iter().position(|p| p.id == id) else {
+        return Err(EngineError::Failed(format!("brush preset `{id}` not found")));
+    };
+    if ws.brush_presets[idx].builtin {
+        return Err(EngineError::Failed("cannot delete built-in brush preset".to_string()));
+    }
+    ws.brush_presets.remove(idx);
+    if ws.active_brush_preset_id.as_deref() == Some(id) {
+        ws.active_brush_preset_id = ws.brush_presets.first().map(|p| p.id.clone());
+    }
+    Ok(json!({ "deleted": id }))
+}
+
+pub fn handle_brushes_reset(session: &mut Session, _args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    ws.brush_presets = default_brush_presets();
+    if let Some(first) = ws.brush_presets.first() {
+        ws.brush_size = first.size;
+        ws.brush_hardness = first.hardness;
+        ws.brush_opacity = first.opacity;
+        ws.brush_flow = first.flow;
+        ws.brush_spacing = first.spacing;
+        ws.active_brush_preset_id = Some(first.id.clone());
+    }
+    Ok(json!({ "count": ws.brush_presets.len() }))
 }

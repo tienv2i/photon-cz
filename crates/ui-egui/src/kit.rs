@@ -1,13 +1,14 @@
 //! Shared `egui` component kit backed 100% by `photon-cz-ui-kit` tokens, button styles, and dialog specs.
 
 use egui::{
-    Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Layout, Margin, Pos2, Rect, RichText, Sense,
-    Stroke, Vec2, WidgetText, epaint::StrokeKind,
+    Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Layout, Margin, Order, Pos2, Rect,
+    ResizeDirection, RichText, Sense, Stroke, Vec2, ViewportCommand, WidgetText, epaint::StrokeKind,
 };
 use photon_cz_engine::{ButtonVariant, DialogFieldKind, IconId};
 use photon_cz_ui_kit::{
     ButtonInteractState, ButtonModel, ButtonSize, ContextMenuEntry, ContextMenuMetrics, DialogFieldModel,
-    DialogMetrics, ToggleSwitchMetrics, resolve_button_style, resolve_input_style, segment_edge,
+    DialogMetrics, TitlebarDoubleClickAction, ToggleSwitchMetrics, WindowChromeConfig, WindowChromeMetrics,
+    WindowControlButton, resolve_button_style, resolve_input_style, segment_edge,
 };
 use serde_json::json;
 
@@ -812,6 +813,237 @@ fn interact_state(enabled: bool, resp: &egui::Response) -> ButtonInteractState {
 
 fn paint_icon(painter: &egui::Painter, r: Rect, color: Color32, icon: IconId) {
     crate::pill::paint_vector_icon(painter, r, color, icon);
+}
+
+/// Renders the shared GNOME-aware client-side window titlebar and 8-direction resize handles
+/// when `chrome.custom_titlebar && !fullscreen` (e.g. pure Wayland on GNOME).
+pub fn window_titlebar_and_resize_handles(
+    ctx: &egui::Context,
+    ui: &mut egui::Ui,
+    tokens: ThemeTokens,
+    chrome: &WindowChromeConfig,
+    title: &str,
+    app_icon: Option<&egui::TextureHandle>,
+    fullscreen: bool,
+) {
+    if !chrome.custom_titlebar || fullscreen {
+        return;
+    }
+    let m = WindowChromeMetrics::standard();
+    let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+
+    let resp = egui::Panel::top("photon_window_titlebar")
+        .exact_size(m.titlebar_height)
+        .show_separator_line(false)
+        .frame(
+            Frame::new()
+                .fill(tokens.surface)
+                .stroke(Stroke::NONE)
+                .inner_margin(Margin::symmetric(m.horizontal_padding as i8, 0)),
+        )
+        .show(ui, |ui| {
+            let full_rect = ui.available_rect_before_wrap();
+            let side_count = chrome.buttons.left.len().max(chrome.buttons.right.len()).max(1);
+            let side_w =
+                (side_count as f32) * m.button_size + ((side_count.saturating_sub(1)) as f32) * m.button_spacing;
+            let drag_rect = Rect::from_min_max(
+                Pos2::new(full_rect.left() + side_w + 6.0, full_rect.top()),
+                Pos2::new((full_rect.right() - side_w - 6.0).max(full_rect.left() + side_w + 16.0), full_rect.bottom()),
+            );
+
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = m.button_spacing;
+                if chrome.buttons.left.is_empty() {
+                    if let Some(tex) = app_icon {
+                        ui.add_space(4.0);
+                        ui.image((tex.id(), Vec2::splat(m.app_icon_size)));
+                    }
+                } else {
+                    for &btn in &chrome.buttons.left {
+                        draw_window_control_btn(ctx, ui, tokens, m, btn, is_maximized);
+                    }
+                }
+            });
+
+            // Center draggable titlebar area
+            let drag_resp = ui.interact(drag_rect, ui.scope_id().with("titlebar_drag"), Sense::click_and_drag());
+            if drag_resp.double_clicked() {
+                match chrome.double_click {
+                    TitlebarDoubleClickAction::ToggleMaximize => {
+                        ctx.send_viewport_cmd(ViewportCommand::Maximized(!is_maximized));
+                    }
+                    TitlebarDoubleClickAction::Minimize => {
+                        ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                    }
+                    TitlebarDoubleClickAction::None => {}
+                }
+            } else if drag_resp.drag_started_by(egui::PointerButton::Primary) {
+                ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+            }
+
+            let galley =
+                ui.painter().layout_no_wrap(title.to_string(), FontId::proportional(m.title_font_size), tokens.text);
+            let text_pos = Pos2::new(
+                (drag_rect.center().x - galley.size().x * 0.5).max(drag_rect.left()),
+                drag_rect.center().y - galley.size().y * 0.5,
+            );
+            ui.painter_at(drag_rect).galley(text_pos, galley, tokens.text);
+
+            // Right side controls
+            let right_rect = Rect::from_min_max(
+                Pos2::new((full_rect.right() - side_w).max(drag_rect.right()), full_rect.top()),
+                full_rect.max,
+            );
+            ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = m.button_spacing;
+                    if chrome.buttons.right.is_empty() {
+                        if let Some(tex) = app_icon
+                            && !chrome.buttons.left.is_empty()
+                        {
+                            ui.add_space(4.0);
+                            ui.image((tex.id(), Vec2::splat(m.app_icon_size)));
+                        }
+                    } else {
+                        for &btn in chrome.buttons.right.iter().rev() {
+                            draw_window_control_btn(ctx, ui, tokens, m, btn, is_maximized);
+                        }
+                    }
+                });
+            });
+        })
+        .response;
+
+    let r = resp.rect;
+    egui::Painter::new(ctx.clone(), resp.layer_id, r).hline(
+        r.x_range(),
+        r.bottom() - 0.5,
+        Stroke::new(1.0, tokens.border),
+    );
+
+    // Subtle 1px outer border and 8-direction resize handles when windowed
+    if !is_maximized {
+        let win_rect = ctx.content_rect();
+        ctx.layer_painter(egui::LayerId::new(Order::Foreground, egui::Id::unique("photon_csd_border"))).rect_stroke(
+            win_rect,
+            CornerRadius::ZERO,
+            Stroke::new(1.0, tokens.border),
+            StrokeKind::Inside,
+        );
+        install_egui_resize_handles(ctx, win_rect, m.resize_border);
+    }
+}
+
+fn draw_window_control_btn(
+    ctx: &egui::Context,
+    ui: &mut egui::Ui,
+    tokens: ThemeTokens,
+    m: WindowChromeMetrics,
+    btn: WindowControlButton,
+    is_maximized: bool,
+) {
+    let (icon, is_close) = match btn {
+        WindowControlButton::Minimize => (IconId::Minimize, false),
+        WindowControlButton::Maximize => (IconId::Maximize, false),
+        WindowControlButton::Close => (IconId::Close, true),
+    };
+    let (rect, mut resp) = ui.allocate_exact_size(Vec2::splat(m.button_size), Sense::click());
+    if resp.hovered() {
+        resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    }
+    let p = ui.painter_at(rect);
+    let cr = CornerRadius::same((m.button_size * 0.5) as u8);
+    let fg = if resp.hovered() || resp.is_pointer_button_down_on() {
+        let fill = if is_close {
+            tokens.danger
+        } else if resp.is_pointer_button_down_on() {
+            tokens.border
+        } else {
+            tokens.surface_alt
+        };
+        p.rect_filled(rect, cr, fill);
+        if is_close { Color32::WHITE } else { tokens.text }
+    } else {
+        tokens.text
+    };
+    let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(m.icon_size));
+    paint_icon(&p, icon_rect, fg, icon);
+    if resp.clicked() {
+        match btn {
+            WindowControlButton::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+            WindowControlButton::Maximize => ctx.send_viewport_cmd(ViewportCommand::Maximized(!is_maximized)),
+            WindowControlButton::Close => ctx.send_viewport_cmd(ViewportCommand::Close),
+        }
+    }
+}
+
+fn install_egui_resize_handles(ctx: &egui::Context, r: Rect, b: f32) {
+    let top_b = (b - 1.0).max(3.0);
+    let c = b + 3.0;
+    let zones = [
+        (
+            "nw",
+            Rect::from_min_size(r.left_top(), Vec2::new(c, top_b)),
+            ResizeDirection::NorthWest,
+            CursorIcon::ResizeNwSe,
+        ),
+        (
+            "ne",
+            Rect::from_min_size(Pos2::new(r.right() - c, r.top()), Vec2::new(c, top_b)),
+            ResizeDirection::NorthEast,
+            CursorIcon::ResizeNeSw,
+        ),
+        (
+            "sw",
+            Rect::from_min_size(Pos2::new(r.left(), r.bottom() - b), Vec2::new(c, b)),
+            ResizeDirection::SouthWest,
+            CursorIcon::ResizeNeSw,
+        ),
+        (
+            "se",
+            Rect::from_min_size(Pos2::new(r.right() - c, r.bottom() - b), Vec2::new(c, b)),
+            ResizeDirection::SouthEast,
+            CursorIcon::ResizeNwSe,
+        ),
+        (
+            "n",
+            Rect::from_min_max(Pos2::new(r.left() + c, r.top()), Pos2::new(r.right() - c, r.top() + top_b)),
+            ResizeDirection::North,
+            CursorIcon::ResizeVertical,
+        ),
+        (
+            "s",
+            Rect::from_min_max(Pos2::new(r.left() + c, r.bottom() - b), Pos2::new(r.right() - c, r.bottom())),
+            ResizeDirection::South,
+            CursorIcon::ResizeVertical,
+        ),
+        (
+            "w",
+            Rect::from_min_max(Pos2::new(r.left(), r.top() + top_b), Pos2::new(r.left() + b, r.bottom() - b)),
+            ResizeDirection::West,
+            CursorIcon::ResizeHorizontal,
+        ),
+        (
+            "e",
+            Rect::from_min_max(Pos2::new(r.right() - b, r.top() + top_b), Pos2::new(r.right(), r.bottom() - b)),
+            ResizeDirection::East,
+            CursorIcon::ResizeHorizontal,
+        ),
+    ];
+    for (tag, zone, dir, cursor) in zones {
+        egui::Area::new(egui::Id::unique(("photon_csd_resize", tag)))
+            .order(Order::Foreground)
+            .fixed_pos(zone.min)
+            .show(ctx, |ui| {
+                let (_, mut resp) = ui.allocate_exact_size(zone.size(), Sense::drag());
+                if resp.hovered() {
+                    resp = resp.on_hover_cursor(cursor);
+                }
+                if resp.drag_started_by(egui::PointerButton::Primary) {
+                    ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
+                }
+            });
+    }
 }
 
 #[cfg(test)]

@@ -23,8 +23,13 @@ use photon_cz_engine::{
     AppSettings, CommandInvocation, CommandSource, LoadStatus, Session, StartupWindowFit, TILE_CONTENT_PX,
     ViewerBackend, choose_lod, compute_startup_window_size, enable_async_decode, resolve_startup_path,
 };
+use photon_cz_system_dialog::{SystemDialogKind, SystemDialogManager, SystemDialogSpec, run_open_file_async};
+use photon_cz_ui_iced_kit::{
+    AppIconKind, DebugScreenshotOutcome, KitEvent, WindowChromeConfig, app_icon_handle, app_window_icon,
+    capture_window_screenshot_task, detect_window_chrome_config, effective_ui_scale_multiplier,
+    handle_window_chrome_event, system_font_scale_subscription, theme::ThemeTokens, wrap_with_window_chrome,
+};
 pub use photon_cz_ui_iced_kit::{DEFAULT_FONT, NOTO_SANS_REGULAR, image_stage, kit, pill, theme};
-use photon_cz_ui_iced_kit::{KitEvent, theme::ThemeTokens};
 use photon_cz_ui_kit::{
     DialogMetrics, ShortcutAction, ShortcutKey, ShortcutModifiers, build_canvas_context_menu, resolve_viewer_shortcut,
 };
@@ -93,6 +98,7 @@ pub fn run_gui(
     .default_font(DEFAULT_FONT)
     .title(GuiApp::title)
     .theme(GuiApp::theme)
+    .scale_factor(GuiApp::scale_factor)
     .subscription(GuiApp::subscription)
     .run()
 }
@@ -109,6 +115,10 @@ struct GuiApp {
     windows: BTreeMap<window::Id, u64>,
     has_initial_file: bool,
     window_size: Size,
+    ui_scale_factor: f32,
+    chrome: WindowChromeConfig,
+    app_icon: Option<Handle>,
+    last_titlebar_click: Option<Instant>,
     tile_handles: TileHandleMap,
     tile_lru: VecDeque<TileKey>,
     rpc_tx: Option<iced::futures::channel::mpsc::Sender<u64>>,
@@ -124,6 +134,7 @@ struct GuiApp {
     dialog_resize_cursor: Option<Point>,
     dialog_size: Option<[f32; 2]>,
     last_dialog_id: Option<u64>,
+    system_dialogs: SystemDialogManager,
     context_menu: Option<Point>,
     top_bar_hovered: bool,
     start_time: Instant,
@@ -131,6 +142,7 @@ struct GuiApp {
     ready_ms: Option<f64>,
     bench_exit: bool,
     frame_count: u32,
+    active_screenshot_id: Option<u64>,
 }
 
 impl GuiApp {
@@ -152,7 +164,8 @@ impl GuiApp {
         let decode_ms = (has_initial_file && snapshot.viewer.load_status == LoadStatus::Ready)
             .then(|| start_time.elapsed().as_secs_f64() * 1000.0);
 
-        let (native_id, open_task) = window::open(window_settings(init_dims));
+        let chrome = detect_window_chrome_config();
+        let (native_id, open_task) = window::open(window_settings(init_dims, chrome.custom_titlebar));
         let mut windows = BTreeMap::new();
         if let Some(first) = snapshot.ui.windows.first() {
             windows.insert(native_id, first.id);
@@ -174,6 +187,10 @@ impl GuiApp {
             windows,
             has_initial_file,
             window_size: Size::new(init_dims[0], init_dims[1]),
+            ui_scale_factor: effective_ui_scale_multiplier(),
+            chrome,
+            app_icon: app_icon_handle(AppIconKind::Viewer),
+            last_titlebar_click: None,
             tile_handles: BTreeMap::new(),
             tile_lru: VecDeque::new(),
             rpc_tx: None,
@@ -189,6 +206,7 @@ impl GuiApp {
             dialog_resize_cursor: None,
             dialog_size: None,
             last_dialog_id,
+            system_dialogs: SystemDialogManager::new(),
             context_menu: None,
             top_bar_hovered: false,
             start_time,
@@ -196,6 +214,7 @@ impl GuiApp {
             ready_ms: None,
             bench_exit,
             frame_count: 0,
+            active_screenshot_id: None,
         };
         (app, open_task.map(UiMessage::WindowOpened))
     }
@@ -209,11 +228,20 @@ impl GuiApp {
         ThemeTokens::from_mode(self.snapshot.ui.theme).to_iced_theme()
     }
 
+    fn scale_factor(&self, _native_id: window::Id) -> f32 {
+        self.ui_scale_factor
+    }
+
     fn subscription(&self) -> Subscription<UiMessage> {
         let mut subs = vec![
             Subscription::run(rpc_wakeup_stream),
+            system_font_scale_subscription().map(UiMessage::SystemScaleChanged),
             window::close_events().map(UiMessage::WindowClosed),
             window::resize_events().map(|(_, size)| UiMessage::WindowResized(size)),
+            event::listen_with(|ev, _, id| match ev {
+                Event::Window(window::Event::Rescaled(_)) => Some(UiMessage::WindowRescaled(id)),
+                _ => None,
+            }),
         ];
         if self.snapshot.viewer.playing {
             subs.push(Subscription::run(slideshow_tick_stream));
@@ -255,7 +283,7 @@ impl GuiApp {
     }
 
     fn update(&mut self, msg: UiMessage) -> Task<UiMessage> {
-        let locked = self.snapshot.is_ui_locked();
+        let locked = self.snapshot.is_ui_locked() || self.system_dialogs.is_open();
         match msg {
             UiMessage::RpcWakeReady(tx) => self.start_control_server(tx),
             UiMessage::EngineUpdated(_) => self.sync_from_engine(),
@@ -327,9 +355,10 @@ impl GuiApp {
                 _ => Task::none(),
             },
             UiMessage::AutoHidePointerMove(pos) => {
-                if pos.y <= 46.0 {
+                let top_inset = self.chrome.active_top_inset(self.snapshot.viewer.fullscreen);
+                if pos.y <= top_inset + 46.0 {
                     self.top_bar_hovered = true;
-                } else if pos.y > 54.0 {
+                } else if pos.y > top_inset + 54.0 {
                     self.top_bar_hovered = false;
                 }
                 Task::none()
@@ -403,15 +432,21 @@ impl GuiApp {
                     CommandInvocation::new("ui.notice.clear", json!({})),
                 )
             }
-            UiMessage::FilePicked(Some(path)) => {
-                let cmd = CommandInvocation::new("viewer.openFile", json!({ "path": path }));
-                self.dispatch_gui("win:1".to_string(), "file_picker".to_string(), cmd)
+            UiMessage::FilePicked(res) => {
+                if !self.system_dialogs.complete(res.id) {
+                    return Task::none();
+                }
+                if let Some(path) = res.path {
+                    let cmd = CommandInvocation::new("viewer.openFile", json!({ "path": path }));
+                    return self.dispatch_gui("win:1".to_string(), "file_picker".to_string(), cmd);
+                }
+                Task::none()
             }
-            UiMessage::FilePicked(None) => Task::none(),
             UiMessage::SlideshowTick => {
                 let cmd = CommandInvocation::new("viewer.slideshow.tick", json!({}));
                 self.dispatch_gui("win:1".to_string(), "slideshow".to_string(), cmd)
             }
+            UiMessage::DebugScreenshotDone(outcome) => self.finish_debug_screenshot(outcome),
             UiMessage::WindowOpened(_) => {
                 if self.ready_ms.is_none() {
                     let ms = self.start_time.elapsed().as_secs_f64() * 1000.0;
@@ -425,6 +460,19 @@ impl GuiApp {
                 self.update_visible_tiles();
                 self.snapshot.tile_handles = self.tile_handles.clone();
                 Task::none()
+            }
+            UiMessage::WindowRescaled(id) => window::size(id).map(UiMessage::WindowResized),
+            UiMessage::SystemScaleChanged(scale) => {
+                if (self.ui_scale_factor - scale).abs() > 0.001 {
+                    self.ui_scale_factor = scale;
+                    return window::oldest()
+                        .then(|id| id.map_or_else(Task::none, window::size))
+                        .map(UiMessage::WindowResized);
+                }
+                Task::none()
+            }
+            UiMessage::WindowChrome(native_id, ev) => {
+                handle_window_chrome_event(ev, &self.chrome, &mut self.last_titlebar_click, native_id)
             }
             UiMessage::FrameTick => {
                 self.frame_count = self.frame_count.saturating_add(1);
@@ -453,9 +501,11 @@ impl GuiApp {
             || self.context_menu.is_some()
     }
 
-    fn view(&self, _native_id: window::Id) -> Element<'_, UiMessage> {
+    fn view(&self, native_id: window::Id) -> Element<'_, UiMessage> {
         let tokens = ThemeTokens::from_mode(self.snapshot.ui.theme);
         let logical_id = 1;
+        let top_inset = self.chrome.active_top_inset(self.snapshot.viewer.fullscreen);
+        let content_window_size = Size::new(self.window_size.width, (self.window_size.height - top_inset).max(100.0));
 
         let mut main_layout = column![].width(Length::Fill).height(Length::Fill);
         if self.is_top_bar_visible() {
@@ -498,7 +548,7 @@ impl GuiApp {
                     tokens,
                     main_layout.into(),
                     anchor,
-                    self.window_size,
+                    content_window_size,
                     &entries,
                     logical_id,
                     UiMessage::Kit,
@@ -507,11 +557,21 @@ impl GuiApp {
                 main_layout.into()
             };
 
-        kit::themed_shell(tokens, content)
+        let body = kit::themed_shell(tokens, content);
+        wrap_with_window_chrome(
+            tokens,
+            &self.chrome,
+            self.app_icon.clone(),
+            self.snapshot.window_title("iced+wgpu"),
+            self.snapshot.viewer.fullscreen,
+            body,
+            move |ev| UiMessage::WindowChrome(native_id, ev),
+        )
     }
 
     fn canvas_size(&self) -> [f32; 2] {
-        let chrome_h = if self.snapshot.viewer.filmstrip { 134.0 } else { 90.0 };
+        let base_chrome = if self.snapshot.viewer.filmstrip { 134.0 } else { 90.0 };
+        let chrome_h = base_chrome + self.chrome.active_top_inset(self.snapshot.viewer.fullscreen);
         [self.window_size.width.max(100.0), (self.window_size.height - chrome_h).max(100.0)]
     }
 
@@ -658,7 +718,14 @@ impl GuiApp {
         let mut tasks = vec![self.reconcile_windows()];
         if self.snapshot.viewer.open_request_seq != self.last_open_request_seq {
             self.last_open_request_seq = self.snapshot.viewer.open_request_seq;
-            tasks.push(Task::perform(pick_image_file(), UiMessage::FilePicked));
+            self.context_menu = None;
+            self.snapshot.context_menu = None;
+            if let Some(id) = self.system_dialogs.begin(SystemDialogKind::OpenFile) {
+                tasks.push(Task::perform(
+                    run_open_file_async(id, SystemDialogSpec::viewer_open()),
+                    UiMessage::FilePicked,
+                ));
+            }
         }
         if self.snapshot.viewer.fullscreen != self.last_fullscreen {
             self.last_fullscreen = self.snapshot.viewer.fullscreen;
@@ -667,7 +734,21 @@ impl GuiApp {
                 tasks.push(window::set_mode(nid, mode));
             }
         }
+        if let Some(req) = self.snapshot.ui.pending_screenshot.clone()
+            && self.active_screenshot_id != Some(req.id)
+        {
+            self.active_screenshot_id = Some(req.id);
+            tasks.push(capture_window_screenshot_task(req, UiMessage::DebugScreenshotDone));
+        }
         Task::batch(tasks)
+    }
+
+    fn finish_debug_screenshot(&mut self, outcome: DebugScreenshotOutcome) -> Task<UiMessage> {
+        if self.active_screenshot_id == Some(outcome.id) {
+            self.active_screenshot_id = None;
+        }
+        let cmd = CommandInvocation::new("ui.debug.completeScreenshot", outcome.to_complete_params());
+        self.dispatch_gui("win:1".to_string(), "debug.screenshot".to_string(), cmd)
     }
 
     fn handle_kit_event(&mut self, ev: KitEvent, locked: bool) -> Task<UiMessage> {
@@ -702,6 +783,14 @@ impl GuiApp {
                 let cmd = CommandInvocation::new(
                     "ui.dialog.setField",
                     json!({ "dialog_id": dialog_id, "field": field, "value": value }),
+                );
+                self.dispatch_gui(format!("win:{window_id}"), control_id, cmd)
+            }
+            KitEvent::DialogLivePreviewToggled { window_id, dialog_id, enabled } => {
+                let control_id = format!("dialog:{dialog_id}.live_preview");
+                let cmd = CommandInvocation::new(
+                    "ui.dialog.setLivePreview",
+                    json!({ "dialog_id": dialog_id, "enabled": enabled }),
                 );
                 self.dispatch_gui(format!("win:{window_id}"), control_id, cmd)
             }
@@ -843,8 +932,10 @@ impl GuiApp {
         let mut tasks = Vec::new();
         for logical in &self.snapshot.ui.windows {
             if !self.windows.values().any(|&id| id == logical.id) {
-                let (native_id, task) =
-                    window::open(window_settings([self.window_size.width, self.window_size.height]));
+                let (native_id, task) = window::open(window_settings(
+                    [self.window_size.width, self.window_size.height],
+                    self.chrome.custom_titlebar,
+                ));
                 self.windows.insert(native_id, logical.id);
                 tasks.push(task.map(UiMessage::WindowOpened));
             }
@@ -926,20 +1017,12 @@ fn slice_unpadded_tile(mip: &photon_cz_engine::MipLevel, tile_x: u32, tile_y: u3
     Some((cw, ch, out))
 }
 
-async fn pick_image_file() -> Option<PathBuf> {
-    rfd::FileDialog::new()
-        .add_filter(
-            "Images",
-            &["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "avif", "heic", "heif", "hif", "icns", "ico"],
-        )
-        .pick_file()
-}
-
-fn window_settings(init_dims: [f32; 2]) -> window::Settings {
+fn window_settings(init_dims: [f32; 2], custom_titlebar: bool) -> window::Settings {
     window::Settings {
         size: Size::new(init_dims[0], init_dims[1]),
         min_size: Some(Size::new(720.0, 480.0)),
-        decorations: true,
+        decorations: !custom_titlebar,
+        icon: app_window_icon(AppIconKind::Viewer),
         #[cfg(target_os = "linux")]
         platform_specific: window::settings::PlatformSpecific {
             application_id: "photoncz-viewer-launcher".to_string(),

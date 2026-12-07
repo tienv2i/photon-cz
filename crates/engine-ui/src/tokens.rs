@@ -140,4 +140,34 @@ impl DesignTokens {
             font_size_lg: 15.0,
         }
     }
+
+    /// Standard `[horizontal, vertical]` padding for dock panels and recent-file frames.
+    pub const fn panel_padding(&self) -> [u16; 2] {
+        [8, 6]
+    }
+
+    /// Standard `[horizontal, vertical]` padding for single-line text and numeric inputs.
+    pub const fn input_padding(&self) -> [u16; 2] {
+        [7, 4]
+    }
+
+    /// Standard `[horizontal, vertical]` padding for category chips and compact pills.
+    pub const fn chip_padding(&self) -> [u16; 2] {
+        [9, 4]
+    }
+
+    /// Standard `[horizontal, vertical]` padding for clickable list rows and menu items.
+    pub const fn row_padding(&self) -> [u16; 2] {
+        [8, 4]
+    }
+
+    /// Standard vertical/horizontal spacing between control groups inside a panel.
+    pub const fn section_gap(&self) -> f32 {
+        10.0
+    }
+
+    /// Standard horizontal spacing between an inline setting label and its control.
+    pub const fn label_gap(&self) -> f32 {
+        8.0
+    }
 }

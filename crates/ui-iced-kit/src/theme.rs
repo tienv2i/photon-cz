@@ -1,6 +1,6 @@
 //! Centralized theme tokens adapted from `engine-ui` `DesignTokens` and `photon-cz-ui-kit`.
 
-use iced::widget::{button, container, text_input, toggler};
+use iced::widget::{button, container, overlay::menu, pick_list, text_input, toggler};
 use iced::{Border, Color, Theme, border::Radius, theme::Palette};
 use photon_cz_engine_ui::{ButtonVariant, DesignTokens, Rgba8, UiThemeMode};
 use photon_cz_ui_kit::{ButtonInteractState, DialogMetrics, SegmentEdge, resolve_button_style, resolve_input_style};
@@ -283,6 +283,34 @@ impl ThemeTokens {
             placeholder: to_iced_color(resolved.placeholder_color),
             value: to_iced_color(resolved.text_color),
             selection: Color { a: 0.35, ..self.accent },
+        }
+    }
+
+    pub fn pick_list_style(self, status: pick_list::Status) -> pick_list::Style {
+        let hovered = matches!(status, pick_list::Status::Hovered | pick_list::Status::Opened { .. });
+        let resolved = resolve_input_style(&self.raw, hovered);
+        pick_list::Style {
+            text_color: to_iced_color(resolved.text_color),
+            placeholder_color: to_iced_color(resolved.placeholder_color),
+            handle_color: self.text_muted,
+            background: to_iced_color(resolved.background).into(),
+            border: Border {
+                color: to_iced_color(resolved.border_color),
+                width: resolved.border_width,
+                radius: resolved.radius.into(),
+            },
+        }
+    }
+
+    pub fn pick_menu_style(self) -> menu::Style {
+        let fg_sel = if self.mode == UiThemeMode::HighContrast { Color::BLACK } else { Color::WHITE };
+        menu::Style {
+            background: self.surface.into(),
+            border: Border { color: self.border, width: 1.0, radius: self.raw.radius_sm.into() },
+            text_color: self.text,
+            selected_text_color: fg_sel,
+            selected_background: self.accent.into(),
+            shadow: Default::default(),
         }
     }
 }

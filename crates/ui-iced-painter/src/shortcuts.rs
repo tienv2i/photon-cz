@@ -1,0 +1,261 @@
+//! Keyboard shortcut mapping.
+
+use iced::{Task, keyboard};
+use photon_cz_engine::{CommandInvocation, PainterTool};
+use photon_cz_system_dialog::SystemDialogKind;
+
+use crate::PainterApp;
+use crate::components::workspace::PainterMsg;
+
+impl PainterApp {
+    pub(crate) fn handle_key_shortcut(
+        &mut self,
+        key: keyboard::Key,
+        modifiers: keyboard::Modifiers,
+    ) -> Task<PainterMsg> {
+        if self.system_dialogs.is_open() {
+            return Task::none();
+        }
+        if let Some(dlg) = self.snapshot.ui_dialog.as_ref() {
+            if matches!(key, keyboard::Key::Named(keyboard::key::Named::Escape)) {
+                let id = dlg.id;
+                self.exec(
+                    "ui_dialog.esc",
+                    CommandInvocation::new("ui.dialog.cancel", serde_json::json!({ "dialog_id": id })),
+                );
+            }
+            return Task::none();
+        }
+        if self.snapshot.new_doc_dialog.is_some() {
+            if let keyboard::Key::Named(named) = key {
+                match named {
+                    keyboard::key::Named::Escape => {
+                        self.exec(
+                            "new_doc.esc",
+                            CommandInvocation::new("painter.newDocDialog.close", serde_json::json!({})),
+                        );
+                    }
+                    keyboard::key::Named::Enter => {
+                        self.exec(
+                            "new_doc.enter",
+                            CommandInvocation::new("painter.newDocDialog.confirm", serde_json::json!({})),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            return Task::none();
+        }
+        if let keyboard::Key::Named(named) = key {
+            match named {
+                keyboard::key::Named::Escape => {
+                    if self.painting {
+                        self.painting = false;
+                        self.exec("key.escape", CommandInvocation::new("painter.stroke.cancel", serde_json::json!({})));
+                        return Task::none();
+                    }
+                    if self.retouching {
+                        self.retouching = false;
+                        self.exec(
+                            "key.escape.retouch",
+                            CommandInvocation::new("painter.retouch.cancel", serde_json::json!({})),
+                        );
+                        return Task::none();
+                    }
+                    if self.rotating_view || self.snapshot.active_tool == PainterTool::RotateView {
+                        self.rotating_view = false;
+                        self.exec(
+                            "key.escape.rotate",
+                            CommandInvocation::new("painter.view.rotate.reset", serde_json::json!({})),
+                        );
+                        return Task::none();
+                    }
+                    if self.editing_path_node {
+                        self.editing_path_node = false;
+                        self.exec(
+                            "key.escape.path_node",
+                            CommandInvocation::new("painter.path.moveNodeCancel", serde_json::json!({})),
+                        );
+                        return Task::none();
+                    }
+                    if self.moving_layer {
+                        self.moving_layer = false;
+                        self.exec(
+                            "key.escape.move",
+                            CommandInvocation::new("painter.layer.moveCancel", serde_json::json!({})),
+                        );
+                        return Task::none();
+                    }
+                    if !self.snapshot.pen_points.is_empty() {
+                        self.exec(
+                            "key.escape.pen",
+                            CommandInvocation::new("painter.pen.cancel", serde_json::json!({})),
+                        );
+                        return Task::none();
+                    }
+                    if self.drag_box.is_some()
+                        || !self.lasso_pts.is_empty()
+                        || !self.quick_select_pts.is_empty()
+                        || self.crop_draft.is_some()
+                    {
+                        self.drag_box = None;
+                        self.lasso_pts.clear();
+                        self.quick_select_pts.clear();
+                        self.crop_draft = None;
+                        return Task::none();
+                    }
+                    if self.open_menu_id.is_some() || self.tab_context_menu.is_some() {
+                        self.open_menu_id = None;
+                        self.hovered_submenu_id = None;
+                        self.tab_context_menu = None;
+                        self.refresh_snapshot();
+                    }
+                    return Task::none();
+                }
+                keyboard::key::Named::Enter => {
+                    if let Some([x0, y0, x1, y1]) = self.crop_draft.take() {
+                        self.exec(
+                            "crop.commit",
+                            CommandInvocation::new(
+                                "painter.doc.crop",
+                                serde_json::json!({ "x0": x0, "y0": y0, "x1": x1, "y1": y1 }),
+                            ),
+                        );
+                    } else if self.snapshot.pen_points.len() >= 2 {
+                        self.exec(
+                            "pen.commit",
+                            CommandInvocation::new("painter.pen.close", serde_json::json!({ "closed": true })),
+                        );
+                    }
+                    return Task::none();
+                }
+                keyboard::key::Named::Delete | keyboard::key::Named::Backspace => {
+                    if !self.snapshot.splash_open {
+                        if self.snapshot.active_tool == PainterTool::PathSelect
+                            && self.snapshot.selected_path_node.is_some()
+                        {
+                            self.exec(
+                                "key.delete.path_node",
+                                CommandInvocation::new("painter.path.deleteNode", serde_json::json!({})),
+                            );
+                        } else if self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_selection) {
+                            self.exec(
+                                "key.delete",
+                                CommandInvocation::new("painter.select.delete", serde_json::json!({})),
+                            );
+                        }
+                    }
+                    return Task::none();
+                }
+                keyboard::key::Named::F7 if !self.snapshot.splash_open => {
+                    self.exec("key.f7", CommandInvocation::new("painter.view.toggleSidebar", serde_json::json!({})));
+                    return Task::none();
+                }
+                _ => {}
+            }
+        }
+        let doc_visible = self.snapshot.active_doc.is_some() && !self.snapshot.splash_open;
+        if let Some(cmd) = shortcut_command(&key, modifiers, doc_visible, self.snapshot.splash_open) {
+            if cmd.id == "painter.dialog.open" {
+                return self.open_system_file_dialog(SystemDialogKind::OpenFile);
+            }
+            if cmd.id == "painter.dialog.export" {
+                return self.open_system_file_dialog(SystemDialogKind::SaveFile);
+            }
+            if cmd.id == "painter.menu.saveStub" && self.active_doc_has_no_path() {
+                return self.open_system_file_dialog(SystemDialogKind::SaveFile);
+            }
+            self.exec("shortcut", cmd);
+        }
+        Task::none()
+    }
+}
+
+pub(crate) fn shortcut_command(
+    key: &keyboard::Key,
+    mods: keyboard::Modifiers,
+    has_doc: bool,
+    splash_open: bool,
+) -> Option<CommandInvocation> {
+    let ch = match key.as_ref() {
+        keyboard::Key::Character(c) => c.to_ascii_lowercase(),
+        _ => return None,
+    };
+    if mods.command() {
+        return command_modifier_shortcut(ch.as_str(), mods, has_doc);
+    }
+    if splash_open || mods.alt() {
+        return None;
+    }
+    match ch.as_str() {
+        "[" => Some(CommandInvocation::new("painter.brush.set", serde_json::json!({ "delta_size": -4.0 }))),
+        "]" => Some(CommandInvocation::new("painter.brush.set", serde_json::json!({ "delta_size": 4.0 }))),
+        "x" => Some(CommandInvocation::new("painter.colors.swap", serde_json::json!({}))),
+        "d" => Some(CommandInvocation::new("painter.colors.reset", serde_json::json!({}))),
+        "q" => Some(CommandInvocation::new("painter.select.quick_mask.toggle", serde_json::json!({}))),
+        "f" => Some(CommandInvocation::new("painter.view.cycleScreenMode", serde_json::json!({}))),
+        "v" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "move" }))),
+        "m" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "marquee_rect" }))),
+        "l" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "lasso" }))),
+        "w" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "quick_select" }))),
+        "c" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "crop" }))),
+        "j" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "spot_healing" }))),
+        "b" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "brush" }))),
+        "s" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "clone_stamp" }))),
+        "e" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "eraser" }))),
+        "g" if mods.shift() => {
+            Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "gradient" })))
+        }
+        "g" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "fill_bucket" }))),
+        "o" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "dodge" }))),
+        "i" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "eyedropper" }))),
+        "p" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "pen" }))),
+        "t" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "type" }))),
+        "a" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "path_select" }))),
+        "u" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "shape" }))),
+        "h" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "hand" }))),
+        "r" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "rotate_view" }))),
+        "z" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "zoom" }))),
+        _ => None,
+    }
+}
+
+pub(crate) fn command_modifier_shortcut(
+    ch: &str,
+    mods: keyboard::Modifiers,
+    has_doc: bool,
+) -> Option<CommandInvocation> {
+    let shift = mods.shift();
+    let alt = mods.alt();
+    let (id, params) = match ch {
+        "n" if has_doc && shift => ("painter.layer.add", serde_json::json!({})),
+        "n" => ("painter.newDocDialog.open", serde_json::json!({})),
+        "o" => ("painter.dialog.open", serde_json::json!({})),
+        "k" => ("settings.open", serde_json::json!({})),
+        "z" if shift => ("engine.history.redo", serde_json::json!({})),
+        "z" => ("engine.history.undo", serde_json::json!({})),
+        "y" => ("engine.history.redo", serde_json::json!({})),
+        "w" if has_doc && alt => ("painter.doc.closeAll", serde_json::json!({})),
+        "w" if has_doc => ("painter.doc.close", serde_json::json!({})),
+        "s" if has_doc && shift => ("painter.dialog.export", serde_json::json!({})),
+        "s" if has_doc => ("painter.menu.saveStub", serde_json::json!({})),
+        "+" | "=" if has_doc => ("painter.view.zoomStep", serde_json::json!({ "delta": 120.0 })),
+        "-" if has_doc => ("painter.view.zoomStep", serde_json::json!({ "delta": -120.0 })),
+        "0" if has_doc => ("painter.view.zoomReset", serde_json::json!({ "fit": true })),
+        "1" if has_doc => ("painter.view.zoomReset", serde_json::json!({ "fit": false })),
+        "a" if has_doc => ("painter.select.all", serde_json::json!({})),
+        "d" if has_doc => ("painter.select.deselect", serde_json::json!({})),
+        "i" if has_doc && alt => ("painter.dialog.imageSize", serde_json::json!({})),
+        "i" if has_doc && shift => ("painter.select.invert", serde_json::json!({})),
+        "i" if has_doc => ("painter.adjust.invert", serde_json::json!({})),
+        "l" if has_doc => ("painter.dialog.levels", serde_json::json!({})),
+        "u" if has_doc && shift => ("painter.adjust.desaturate", serde_json::json!({})),
+        "u" if has_doc => ("painter.dialog.hueSaturation", serde_json::json!({})),
+        "c" if has_doc && alt => ("painter.dialog.canvasSize", serde_json::json!({})),
+        "c" if has_doc => ("painter.edit.copy", serde_json::json!({})),
+        "x" if has_doc => ("painter.edit.cut", serde_json::json!({})),
+        "v" if has_doc => ("painter.edit.paste", serde_json::json!({})),
+        _ => return None,
+    };
+    Some(CommandInvocation::new(id, params))
+}

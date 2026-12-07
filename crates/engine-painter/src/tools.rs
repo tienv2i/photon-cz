@@ -6,9 +6,15 @@ use std::sync::Arc;
 use photon_cz_engine_ui::{IconId, Rgba8};
 use serde::{Deserialize, Serialize};
 
+use crate::doc::LayerKind;
 use crate::geom::PixelRect;
+use crate::gradient::{GradientKind, GradientPreset};
 use crate::paint::ActiveStrokeSession;
+use crate::quick_mask::ActiveMaskStroke;
+use crate::shapes::{ShapeKind, VectorLayerData};
 use crate::surface::TiledSurface;
+use crate::text::TextAlign;
+use crate::vector::PathOp;
 
 /// Canonical tool identifiers matching PhotoCraft's `TOOL_SECTIONS` grouping.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -310,9 +316,107 @@ pub struct ClipboardBuffer {
 pub struct ActiveMoveSession {
     pub doc_id: u64,
     pub layer_id: u64,
-    pub start_surface: TiledSurface,
+    pub start_kind: LayerKind,
     pub total_dx: f64,
     pub total_dy: f64,
+}
+
+/// Live in-progress Pen anchor points (`Pen` tool) before committing to `LayerKind::Vector`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActivePenSession {
+    pub doc_id: u64,
+    pub points: Vec<[f64; 2]>,
+}
+
+/// Kind of active modal adjustment/filter preview session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActiveFilterOp {
+    BrightnessContrast,
+    Levels,
+    HueSaturation,
+    GaussianBlur,
+    Sharpen,
+}
+
+/// Named brush preset stored in the `Brushes` panel (`L2`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BrushPreset {
+    pub id: String,
+    pub name: String,
+    pub size: f32,
+    pub hardness: f32,
+    pub opacity: f32,
+    pub flow: f32,
+    pub spacing: f32,
+    #[serde(default)]
+    pub builtin: bool,
+}
+
+/// Curated 10-brush starter presets matching Studio `Brushes` panel.
+pub fn default_brush_presets() -> Vec<BrushPreset> {
+    [
+        ("hard_round", "Hard Round", 24.0, 95.0, 100.0, 100.0, 0.15),
+        ("soft_round", "Soft Round", 40.0, 20.0, 100.0, 85.0, 0.15),
+        ("hard_pressure", "Hard Pressure", 16.0, 100.0, 100.0, 100.0, 0.10),
+        ("soft_airbrush", "Soft Airbrush", 72.0, 0.0, 60.0, 35.0, 0.10),
+        ("fine_ink", "Fine Ink Pen", 4.0, 100.0, 100.0, 100.0, 0.08),
+        ("marker_chisel", "Marker Chisel", 30.0, 88.0, 85.0, 95.0, 0.12),
+        ("sketch_pencil", "Sketch Pencil", 6.0, 75.0, 80.0, 75.0, 0.18),
+        ("charcoal", "Charcoal", 28.0, 45.0, 75.0, 65.0, 0.30),
+        ("wash_blend", "Wash Blend", 56.0, 10.0, 45.0, 40.0, 0.12),
+        ("detail_stipple", "Detail Stipple", 10.0, 90.0, 90.0, 80.0, 0.75),
+    ]
+    .into_iter()
+    .map(|(id, name, size, hardness, opacity, flow, spacing)| BrushPreset {
+        id: id.to_string(),
+        name: name.to_string(),
+        size,
+        hardness,
+        opacity,
+        flow,
+        spacing,
+        builtin: true,
+    })
+    .collect()
+}
+
+/// Which control handle of a [`crate::shapes::VectorKnot`] is currently targeted by Direct Selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PathHandleKind {
+    Anchor,
+    InCtrl,
+    OutCtrl,
+}
+
+/// Active selected vector anchor point in a [`crate::shapes::VectorLayerData`] layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelectedPathNode {
+    pub layer_id: u64,
+    pub subpath_idx: usize,
+    pub knot_idx: usize,
+}
+
+/// Live in-progress anchor or Bézier handle drag state committed as 1 atomic Undo step on release.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActivePathEditSession {
+    pub doc_id: u64,
+    pub layer_id: u64,
+    pub start_data: VectorLayerData,
+    pub subpath_idx: usize,
+    pub knot_idx: usize,
+    pub handle: PathHandleKind,
+    pub start_pos: [f64; 2],
+    pub break_smooth: bool,
+}
+
+/// Snapshot of pre-filter layer pixels enabling instant live preview and clean Cancel rollback.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActiveFilterSession {
+    pub op: ActiveFilterOp,
+    pub doc_id: u64,
+    pub layer_id: u64,
+    pub base_surface: TiledSurface,
 }
 
 /// Undoable workspace & tool settings state owned by `Session::painter()`.
@@ -346,10 +450,62 @@ pub struct PainterState {
     pub pan: [f32; 2],
     pub session_pending: bool,
     pub recent_files: Vec<String>,
+    #[serde(default)]
+    pub shape_kind: ShapeKind,
+    #[serde(default = "default_shape_corner_radius")]
+    pub shape_corner_radius: f32,
+    #[serde(default = "default_shape_sides")]
+    pub shape_sides: u32,
+    #[serde(default = "default_true")]
+    pub shape_fill_enabled: bool,
+    #[serde(default)]
+    pub shape_stroke_enabled: bool,
+    #[serde(default = "default_shape_stroke_width")]
+    pub shape_stroke_width: f32,
+    #[serde(default)]
+    pub shape_path_op: PathOp,
+    #[serde(default)]
+    pub shape_add_to_active: bool,
+    #[serde(default = "default_type_size_pt")]
+    pub type_size_pt: f32,
+    #[serde(default)]
+    pub type_align: TextAlign,
+    #[serde(default = "default_type_line_height")]
+    pub type_line_height: f32,
+    #[serde(default = "default_brush_presets")]
+    pub brush_presets: Vec<BrushPreset>,
+    #[serde(default)]
+    pub active_brush_preset_id: Option<String>,
+    #[serde(default)]
+    pub gradient_kind: GradientKind,
+    #[serde(default)]
+    pub gradient_preset: GradientPreset,
+    #[serde(default)]
+    pub gradient_reverse: bool,
+    #[serde(default = "default_gradient_opacity")]
+    pub gradient_opacity: f32,
+    #[serde(default = "default_quick_select_tolerance")]
+    pub quick_select_tolerance: u8,
+    #[serde(default = "default_true")]
+    pub quick_select_contiguous: bool,
+    #[serde(default = "default_true")]
+    pub quick_select_anti_alias: bool,
+    #[serde(default)]
+    pub quick_select_sample_all: bool,
+    #[serde(skip)]
+    pub selected_path_node: Option<SelectedPathNode>,
+    #[serde(skip)]
+    pub active_path_edit: Option<ActivePathEditSession>,
     #[serde(skip)]
     pub active_stroke: Option<ActiveStrokeSession>,
     #[serde(skip)]
+    pub active_mask_stroke: Option<ActiveMaskStroke>,
+    #[serde(skip)]
     pub active_move: Option<ActiveMoveSession>,
+    #[serde(skip)]
+    pub active_filter: Option<ActiveFilterSession>,
+    #[serde(skip)]
+    pub active_pen: Option<ActivePenSession>,
     #[serde(skip)]
     pub clipboard: Option<ClipboardBuffer>,
     #[serde(skip)]
@@ -360,6 +516,38 @@ pub struct PainterState {
     pub last_dirty_rect: Option<PixelRect>,
 }
 
+const fn default_shape_corner_radius() -> f32 {
+    16.0
+}
+
+const fn default_shape_sides() -> u32 {
+    5
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+const fn default_shape_stroke_width() -> f32 {
+    3.0
+}
+
+const fn default_type_size_pt() -> f32 {
+    36.0
+}
+
+const fn default_type_line_height() -> f32 {
+    1.2
+}
+
+const fn default_gradient_opacity() -> f32 {
+    100.0
+}
+
+const fn default_quick_select_tolerance() -> u8 {
+    32
+}
+
 impl Default for PainterState {
     fn default() -> Self {
         let mut group_tabs = BTreeMap::new();
@@ -368,7 +556,7 @@ impl Default for PainterState {
         group_tabs.insert("layers".to_string(), 0);
         Self {
             active_tool: PainterTool::Brush,
-            tool_rail_two_columns: false,
+            tool_rail_two_columns: true,
             show_tool_rail: true,
             show_options_bar: true,
             show_right_sidebar: true,
@@ -395,8 +583,34 @@ impl Default for PainterState {
             pan: [0.0, 0.0],
             session_pending: false,
             recent_files: Vec::new(),
+            shape_kind: ShapeKind::Rectangle,
+            shape_corner_radius: default_shape_corner_radius(),
+            shape_sides: default_shape_sides(),
+            shape_fill_enabled: true,
+            shape_stroke_enabled: false,
+            shape_stroke_width: default_shape_stroke_width(),
+            shape_path_op: PathOp::Combine,
+            shape_add_to_active: false,
+            type_size_pt: default_type_size_pt(),
+            type_align: TextAlign::Left,
+            type_line_height: default_type_line_height(),
+            brush_presets: default_brush_presets(),
+            active_brush_preset_id: Some("hard_round".to_string()),
+            gradient_kind: GradientKind::Linear,
+            gradient_preset: GradientPreset::FgToBg,
+            gradient_reverse: false,
+            gradient_opacity: default_gradient_opacity(),
+            quick_select_tolerance: default_quick_select_tolerance(),
+            quick_select_contiguous: true,
+            quick_select_anti_alias: true,
+            quick_select_sample_all: false,
+            selected_path_node: None,
+            active_path_edit: None,
             active_stroke: None,
+            active_mask_stroke: None,
             active_move: None,
+            active_filter: None,
+            active_pen: None,
             clipboard: None,
             last_dirty_doc_id: 0,
             last_dirty_revision: 0,

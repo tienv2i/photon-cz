@@ -4,6 +4,7 @@
 //! so buttons, inputs, toolbars, and modal dialogs share unified visuals and layout rules.
 
 pub mod button;
+pub mod desktop;
 pub mod dialog;
 pub mod icons;
 pub mod menu;
@@ -18,16 +19,23 @@ pub use button::{
     ButtonInteractState, ButtonModel, ButtonSize, ButtonStyle, SegmentEdge, ToggleSwitchMetrics, resolve_button_style,
     segment_edge,
 };
-pub use dialog::{DialogButtonModel, DialogFieldModel, DialogMetrics, DialogViewModel};
+pub use desktop::{
+    DesktopSessionEnv, FontScaleWatcher, MAX_FONT_SCALE, MIN_FONT_SCALE, TitlebarDoubleClickAction, WindowButtonLayout,
+    WindowChromeConfig, WindowChromeMetrics, WindowControlButton, WindowResizeEdge, detect_system_font_scale,
+    detect_window_chrome_config, effective_ui_scale_multiplier, is_wayland_session, spawn_wayland_font_scale_watcher,
+};
+pub use dialog::{DialogButtonModel, DialogFieldModel, DialogMetrics, DialogTabModel, DialogViewModel};
 pub use icons::{ALL_ICONS, IconPrimitive, icon_primitives, rasterize_icon_rgba};
 pub use menu::{ContextMenuEntry, ContextMenuMetrics, build_canvas_context_menu};
 pub use menu_bar::{MenuBarMetrics, MenuBarModel, MenuNode, TopMenuSpec};
 pub use shortcuts::{ShortcutAction, ShortcutKey, ShortcutModifiers, resolve_viewer_shortcut};
 pub use studio::{
-    ColorPanelSpec, LayerRowSpec, LayersPanelSpec, OptionControlSpec, OptionsBarSpec, RecentFileItem, RightSidebarSpec,
-    SidebarGroupSpec, SidebarPanelTab, SplashPresetSpec, SplashSpec, StudioChromeMetrics, SwatchEntrySpec,
-    SwatchesPanelSpec, ToolItemSpec, ToolRailSpec, ToolSectionSpec, ToolSlotSpec, format_hex_rgb, hsv_to_rgb,
-    parse_hex_color, rgb_to_hsv,
+    BrushPresetEntrySpec, BrushesPanelSpec, ColorPanelSpec, DocumentTabBarSpec, DocumentTabSpec, LayerRowSpec,
+    LayersPanelSpec, NewDocumentDialogSpec, OptionControlSpec, OptionsBarSpec, PresetCardSpec, PresetCategoryChipSpec,
+    RecentFileItem, RightSidebarSpec, SidebarGroupSpec, SidebarPanelTab, SplashSpec, StudioChoiceSpec,
+    StudioChromeMetrics, SwatchEntrySpec, SwatchesPanelSpec, TabContextLabels, ToolItemSpec, ToolRailSpec,
+    ToolSectionSpec, ToolSlotSpec, build_tab_context_menu, format_hex_rgb, hsv_to_rgb, parse_hex_color, rgb_to_hsv,
+    truncate_filename_preserving_ext, truncate_path_middle,
 };
 pub use toolbar::{PillActionItem, PillBarLayout, PillBarMetrics, PillBarSpec, ToolbarMetrics, ViewerPillMetrics};
 

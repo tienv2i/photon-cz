@@ -1,5 +1,5 @@
 use egui::{Align, CornerRadius, CursorIcon, Frame, Layout, Margin, Pos2, Sense, Vec2};
-use photon_cz_engine::{ButtonVariant, IconId};
+use photon_cz_engine::{ButtonVariant, DIALOG_TAB_FIELD_KEY, IconId};
 use photon_cz_ui_kit::{DialogMetrics, DialogViewModel};
 
 use crate::kit;
@@ -51,6 +51,29 @@ pub fn show(ctx: &egui::Context, tokens: ThemeTokens, snap: &UiSnapshot, out_msg
             });
 
         kit::divider(ui, tokens);
+
+        if !model.tabs.is_empty() {
+            Frame::new().fill(tokens.surface).inner_margin(Margin::symmetric(metrics.header_padding[0] as i8, 6)).show(
+                ui,
+                |ui| {
+                    let tab_w = (card_w - metrics.header_padding[0] * 2.0).max(120.0);
+                    ui.set_width(tab_w);
+                    ui.set_max_width(tab_w);
+                    let labels: Vec<String> = model.tabs.iter().map(|t| t.label.clone()).collect();
+                    let active_label = model.tabs.iter().find(|t| t.active).map_or("", |t| t.label.as_str());
+                    if let Some(picked) = kit::segmented_group(ui, tokens, &labels, active_label, true, tab_w)
+                        && let Some(tab) = model.tabs.iter().find(|t| t.label == picked)
+                    {
+                        out_msgs.push(UiMessage::DialogFieldChanged {
+                            dialog_id: model.id,
+                            field: DIALOG_TAB_FIELD_KEY.to_string(),
+                            value: serde_json::json!(tab.id),
+                        });
+                    }
+                },
+            );
+            kit::divider(ui, tokens);
+        }
 
         // Body strip (scrollable when resized compactly)
         Frame::new().inner_margin(Margin::same(metrics.body_padding as i8)).show(ui, |ui| {

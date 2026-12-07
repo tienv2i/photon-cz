@@ -104,6 +104,9 @@ const CORE_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("ui.button.close", "Close", "Đóng"),
     ("ui.error.prefix", "Error", "Lỗi"),
     ("ui.settings.title", "Settings", "Cài đặt"),
+    ("ui.settings.tab.general", "General", "Chung"),
+    ("ui.settings.tab.debug", "Debug", "Debug"),
+    ("ui.settings.debug.ime_input", "IME Input Test", "Ô nhập kiểm tra IME"),
     ("ui.settings.backend", "Renderer Backend", "Bộ kết xuất (Renderer)"),
     ("ui.settings.restart_label", "Activation", "Áp dụng thay đổi"),
     (

@@ -248,6 +248,13 @@ fn decode_with_image_reader(path: &Path, fmt: Option<ImageFormat>) -> Result<Dyn
     reader.decode().map_err(|e| EngineError::Failed(format!("failed to decode `{}`: {e}", path.display())))
 }
 
+/// Decodes an in-memory PNG byte slice directly to tightly packed RGBA8 `(width, height, rgba)`.
+pub fn decode_png_rgba8(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let rgba = image::load_from_memory_with_format(bytes, ImageFormat::Png).ok()?.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    Some((w, h, rgba.into_raw()))
+}
+
 /// Decodes an image file from disk into a `DynamicImage`, handling `icns`, `avif`, `heic`/`heif`, and streaming `image` codecs.
 pub fn decode_dynamic_image_from_path(path: &Path) -> Result<(String, DynamicImage)> {
     let hdr = read_header_prefix(path)?;
