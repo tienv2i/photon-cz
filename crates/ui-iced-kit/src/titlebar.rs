@@ -112,9 +112,7 @@ pub fn window_titlebar<'a, M: Clone + 'a>(
         .clip(true)
         .padding([0, 8]);
 
-    let drag_zone = mouse_area(title_label)
-        .on_press(on_event(WindowChromeEvent::DragTitlebar))
-        .on_double_click(on_event(WindowChromeEvent::DoubleClickTitlebar));
+    let drag_zone = mouse_area(title_label).on_press(on_event(WindowChromeEvent::DragTitlebar));
 
     let bar_row = row![
         container(left_cluster)
@@ -210,6 +208,46 @@ fn window_control_button<'a, M: Clone + 'a>(
         .into()
 }
 
+/// Renders a compact cluster of client-side window control buttons (minimize/maximize/close)
+/// suitable for embedding directly inside a unified MenuBar/titlebar row.
+pub fn window_control_cluster<'a, M: Clone + 'a>(
+    tokens: ThemeTokens,
+    buttons: &[WindowControlButton],
+    on_event: impl Fn(WindowChromeEvent) -> M + Clone + 'a,
+) -> Element<'a, M> {
+    let mut m = WindowChromeMetrics::standard();
+    m.button_size = 24.0;
+    m.icon_size = 11.0;
+    m.button_spacing = 4.0;
+    let mut r = row![].spacing(m.button_spacing).align_y(Alignment::Center);
+    for &btn in buttons {
+        r = r.push(window_control_button(tokens, m, btn, &on_event));
+    }
+    r.into()
+}
+
+/// Wraps `content` in the shared `1px` perimeter frame and 8-direction Wayland resize grab strips
+/// without adding a separate top titlebar (used when window controls are merged into the MenuBar).
+pub fn wrap_with_window_frame<'a, M: Clone + 'a>(
+    tokens: ThemeTokens,
+    config: &WindowChromeConfig,
+    fullscreen: bool,
+    content: Element<'a, M>,
+    on_event: impl Fn(WindowChromeEvent) -> M + Clone + 'a,
+) -> Element<'a, M> {
+    if !config.custom_titlebar || fullscreen {
+        return content;
+    }
+    let m = WindowChromeMetrics::standard();
+    let framed = container(content).width(Length::Fill).height(Length::Fill).style(move |_| container::Style {
+        background: Some(tokens.background.into()),
+        border: Border { color: tokens.border, width: 1.0, radius: 0.0.into() },
+        ..container::Style::default()
+    });
+    let resize_layer = resize_perimeter_overlay(m.resize_border, &on_event);
+    stack![framed, resize_layer].width(Length::Fill).height(Length::Fill).into()
+}
+
 /// Wraps `content` in the shared custom window titlebar, `1px` perimeter frame, and 8-direction
 /// Wayland resize grab strips when `config.custom_titlebar && !fullscreen`.
 pub fn wrap_with_window_chrome<'a, M: Clone + 'a>(
@@ -224,18 +262,9 @@ pub fn wrap_with_window_chrome<'a, M: Clone + 'a>(
     if !config.custom_titlebar || fullscreen {
         return content;
     }
-    let m = WindowChromeMetrics::standard();
     let titlebar = window_titlebar(tokens, config, app_icon, title, on_event.clone());
     let body = column![titlebar, divider(tokens), content].width(Length::Fill).height(Length::Fill);
-
-    let framed = container(body).width(Length::Fill).height(Length::Fill).style(move |_| container::Style {
-        background: Some(tokens.background.into()),
-        border: Border { color: tokens.border, width: 1.0, radius: 0.0.into() },
-        ..container::Style::default()
-    });
-
-    let resize_layer = resize_perimeter_overlay(m.resize_border, &on_event);
-    stack![framed, resize_layer].width(Length::Fill).height(Length::Fill).into()
+    wrap_with_window_frame(tokens, config, fullscreen, body.into(), on_event)
 }
 
 fn resize_perimeter_overlay<'a, M: Clone + 'a>(

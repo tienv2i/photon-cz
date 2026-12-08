@@ -1,11 +1,11 @@
 //! Pattern C full Color Picker dialog card (`L5`).
 
-use iced::widget::{button, column, container, row, scrollable, slider, space, text, text_input, toggler, tooltip};
+use iced::widget::{button, center, column, container, row, scrollable, slider, space, text, text_input, tooltip};
 use iced::{Alignment, Background, Border, Color, Element, Length, Shadow};
 use photon_cz_engine_ui::Rgba8;
 use photon_cz_ui_kit::{ColorPickerChannel, ColorPickerSpec, DialogMetrics, rgb_to_hsv, segment_edge};
 
-use crate::kit::{dialog_button, dialog_footer_strip, dialog_header_strip, dialog_resize_grip, divider};
+use crate::kit::{dialog_button, dialog_footer_strip_resizable, dialog_header_strip, divider};
 use crate::studio::StudioEvent;
 use crate::theme::ThemeTokens;
 
@@ -63,16 +63,12 @@ fn model_row<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSpec) -> Element<'a, 
         let id = model.id.clone();
         let active = model.active;
         let edge = segment_edge(idx, count);
-        let b = button(
-            container(text(model.label.clone()).size(tokens.raw.font_size_sm).wrapping(text::Wrapping::None))
-                .height(Length::Fill)
-                .align_y(Alignment::Center),
-        )
-        .width(Length::FillPortion(1))
-        .height(Length::Fixed(24.0))
-        .padding([0, 6])
-        .style(move |_, st| tokens.segment_button_style(st, active, edge))
-        .on_press(StudioEvent::SetPickerModel(id));
+        let b = button(center(text(model.label.clone()).size(tokens.raw.font_size_sm).wrapping(text::Wrapping::None)))
+            .width(Length::FillPortion(1))
+            .height(Length::Fixed(24.0))
+            .padding([0, 4])
+            .style(move |_, st| tokens.segment_button_style(st, active, edge))
+            .on_press(StudioEvent::SetPickerModel(id));
         r = r.push(b);
     }
     container(r).width(Length::Fill).padding(1).clip(true).style(move |_| tokens.segmented_frame_style()).into()
@@ -96,29 +92,35 @@ fn old_chip<'a>(tokens: ThemeTokens, color: Rgba8, size: [f32; 2]) -> Element<'a
 fn preview_block<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSpec) -> Element<'a, StudioEvent> {
     let old_label = text(spec.labels.old.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted);
     let new_label = text(spec.labels.new.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted);
-    let old_chip = old_chip(tokens, spec.opening_color, [56.0, 30.0]);
-    let new_chip = color_chip(tokens, spec.color, [56.0, 30.0]);
-    row![
-        column![old_label, old_chip].spacing(3).align_x(Alignment::Center),
-        column![new_label, new_chip].spacing(3).align_x(Alignment::Center),
-        space::horizontal(),
+    let old_chip = old_chip(tokens, spec.opening_color, [56.0, 28.0]);
+    let new_chip = color_chip(tokens, spec.color, [56.0, 28.0]);
+    column![
+        row![
+            column![old_label, old_chip].spacing(3).align_x(Alignment::Center),
+            column![new_label, new_chip].spacing(3).align_x(Alignment::Center),
+        ]
+        .spacing(10)
+        .align_y(Alignment::End),
         model_row(tokens, spec),
     ]
-    .spacing(10)
-    .align_y(Alignment::End)
+    .spacing(8)
     .width(Length::Fill)
     .into()
 }
 
 fn warning_chip<'a>(tokens: ThemeTokens, label: String, gamut: bool) -> Element<'a, StudioEvent> {
-    let color = if gamut { tokens.danger } else { tokens.accent };
-    button(text(label).size(tokens.raw.font_size_sm).color(color))
+    let (text_color, border_color) =
+        if gamut { (tokens.danger, tokens.danger) } else { (tokens.text_muted, tokens.border) };
+    button(text(label).size(tokens.raw.font_size_sm).color(text_color))
         .padding([2, 6])
         .style(move |_, status| button::Style {
-            background: (status == button::Status::Hovered)
-                .then_some(Background::Color(crate::theme::to_iced_color(tokens.raw.surface_hover))),
-            text_color: color,
-            border: Border { color, width: 1.0, radius: 3.0.into() },
+            background: Some(Background::Color(crate::theme::to_iced_color(if status == button::Status::Hovered {
+                tokens.raw.surface_hover
+            } else {
+                tokens.raw.surface_alt
+            }))),
+            text_color,
+            border: Border { color: border_color, width: 1.0, radius: 3.0.into() },
             shadow: Shadow::default(),
             snap: true,
         })
@@ -144,37 +146,38 @@ fn warnings_block<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSpec) -> Option<
     Some(r.into())
 }
 
+const SWATCH_GRID_COLS: usize = 10;
+
 fn recent_block<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSpec) -> Option<Element<'a, StudioEvent>> {
     if spec.recent.is_empty() {
         return None;
     }
-    let mut grid = row![].spacing(4).align_y(Alignment::Center);
-    for color in &spec.recent {
-        let c = *color;
-        let chip = button(space())
-            .width(Length::Fixed(18.0))
-            .height(Length::Fixed(18.0))
-            .padding(0)
-            .style(move |_, _| button::Style {
-                background: Some(Background::Color(rgba(c))),
-                text_color: Color::TRANSPARENT,
-                border: Border { color: tokens.border, width: 1.0, radius: 2.0.into() },
-                shadow: Shadow::default(),
-                snap: true,
-            })
-            .on_press(StudioEvent::SetPickerRgba { color: c, hue_deg: None });
-        grid = grid.push(chip);
+    let mut grid = column![].spacing(4);
+    for chunk in spec.recent.chunks(SWATCH_GRID_COLS) {
+        let mut r = row![].spacing(4).align_y(Alignment::Center);
+        for color in chunk {
+            let c = *color;
+            let chip = button(space())
+                .width(Length::Fixed(18.0))
+                .height(Length::Fixed(18.0))
+                .padding(0)
+                .style(move |_, _| button::Style {
+                    background: Some(Background::Color(rgba(c))),
+                    text_color: Color::TRANSPARENT,
+                    border: Border { color: tokens.border, width: 1.0, radius: 2.0.into() },
+                    shadow: Shadow::default(),
+                    snap: true,
+                })
+                .on_press(StudioEvent::SetPickerRgba { color: c, hue_deg: None });
+            r = r.push(chip);
+        }
+        grid = grid.push(r);
     }
     Some(
-        column![
-            text(spec.labels.recent.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted),
-            scrollable(grid)
-                .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default()))
-                .width(Length::Fill),
-        ]
-        .spacing(4)
-        .width(Length::Fill)
-        .into(),
+        column![text(spec.labels.recent.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted), grid]
+            .spacing(4)
+            .width(Length::Fill)
+            .into(),
     )
 }
 
@@ -191,27 +194,36 @@ fn swatch_chip<'a>(tokens: ThemeTokens, name: String, color: Rgba8) -> Element<'
             snap: true,
         })
         .on_press(StudioEvent::SelectPickerSwatch(color));
-    tooltip(chip, text(name).size(tokens.raw.font_size_sm).color(tokens.text), tooltip::Position::Top).gap(4).into()
+    tooltip(
+        chip,
+        container(text(name).size(tokens.raw.font_size_sm).color(tokens.text))
+            .padding(6)
+            .style(move |_| tokens.panel_style()),
+        tooltip::Position::Top,
+    )
+    .gap(4)
+    .into()
 }
 
 fn swatches_block<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSpec) -> Option<Element<'a, StudioEvent>> {
     if spec.swatches.is_empty() {
         return None;
     }
-    let mut grid = row![].spacing(4).align_y(Alignment::Center);
-    for swatch in &spec.swatches {
-        grid = grid.push(swatch_chip(tokens, swatch.name.clone(), swatch.color));
+    let mut grid = column![].spacing(4);
+    for chunk in spec.swatches.chunks(SWATCH_GRID_COLS) {
+        let mut r = row![].spacing(4).align_y(Alignment::Center);
+        for swatch in chunk {
+            r = r.push(swatch_chip(tokens, swatch.name.clone(), swatch.color));
+        }
+        grid = grid.push(r);
     }
+    let list =
+        container(scrollable(grid).width(Length::Fill).height(Length::Shrink)).max_height(66.0).width(Length::Fill);
     Some(
-        column![
-            text(spec.labels.swatches.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted),
-            scrollable(grid)
-                .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default()))
-                .width(Length::Fill),
-        ]
-        .spacing(4)
-        .width(Length::Fill)
-        .into(),
+        column![text(spec.labels.swatches.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted), list]
+            .spacing(4)
+            .width(Length::Fill)
+            .into(),
     )
 }
 
@@ -224,7 +236,12 @@ fn v_divider<'a>(tokens: ThemeTokens) -> Element<'a, StudioEvent> {
 }
 
 /// Renders the two-column full Color Picker dialog card (`Pattern C`).
-pub fn color_picker_dialog_card<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSpec) -> Element<'a, crate::KitEvent> {
+pub fn color_picker_dialog_card<'a>(
+    tokens: ThemeTokens,
+    spec: &'a ColorPickerSpec,
+    resizable_height: bool,
+    max_card_height: Option<f32>,
+) -> Element<'a, crate::KitEvent> {
     let metrics = DialogMetrics::from_tokens(&tokens.raw);
     let header = dialog_header_strip(
         tokens,
@@ -237,15 +254,8 @@ pub fn color_picker_dialog_card<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSp
         },
     );
 
-    let [hue_deg, sat, val] = rgb_to_hsv(spec.color);
-    let alpha = spec.alpha;
-    let alpha_slider = slider(0..=255, alpha, StudioEvent::SetPickerAlpha).step(1u8).width(Length::Fill);
-    let alpha_input = text_input("", &alpha.to_string())
-        .size(tokens.raw.font_size_sm)
-        .width(Length::Fixed(58.0))
-        .padding([4, 6])
-        .style(move |_, status| tokens.input_style(status))
-        .on_input(move |s| StudioEvent::SetPickerAlpha(s.trim().parse::<u8>().unwrap_or(alpha)));
+    let [computed_hue, sat, val] = rgb_to_hsv(spec.color);
+    let hue_deg = if sat <= 0.001 || val <= 0.001 { spec.hue_deg } else { computed_hue };
     let hex_input = text_input("", spec.hex.as_str())
         .size(tokens.raw.font_size_sm)
         .width(Length::Fill)
@@ -256,16 +266,6 @@ pub fn color_picker_dialog_card<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSp
     let left = column![
         sv_box(hue_deg, sat, val, GradientTarget::Picker, 176.0),
         hue_bar(hue_deg, sat, val, GradientTarget::Picker),
-        row![
-            text(spec.labels.alpha.clone())
-                .size(tokens.raw.font_size_sm)
-                .color(tokens.text_muted)
-                .width(Length::Fixed(40.0)),
-            alpha_slider,
-            alpha_input,
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
         row![
             text(spec.labels.hex.clone())
                 .size(tokens.raw.font_size_sm)
@@ -286,15 +286,13 @@ pub fn color_picker_dialog_card<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSp
     if let Some(warnings) = warnings_block(tokens, spec) {
         right = right.push(warnings);
     }
-    let only_web = toggler(spec.only_web_colors)
-        .size(16.0)
-        .style(move |_, st| tokens.toggler_style(st))
-        .on_toggle(StudioEvent::TogglePickerOnlyWeb);
-    right = right.push(
-        row![only_web, text(spec.labels.only_web.clone()).size(tokens.raw.font_size_sm).color(tokens.text)]
-            .spacing(6)
-            .align_y(Alignment::Center),
-    );
+    right = right.push(crate::kit::toggle_control(
+        tokens,
+        spec.only_web_colors,
+        spec.labels.only_web.clone(),
+        true,
+        StudioEvent::TogglePickerOnlyWeb,
+    ));
     if let Some(recent) = recent_block(tokens, spec) {
         right = right.push(recent);
     }
@@ -302,11 +300,19 @@ pub fn color_picker_dialog_card<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSp
         right = right.push(swatches);
     }
 
-    let body: Element<'_, StudioEvent> =
-        container(row![left, v_divider(tokens), right].spacing(metrics.body_padding).width(Length::Fill))
-            .padding(metrics.body_padding as u16)
-            .width(Length::Fill)
-            .into();
+    let body_height = if resizable_height { Length::Fill } else { Length::Shrink };
+    let body_inner: Element<'_, StudioEvent> = container(
+        row![left, v_divider(tokens), right].spacing(metrics.body_padding).width(Length::Fill).height(Length::Shrink),
+    )
+    .padding(metrics.body_padding as u16)
+    .width(Length::Fill)
+    .into();
+    let mut body_box = container(scrollable(body_inner)).width(Length::Fill).height(body_height);
+    if !resizable_height {
+        let cap_h = max_card_height.unwrap_or(metrics.max_height);
+        body_box = body_box.max_height(metrics.body_max_height(cap_h, false));
+    }
+    let body: Element<'_, StudioEvent> = body_box.into();
 
     let mut footer_row = row![].spacing(metrics.footer_spacing).align_y(Alignment::Center);
     for btn in &spec.left_buttons {
@@ -318,10 +324,16 @@ pub fn color_picker_dialog_card<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSp
         footer_row =
             footer_row.push(dialog_button(tokens, 1, spec.dialog_id, btn.id.clone(), btn.label.clone(), btn.variant));
     }
-    footer_row = footer_row.push(dialog_resize_grip(tokens, metrics.resize_grip_size));
-    let footer = dialog_footer_strip(tokens, metrics, footer_row);
+    let footer = dialog_footer_strip_resizable(tokens, metrics, footer_row);
 
     let card = column![header, divider(tokens), body.map(crate::KitEvent::Picker), divider(tokens), footer]
-        .width(Length::Fill);
-    container(card).width(Length::Fill).clip(true).style(move |_| tokens.dialog_style()).into()
+        .width(Length::Fill)
+        .height(body_height);
+    container(card)
+        .width(Length::Fill)
+        .height(body_height)
+        .padding(1)
+        .clip(true)
+        .style(move |_| tokens.dialog_style())
+        .into()
 }

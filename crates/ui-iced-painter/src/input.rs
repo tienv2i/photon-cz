@@ -75,6 +75,13 @@ impl PainterApp {
             }
             return Task::none();
         }
+        if let StagePointerKind::ScrollbarPan([dx, dy]) = ev.kind {
+            self.exec_view_only(
+                "canvas.scrollbar",
+                CommandInvocation::new("painter.view.pan", serde_json::json!({ "dx": dx, "dy": dy })),
+            );
+            return Task::none();
+        }
         if self.snapshot.refine_controls.is_some() {
             self.handle_refine_pointer(ev);
             return Task::none();
@@ -101,6 +108,7 @@ impl PainterApp {
         match ev.kind {
             StagePointerKind::Pressed(btn) => self.on_stage_press(btn, ev),
             StagePointerKind::Moved => self.on_stage_move(ev),
+            StagePointerKind::ScrollbarPan(_) => Task::none(),
             StagePointerKind::Released(btn) => {
                 if btn == mouse::Button::Left
                     && self.last_doc_pointer != Some(ev.doc_pos)
@@ -302,6 +310,8 @@ impl PainterApp {
                     .unwrap_or(false);
                 if hit {
                     self.editing_path_node = true;
+                    self.last_path_step_at = None;
+                    self.last_path_step_pos = Some(ev.doc_pos);
                 } else {
                     self.move_start_doc_pos = Some(ev.doc_pos);
                 }
@@ -340,7 +350,7 @@ impl PainterApp {
                         CommandInvocation::new("painter.pen.close", serde_json::json!({ "closed": true })),
                     );
                 } else {
-                    self.exec(
+                    self.exec_pen_add_point(
                         "canvas.pen.add",
                         CommandInvocation::new(
                             "painter.pen.addPoint",
@@ -465,7 +475,7 @@ impl PainterApp {
                 let dy = ev.stage_pos.y - zd.start_y;
                 let factor = 2.0f32.powf((-dy / 140.0).clamp(-4.0, 4.0));
                 let next_zoom = (zd.start_zoom * factor).clamp(0.05, 32.0);
-                self.exec(
+                self.exec_view_only(
                     "canvas.zoom.drag",
                     CommandInvocation::new(
                         "painter.view.zoomSet",
@@ -508,7 +518,7 @@ impl PainterApp {
                 let dx = ev.stage_pos.x - prev.x;
                 let dy = ev.stage_pos.y - prev.y;
                 if dx.abs() > 0.1 || dy.abs() > 0.1 {
-                    self.exec(
+                    self.exec_view_only(
                         "pan",
                         CommandInvocation::new("painter.view.pan", serde_json::json!({ "dx": dx, "dy": dy })),
                     );
@@ -542,17 +552,23 @@ impl PainterApp {
                 ),
             );
         } else if self.editing_path_node {
-            self.exec(
-                "canvas.path.node_step",
-                CommandInvocation::new(
-                    "painter.path.moveNodeStep",
-                    serde_json::json!({
-                        "x": ev.doc_pos[0],
-                        "y": ev.doc_pos[1],
-                        "break_smooth": self.modifiers.alt(),
-                    }),
-                ),
-            );
+            self.last_path_step_pos = Some(ev.doc_pos);
+            let now = std::time::Instant::now();
+            if self.last_path_step_at.is_none_or(|prev| now.duration_since(prev).as_millis() >= 16) {
+                self.last_path_step_at = Some(now);
+                self.exec_path_node_step(
+                    "canvas.path.node_step",
+                    CommandInvocation::new(
+                        "painter.path.moveNodeStep",
+                        serde_json::json!({
+                            "x": ev.doc_pos[0],
+                            "y": ev.doc_pos[1],
+                            "break_smooth": self.modifiers.alt(),
+                            "preview": true,
+                        }),
+                    ),
+                );
+            }
         } else if let Some(start) = self.move_start_doc_pos {
             self.handle_move_drag(start, ev.doc_pos);
         } else if let Some(start) = self.selection_outline_start_doc_pos {
@@ -681,10 +697,12 @@ impl PainterApp {
         }
         if self.editing_path_node {
             self.editing_path_node = false;
-            self.exec(
-                "canvas.path.node_end",
-                CommandInvocation::new("painter.path.moveNodeEnd", serde_json::json!({})),
-            );
+            self.last_path_step_at = None;
+            let params = match self.last_path_step_pos.take() {
+                Some([x, y]) => serde_json::json!({ "x": x, "y": y, "break_smooth": self.modifiers.alt() }),
+                None => serde_json::json!({}),
+            };
+            self.exec("canvas.path.node_end", CommandInvocation::new("painter.path.moveNodeEnd", params));
         }
         if btn == mouse::Button::Left {
             self.finish_left_move_and_outline_drags();
@@ -825,7 +843,7 @@ impl PainterApp {
             delta += 360.0;
         }
         if delta.abs() > 0.05 {
-            self.exec(
+            self.exec_view_only(
                 "canvas.view.rotate",
                 CommandInvocation::new(
                     "painter.view.rotate",
@@ -912,7 +930,7 @@ impl PainterApp {
         };
         if y.abs() > 0.1 {
             let fit_zoom = self.compute_fit_zoom(ev.stage_size);
-            self.exec(
+            self.exec_view_only(
                 "canvas.zoom",
                 CommandInvocation::new(
                     "painter.view.zoomStep",

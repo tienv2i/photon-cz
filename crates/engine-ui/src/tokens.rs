@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::UiThemeMode;
+use crate::{UiAppearance, UiFontFamily, UiThemeMode};
 
 /// Pure RGBA8 color value independent of any GUI toolkit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,13 +48,31 @@ pub struct DesignTokens {
     pub border_width: f32,
     pub dialog_min_width: f32,
     pub dialog_max_width: f32,
+    pub font_family: UiFontFamily,
     pub font_size_sm: f32,
     pub font_size_md: f32,
     pub font_size_lg: f32,
+    pub icon_size_sm: f32,
+    pub icon_size_md: f32,
+    pub icon_size_lg: f32,
 }
 
 impl DesignTokens {
     pub const fn from_mode(mode: UiThemeMode) -> Self {
+        Self::from_appearance(
+            mode,
+            UiAppearance {
+                font_family: UiFontFamily::NotoSans,
+                font_size: crate::UiFontSize::Medium,
+                icon_size: crate::UiIconSize::Standard,
+                ui_scale: crate::UiScalePreference::Auto,
+            },
+        )
+    }
+
+    pub const fn from_appearance(mode: UiThemeMode, appearance: UiAppearance) -> Self {
+        let (font_size_sm, font_size_md, font_size_lg) = appearance.font_size.scale_px();
+        let (icon_size_sm, icon_size_md, icon_size_lg) = appearance.icon_size.scale_px();
         let (
             background,
             surface,
@@ -135,9 +153,13 @@ impl DesignTokens {
             border_width: 1.0,
             dialog_min_width: 360.0,
             dialog_max_width: 920.0,
-            font_size_sm: 12.0,
-            font_size_md: 13.0,
-            font_size_lg: 15.0,
+            font_family: appearance.font_family,
+            font_size_sm,
+            font_size_md,
+            font_size_lg,
+            icon_size_sm,
+            icon_size_md,
+            icon_size_lg,
         }
     }
 

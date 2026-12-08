@@ -4,12 +4,15 @@
 //! windows operate on the exact same state machine through commands (`ui.dialog.open`,
 //! `ui.dialog.setField`, `ui.dialog.pressButton`, `ui.control.trigger`, `ui.theme.set`, ...).
 
+pub mod appearance;
 mod handlers;
 pub mod i18n;
 pub mod settings;
 pub mod tokens;
 
 use std::collections::BTreeMap;
+
+pub use appearance::{UiAppearance, UiFontFamily, UiFontSize, UiIconSize, UiScalePreference};
 
 pub use i18n::{I18nCatalog, Locale};
 use photon_cz_engine_core::registry::{CommandSpec, Install, Table, always_enabled};
@@ -429,6 +432,8 @@ pub struct DebugScreenshotReport {
 pub struct UiState {
     pub theme: UiThemeMode,
     #[serde(default)]
+    pub appearance: UiAppearance,
+    #[serde(default)]
     pub locale: Locale,
     #[serde(skip)]
     pub i18n: I18nCatalog,
@@ -464,6 +469,7 @@ impl Default for UiState {
         let windows = vec![LogicalWindow { id: 1, kind: "main".to_string(), title: "photon-cz".to_string() }];
         let mut state = Self {
             theme: UiThemeMode::Dark,
+            appearance: UiAppearance::default(),
             locale: Locale::En,
             i18n: I18nCatalog::default(),
             active_view: "home".to_string(),

@@ -24,6 +24,7 @@ use iced::{Font, Subscription, stream};
 use photon_cz_engine_ui::ControlStatus;
 pub use photon_cz_ui_kit::{
     WindowChromeConfig, WindowChromeMetrics, detect_window_chrome_config, effective_ui_scale_multiplier,
+    resolve_ui_scale,
 };
 use serde_json::Value;
 
@@ -41,14 +42,28 @@ pub use studio::{
     themed_right_sidebar_with_thumbs, themed_tool_rail,
 };
 pub use theme::{ThemeTokens, to_iced_color};
-pub use titlebar::{WindowChromeEvent, handle_window_chrome_event, window_titlebar, wrap_with_window_chrome};
+pub use titlebar::{
+    WindowChromeEvent, handle_window_chrome_event, window_control_cluster, window_titlebar, wrap_with_window_chrome,
+    wrap_with_window_frame,
+};
 pub use tool_flyout::tool_flyout_overlay;
 
-/// Single embedded Noto Sans font (`NotoSans-Regular.ttf`) — no system `fontdb` scan is performed.
+/// Embedded Noto Sans Regular font (`NotoSans-Regular.ttf`) — no system `fontdb` scan.
 pub const NOTO_SANS_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
+/// Embedded Adwaita Sans Regular font (`AdwaitaSans-Regular.ttf`).
+pub const ADWAITA_SANS_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/AdwaitaSans-Regular.ttf");
+/// Embedded Noto Serif Regular font (`NotoSerif-Regular.ttf`).
+pub const NOTO_SERIF_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSerif-Regular.ttf");
+/// All bundled UI fonts registered at `iced` startup (0 ms OS font scan).
+pub const BUNDLED_UI_FONTS: &[&[u8]] = &[NOTO_SANS_REGULAR, ADWAITA_SANS_REGULAR, NOTO_SERIF_REGULAR];
 
 /// Default font configured on the `iced` runtime.
 pub const DEFAULT_FONT: Font = Font::with_name("Noto Sans");
+
+/// Maps a [`photon_cz_engine_ui::UiFontFamily`] to its bundled [`iced::Font`].
+pub const fn ui_font(family: photon_cz_engine_ui::UiFontFamily) -> Font {
+    Font::with_name(family.family_name())
+}
 
 /// Embedded 128×128 PNG application icon for `PhotonCZ Viewer`.
 pub const APP_ICON_VIEWER_PNG: &[u8] = include_bytes!("../../../assets/icons/photoncz-viewer.png");

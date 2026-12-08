@@ -388,17 +388,51 @@ impl Rasterizer {
         }
         let cov = self.render(target);
         let tw = target.width() as usize;
-        for dy in 0..target.height() as i32 {
-            let wy = target.y0 + dy;
-            let row_off = dy as usize * tw;
-            for dx in 0..target.width() as i32 {
-                let a = cov[row_off + dx as usize];
-                if a <= RESIDUE {
+        let ts = crate::surface::TILE_SIZE as i32;
+        let tx0 = target.x0.div_euclid(ts);
+        let tx1 = (target.x1 - 1).div_euclid(ts);
+        let ty0 = target.y0.div_euclid(ts);
+        let ty1 = (target.y1 - 1).div_euclid(ts);
+        let color_a = f32::from(color.a);
+        for ty in ty0..=ty1 {
+            let y_start = target.y0.max(ty * ts);
+            let y_end = target.y1.min((ty + 1) * ts);
+            for tx in tx0..=tx1 {
+                let x_start = target.x0.max(tx * ts);
+                let x_end = target.x1.min((tx + 1) * ts);
+                let has_cov = (y_start..y_end).any(|wy| {
+                    let row_start = (wy - target.y0) as usize * tw + (x_start - target.x0) as usize;
+                    let row_len = (x_end - x_start) as usize;
+                    cov[row_start..row_start + row_len].iter().any(|&a| a > RESIDUE)
+                });
+                if !has_cov {
                     continue;
                 }
-                let alpha = (f32::from(color.a) * a.clamp(0.0, 1.0)).round().clamp(0.0, 255.0) as u8;
-                if alpha > 0 {
-                    surf.write_pixel(target.x0 + dx, wy, [color.r, color.g, color.b, alpha]);
+                let buf = surf.tile_mut(tx, ty);
+                for wy in y_start..y_end {
+                    let cov_row = (wy - target.y0) as usize * tw;
+                    let ly = (wy - ty * ts) as usize;
+                    let tile_row = ly * crate::surface::TILE_SIZE * 4;
+                    for wx in x_start..x_end {
+                        let a = cov[cov_row + (wx - target.x0) as usize];
+                        if a <= RESIDUE {
+                            continue;
+                        }
+                        let alpha = if a >= 1.0 - RESIDUE {
+                            color.a
+                        } else {
+                            (color_a * a.clamp(0.0, 1.0)).round().clamp(0.0, 255.0) as u8
+                        };
+                        if alpha == 0 {
+                            continue;
+                        }
+                        let lx = (wx - tx * ts) as usize;
+                        let off = tile_row + lx * 4;
+                        buf[off] = color.r;
+                        buf[off + 1] = color.g;
+                        buf[off + 2] = color.b;
+                        buf[off + 3] = alpha;
+                    }
                 }
             }
         }

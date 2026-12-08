@@ -66,7 +66,8 @@ pub fn icon_button_enabled<'a, Message: Clone + 'a>(
     msg: Message,
 ) -> Element<'a, Message> {
     let fg = if enabled { tokens.text } else { tokens.text_muted };
-    let mut b = button(center(vector_icon_widget(icon, 13.0, fg)))
+    let icon_px = (tokens.raw.icon_size_sm - 1.0).max(11.0);
+    let mut b = button(center(vector_icon_widget(icon, icon_px, fg)))
         .width(Length::Fixed(26.0))
         .height(Length::Fixed(26.0))
         .padding(0)
@@ -124,16 +125,19 @@ pub fn dialog_button<'a>(
     let button_id = button_id.into();
     let label = label.into();
     let pad = ButtonSize::Standard.padding();
-    button(
-        container(text(label).size(ButtonSize::Standard.font_size(&tokens.raw)).wrapping(text::Wrapping::None))
-            .height(Length::Fill)
-            .align_y(Alignment::Center),
-    )
-    .height(Length::Fixed(ButtonSize::Standard.min_height()))
-    .padding([0, pad[0] as u16])
-    .style(move |_, st| tokens.button_style(st, variant, active))
-    .on_press(KitEvent::DialogButtonPressed { window_id, dialog_id, button_id })
-    .into()
+    let min_inner_w = (84.0 - pad[0] * 2.0).max(0.0);
+    let content = column![
+        space().width(Length::Fixed(min_inner_w)).height(Length::Fixed(0.0)),
+        text(label).size(ButtonSize::Standard.font_size(&tokens.raw)).wrapping(text::Wrapping::None),
+    ]
+    .spacing(0)
+    .align_x(Alignment::Center);
+    button(container(content).height(Length::Fill).align_y(Alignment::Center))
+        .height(Length::Fixed(ButtonSize::Standard.min_height()))
+        .padding([0, pad[0] as u16])
+        .style(move |_, st| tokens.button_style(st, variant, active))
+        .on_press(KitEvent::DialogButtonPressed { window_id, dialog_id, button_id })
+        .into()
 }
 
 /// Renders one typed field row inside a modal dialog from shared `ui-kit` [`DialogFieldModel`].
@@ -458,15 +462,19 @@ pub fn dialog_header_strip<'a>(
     title: String,
     close_msg: KitEvent,
 ) -> Element<'a, KitEvent> {
-    let drag_label = container(text(title).size(metrics.title_font_size)).width(Length::Fill).padding([2, 0]);
+    let pad_x = metrics.header_padding[0];
+    let pad_y = metrics.header_padding[1];
+    let drag_label =
+        container(text(title).font(tokens.font()).size(metrics.title_font_size).wrapping(text::Wrapping::None))
+            .width(Length::Fill)
+            .padding(Padding { top: pad_y + 2.0, right: 8.0, bottom: pad_y + 2.0, left: pad_x })
+            .align_y(iced::alignment::Vertical::Center);
     let drag_zone = mouse_area(drag_label).on_press(KitEvent::DialogDragStart).interaction(mouse::Interaction::Grab);
-    let close_btn = icon_button(tokens, IconId::Close, ButtonVariant::Ghost, close_msg);
-    let content = row![drag_zone, close_btn].spacing(8).align_y(Alignment::Center);
-    container(content)
-        .width(Length::Fill)
-        .padding([metrics.header_padding[1] as u16, metrics.header_padding[0] as u16])
-        .style(move |_| tokens.dialog_header_style())
-        .into()
+    let close_btn = container(icon_button(tokens, IconId::Close, ButtonVariant::Ghost, close_msg))
+        .padding(Padding { top: 0.0, right: pad_x, bottom: 0.0, left: 0.0 })
+        .align_y(iced::alignment::Vertical::Center);
+    let content = row![drag_zone, close_btn].spacing(0).align_y(Alignment::Center);
+    container(content).width(Length::Fill).style(move |_| tokens.dialog_header_style()).into()
 }
 
 /// Renders a seamless horizontal tab switcher strip directly below a modal dialog's titlebar.
@@ -527,32 +535,60 @@ pub fn dialog_footer_strip<'a, Message: 'a>(
         .into()
 }
 
-/// Renders a centered (or dragged + resized) modal dialog card over an input-blocking dimmed backdrop layer.
+/// Wraps a dialog footer strip with a bottom-right corner resize grip overlay.
+pub fn dialog_footer_strip_resizable<'a>(
+    tokens: ThemeTokens,
+    metrics: DialogMetrics,
+    content: impl Into<Element<'a, KitEvent>>,
+) -> Element<'a, KitEvent> {
+    let footer_bar = dialog_footer_strip(tokens, metrics, content);
+    let grip_overlay = container(dialog_resize_grip(tokens, metrics.resize_grip_size))
+        .width(Length::Fill)
+        .height(Length::Shrink)
+        .align_x(iced::alignment::Horizontal::Right)
+        .padding(Padding { top: 0.0, right: 3.0, bottom: 3.0, left: 0.0 });
+    stack![footer_bar, column![space::vertical(), grip_overlay].width(Length::Fill).height(Length::Fill)]
+        .width(Length::Fill)
+        .height(Length::Shrink)
+        .into()
+}
+
+/// Renders a top-left anchored (optical-center initial, draggable & resizable) modal dialog card
+/// over an input-blocking dimmed backdrop layer.
 pub fn modal_overlay<'a, Message: 'a>(
     tokens: ThemeTokens,
     base: Element<'a, Message>,
     dialog_card: Element<'a, Message>,
-    offset: [f32; 2],
+    dialog_pos: Option<[f32; 2]>,
     dialog_size: Option<[f32; 2]>,
+    window_size: Size,
 ) -> Element<'a, Message> {
     let metrics = DialogMetrics::from_tokens(&tokens.raw);
-    let pad = Padding {
-        top: 16.0 + (offset[1] * 2.0).max(0.0),
-        bottom: 16.0 + (-offset[1] * 2.0).max(0.0),
-        left: 16.0 + (offset[0] * 2.0).max(0.0),
-        right: 16.0 + (-offset[0] * 2.0).max(0.0),
+    let avail = [window_size.width.max(200.0), window_size.height.max(160.0)];
+    let [cap_w, cap_h] = metrics.max_viewport_size(avail);
+    let max_avail_w = (avail[0] - 24.0).max(160.0);
+    let max_avail_h = (avail[1] - 24.0).max(120.0);
+
+    let card_w = dialog_size.map_or(metrics.card_width.min(cap_w), |s| s[0].min(max_avail_w));
+    let ref_h = dialog_size.map_or(cap_h.min(440.0), |s| s[1].min(max_avail_h));
+    let clamp_h = dialog_size.map_or(metrics.min_height.min(cap_h), |s| s[1].min(max_avail_h));
+    let [pos_x, pos_y] = match dialog_pos {
+        Some(pos) => metrics.clamp_top_left(avail, [card_w, clamp_h], pos),
+        None => metrics.initial_top_left(avail, [card_w, ref_h]),
     };
-    let card_w = dialog_size.map_or(metrics.card_width, |s| s[0]);
+
+    let avail_h_from_y = (avail[1] - pos_y - 12.0).max(120.0);
     let mut card_box = container(dialog_card).width(Length::Fixed(card_w));
     if let Some([_, h]) = dialog_size {
-        card_box = card_box.height(Length::Fixed(h));
+        card_box = card_box.height(Length::Fixed(h.min(max_avail_h).min(avail_h_from_y)));
+    } else {
+        card_box = card_box.max_height(cap_h.min(avail_h_from_y));
     }
     let card = opaque(card_box);
     let backdrop = opaque(
-        container(center(card))
+        container(pin(card).x(pos_x).y(pos_y))
             .width(Length::Fill)
             .height(Length::Fill)
-            .padding(pad)
             .style(move |_| tokens.backdrop_style()),
     );
     stack![base, backdrop].width(Length::Fill).height(Length::Fill).into()
@@ -569,14 +605,17 @@ pub fn context_menu_overlay<'a, Message: 'a>(
     map_event: fn(KitEvent) -> Message,
 ) -> Element<'a, Message> {
     let m = ContextMenuMetrics::default();
+    let menu_w = m.width.min((window_size.width - 8.0).max(120.0));
     let est_h = entries.iter().fold(m.pad_y * 2.0, |acc, e| match e {
         ContextMenuEntry::Item { .. } => acc + m.item_height,
         ContextMenuEntry::Separator => acc + 7.0,
     });
-    let pos_x = anchor.x.clamp(4.0, (window_size.width - m.width - 4.0).max(4.0));
-    let pos_y = anchor.y.clamp(4.0, (window_size.height - est_h - 4.0).max(4.0));
+    let max_h = (window_size.height - 8.0).max(80.0);
+    let clamped_h = est_h.min(max_h);
+    let pos_x = anchor.x.clamp(4.0, (window_size.width - menu_w - 4.0).max(4.0));
+    let pos_y = anchor.y.clamp(4.0, (window_size.height - clamped_h - 4.0).max(4.0));
 
-    let mut items_col = column![].spacing(0).width(Length::Fixed(m.width));
+    let mut items_col = column![].spacing(0).width(Length::Fill);
     for entry in entries {
         match entry {
             ContextMenuEntry::Separator => {
@@ -618,11 +657,23 @@ pub fn context_menu_overlay<'a, Message: 'a>(
         }
     }
 
+    let inner_max_h = (max_h - m.pad_y * 2.0).max(48.0);
+    let scrolled_items = container(
+        scrollable(items_col)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(4).margin(0).scroller_width(4),
+            ))
+            .width(Length::Fill)
+            .height(Length::Shrink),
+    )
+    .width(Length::Fill)
+    .max_height(inner_max_h);
+
     let menu_card: Element<'a, KitEvent> = opaque(
-        container(items_col)
+        container(scrolled_items)
             .padding([m.pad_y as u16, 4])
-            .width(Length::Fixed(m.width))
-            .style(move |_| tokens.panel_style()),
+            .width(Length::Fixed(menu_w))
+            .style(move |_| tokens.popup_style()),
     );
     let dismiss_layer: Element<'a, KitEvent> = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
         .on_press(KitEvent::CloseContextMenu)
@@ -679,32 +730,57 @@ pub fn edge_nav_pill<'a>(
     .into()
 }
 
+/// Renders an engine-driven [`DialogViewModel`] card for embedding inside [`modal_overlay`].
+pub fn dialog_model_card_view<'a, Message: 'a>(
+    tokens: ThemeTokens,
+    model: DialogViewModel,
+    window_id: u64,
+    resizable_height: bool,
+    max_card_height: Option<f32>,
+    map_event: fn(KitEvent) -> Message,
+) -> Element<'a, Message> {
+    dialog_model_card(tokens, model, window_id, resizable_height, true, max_card_height, None, &[]).map(map_event)
+}
+
 /// Renders an engine-driven [`DialogViewModel`] (e.g., Settings/Preferences) over a locking modal backdrop.
+#[allow(clippy::too_many_arguments)]
 pub fn dialog_model_overlay<'a, Message: 'a>(
     tokens: ThemeTokens,
     base: Element<'a, Message>,
     model: DialogViewModel,
     window_id: u64,
+    dialog_pos: Option<[f32; 2]>,
+    dialog_size: Option<[f32; 2]>,
+    window_size: Size,
     map_event: fn(KitEvent) -> Message,
 ) -> Element<'a, Message> {
-    let card = dialog_model_card(tokens, model, window_id, map_event, None, &[]);
-    modal_overlay(tokens, base, card, [0.0, 0.0], None)
+    let metrics = DialogMetrics::from_tokens(&tokens.raw);
+    let avail = [window_size.width.max(200.0), window_size.height.max(160.0)];
+    let [_, cap_h] = metrics.max_viewport_size(avail);
+    let max_card_h = dialog_pos.map_or(cap_h, |pos| cap_h.min((avail[1] - pos[1] - 12.0).max(120.0)));
+    let card = dialog_model_card_view(tokens, model, window_id, dialog_size.is_some(), Some(max_card_h), map_event);
+    modal_overlay(tokens, base, card, dialog_pos, dialog_size, window_size)
 }
 
 /// Positions an engine dialog at the right edge while leaving the uncovered canvas interactive.
+#[allow(clippy::too_many_arguments)]
 pub fn dialog_model_panel<'a, Message: 'a>(
     tokens: ThemeTokens,
     base: Element<'a, Message>,
     model: DialogViewModel,
     window_id: u64,
+    window_size: Size,
     map_event: fn(KitEvent) -> Message,
     preview: Option<Handle>,
     tools: &[(&str, IconId)],
 ) -> Element<'a, Message> {
-    let card = dialog_model_card(tokens, model, window_id, map_event, preview, tools);
+    let panel_w = 352.0_f32.min((window_size.width - 32.0).max(220.0));
+    let max_card_h = (window_size.height - 32.0).max(160.0);
+    let card =
+        dialog_model_card(tokens, model, window_id, false, false, Some(max_card_h), preview, tools).map(map_event);
     stack![
         base,
-        container(opaque(container(card).width(352.0)))
+        container(opaque(container(card).width(Length::Fixed(panel_w))))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(Alignment::End)
@@ -714,14 +790,17 @@ pub fn dialog_model_panel<'a, Message: 'a>(
     .into()
 }
 
-fn dialog_model_card<'a, Message: 'a>(
+#[allow(clippy::too_many_arguments)]
+fn dialog_model_card<'a>(
     tokens: ThemeTokens,
     model: DialogViewModel,
     window_id: u64,
-    map_event: fn(KitEvent) -> Message,
+    resizable_height: bool,
+    show_resize_grip: bool,
+    max_card_height: Option<f32>,
     preview: Option<Handle>,
     tools: &[(&str, IconId)],
-) -> Element<'a, Message> {
+) -> Element<'a, KitEvent> {
     let metrics = DialogMetrics::from_tokens(&tokens.raw);
     let header = dialog_header_strip(
         tokens,
@@ -771,9 +850,15 @@ fn dialog_model_card<'a, Message: 'a>(
         body = body.push(text(err).size(metrics.label_font_size).color(tokens.danger));
     }
 
-    let body_scroll = container(scrollable(container(body).padding(metrics.body_padding as u16).width(Length::Fill)))
-        .width(Length::Fill)
-        .height(Length::Shrink);
+    let body_height = if resizable_height { Length::Fill } else { Length::Shrink };
+    let mut body_scroll =
+        container(scrollable(container(body).padding(metrics.body_padding as u16).width(Length::Fill)))
+            .width(Length::Fill)
+            .height(body_height);
+    if !resizable_height {
+        let cap_h = max_card_height.unwrap_or(metrics.max_height);
+        body_scroll = body_scroll.max_height(metrics.body_max_height(cap_h, !model.tabs.is_empty()));
+    }
 
     let mut footer_row = row![].spacing(metrics.footer_spacing).align_y(Alignment::Center);
     for btn in model.left_buttons {
@@ -781,31 +866,39 @@ fn dialog_model_card<'a, Message: 'a>(
     }
     if model.show_live_preview {
         let did = model.id;
-        let sw = toggler(model.live_preview)
-            .size(16.0)
-            .style(move |_, st| tokens.toggler_style(st))
-            .on_toggle(move |enabled| KitEvent::DialogLivePreviewToggled { window_id, dialog_id: did, enabled });
-        footer_row = footer_row.push(space::horizontal().width(4)).push(
-            row![sw, text(model.live_preview_label).size(metrics.label_font_size).color(tokens.text_muted)]
-                .spacing(6)
-                .align_y(Alignment::Center),
-        );
+        footer_row = footer_row.push(toggle_control(
+            tokens,
+            model.live_preview,
+            model.live_preview_label,
+            true,
+            move |enabled| KitEvent::DialogLivePreviewToggled { window_id, dialog_id: did, enabled },
+        ));
     }
     footer_row = footer_row.push(space::horizontal());
     for btn in model.right_buttons {
         footer_row = footer_row.push(dialog_button(tokens, window_id, model.id, btn.id, btn.label, btn.variant));
     }
-    let footer = dialog_footer_strip(tokens, metrics, footer_row);
+    let footer = if show_resize_grip {
+        dialog_footer_strip_resizable(tokens, metrics, footer_row)
+    } else {
+        dialog_footer_strip(tokens, metrics, footer_row)
+    };
 
     let mut card_col = column![header, divider(tokens)];
     if !model.tabs.is_empty() {
         card_col =
             card_col.push(dialog_tab_strip(tokens, metrics, window_id, model.id, &model.tabs)).push(divider(tokens));
     }
-    card_col = card_col.push(body_scroll).push(divider(tokens)).push(footer);
+    let card_col =
+        card_col.push(body_scroll).push(divider(tokens)).push(footer).width(Length::Fill).height(body_height);
 
-    Element::from(container(card_col).width(Length::Fill).padding(1).clip(true).style(move |_| tokens.dialog_style()))
-        .map(map_event)
+    container(card_col)
+        .width(Length::Fill)
+        .height(body_height)
+        .padding(1)
+        .clip(true)
+        .style(move |_| tokens.dialog_style())
+        .into()
 }
 
 fn dialog_tools<'a>(
@@ -830,7 +923,13 @@ fn dialog_tools<'a>(
                 field: "tool".to_string(),
                 value: json!(choice.value),
             });
-        buttons = buttons.push(tooltip(control, text(choice.label.clone()), tooltip::Position::Bottom));
+        buttons = buttons.push(tooltip(
+            control,
+            container(text(choice.label.clone()).size(tokens.raw.font_size_sm).color(tokens.text))
+                .padding(6)
+                .style(move |_| tokens.panel_style()),
+            tooltip::Position::Bottom,
+        ));
     }
     buttons.into()
 }

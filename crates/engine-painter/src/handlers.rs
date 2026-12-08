@@ -4,7 +4,7 @@ use std::path::Path;
 
 use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
 use photon_cz_engine_ui::{
-    ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, Rgba8, UiState,
+    ButtonVariant, DialogButton, DialogButtonSlot, DialogChoice, DialogFieldKind, DialogFieldSpec, Rgba8, UiState,
 };
 use serde_json::{Value, json};
 
@@ -1126,8 +1126,18 @@ pub fn handle_dialog_canvas_size(session: &mut Session, _args: &Value) -> Result
             key: "anchor".to_string(),
             label: "Anchor".to_string(),
             label_key: Some("painter.dialog.anchor".to_string()),
-            kind: DialogFieldKind::Select {
-                options: vec!["Center".to_string(), "Top-Left".to_string(), "Bottom-Right".to_string()],
+            kind: DialogFieldKind::LocalizedSelect {
+                options: vec![
+                    DialogChoice { value: "Center".to_string(), label: "painter.transform.anchor.center".to_string() },
+                    DialogChoice {
+                        value: "Top-Left".to_string(),
+                        label: "painter.transform.anchor.top_left".to_string(),
+                    },
+                    DialogChoice {
+                        value: "Bottom-Right".to_string(),
+                        label: "painter.transform.anchor.bottom_right".to_string(),
+                    },
+                ],
             },
             disabled: false,
         },

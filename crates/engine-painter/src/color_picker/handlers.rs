@@ -98,10 +98,11 @@ pub fn handle_set(session: &mut Session, args: &Value) -> Result<Value> {
     let current = field_color(&dialog.fields).ok_or_else(|| invalid("dialog has no color field"))?;
     let explicit_model =
         args.get(FIELD_MODEL_VALUES).and_then(|v| serde_json::from_value::<ModelValues>(v.clone()).ok());
+    let prev_model = field_model(&dialog.fields);
     let model = explicit_model
         .map(ModelValues::model)
         .or_else(|| args.get(FIELD_MODEL).and_then(Value::as_str).and_then(ColorModelId::from_id))
-        .unwrap_or_else(|| field_model(&dialog.fields));
+        .unwrap_or(prev_model);
     let changed = resolve_color(args, current)?;
     let was_web = only_web_colors(&dialog.fields);
     let want_web = args.get(FIELD_ONLY_WEB).and_then(Value::as_bool).unwrap_or(was_web);
@@ -111,7 +112,7 @@ pub fn handle_set(session: &mut Session, args: &Value) -> Result<Value> {
     }
     let model_values = match explicit_model {
         Some(values) => (0..values.channel_count()).fold(values, |acc, i| acc.with_channel(i, acc.channels()[i])),
-        None if changed.is_some() || want_web != was_web => ModelValues::from_rgb(model, color),
+        None if changed.is_some() || want_web != was_web || model != prev_model => ModelValues::from_rgb(model, color),
         None => field_model_values(&dialog.fields).unwrap_or_else(|| ModelValues::from_rgb(model, color)),
     };
     let mut hue = field_hue(&dialog.fields);

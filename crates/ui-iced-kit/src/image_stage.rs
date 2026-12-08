@@ -56,6 +56,7 @@ pub enum StagePointerKind {
     Moved,
     Released(mouse::Button),
     Scrolled(mouse::ScrollDelta),
+    ScrollbarPan([f32; 2]),
 }
 
 /// Pointer event carrying both document-space and stage-local coordinates.
@@ -368,6 +369,8 @@ struct InteractiveState {
     pressed: Option<mouse::Button>,
     last_stage_pos: Point,
     was_brush_hovered: bool,
+    dragging_scrollbar: Option<(bool, f32)>,
+    hovered_scrollbar: Option<bool>,
 }
 
 /// Interactive wrapper around [`ImageStage`] translating mouse/wheel events into exact document coords.
@@ -511,17 +514,35 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
                 );
             });
         }
+        let state = tree.state.downcast_ref::<InteractiveState>();
+        draw_canvas_scrollbars(renderer, &self.stage, bounds, clip, state.hovered_scrollbar, state.dragging_scrollbar);
     }
 
     fn mouse_interaction(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         _viewport: &Rectangle,
         _renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        if cursor.is_over(layout.bounds()) { self.interaction } else { mouse::Interaction::default() }
+        let state = tree.state.downcast_ref::<InteractiveState>();
+        if state.dragging_scrollbar.is_some() {
+            return mouse::Interaction::Grabbing;
+        }
+        let bounds = layout.bounds();
+        if let Some(local) = cursor.position_in(bounds) {
+            let sb = photon_cz_ui_kit::CanvasScrollbarsLayout::compute(
+                [bounds.width, bounds.height],
+                [self.stage.draw_w, self.stage.draw_h],
+                self.stage.pan,
+            );
+            if sb.hit_test([bounds.width, bounds.height], [local.x, local.y]).is_some() {
+                return mouse::Interaction::Pointer;
+            }
+            return self.interaction;
+        }
+        mouse::Interaction::default()
     }
 
     fn update(
@@ -542,8 +563,41 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
         let state = tree.state.downcast_mut::<InteractiveState>();
         let stage_size = bounds.size();
 
+        let sb = photon_cz_ui_kit::CanvasScrollbarsLayout::compute(
+            [stage_size.width, stage_size.height],
+            [self.stage.draw_w, self.stage.draw_h],
+            self.stage.pan,
+        );
+
         match mouse_ev {
             mouse::Event::ButtonPressed(btn) => {
+                if *btn == mouse::Button::Left
+                    && state.pressed.is_none()
+                    && state.dragging_scrollbar.is_none()
+                    && let Some(local) = cursor.position_in(bounds)
+                    && let Some(is_horiz) = sb.hit_test([stage_size.width, stage_size.height], [local.x, local.y])
+                {
+                    let axis_pos = if is_horiz { local.x } else { local.y };
+                    let axis_opt = if is_horiz { sb.horiz } else { sb.vert };
+                    if let Some(axis) = axis_opt {
+                        if !axis.contains_thumb(axis_pos) {
+                            let cur_pan = if is_horiz { self.stage.pan[0] } else { self.stage.pan[1] };
+                            let delta = axis.pan_delta_for_track_click(axis_pos, cur_pan);
+                            let delta_pan = if is_horiz { [delta, 0.0] } else { [0.0, delta] };
+                            shell.publish((self.on_pointer)(StagePointerEvent {
+                                kind: StagePointerKind::ScrollbarPan(delta_pan),
+                                doc_pos: self.doc_pos(local, stage_size),
+                                stage_pos: local,
+                                stage_size,
+                            }));
+                        }
+                        state.dragging_scrollbar = Some((is_horiz, axis_pos));
+                        state.hovered_scrollbar = Some(is_horiz);
+                        shell.capture_event();
+                        shell.request_redraw();
+                        return;
+                    }
+                }
                 if state.pressed.is_none()
                     && let Some(local) = cursor.position_in(bounds)
                 {
@@ -559,6 +613,39 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
                 }
             }
             mouse::Event::CursorMoved { .. } => {
+                if let Some((is_horiz, last_axis)) = state.dragging_scrollbar {
+                    if let Some(pos) = cursor.position() {
+                        let local = Point::new(pos.x - bounds.x, pos.y - bounds.y);
+                        let cur_axis = if is_horiz { local.x } else { local.y };
+                        let delta_px = cur_axis - last_axis;
+                        if delta_px.abs() > 0.05 {
+                            state.dragging_scrollbar = Some((is_horiz, cur_axis));
+                            let axis_opt = if is_horiz { sb.horiz } else { sb.vert };
+                            if let Some(axis) = axis_opt {
+                                let d = axis.pan_delta_for_drag(delta_px);
+                                let delta_pan = if is_horiz { [d, 0.0] } else { [0.0, d] };
+                                shell.publish((self.on_pointer)(StagePointerEvent {
+                                    kind: StagePointerKind::ScrollbarPan(delta_pan),
+                                    doc_pos: self.doc_pos(local, stage_size),
+                                    stage_pos: local,
+                                    stage_size,
+                                }));
+                            }
+                        }
+                        shell.capture_event();
+                    }
+                    return;
+                }
+                let next_hover = cursor
+                    .position_in(bounds)
+                    .and_then(|local| sb.hit_test([stage_size.width, stage_size.height], [local.x, local.y]));
+                if next_hover != state.hovered_scrollbar {
+                    state.hovered_scrollbar = next_hover;
+                    shell.request_redraw();
+                }
+                if next_hover.is_some() && state.pressed.is_none() {
+                    return;
+                }
                 let has_brush = self.overlay.as_ref().is_some_and(|o| o.brush_cursor.is_some());
                 if state.pressed.is_none() && has_brush {
                     if let Some(local) = cursor.position_in(bounds) {
@@ -586,6 +673,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
                 }
             }
             mouse::Event::ButtonReleased(btn) => {
+                if *btn == mouse::Button::Left && state.dragging_scrollbar.is_some() {
+                    state.dragging_scrollbar = None;
+                    shell.capture_event();
+                    shell.request_redraw();
+                    return;
+                }
                 if state.pressed == Some(*btn) {
                     state.pressed = None;
                     let local = cursor
@@ -622,6 +715,102 @@ impl<'a, Message: 'a> From<InteractiveImageStage<'a, Message>> for Element<'a, M
     fn from(interactive: InteractiveImageStage<'a, Message>) -> Self {
         Element::new(interactive)
     }
+}
+
+fn draw_canvas_scrollbars<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    stage: &ImageStage,
+    bounds: Rectangle,
+    clip: Rectangle,
+    hovered: Option<bool>,
+    dragging: Option<(bool, f32)>,
+) {
+    let sb = photon_cz_ui_kit::CanvasScrollbarsLayout::compute(
+        [bounds.width, bounds.height],
+        [stage.draw_w, stage.draw_h],
+        stage.pan,
+    );
+    if sb.horiz.is_none() && sb.vert.is_none() {
+        return;
+    }
+    let inset = photon_cz_ui_kit::CANVAS_SCROLLBAR_INSET;
+    let thumb_thick = (sb.thickness - inset * 2.0).max(4.0);
+    let track_bg = Color::from_rgba8(18, 20, 24, 0.32);
+
+    renderer.with_layer(clip, |renderer| {
+        if let Some(h) = sb.horiz {
+            let active = dragging.is_some_and(|(is_h, _)| is_h) || hovered == Some(true);
+            let track_rect = Rectangle {
+                x: bounds.x + h.track_start,
+                y: bounds.y + bounds.height - sb.thickness,
+                width: h.track_len,
+                height: sb.thickness,
+            };
+            renderer.fill_quad(
+                Quad { bounds: track_rect, border: Border::default(), shadow: Shadow::default(), snap: true },
+                track_bg,
+            );
+            let thumb_rect = Rectangle {
+                x: bounds.x + h.thumb_start + inset,
+                y: track_rect.y + inset,
+                width: (h.thumb_len - inset * 2.0).max(16.0),
+                height: thumb_thick,
+            };
+            let thumb_col =
+                if active { Color::from_rgba8(215, 222, 232, 0.78) } else { Color::from_rgba8(170, 178, 190, 0.48) };
+            renderer.fill_quad(
+                Quad {
+                    bounds: thumb_rect,
+                    border: Border { radius: (thumb_thick * 0.5).into(), ..Border::default() },
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                thumb_col,
+            );
+        }
+        if let Some(v) = sb.vert {
+            let active = dragging.is_some_and(|(is_h, _)| !is_h) || hovered == Some(false);
+            let track_rect = Rectangle {
+                x: bounds.x + bounds.width - sb.thickness,
+                y: bounds.y + v.track_start,
+                width: sb.thickness,
+                height: v.track_len,
+            };
+            renderer.fill_quad(
+                Quad { bounds: track_rect, border: Border::default(), shadow: Shadow::default(), snap: true },
+                track_bg,
+            );
+            let thumb_rect = Rectangle {
+                x: track_rect.x + inset,
+                y: bounds.y + v.thumb_start + inset,
+                width: thumb_thick,
+                height: (v.thumb_len - inset * 2.0).max(16.0),
+            };
+            let thumb_col =
+                if active { Color::from_rgba8(215, 222, 232, 0.78) } else { Color::from_rgba8(170, 178, 190, 0.48) };
+            renderer.fill_quad(
+                Quad {
+                    bounds: thumb_rect,
+                    border: Border { radius: (thumb_thick * 0.5).into(), ..Border::default() },
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                thumb_col,
+            );
+        }
+        if sb.horiz.is_some() && sb.vert.is_some() {
+            let corner_rect = Rectangle {
+                x: bounds.x + bounds.width - sb.thickness,
+                y: bounds.y + bounds.height - sb.thickness,
+                width: sb.thickness,
+                height: sb.thickness,
+            };
+            renderer.fill_quad(
+                Quad { bounds: corner_rect, border: Border::default(), shadow: Shadow::default(), snap: true },
+                track_bg,
+            );
+        }
+    });
 }
 
 /// Maps normalized image UVs to rotated stage screen coordinates (matches `draw_image` rotation about the image center).

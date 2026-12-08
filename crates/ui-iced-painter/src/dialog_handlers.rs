@@ -18,6 +18,14 @@ impl PainterApp {
             StudioEvent::NewDocClose => {
                 self.exec("new_doc.close", CommandInvocation::new("painter.newDocDialog.close", serde_json::json!({})));
             }
+            StudioEvent::NewDocDragStart => {
+                self.dialog_dragging = true;
+                self.dialog_drag_cursor = None;
+            }
+            StudioEvent::NewDocResizeStart => {
+                self.dialog_resizing = true;
+                self.dialog_resize_cursor = None;
+            }
             StudioEvent::NewDocReset => {
                 self.exec("new_doc.reset", CommandInvocation::new("painter.newDocDialog.reset", serde_json::json!({})));
             }
@@ -252,20 +260,35 @@ impl PainterApp {
     }
 
     pub(crate) fn handle_global_pointer_move(&mut self, pos: Point) -> Task<PainterMsg> {
-        let tokens = ThemeTokens::from_mode(self.snapshot.theme);
+        let tokens = ThemeTokens::from_appearance(self.snapshot.theme, self.snapshot.appearance);
         let metrics = DialogMetrics::from_tokens(&tokens.raw);
-        let avail = [self.window_size.width, self.window_size.height];
+        let avail = [self.window_size.width.max(200.0), self.window_size.height.max(160.0)];
+        let [cap_w, cap_h] = metrics.max_viewport_size(avail);
+        let is_new_doc = self.snapshot.new_doc_dialog.is_some();
+        let [default_w, default_h] = if is_new_doc {
+            photon_cz_ui_iced_kit::new_document::new_document_default_size(self.window_size)
+        } else {
+            [metrics.card_width.min(cap_w), 420.0_f32.min(cap_h)]
+        };
         if self.dialog_resizing {
             if let Some(prev) = self.dialog_resize_cursor.replace(pos) {
-                let [cur_w, cur_h] = self.dialog_size.unwrap_or([metrics.card_width, 420.0]);
-                let [next_w, next_h] = metrics.clamp_size(avail, [cur_w + pos.x - prev.x, cur_h + pos.y - prev.y]);
-                self.dialog_offset = metrics.clamp_offset(
-                    avail,
-                    [next_w, next_h],
-                    [self.dialog_offset[0] + (next_w - cur_w) * 0.5, self.dialog_offset[1] + (next_h - cur_h) * 0.5],
-                );
+                let [cur_w, cur_h] = self.dialog_size.unwrap_or([default_w, default_h]);
+                let anchor = self.dialog_pos.unwrap_or_else(|| metrics.initial_top_left(avail, [cur_w, cur_h]));
+                let max_from_pos = [(avail[0] - anchor[0] - 12.0).max(160.0), (avail[1] - anchor[1] - 12.0).max(120.0)];
+                let [next_w, next_h] = if is_new_doc {
+                    [
+                        (cur_w + pos.x - prev.x).clamp(380.0_f32.min(max_from_pos[0]), max_from_pos[0]),
+                        (cur_h + pos.y - prev.y).clamp(260.0_f32.min(max_from_pos[1]), max_from_pos[1]),
+                    ]
+                } else {
+                    metrics.clamp_size(
+                        [max_from_pos[0] + 24.0, max_from_pos[1] + 24.0],
+                        [cur_w + pos.x - prev.x, cur_h + pos.y - prev.y],
+                    )
+                };
+                self.dialog_pos = Some(anchor);
                 self.dialog_size = Some([next_w, next_h]);
-                self.snapshot.dialog_offset = self.dialog_offset;
+                self.snapshot.dialog_pos = self.dialog_pos;
                 self.snapshot.dialog_size = self.dialog_size;
             }
             return Task::none();
@@ -273,13 +296,16 @@ impl PainterApp {
         if self.dialog_dragging
             && let Some(prev) = self.dialog_drag_cursor.replace(pos)
         {
-            let card_size = self.dialog_size.unwrap_or([metrics.card_width, 420.0]);
-            self.dialog_offset = metrics.clamp_offset(
+            let card_w = self.dialog_size.map_or(default_w, |s| s[0]);
+            let card_h =
+                self.dialog_size.map_or(if is_new_doc { default_h } else { metrics.min_height.min(cap_h) }, |s| s[1]);
+            let cur = self.dialog_pos.unwrap_or_else(|| metrics.initial_top_left(avail, [card_w, default_h]));
+            self.dialog_pos = Some(metrics.clamp_top_left(
                 avail,
-                card_size,
-                [self.dialog_offset[0] + pos.x - prev.x, self.dialog_offset[1] + pos.y - prev.y],
-            );
-            self.snapshot.dialog_offset = self.dialog_offset;
+                [card_w, card_h],
+                [cur[0] + pos.x - prev.x, cur[1] + pos.y - prev.y],
+            ));
+            self.snapshot.dialog_pos = self.dialog_pos;
         }
         Task::none()
     }
@@ -380,6 +406,66 @@ impl PainterApp {
         }
     }
 
+    /// Hot-path command execution for continuous view gestures (pan, zoom, scroll-zoom, rotate):
+    /// updates only the active document's view transform (and options bar for Zoom/Hand/RotateView
+    /// tools) without rebuilding MenuBar, Sidebar, thumbnails, histogram, or GPU caches.
+    pub(crate) fn exec_view_only(&mut self, control_id: &str, cmd: CommandInvocation) {
+        if let Ok(mut guard) = self.session.lock() {
+            let src = CommandSource::Gui { window_id: "win:1".to_string(), control_id: control_id.to_string() };
+            match guard.execute_from(src, cmd) {
+                Ok(_) => self.status_message = None,
+                Err(err) => self.status_message = Some(err.to_string()),
+            }
+            self.snapshot.status_message = self.status_message.clone();
+            if let Ok(docs) = guard.slot::<PainterDocumentSlot>()
+                && let Some(doc) = docs.active_doc()
+            {
+                if let Some(summary) = self.snapshot.active_doc.as_mut()
+                    && summary.id == doc.id
+                {
+                    let zoom_changed = summary.zoom_override != doc.zoom_override;
+                    summary.zoom_override = doc.zoom_override;
+                    summary.pan = doc.pan;
+                    summary.view_rotation_deg = doc.view_rotation_deg;
+                    summary.view_rotation_rad = doc.view_rotation_rad();
+                    summary.view_mirror_h = doc.view_mirror_h;
+                    if zoom_changed && let Some(tab) = self.snapshot.doc_tabs.tabs.iter_mut().find(|t| t.id == doc.id) {
+                        tab.zoom_label = match doc.zoom_override {
+                            Some(z) => format!("{:.0}%", z * 100.0),
+                            None => "Fit".to_string(),
+                        };
+                    }
+                }
+                if matches!(
+                    self.snapshot.active_tool,
+                    photon_cz_engine::PainterTool::Zoom
+                        | photon_cz_engine::PainterTool::Hand
+                        | photon_cz_engine::PainterTool::RotateView
+                ) && let Ok(ws) = guard.slot::<photon_cz_engine::PainterState>()
+                {
+                    let ui = guard.slot::<photon_cz_engine::UiState>().ok();
+                    let tr = |k: &str| ui.map_or_else(|| k.to_string(), |u| u.i18n.tr(u.locale, k));
+                    let default_retouch;
+                    let retouch = match guard.slot::<photon_cz_engine::painter::RetouchState>() {
+                        Ok(r) => r,
+                        Err(_) => {
+                            default_retouch = photon_cz_engine::painter::RetouchState::default();
+                            &default_retouch
+                        }
+                    };
+                    self.snapshot.options_bar = crate::options_snapshot::build_options_bar(
+                        ws,
+                        retouch,
+                        self.snapshot.active_doc.as_ref(),
+                        &docs.fonts.active_family,
+                        docs.right_flyout.as_deref(),
+                        &tr,
+                    );
+                }
+            }
+        }
+    }
+
     /// Hot-path selection-outline step: executes the deferred drag command and updates only the
     /// GPU marching-ants offset + guide snap flags, skipping a full `PainterSnapshot` rebuild.
     pub(crate) fn exec_selection_outline_step(&mut self, control_id: &str, cmd: CommandInvocation) {
@@ -418,6 +504,57 @@ impl PainterApp {
         }
     }
 
+    /// Hot-path path-node drag step: executes the node move preview and updates only the vector
+    /// overlay knots and wire segments, skipping a full `PainterSnapshot` rebuild.
+    pub(crate) fn exec_path_node_step(&mut self, control_id: &str, cmd: CommandInvocation) {
+        let mut overlay = None;
+        if let Ok(mut guard) = self.session.lock() {
+            let src = CommandSource::Gui { window_id: "win:1".to_string(), control_id: control_id.to_string() };
+            match guard.execute_from(src, cmd) {
+                Ok(_) => self.status_message = None,
+                Err(err) => self.status_message = Some(err.to_string()),
+            }
+            if let (Ok(ws), Ok(docs)) =
+                (guard.slot::<photon_cz_engine::PainterState>(), guard.slot::<PainterDocumentSlot>())
+                && let Some(doc) = docs.active_doc()
+            {
+                overlay = Some(crate::snapshot::project_vector_overlay(doc, ws));
+            }
+        }
+        crate::gpu_cache::sync_path_edit_preview(&self.session, &mut self.gpu_cache, &mut self.snapshot);
+        if let Some((knots, wires)) = overlay {
+            self.snapshot.vector_knots = knots;
+            self.snapshot.vector_wire_segments = wires;
+        }
+    }
+
+    /// Hot-path pen point append: executes `painter.pen.addPoint` and updates only
+    /// `snapshot.pen_points`, skipping a full `PainterSnapshot` rebuild.
+    pub(crate) fn exec_pen_add_point(&mut self, control_id: &str, cmd: CommandInvocation) {
+        let mut pen_points = None;
+        if let Ok(mut guard) = self.session.lock() {
+            let src = CommandSource::Gui { window_id: "win:1".to_string(), control_id: control_id.to_string() };
+            match guard.execute_from(src, cmd) {
+                Ok(_) => self.status_message = None,
+                Err(err) => self.status_message = Some(err.to_string()),
+            }
+            if let (Ok(ws), Ok(docs)) =
+                (guard.slot::<photon_cz_engine::PainterState>(), guard.slot::<PainterDocumentSlot>())
+            {
+                let active_id = docs.active_id;
+                pen_points = Some(
+                    ws.active_pen
+                        .as_ref()
+                        .filter(|p| active_id == Some(p.doc_id))
+                        .map_or_else(Vec::new, |p| p.points.clone()),
+                );
+            }
+        }
+        if let Some(points) = pen_points {
+            self.snapshot.pen_points = points;
+        }
+    }
+
     pub(crate) fn refresh_snapshot(&mut self) {
         let prev_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
         let was_object_finder = self.object_tool_active() && self.snapshot.object_finder;
@@ -432,7 +569,34 @@ impl PainterApp {
             self.open_tool_flyout_id.clone(),
             self.status_message.clone(),
         );
-        self.snapshot.dialog_offset = self.dialog_offset;
+        let next_dialog_id = self
+            .snapshot
+            .new_doc_dialog
+            .as_ref()
+            .map(|_| u64::MAX)
+            .or_else(|| self.snapshot.color_picker.as_ref().map(|picker| picker.dialog_id))
+            .or_else(|| self.snapshot.ui_dialog.as_ref().map(|dialog| dialog.id));
+        if next_dialog_id != self.last_dialog_id {
+            self.last_dialog_id = next_dialog_id;
+            self.dialog_dragging = false;
+            self.dialog_drag_cursor = None;
+            self.dialog_resizing = false;
+            self.dialog_resize_cursor = None;
+            self.dialog_size = None;
+            self.dialog_pos = next_dialog_id.map(|id| {
+                let tokens = ThemeTokens::from_appearance(self.snapshot.theme, self.snapshot.appearance);
+                let metrics = DialogMetrics::from_tokens(&tokens.raw);
+                let avail = [self.window_size.width.max(200.0), self.window_size.height.max(160.0)];
+                let [cap_w, cap_h] = metrics.max_viewport_size(avail);
+                let card_size = if id == u64::MAX {
+                    photon_cz_ui_iced_kit::new_document::new_document_default_size(self.window_size)
+                } else {
+                    [metrics.card_width.min(cap_w), cap_h.min(440.0)]
+                };
+                metrics.initial_top_left(avail, card_size)
+            });
+        }
+        self.snapshot.dialog_pos = self.dialog_pos;
         self.snapshot.dialog_size = self.dialog_size;
         if self.snapshot.refine_controls.is_none() {
             self.refine_gesture = Default::default();

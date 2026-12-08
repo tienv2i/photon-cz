@@ -610,6 +610,7 @@ pub(crate) fn build_right_sidebar(
     docs: &PainterDocumentSlot,
     ws: &PainterState,
     history_entries: &[photon_cz_engine::HistoryEntryInfo],
+    cached_histogram: Option<&RgbHistogram256>,
     tr: &dyn Fn(&str) -> String,
 ) -> RightSidebarSpec {
     let active_color = if ws.picker_target_bg { ws.bg_color } else { ws.fg_color };
@@ -733,8 +734,15 @@ pub(crate) fn build_right_sidebar(
     let histogram_tab = if docs.right_flyout.as_deref() == Some("histogram")
         && let Some(d) = doc
     {
-        let rgba = flatten_document(d);
-        let hist = RgbHistogram256::from_rgba8(&rgba);
+        let owned_hist;
+        let hist = match cached_histogram {
+            Some(h) => h,
+            None => {
+                let rgba = flatten_document(d);
+                owned_hist = RgbHistogram256::from_rgba8(&rgba);
+                &owned_hist
+            }
+        };
         SidebarPanelTab {
             histogram_bars: hist.normalized_luma_bars(32),
             ..summary_tab(

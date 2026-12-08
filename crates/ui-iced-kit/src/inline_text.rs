@@ -27,21 +27,24 @@ pub fn inline_text_editor_card<'a, M: Clone + 'a>(
         })
         .height(Length::Fixed(92.0))
         .padding([6, 8])
-        .size(13.0)
+        .size(tokens.raw.font_size_md)
         .style(move |_, status| tokens.text_editor_style(status));
 
-    let cancel_btn = button(text(spec.cancel_label.clone()).size(11.0).wrapping(text::Wrapping::None))
-        .padding([3, 10])
-        .style(move |_, status| tokens.button_style(status, ButtonVariant::Secondary, false))
-        .on_press(on_cancel);
+    let cancel_btn =
+        button(text(spec.cancel_label.clone()).size(tokens.raw.font_size_sm).wrapping(text::Wrapping::None))
+            .padding([3, 10])
+            .style(move |_, status| tokens.button_style(status, ButtonVariant::Secondary, false))
+            .on_press(on_cancel);
 
-    let commit_btn = button(text(spec.commit_label.clone()).size(11.0).wrapping(text::Wrapping::None))
-        .padding([3, 10])
-        .style(move |_, status| tokens.button_style(status, ButtonVariant::Primary, false))
-        .on_press(on_commit);
+    let commit_btn =
+        button(text(spec.commit_label.clone()).size(tokens.raw.font_size_sm).wrapping(text::Wrapping::None))
+            .padding([3, 10])
+            .style(move |_, status| tokens.button_style(status, ButtonVariant::Primary, false))
+            .on_press(on_commit);
 
+    let hint_size = (tokens.raw.font_size_sm - 1.0).max(10.0);
     let footer = row![
-        text(spec.hint_label.clone()).size(10.0).color(tokens.text_muted),
+        text(spec.hint_label.clone()).size(hint_size).color(tokens.text_muted),
         space::horizontal(),
         cancel_btn,
         commit_btn,
@@ -49,18 +52,18 @@ pub fn inline_text_editor_card<'a, M: Clone + 'a>(
     .spacing(6)
     .align_y(Alignment::Center);
 
-    let card = container(column![editor, footer].spacing(6)).width(Length::Fixed(300.0)).padding(8).style(move |_| {
-        container::Style {
+    let card = container(column![editor, footer].spacing(6)).width(Length::Fill).max_width(300.0).padding(8).style(
+        move |_| container::Style {
             background: Some(tokens.surface.into()),
-            border: Border { color: tokens.accent, width: 1.5, radius: tokens.raw.radius_md.into() },
+            border: Border { color: tokens.accent, width: 1.0, radius: tokens.raw.radius_md.into() },
             shadow: Shadow {
                 color: Color { a: 0.35, ..Color::BLACK },
                 offset: Vector::new(0.0, 4.0),
                 blur_radius: 12.0,
             },
             ..container::Style::default()
-        }
-    });
+        },
+    );
 
     opaque(card)
 }

@@ -50,17 +50,50 @@ impl DialogMetrics {
         }
     }
 
-    /// Clamps a resizable modal dialog `(width, height)` cleanly inside available viewport bounds.
+    /// Returns the maximum `(width, height)` a modal card may occupy inside `avail` viewport bounds.
+    pub fn max_viewport_size(self, avail: [f32; 2]) -> [f32; 2] {
+        let max_w = (avail[0] - 24.0).clamp(160.0, self.max_width);
+        let max_h = (avail[1] - 24.0).clamp(120.0, self.max_height);
+        [max_w, max_h]
+    }
+
+    /// Clamps a resizable modal dialog `(width, height)` cleanly inside available viewport bounds,
+    /// gracefully shrinking below `min_width`/`min_height` when the host window itself is smaller.
     pub fn clamp_size(self, avail: [f32; 2], desired: [f32; 2]) -> [f32; 2] {
-        let cap_w = (avail[0] - 24.0).max(self.min_width).min(self.max_width);
-        let cap_h = (avail[1] - 24.0).max(self.min_height).min(self.max_height);
-        [desired[0].clamp(self.min_width, cap_w), desired[1].clamp(self.min_height, cap_h)]
+        let [cap_w, cap_h] = self.max_viewport_size(avail);
+        let min_w = self.min_width.min(cap_w);
+        let min_h = self.min_height.min(cap_h);
+        [desired[0].clamp(min_w, cap_w), desired[1].clamp(min_h, cap_h)]
+    }
+
+    /// Computes the initial top-left `(x, y)` for a newly opened modal dialog:
+    /// horizontally centered, vertically biased slightly upward (optical center ~35% of free space)
+    /// so dialogs sit comfortably in the upper-middle zone and remain top-left anchored on tab switches.
+    pub fn initial_top_left(self, avail: [f32; 2], card_size: [f32; 2]) -> [f32; 2] {
+        let x = (avail[0] - card_size[0]) * 0.5;
+        let optical_y = ((avail[1] - card_size[1]) * 0.35).min(avail[1] * 0.22);
+        self.clamp_top_left(avail, card_size, [x, optical_y])
+    }
+
+    /// Clamps a top-left anchored dialog position `(x, y)` inside available viewport bounds.
+    pub fn clamp_top_left(self, avail: [f32; 2], card_size: [f32; 2], pos: [f32; 2]) -> [f32; 2] {
+        let margin = 12.0;
+        let max_x = (avail[0] - card_size[0] - margin).max(margin);
+        let max_y = (avail[1] - card_size[1] - margin).max(margin);
+        [pos[0].clamp(margin, max_x), pos[1].clamp(margin, max_y)]
+    }
+
+    /// Maximum scrollable body height inside a modal card of height `card_max_h`,
+    /// preserving the header strip, optional tab strip, and footer action buttons intact.
+    pub fn body_max_height(self, card_max_h: f32, has_tabs: bool) -> f32 {
+        let chrome_h = if has_tabs { 142.0 } else { 102.0 };
+        (card_max_h - chrome_h).max(48.0)
     }
 
     /// Clamps a dragged dialog center offset `(dx, dy)` inside available viewport bounds.
     pub fn clamp_offset(self, avail: [f32; 2], card_size: [f32; 2], offset: [f32; 2]) -> [f32; 2] {
         let max_dx = ((avail[0] - card_size[0] - 32.0) * 0.5).max(0.0);
-        let max_dy = ((avail[1] - card_size[1]) * 0.5).max(0.0);
+        let max_dy = ((avail[1] - card_size[1] - 32.0) * 0.5).max(0.0);
         [offset[0].clamp(-max_dx, max_dx), offset[1].clamp(-max_dy, max_dy)]
     }
 }
@@ -85,6 +118,9 @@ impl DialogFieldModel {
             DialogFieldKind::Toggle => true,
             DialogFieldKind::Select { options } => {
                 options.len() <= 2 || (options.len() == 3 && options.iter().all(|o| o.chars().count() <= 14))
+            }
+            DialogFieldKind::LocalizedSelect { options } => {
+                options.len() <= 2 || (options.len() == 3 && options.iter().all(|o| o.label.chars().count() <= 14))
             }
             _ => false,
         }
@@ -239,18 +275,17 @@ mod tests {
         assert!(vm.is_some());
         if let Some(model) = vm {
             assert_eq!(model.title, "Cài đặt");
-            assert_eq!(model.tabs.len(), 2);
+            assert_eq!(model.tabs.len(), 3);
             assert_eq!(model.tabs[0].id, "general");
             assert_eq!(model.tabs[0].label, "Chung");
             assert!(model.tabs[0].active);
-            assert_eq!(model.tabs[1].id, "debug");
-            assert_eq!(model.tabs[1].label, "Debug");
+            assert_eq!(model.tabs[1].id, "appearance");
+            assert_eq!(model.tabs[1].label, "Giao diện");
             assert!(!model.tabs[1].active);
-            assert_eq!(model.fields.len(), 8);
-            assert!(
-                model.fields.iter().filter(|f| f.key == "theme").all(DialogFieldModel::is_inline_row),
-                "3 concise options (dark/light/high_contrast) should sit inline with label"
-            );
+            assert_eq!(model.tabs[2].id, "debug");
+            assert_eq!(model.tabs[2].label, "Debug");
+            assert!(!model.tabs[2].active);
+            assert_eq!(model.fields.len(), 7);
             assert!(
                 model.fields.iter().filter(|f| f.key == "auto_hide_toolbar").all(DialogFieldModel::is_inline_row),
                 "toggle fields should sit inline with label"
@@ -263,6 +298,39 @@ mod tests {
             assert_eq!(model.right_buttons.len(), 2);
             assert_eq!(model.right_buttons[0].label, "OK");
             assert_eq!(model.right_buttons[1].label, "Huỷ");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn settings_appearance_tab_exposes_theme_font_icon_and_scale() -> Result<(), Box<dyn std::error::Error>> {
+        let mut install = Install::new();
+        photon_cz_engine_ui::register(&mut install);
+        let mut session = Session::from_install(install);
+
+        let _ = session.execute(photon_cz_engine_core::CommandInvocation::new(
+            "ui.locale.set",
+            serde_json::json!({ "locale": "vi" }),
+        ))?;
+        let _ =
+            session.execute(photon_cz_engine_core::CommandInvocation::new("settings.open", serde_json::json!({})))?;
+        let _ = session.execute(photon_cz_engine_core::CommandInvocation::new(
+            "ui.dialog.setField",
+            serde_json::json!({ "field": photon_cz_engine_ui::DIALOG_TAB_FIELD_KEY, "value": "appearance" }),
+        ))?;
+        let ui = session.slot::<UiState>()?;
+        let app_vm = DialogViewModel::from_active(ui);
+        assert!(app_vm.is_some());
+        if let Some(model) = app_vm {
+            assert_eq!(model.active_tab.as_deref(), Some("appearance"));
+            assert!(model.tabs[1].active);
+            assert_eq!(model.fields.len(), 5);
+            assert!(
+                model.fields.iter().filter(|f| f.key == "theme").all(DialogFieldModel::is_inline_row),
+                "3 concise options (dark/light/high_contrast) should sit inline with label"
+            );
+            let keys: Vec<&str> = model.fields.iter().map(|f| f.key.as_str()).collect();
+            assert_eq!(keys, vec!["theme", "ui_font", "font_size", "icon_size", "ui_scale"]);
         }
         Ok(())
     }
@@ -293,12 +361,40 @@ mod tests {
         assert!(dbg_vm.is_some());
         if let Some(model) = dbg_vm {
             assert_eq!(model.active_tab.as_deref(), Some("debug"));
-            assert!(model.tabs[1].active);
+            assert!(model.tabs[2].active);
             assert_eq!(model.fields.len(), 1);
             assert_eq!(model.fields[0].key, "debug_ime_input");
             assert_eq!(model.fields[0].label, "Ô nhập kiểm tra IME");
             assert_eq!(model.fields[0].text_value, "Tiếng Việt có dấu");
         }
         Ok(())
+    }
+
+    #[test]
+    fn clamp_offset_respects_viewport_margin_on_both_axes() {
+        let metrics = DialogMetrics::from_tokens(&DesignTokens::from_mode(photon_cz_engine_ui::UiThemeMode::Dark));
+        let clamped = metrics.clamp_offset([1000.0, 800.0], [500.0, 400.0], [999.0, -999.0]);
+        assert_eq!(clamped, [234.0, -184.0]);
+    }
+
+    #[test]
+    fn initial_top_left_is_horizontally_centered_and_biased_upward() {
+        let metrics = DialogMetrics::from_tokens(&DesignTokens::from_mode(photon_cz_engine_ui::UiThemeMode::Dark));
+        let avail = [1280.0, 800.0];
+        let card = [528.0, 400.0];
+        let [x, y] = metrics.initial_top_left(avail, card);
+        assert_eq!(x, (1280.0 - 528.0) * 0.5);
+        let geometric_center_y = (800.0 - 400.0) * 0.5;
+        assert!(y < geometric_center_y, "initial y ({y}) should sit above geometric center ({geometric_center_y})");
+        assert!(y >= 12.0);
+    }
+
+    #[test]
+    fn clamp_size_shrinks_gracefully_below_min_when_window_is_tiny() {
+        let metrics = DialogMetrics::from_tokens(&DesignTokens::from_mode(photon_cz_engine_ui::UiThemeMode::Dark));
+        let [w, h] = metrics.clamp_size([320.0, 200.0], [528.0, 420.0]);
+        assert!(w <= 320.0 - 24.0);
+        assert!(h <= 200.0 - 24.0);
+        assert!(metrics.body_max_height(h, true) >= 48.0);
     }
 }

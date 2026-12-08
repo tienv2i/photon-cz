@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use iced::advanced::layout::{Limits, Node};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, overlay, renderer};
-use iced::widget::{button, column, container, mouse_area, opaque, pin, row, space, stack, text};
+use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text};
 use iced::{Alignment, Element, Event, Length, Rectangle, Size, Theme, Vector, mouse, window};
 use photon_cz_engine_ui::IconId;
 use photon_cz_ui_kit::{StudioChromeMetrics, ToolItemSpec, ToolRailSpec, ToolSlotSpec};
@@ -198,7 +198,7 @@ pub fn tool_flyout_overlay<'a, Message: Clone + 'a>(
         return base;
     }
 
-    let pop_w = 228.0_f32;
+    let pop_w = 228.0_f32.min((window_size.width - 16.0).max(140.0));
     let row_h = 26.0_f32;
     let m = StudioChromeMetrics::default();
     let rail_w = if spec.two_columns { m.tool_rail_2col_width } else { m.tool_rail_1col_width };
@@ -215,12 +215,27 @@ pub fn tool_flyout_overlay<'a, Message: Clone + 'a>(
         prev_was_tool = !is_cmd;
         list = list.push(flyout_item_row(tokens, slot, item));
     }
-    let pop_h = slot.group_items.len() as f32 * row_h + sep_count as f32 * 5.0 + 10.0;
-    let pos_x = (rail_w + 3.0).clamp(4.0, (window_size.width - pop_w - 6.0).max(4.0));
-    let raw_y = anchor_y.unwrap_or(fallback_y);
-    let pos_y = raw_y.clamp(58.0, (window_size.height - pop_h - 8.0).max(58.0));
+    let max_h = (window_size.height - 16.0).max(80.0);
+    let pop_h = (slot.group_items.len() as f32 * row_h + sep_count as f32 * 5.0 + 10.0).min(max_h);
+    let pos_x = (rail_w + 1.0).clamp(4.0, (window_size.width - pop_w - 6.0).max(4.0));
+    let raw_y = anchor_y.map_or(fallback_y, |y| y - 16.0);
+    let min_y = 58.0_f32.min((window_size.height - pop_h - 8.0).max(8.0));
+    let max_y = (window_size.height - pop_h - 8.0).max(min_y);
+    let pos_y = raw_y.clamp(min_y, max_y);
+    let inner_max_h = (window_size.height - pos_y - 16.0).min((max_h - 8.0).max(48.0)).max(48.0);
 
-    let card = container(list).width(Length::Fixed(pop_w)).padding(4).style(move |_| tokens.popup_style());
+    let scrolled_list = container(
+        scrollable(list)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(4).margin(0).scroller_width(4),
+            ))
+            .width(Length::Fill)
+            .height(Length::Shrink),
+    )
+    .width(Length::Fill)
+    .max_height(inner_max_h);
+
+    let card = container(scrolled_list).width(Length::Fixed(pop_w)).padding(4).style(move |_| tokens.popup_style());
     let dismiss = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
         .on_press(map_event(StudioEvent::ToggleToolFlyout(None)))
         .on_right_press(map_event(StudioEvent::ToggleToolFlyout(None)));
@@ -265,8 +280,13 @@ fn flyout_item_row<'a>(
     .height(Length::Fill)
     .align_y(Alignment::Center);
     if !item.shortcut.is_empty() {
-        row_items = row_items
-            .push(text(item.shortcut.clone()).size(11.0).color(tokens.text_muted).wrapping(text::Wrapping::None));
+        let sc_color = if selected { tokens.text } else { tokens.text_muted };
+        row_items = row_items.push(
+            text(item.shortcut.clone())
+                .size((tokens.raw.font_size_sm - 1.0).max(10.0))
+                .color(sc_color)
+                .wrapping(text::Wrapping::None),
+        );
     }
 
     let ev = if let Some((cmd, params)) = item.flyout_command() {

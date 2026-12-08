@@ -23,7 +23,6 @@ use std::time::Instant;
 
 use iced::futures::Stream;
 use iced::futures::sink::SinkExt;
-use iced::widget::image::Handle;
 use iced::{
     Element, Event, Length, Point, Size, Subscription, Task, Theme, event, keyboard, mouse, stream, widget, window,
 };
@@ -33,9 +32,10 @@ use photon_cz_engine::{
 };
 use photon_cz_system_dialog::{SystemDialogKind, SystemDialogManager};
 use photon_cz_ui_iced_kit::{
-    AppIconKind, DEFAULT_FONT, DebugScreenshotOutcome, NOTO_SANS_REGULAR, NewDocDraftInputs, ThemeTokens,
-    WindowChromeConfig, app_icon_handle, app_window_icon, capture_window_screenshot_task, detect_window_chrome_config,
-    effective_ui_scale_multiplier, handle_window_chrome_event, system_font_scale_subscription, wrap_with_window_chrome,
+    ADWAITA_SANS_REGULAR, AppIconKind, DebugScreenshotOutcome, NOTO_SANS_REGULAR, NOTO_SERIF_REGULAR,
+    NewDocDraftInputs, ThemeTokens, WindowChromeConfig, app_window_icon, capture_window_screenshot_task,
+    detect_window_chrome_config, effective_ui_scale_multiplier, handle_window_chrome_event, resolve_ui_scale,
+    system_font_scale_subscription, ui_font, wrap_with_window_frame,
 };
 
 use crate::components::workspace::{CanvasGpuView, PainterMsg, view as workspace_view};
@@ -60,6 +60,11 @@ pub fn run_gui(control_port: u16, initial_file: Option<PathBuf>, start_time: Ins
 pub fn run_painter_gui(session: SharedSession, control_port: u16, init_dims: [f32; 2]) -> iced::Result {
     let chrome = detect_window_chrome_config();
     let custom_titlebar = chrome.custom_titlebar;
+    let boot_font = session
+        .lock()
+        .ok()
+        .and_then(|g| g.slot::<photon_cz_engine::UiState>().ok().map(|u| u.appearance.font_family))
+        .unwrap_or_default();
     iced::application(
         move || PainterApp::boot_with_chrome(Arc::clone(&session), control_port, init_dims, chrome.clone()),
         PainterApp::update,
@@ -70,7 +75,9 @@ pub fn run_painter_gui(session: SharedSession, control_port: u16, init_dims: [f3
     .scale_factor(PainterApp::scale_factor)
     .subscription(PainterApp::subscription)
     .font(NOTO_SANS_REGULAR)
-    .default_font(DEFAULT_FONT)
+    .font(ADWAITA_SANS_REGULAR)
+    .font(NOTO_SERIF_REGULAR)
+    .default_font(ui_font(boot_font))
     .window(window::Settings {
         size: Size::new(init_dims[0], init_dims[1]),
         min_size: Some(Size::new(960.0, 640.0)),
@@ -98,8 +105,7 @@ struct PainterApp {
     last_stage_size: Option<Size>,
     ui_scale_factor: f32,
     chrome: WindowChromeConfig,
-    app_icon: Option<Handle>,
-    last_titlebar_click: Option<Instant>,
+    last_titlebar_click: Option<(Instant, Option<Point>)>,
     open_menu_id: Option<String>,
     hovered_submenu_id: Option<String>,
     open_tool_flyout_id: Option<String>,
@@ -116,10 +122,11 @@ struct PainterApp {
     status_message: Option<String>,
     dialog_dragging: bool,
     dialog_drag_cursor: Option<Point>,
-    dialog_offset: [f32; 2],
+    dialog_pos: Option<[f32; 2]>,
     dialog_resizing: bool,
     dialog_resize_cursor: Option<Point>,
     dialog_size: Option<[f32; 2]>,
+    last_dialog_id: Option<u64>,
     panning: bool,
     space_held: bool,
     zooming_drag: Option<input::ZoomDragState>,
@@ -137,6 +144,8 @@ struct PainterApp {
     temp_move_cmd: bool,
     move_start_doc_pos: Option<[f64; 2]>,
     editing_path_node: bool,
+    last_path_step_at: Option<Instant>,
+    last_path_step_pos: Option<[f64; 2]>,
     transform_drag: Option<input::TransformDragState>,
     transform_interactive_cpu: bool,
     dragging_guide: Option<bool>,
@@ -186,7 +195,6 @@ impl PainterApp {
             last_stage_size: None,
             ui_scale_factor: effective_ui_scale_multiplier(),
             chrome,
-            app_icon: app_icon_handle(AppIconKind::Painter),
             last_titlebar_click: None,
             open_menu_id: None,
             hovered_submenu_id: None,
@@ -204,10 +212,11 @@ impl PainterApp {
             status_message: None,
             dialog_dragging: false,
             dialog_drag_cursor: None,
-            dialog_offset: [0.0, 0.0],
+            dialog_pos: None,
             dialog_resizing: false,
             dialog_resize_cursor: None,
             dialog_size: None,
+            last_dialog_id: None,
             panning: false,
             space_held: false,
             zooming_drag: None,
@@ -225,6 +234,8 @@ impl PainterApp {
             temp_move_cmd: false,
             move_start_doc_pos: None,
             editing_path_node: false,
+            last_path_step_at: None,
+            last_path_step_pos: None,
             transform_drag: None,
             transform_interactive_cpu: false,
             dragging_guide: None,
@@ -257,11 +268,11 @@ impl PainterApp {
     }
 
     fn theme(&self) -> Theme {
-        ThemeTokens::from_mode(self.snapshot.theme).to_iced_theme()
+        ThemeTokens::from_appearance(self.snapshot.theme, self.snapshot.appearance).to_iced_theme()
     }
 
     fn scale_factor(&self) -> f32 {
-        self.ui_scale_factor
+        resolve_ui_scale(self.snapshot.appearance.ui_scale, self.ui_scale_factor)
     }
 
     fn subscription(&self) -> Subscription<PainterMsg> {
@@ -303,7 +314,7 @@ impl PainterApp {
     }
 
     fn view(&self) -> Element<'_, PainterMsg> {
-        let tokens = ThemeTokens::from_mode(self.snapshot.theme);
+        let tokens = ThemeTokens::from_appearance(self.snapshot.theme, self.snapshot.appearance);
         let (doc_w, doc_h) = self
             .snapshot
             .active_doc
@@ -400,7 +411,9 @@ impl PainterApp {
             mip_levels: self
                 .gpu_cache
                 .as_ref()
-                .filter(|c| c.move_preview.is_none() && c.transform_preview.is_none())
+                .filter(|c| {
+                    c.move_preview.is_none() && c.transform_preview.is_none() && c.vector_edit_preview.is_none()
+                })
                 .and_then(|c| c.mip_levels.as_deref()),
             tile_handles,
             move_quads,
@@ -421,21 +434,12 @@ impl PainterApp {
             cursor_override,
             brush_resize_anchor_stage,
             brush_resize_label,
+            chrome: &self.chrome,
         };
-        let top_inset = self.chrome.active_top_inset(false);
-        let workspace_size = Size::new(self.window_size.width, (self.window_size.height - top_inset).max(100.0));
-        let ui = workspace_view(tokens, &self.snapshot, gpu, workspace_size);
+        let ui = workspace_view(tokens, &self.snapshot, gpu, self.window_size);
         let body =
             widget::container(ui).width(Length::Fill).height(Length::Fill).style(move |_| tokens.shell_style()).into();
-        wrap_with_window_chrome(
-            tokens,
-            &self.chrome,
-            self.app_icon.clone(),
-            self.snapshot.window_title(),
-            false,
-            body,
-            PainterMsg::WindowChrome,
-        )
+        wrap_with_window_frame(tokens, &self.chrome, false, body, PainterMsg::WindowChrome)
     }
 
     fn update(&mut self, msg: PainterMsg) -> Task<PainterMsg> {
@@ -592,16 +596,22 @@ impl PainterApp {
             }
             PainterMsg::WindowChrome(ev) => {
                 let config = self.chrome.clone();
-                let mut last_click = self.last_titlebar_click;
                 let now = Instant::now();
+                let pos = self.window_pointer;
                 let effective_ev = if matches!(ev, photon_cz_ui_iced_kit::WindowChromeEvent::DragTitlebar) {
-                    if let Some(prev) = last_click
-                        && now.duration_since(prev) <= std::time::Duration::from_millis(350)
-                    {
+                    let is_double = self.last_titlebar_click.is_some_and(|(prev, prev_pos)| {
+                        let within_time = now.duration_since(prev) <= std::time::Duration::from_millis(350);
+                        let within_dist = match (prev_pos, pos) {
+                            (Some(a), Some(b)) => (a.x - b.x).hypot(a.y - b.y) <= 6.0,
+                            _ => true,
+                        };
+                        within_time && within_dist
+                    });
+                    if is_double {
                         self.last_titlebar_click = None;
                         photon_cz_ui_iced_kit::WindowChromeEvent::DoubleClickTitlebar
                     } else {
-                        self.last_titlebar_click = Some(now);
+                        self.last_titlebar_click = Some((now, pos));
                         ev
                     }
                 } else {
@@ -610,7 +620,7 @@ impl PainterApp {
                     }
                     ev
                 };
-                last_click = None;
+                let mut last_click = None;
                 if matches!(effective_ev, photon_cz_ui_iced_kit::WindowChromeEvent::Close) {
                     return window::oldest().then(|id_opt| {
                         id_opt.map_or_else(Task::none, |id| Task::done(PainterMsg::WindowCloseRequested(id)))

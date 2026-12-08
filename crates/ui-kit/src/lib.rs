@@ -5,6 +5,7 @@
 
 pub mod brush_overlay;
 pub mod button;
+pub mod canvas_scrollbar;
 pub mod desktop;
 pub mod dialog;
 pub mod icons;
@@ -23,10 +24,15 @@ pub use button::{
     ButtonInteractState, ButtonModel, ButtonSize, ButtonStyle, SegmentEdge, ToggleSwitchMetrics, resolve_button_style,
     segment_edge,
 };
+pub use canvas_scrollbar::{
+    CANVAS_SCROLLBAR_INSET, CANVAS_SCROLLBAR_THICKNESS, CanvasScrollbarAxis, CanvasScrollbarsLayout,
+};
 pub use desktop::{
-    DesktopSessionEnv, FontScaleWatcher, MAX_FONT_SCALE, MIN_FONT_SCALE, TitlebarDoubleClickAction, WindowButtonLayout,
-    WindowChromeConfig, WindowChromeMetrics, WindowControlButton, WindowResizeEdge, detect_system_font_scale,
-    detect_window_chrome_config, effective_ui_scale_multiplier, is_wayland_session, spawn_wayland_font_scale_watcher,
+    DesktopEnv, DesktopSessionEnv, FontScaleWatcher, MAX_FONT_SCALE, MIN_FONT_SCALE, TitlebarDoubleClickAction,
+    WindowButtonLayout, WindowChromeConfig, WindowChromeMetrics, WindowControlButton, WindowResizeEdge,
+    classify_desktop_env, detect_desktop_env, detect_system_font_scale, detect_window_chrome_config,
+    effective_ui_scale_multiplier, is_wayland_session, parse_kcmfonts_dpi_scale, resolve_ui_scale,
+    spawn_wayland_font_scale_watcher,
 };
 pub use dialog::{DialogButtonModel, DialogFieldModel, DialogMetrics, DialogTabModel, DialogViewModel};
 pub use icons::{ALL_ICONS, IconPrimitive, icon_primitives, rasterize_icon_rgba};

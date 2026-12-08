@@ -65,6 +65,8 @@ pub enum StudioEvent {
     RemoveRecentFile(String),
     ClearRecentFiles,
     NewDocClose,
+    NewDocDragStart,
+    NewDocResizeStart,
     NewDocReset,
     NewDocConfirm,
     NewDocSearchChanged(String),
@@ -174,19 +176,23 @@ pub fn themed_menubar<'a>(
 ) -> Element<'a, StudioEvent> {
     let m = MenuBarMetrics::default();
     let _ = window_id;
-    let mut items = row![].spacing(2).align_y(Alignment::Center);
-
+    let mut menu_row = row![].spacing(2).align_y(Alignment::Center);
     for top in &model.menus {
         let is_open = open_menu_id == Some(top.id.as_str());
         let hover_id = top.id.clone();
         let press_id = top.id.clone();
-        let lbl = text(top.label.clone()).size(m.font_size).wrapping(text::Wrapping::None);
+        let lbl =
+            text(top.label.clone()).font(tokens.font()).size(tokens.raw.font_size_sm).wrapping(text::Wrapping::None);
         let btn = button(lbl)
             .padding([m.item_pad_y as u16, m.item_pad_x as u16])
             .style(menubar_item_style(tokens, is_open))
             .on_press(StudioEvent::ToggleMenu(press_id));
-        items = items.push(mouse_area(btn).on_enter(StudioEvent::HoverMenu(hover_id)));
+        menu_row = menu_row.push(mouse_area(btn).on_enter(StudioEvent::HoverMenu(hover_id)));
     }
+    let menu_scroll = scrollable(container(menu_row).height(Length::Fixed(m.strip_height)).align_y(Alignment::Center))
+        .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::new().width(2).margin(0).scroller_width(2)))
+        .width(Length::Shrink)
+        .height(Length::Fill);
 
     let mut right_tail = row![space::horizontal()].align_y(Alignment::Center).width(Length::Fill);
     if let Some(ev) = on_close_window {
@@ -203,12 +209,97 @@ pub fn themed_menubar<'a>(
     } else {
         right_tail.into()
     };
-    items = items.push(tail_el);
+    let items =
+        row![menu_scroll, tail_el].spacing(2).align_y(Alignment::Center).width(Length::Fill).height(Length::Fill);
 
     let strip = container(items)
         .width(Length::Fill)
         .height(Length::Fixed(m.strip_height))
         .padding([0, 8])
+        .align_y(Alignment::Center)
+        .style(move |_| tokens.toolbar_style());
+    column![strip, divider(tokens)].spacing(0).into()
+}
+
+/// Renders the top MenuBar merged with client-side window control buttons and titlebar drag zone.
+pub fn themed_menubar_with_chrome<'a, M: Clone + 'a>(
+    tokens: ThemeTokens,
+    model: &'a MenuBarModel,
+    open_menu_id: Option<&'a str>,
+    window_title: &'a str,
+    chrome: &photon_cz_ui_kit::WindowChromeConfig,
+    map_studio: fn(StudioEvent) -> M,
+    map_chrome: fn(crate::WindowChromeEvent) -> M,
+) -> Element<'a, M> {
+    let m = MenuBarMetrics::default();
+    let mut items = row![].spacing(2).align_y(Alignment::Center).height(Length::Fill);
+
+    if chrome.custom_titlebar && !chrome.buttons.left.is_empty() {
+        items = items
+            .push(crate::window_control_cluster(tokens, &chrome.buttons.left, map_chrome))
+            .push(space().width(Length::Fixed(6.0)));
+    }
+
+    let mut menu_row = row![].spacing(1).align_y(Alignment::Center);
+    for top in &model.menus {
+        let is_open = open_menu_id == Some(top.id.as_str());
+        let hover_id = top.id.clone();
+        let press_id = top.id.clone();
+        let lbl =
+            text(top.label.clone()).font(tokens.font()).size(tokens.raw.font_size_sm).wrapping(text::Wrapping::None);
+        let btn = button(lbl)
+            .padding([m.item_pad_y as u16, m.item_pad_x as u16])
+            .style(menubar_item_style(tokens, is_open))
+            .on_press(StudioEvent::ToggleMenu(press_id));
+        let item: Element<'a, StudioEvent> = mouse_area(btn).on_enter(StudioEvent::HoverMenu(hover_id)).into();
+        menu_row = menu_row.push(item.map(map_studio));
+    }
+    let menu_scroll = scrollable(container(menu_row).height(Length::Fixed(m.strip_height)).align_y(Alignment::Center))
+        .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::new().width(2).margin(0).scroller_width(2)))
+        .width(Length::Shrink)
+        .height(Length::Fill);
+
+    let title_label = truncate_filename_preserving_ext(window_title, 48);
+    let drag_fill: Element<'a, M> = if title_label.is_empty() {
+        container(space::horizontal()).width(Length::Fill).height(Length::Fill).into()
+    } else {
+        container(
+            text(title_label).size(tokens.raw.font_size_sm).color(tokens.text_muted).wrapping(text::Wrapping::None),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .padding([0, 8])
+        .clip(true)
+        .into()
+    };
+    let drag_zone: Element<'a, M> = if open_menu_id.is_some() {
+        mouse_area(drag_fill)
+            .on_press(map_studio(StudioEvent::CloseMenu))
+            .on_right_press(map_studio(StudioEvent::CloseMenu))
+            .into()
+    } else if chrome.custom_titlebar {
+        mouse_area(drag_fill).on_press(map_chrome(crate::WindowChromeEvent::DragTitlebar)).into()
+    } else {
+        drag_fill
+    };
+    let center_strip = container(
+        row![menu_scroll, drag_zone].spacing(2).align_y(Alignment::Center).width(Length::Fill).height(Length::Fill),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .clip(true);
+    items = items.push(center_strip);
+
+    if chrome.custom_titlebar && !chrome.buttons.right.is_empty() {
+        items = items.push(crate::window_control_cluster(tokens, &chrome.buttons.right, map_chrome));
+    }
+
+    let strip = container(items)
+        .width(Length::Fill)
+        .height(Length::Fixed(m.strip_height))
+        .padding([0, 6])
         .align_y(Alignment::Center)
         .style(move |_| tokens.toolbar_style());
     column![strip, divider(tokens)].spacing(0).into()
@@ -231,8 +322,10 @@ pub fn menubar_dropdown_overlay<'a, Message: 'a>(
 
     let preceding_labels: Vec<String> = model.menus[..menu_idx].iter().map(|top| top.label.clone()).collect();
     let anchor_y = m.strip_height + 1.0;
+    let menu_w = m.dropdown_width.min((window_size.width - 16.0).max(120.0));
+    let max_menu_h = (window_size.height - anchor_y - 8.0).max(64.0);
 
-    let mut rows = column![].spacing(1).width(Length::Fixed(m.dropdown_width));
+    let mut rows = column![].spacing(1).width(Length::Fill);
     let mut active_sub: Option<(f32, &Vec<MenuNode>)> = None;
     let mut cur_y = anchor_y + 4.0;
 
@@ -266,8 +359,19 @@ pub fn menubar_dropdown_overlay<'a, Message: 'a>(
         }
     }
 
+    let scrolled_rows = container(
+        scrollable(rows)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(4).margin(0).scroller_width(4),
+            ))
+            .width(Length::Fill)
+            .height(Length::Shrink),
+    )
+    .width(Length::Fill)
+    .max_height((max_menu_h - 8.0).max(48.0));
+
     let menu_card: Element<'a, StudioEvent> = opaque(
-        container(rows).padding([4, 4]).width(Length::Fixed(m.dropdown_width)).style(move |_| tokens.popup_style()),
+        container(scrolled_rows).padding([4, 4]).width(Length::Fixed(menu_w)).style(move |_| tokens.popup_style()),
     );
     let dismiss_area = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
         .on_press(StudioEvent::CloseMenu)
@@ -285,9 +389,15 @@ pub fn menubar_dropdown_overlay<'a, Message: 'a>(
         stack![base, dismiss.map(map_event), anchored_menu.map(map_event)].width(Length::Fill).height(Length::Fill);
 
     if let Some((sub_y_raw, children)) = active_sub {
-        let sub_card = build_submenu_card(tokens, m, children);
-        let max_sub_y = (window_size.height - 160.0).max(anchor_y);
+        let sub_est_h = children.iter().fold(8.0_f32, |acc, node| match node {
+            MenuNode::Separator => acc + 8.0,
+            _ => acc + m.row_height + 1.0,
+        });
+        let max_sub_h = (window_size.height - anchor_y - 8.0).max(64.0);
+        let max_sub_y = (window_size.height - sub_est_h.min(max_sub_h) - 8.0).max(anchor_y);
         let sub_y = sub_y_raw.clamp(anchor_y, max_sub_y);
+        let sub_avail_h = (window_size.height - sub_y - 8.0).max(64.0);
+        let sub_card = build_submenu_card(tokens, m, children, window_size.width, sub_avail_h);
         let anchored_sub: Element<'a, StudioEvent> =
             AnchoredMenuPin::submenu(sub_card, preceding_labels, m, sub_y).into();
         overlay_stack = overlay_stack.push(anchored_sub.map(map_event));
@@ -328,8 +438,15 @@ fn menu_submenu_row<'a>(
     b.into()
 }
 
-fn build_submenu_card<'a>(tokens: ThemeTokens, m: MenuBarMetrics, children: &[MenuNode]) -> Element<'a, StudioEvent> {
-    let mut sub_col = column![].spacing(1).width(Length::Fixed(m.dropdown_width - 12.0));
+fn build_submenu_card<'a>(
+    tokens: ThemeTokens,
+    m: MenuBarMetrics,
+    children: &[MenuNode],
+    window_w: f32,
+    max_height: f32,
+) -> Element<'a, StudioEvent> {
+    let sub_w = (m.dropdown_width - 12.0).min((window_w - 16.0).max(120.0));
+    let mut sub_col = column![].spacing(1).width(Length::Fill);
     for child in children {
         match child {
             MenuNode::Separator => {
@@ -354,12 +471,17 @@ fn build_submenu_card<'a>(tokens: ThemeTokens, m: MenuBarMetrics, children: &[Me
             }
         }
     }
-    opaque(
-        container(sub_col)
-            .padding([4, 4])
-            .width(Length::Fixed(m.dropdown_width - 12.0))
-            .style(move |_| tokens.popup_style()),
+    let scrolled_sub = container(
+        scrollable(sub_col)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(4).margin(0).scroller_width(4),
+            ))
+            .width(Length::Fill)
+            .height(Length::Shrink),
     )
+    .width(Length::Fill)
+    .max_height((max_height - 8.0).max(48.0));
+    opaque(container(scrolled_sub).padding([4, 4]).width(Length::Fixed(sub_w)).style(move |_| tokens.popup_style()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -536,15 +658,17 @@ pub fn context_menu_overlay<'a, Message: Clone + 'a>(
         return base;
     }
     let m = MenuBarMetrics::default();
-    let menu_w = 212.0_f32;
+    let menu_w = 212.0_f32.min((window_size.width - 8.0).max(120.0));
     let est_h = items.iter().fold(8.0_f32, |acc, node| match node {
         MenuNode::Separator => acc + 8.0,
         _ => acc + m.row_height + 1.0,
     });
+    let max_h = (window_size.height - 8.0).max(64.0);
+    let clamped_h = est_h.min(max_h);
     let pos_x = anchor.x.clamp(4.0, (window_size.width - menu_w - 4.0).max(4.0));
-    let pos_y = anchor.y.clamp(4.0, (window_size.height - est_h - 4.0).max(4.0));
+    let pos_y = anchor.y.clamp(4.0, (window_size.height - clamped_h - 4.0).max(4.0));
 
-    let mut rows = column![].spacing(1).width(Length::Fixed(menu_w));
+    let mut rows = column![].spacing(1).width(Length::Fill);
     let mut sub_anchor: Option<(f32, &[MenuNode])> = None;
     let mut y_cursor = 4.0_f32;
     for node in items {
@@ -573,7 +697,8 @@ pub fn context_menu_overlay<'a, Message: Clone + 'a>(
                     sub_anchor = Some((y_cursor, children.as_slice()));
                 }
                 let sid = id.clone();
-                let fg = if *enabled { tokens.text } else { tokens.text_muted };
+                let enabled_val = *enabled;
+                let fg = if enabled_val { tokens.text } else { tokens.text_muted };
                 let row_inner = row![
                     space().width(Length::Fixed(14.0)),
                     text(label.clone()).size(m.font_size).color(fg).wrapping(text::Wrapping::None),
@@ -588,14 +713,25 @@ pub fn context_menu_overlay<'a, Message: Clone + 'a>(
                     .width(Length::Fill)
                     .height(Length::Fixed(m.row_height))
                     .padding([0, 8])
-                    .style(flat_tab_style(tokens, is_open))
-                    .on_press_maybe(enabled.then(|| StudioEvent::HoverSubmenu(Some(sid.clone()))));
+                    .style(move |_, st| tokens.menu_item_style(st, enabled_val))
+                    .on_press_maybe(enabled_val.then(|| StudioEvent::HoverSubmenu(Some(sid.clone()))));
                 rows = rows.push(mouse_area(sub_btn).on_enter(StudioEvent::HoverSubmenu(Some(sid))));
                 y_cursor += m.row_height + 1.0;
             }
         }
     }
-    let card = container(rows).padding([4, 4]).style(move |_| tokens.popup_style());
+    let scrolled_rows = container(
+        scrollable(rows)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(4).margin(0).scroller_width(4),
+            ))
+            .width(Length::Fill)
+            .height(Length::Shrink),
+    )
+    .width(Length::Fill)
+    .max_height((max_h - 8.0).max(48.0));
+    let card =
+        container(scrolled_rows).padding([4, 4]).width(Length::Fixed(menu_w)).style(move |_| tokens.popup_style());
     let dismiss = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
         .on_press(map_event(StudioEvent::CloseTabContextMenu))
         .on_right_press(map_event(StudioEvent::CloseTabContextMenu));
@@ -606,12 +742,13 @@ pub fn context_menu_overlay<'a, Message: Clone + 'a>(
     if let Some((row_y, children)) = sub_anchor
         && !children.is_empty()
     {
-        let sub_w = 160.0_f32;
+        let sub_w = 160.0_f32.min((window_size.width - 8.0).max(120.0));
         let sub_h = children.len() as f32 * (m.row_height + 1.0) + 8.0;
+        let sub_max_h = (window_size.height - 8.0).max(64.0);
         let fits_right = pos_x + menu_w + sub_w + 4.0 <= window_size.width;
         let sub_x = if fits_right { pos_x + menu_w - 2.0 } else { (pos_x - sub_w + 2.0).max(4.0) };
-        let sub_y = (pos_y + row_y).clamp(4.0, (window_size.height - sub_h - 4.0).max(4.0));
-        let mut sub_rows = column![].spacing(1).width(Length::Fixed(sub_w));
+        let sub_y = (pos_y + row_y).clamp(4.0, (window_size.height - sub_h.min(sub_max_h) - 4.0).max(4.0));
+        let mut sub_rows = column![].spacing(1).width(Length::Fill);
         for child in children {
             if let MenuNode::Action { label, shortcut, command_id, params, enabled, checked, .. } = child {
                 sub_rows = sub_rows.push(menu_action_row(
@@ -627,7 +764,18 @@ pub fn context_menu_overlay<'a, Message: Clone + 'a>(
                 ));
             }
         }
-        let sub_card = container(sub_rows).padding([4, 4]).style(move |_| tokens.popup_style());
+        let scrolled_sub = container(
+            scrollable(sub_rows)
+                .direction(scrollable::Direction::Vertical(
+                    scrollable::Scrollbar::new().width(4).margin(0).scroller_width(4),
+                ))
+                .width(Length::Fill)
+                .height(Length::Shrink),
+        )
+        .width(Length::Fill)
+        .max_height((sub_max_h - 8.0).max(48.0));
+        let sub_card =
+            container(scrolled_sub).padding([4, 4]).width(Length::Fixed(sub_w)).style(move |_| tokens.popup_style());
         overlay_stack = overlay_stack.push(pin(opaque(sub_card).map(map_event)).x(sub_x).y(sub_y));
     }
 
@@ -987,6 +1135,15 @@ fn option_control_widget_with_tip<'a>(
 
 /// Renders the left vertical ToolRail (`1` or `2` columns) ported from PhotoCraft's toolbar layout.
 pub fn themed_tool_rail<'a>(tokens: ThemeTokens, spec: &'a ToolRailSpec) -> Element<'a, StudioEvent> {
+    themed_tool_rail_with_tooltips(tokens, spec, true)
+}
+
+/// Renders the left vertical ToolRail, optionally suppressing button tooltips while a flyout/menu is open.
+pub fn themed_tool_rail_with_tooltips<'a>(
+    tokens: ThemeTokens,
+    spec: &'a ToolRailSpec,
+    show_tooltips: bool,
+) -> Element<'a, StudioEvent> {
     let m = StudioChromeMetrics::default();
     let width = if spec.two_columns { m.tool_rail_2col_width } else { m.tool_rail_1col_width };
 
@@ -1008,7 +1165,7 @@ pub fn themed_tool_rail<'a>(tokens: ThemeTokens, spec: &'a ToolRailSpec) -> Elem
                 let mut r = row![].spacing(4).align_y(Alignment::Center);
                 for idx in 0..2 {
                     if let Some(slot) = pair.get(idx) {
-                        r = r.push(tool_slot_button(tokens, slot, m.tool_button_size));
+                        r = r.push(tool_slot_button(tokens, slot, m.tool_button_size, show_tooltips));
                     } else {
                         r = r.push(space().width(Length::Fixed(m.tool_button_size)));
                     }
@@ -1017,7 +1174,7 @@ pub fn themed_tool_rail<'a>(tokens: ThemeTokens, spec: &'a ToolRailSpec) -> Elem
             }
         } else {
             for slot in &section.slots {
-                tools_col = tools_col.push(tool_slot_button(tokens, slot, m.tool_button_size));
+                tools_col = tools_col.push(tool_slot_button(tokens, slot, m.tool_button_size, show_tooltips));
             }
         }
     }
@@ -1065,12 +1222,14 @@ pub fn themed_tool_rail<'a>(tokens: ThemeTokens, spec: &'a ToolRailSpec) -> Elem
         column![swatches, qmask_btn, screen_btn].spacing(4).align_x(Alignment::Center)
     };
 
+    tools_col = tools_col
+        .push(container(divider(tokens)).padding([4, 4]).width(Length::Fill))
+        .push(container(footer).padding([2, 1]).width(Length::Fill).align_x(Alignment::Center));
+
     let rail_col = column![
         center(toggle_btn).height(Length::Fixed(26.0)),
         divider(tokens),
         scrollable(container(tools_col).padding([4, 3]).width(Length::Fill)).height(Length::Fill),
-        divider(tokens),
-        container(footer).padding([6, 4]).width(Length::Fill).align_x(Alignment::Center),
     ]
     .spacing(0)
     .width(Length::Fixed(width))
@@ -1082,7 +1241,12 @@ pub fn themed_tool_rail<'a>(tokens: ThemeTokens, spec: &'a ToolRailSpec) -> Elem
     row![panel, vertical_divider_full(tokens)].spacing(0).height(Length::Fill).into()
 }
 
-fn tool_slot_button<'a>(tokens: ThemeTokens, slot: &'a ToolSlotSpec, size: f32) -> Element<'a, StudioEvent> {
+fn tool_slot_button<'a>(
+    tokens: ThemeTokens,
+    slot: &'a ToolSlotSpec,
+    size: f32,
+    show_tooltips: bool,
+) -> Element<'a, StudioEvent> {
     let variant = if slot.active { ButtonVariant::Primary } else { ButtonVariant::Ghost };
     let fg = if slot.active {
         tokens.button_style(button::Status::Active, variant, true).text_color
@@ -1097,14 +1261,15 @@ fn tool_slot_button<'a>(tokens: ThemeTokens, slot: &'a ToolSlotSpec, size: f32) 
         format!("{} ({})", slot.active_item.label, slot.active_item.shortcut)
     };
     let has_flyout = slot.group_items.len() > 1;
+    let icon_px = tokens.raw.icon_size_md;
     let icon_content: Element<'a, StudioEvent> = if has_flyout {
         let corner = vector_icon_widget(IconId::FlyoutCorner, 7.0, Color { a: 0.78, ..fg });
-        stack![center(vector_icon_widget(slot.active_item.icon, 15.0, fg)), pin(corner).x(size - 9.0).y(size - 9.0)]
+        stack![center(vector_icon_widget(slot.active_item.icon, icon_px, fg)), pin(corner).x(size - 9.0).y(size - 9.0)]
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
     } else {
-        center(vector_icon_widget(slot.active_item.icon, 15.0, fg)).into()
+        center(vector_icon_widget(slot.active_item.icon, icon_px, fg)).into()
     };
     let ev = if let Some((cmd, params)) = slot.active_item.flyout_command() {
         StudioEvent::RunCommand { command_id: cmd.to_string(), params }
@@ -1121,12 +1286,16 @@ fn tool_slot_button<'a>(tokens: ThemeTokens, slot: &'a ToolSlotSpec, size: f32) 
         .style(move |_, st| tokens.button_style(st, variant, slot.active))
         .on_press(ev);
 
-    let tipped: Element<'a, StudioEvent> = tooltip(
-        btn,
-        container(text(tip).size(tokens.raw.font_size_sm)).padding(6).style(move |_| tokens.panel_style()),
-        tooltip::Position::Right,
-    )
-    .into();
+    let tipped: Element<'a, StudioEvent> = if show_tooltips {
+        tooltip(
+            btn,
+            container(text(tip).size(tokens.raw.font_size_sm)).padding(6).style(move |_| tokens.panel_style()),
+            tooltip::Position::Right,
+        )
+        .into()
+    } else {
+        btn.into()
+    };
     if has_flyout { ToolSlotTrigger::new(id, tipped).into() } else { tipped }
 }
 
@@ -1236,21 +1405,6 @@ pub fn themed_right_sidebar_with_panel_thumbs<'a>(
         .style(move |_| tokens.toolbar_style());
 
     let mut groups_col = column![].spacing(0).width(Length::Fixed(m.right_panel_width)).height(Length::Fill);
-    let header_bar = row![
-        text(spec.workspace_label.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted),
-        space::horizontal(),
-        icon_button_enabled(
-            tokens,
-            IconId::Menu,
-            ButtonVariant::Ghost,
-            true,
-            StudioEvent::ToggleMenu("window".to_string()),
-        ),
-    ]
-    .align_y(Alignment::Center);
-    groups_col = groups_col
-        .push(container(header_bar).padding([4, 8]).width(Length::Fill).style(move |_| tokens.toolbar_style()))
-        .push(divider(tokens));
 
     for (idx, grp) in spec.expanded_groups.iter().enumerate() {
         if idx > 0 {
@@ -1653,8 +1807,11 @@ pub fn brush_picker_overlay<'a, Message: Clone + 'a>(
     window_size: Size,
     map_event: fn(StudioEvent) -> Message,
 ) -> Element<'a, Message> {
-    let pop_w = 248.0_f32;
-    let pop_h = 330.0_f32;
+    let pop_w = 248.0_f32.min((window_size.width - 12.0).max(160.0));
+    let header_chrome_h = 90.0_f32;
+    let natural_h = header_chrome_h + (brushes.presets.len().max(1) as f32) * 34.0;
+    let max_pop_h = (window_size.height - 16.0).clamp(160.0, 560.0);
+    let pop_h = natural_h.min(max_pop_h);
     let pos_x = anchor.x.clamp(6.0, (window_size.width - pop_w - 6.0).max(6.0));
     let pos_y = anchor.y.clamp(6.0, (window_size.height - pop_h - 6.0).max(6.0));
     let d = &brushes.dynamics;
@@ -1707,14 +1864,26 @@ pub fn brush_picker_overlay<'a, Message: Clone + 'a>(
         list = list.push(brush_preset_row(tokens, brushes, p, true));
     }
 
+    let list_scroll = container(
+        scrollable(list)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(4).margin(0).scroller_width(4),
+            ))
+            .width(Length::Fill)
+            .height(Length::Shrink),
+    )
+    .width(Length::Fill)
+    .max_height((max_pop_h - header_chrome_h).max(60.0));
+
     let card = container(
-        column![quick_row1, quick_row2, divider(tokens), scrollable(list).height(Length::Fill),]
+        column![quick_row1, quick_row2, divider(tokens), list_scroll]
             .spacing(6)
             .width(Length::Fill)
-            .height(Length::Fill),
+            .height(Length::Shrink),
     )
     .width(Length::Fixed(pop_w))
-    .height(Length::Fixed(pop_h))
+    .height(Length::Shrink)
+    .max_height(max_pop_h)
     .padding(8)
     .style(move |_| tokens.popup_style());
 

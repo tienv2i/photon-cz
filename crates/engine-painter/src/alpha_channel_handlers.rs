@@ -1,7 +1,7 @@
 //! Command handlers for Alpha/Spot channels CRUD & Save/Load Selection (`L2`, zero GUI).
 
 use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{DialogFieldKind, DialogFieldSpec, Rgba8};
+use photon_cz_engine_ui::{DialogChoice, DialogFieldKind, DialogFieldSpec, Rgba8};
 use serde_json::{Value, json};
 
 use crate::alpha_channels::{AlphaChannel, ChannelIndicates, SpotInk, selection_from_composite_luminosity};
@@ -352,6 +352,27 @@ fn dialog_field(key: &str, label: &str, label_key: &str, kind: DialogFieldKind) 
     }
 }
 
+fn localized_select(options: &[(&str, &str)]) -> DialogFieldKind {
+    DialogFieldKind::LocalizedSelect {
+        options: options
+            .iter()
+            .map(|&(value, label)| DialogChoice { value: value.to_string(), label: label.to_string() })
+            .collect(),
+    }
+}
+
+fn indicates_field() -> DialogFieldSpec {
+    dialog_field(
+        "indicates",
+        "Color Indicates",
+        "painter.channels.indicates",
+        localized_select(&[
+            ("masked_areas", "painter.channels.indicates.masked_areas"),
+            ("selected_areas", "painter.channels.indicates.selected_areas"),
+        ]),
+    )
+}
+
 pub fn handle_dialog_save_selection(session: &mut Session, _args: &Value) -> Result<Value> {
     let default_name = {
         let slot = session.slot::<PainterDocumentSlot>()?;
@@ -364,22 +385,15 @@ pub fn handle_dialog_save_selection(session: &mut Session, _args: &Value) -> Res
             "op",
             "Operation",
             "painter.channels.op",
-            DialogFieldKind::Select {
-                options: vec![
-                    "new".to_string(),
-                    "replace".to_string(),
-                    "add".to_string(),
-                    "subtract".to_string(),
-                    "intersect".to_string(),
-                ],
-            },
+            localized_select(&[
+                ("new", "painter.channels.op.new"),
+                ("replace", "painter.channels.op.replace"),
+                ("add", "painter.channels.op.add"),
+                ("subtract", "painter.channels.op.subtract"),
+                ("intersect", "painter.channels.op.intersect"),
+            ]),
         ),
-        dialog_field(
-            "indicates",
-            "Color Indicates",
-            "painter.channels.indicates",
-            DialogFieldKind::Select { options: vec!["masked_areas".to_string(), "selected_areas".to_string()] },
-        ),
+        indicates_field(),
     ];
     session.execute(CommandInvocation::new(
         "ui.dialog.open",
@@ -407,7 +421,10 @@ pub fn handle_dialog_load_selection(session: &mut Session, _args: &Value) -> Res
             "source",
             "Source",
             "painter.channels.source",
-            DialogFieldKind::Select { options: vec!["channel".to_string(), "composite".to_string()] },
+            localized_select(&[
+                ("channel", "painter.channels.source.channel"),
+                ("composite", "painter.channels.source.composite"),
+            ]),
         ),
         dialog_field(
             "index",
@@ -419,14 +436,12 @@ pub fn handle_dialog_load_selection(session: &mut Session, _args: &Value) -> Res
             "op",
             "Operation",
             "painter.channels.op",
-            DialogFieldKind::Select {
-                options: vec![
-                    "replace".to_string(),
-                    "add".to_string(),
-                    "subtract".to_string(),
-                    "intersect".to_string(),
-                ],
-            },
+            localized_select(&[
+                ("replace", "painter.select.op.replace"),
+                ("add", "painter.select.op.add"),
+                ("subtract", "painter.select.op.subtract"),
+                ("intersect", "painter.select.op.intersect"),
+            ]),
         ),
         dialog_field("invert", "Invert", "painter.channels.invert", DialogFieldKind::Toggle),
     ];
@@ -460,12 +475,7 @@ pub fn handle_dialog_channel_options(session: &mut Session, args: &Value) -> Res
             "painter.layers.opacity_label",
             DialogFieldKind::Number { min: 0.0, max: 1.0, step: 0.05 },
         ),
-        dialog_field(
-            "indicates",
-            "Color Indicates",
-            "painter.channels.indicates",
-            DialogFieldKind::Select { options: vec!["masked_areas".to_string(), "selected_areas".to_string()] },
-        ),
+        indicates_field(),
     ];
     session.execute(CommandInvocation::new(
         "ui.dialog.open",

@@ -67,6 +67,7 @@ pub struct CanvasGpuView<'a> {
     pub cursor_override: Option<mouse::Interaction>,
     pub brush_resize_anchor_stage: Option<[f32; 2]>,
     pub brush_resize_label: Option<String>,
+    pub chrome: &'a photon_cz_ui_kit::WindowChromeConfig,
 }
 
 /// Renders the maximized Photoshop/PhotoCraft Studio workspace or centered Splash screen.
@@ -76,11 +77,19 @@ pub fn view<'a>(
     gpu: CanvasGpuView<'a>,
     window_size: Size,
 ) -> Element<'a, PainterMsg> {
-    let menu_bar =
-        studio::themed_menubar(tokens, &snap.menu_bar, snap.open_menu_id.as_deref(), &snap.window_title, 1, None)
-            .map(PainterMsg::Studio);
+    let menu_bar = studio::themed_menubar_with_chrome(
+        tokens,
+        &snap.menu_bar,
+        snap.open_menu_id.as_deref(),
+        &snap.window_title,
+        gpu.chrome,
+        PainterMsg::Studio,
+        PainterMsg::WindowChrome,
+    );
     let options_bar = studio::themed_options_bar(tokens, &snap.options_bar).map(PainterMsg::Studio);
-    let tool_rail = studio::themed_tool_rail(tokens, &snap.tool_rail).map(PainterMsg::Studio);
+    let show_rail_tips = snap.open_tool_flyout_id.is_none() && snap.open_menu_id.is_none();
+    let tool_rail =
+        studio::themed_tool_rail_with_tooltips(tokens, &snap.tool_rail, show_rail_tips).map(PainterMsg::Studio);
     let tab_bar = studio::themed_document_tab_bar(tokens, &snap.doc_tabs).map(PainterMsg::Studio);
     let right_dock = studio::themed_right_sidebar_with_panel_thumbs(
         tokens,
@@ -164,16 +173,30 @@ pub fn view<'a>(
     };
 
     if let Some(dialog_spec) = snap.new_doc_dialog.as_ref() {
-        return new_document_dialog_overlay(tokens, base, dialog_spec, new_doc_inputs, window_size, PainterMsg::Studio);
+        return new_document_dialog_overlay(
+            tokens,
+            base,
+            dialog_spec,
+            new_doc_inputs,
+            snap.dialog_pos,
+            snap.dialog_size,
+            window_size,
+            PainterMsg::Studio,
+        );
     }
 
     if let Some(picker) = snap.color_picker.as_ref() {
+        let metrics = photon_cz_ui_kit::DialogMetrics::from_tokens(&tokens.raw);
+        let avail = [window_size.width.max(200.0), window_size.height.max(160.0)];
+        let [_, cap_h] = metrics.max_viewport_size(avail);
+        let max_card_h = snap.dialog_pos.map_or(cap_h, |pos| cap_h.min((avail[1] - pos[1] - 12.0).max(120.0)));
         return modal_overlay(
             tokens,
             base,
-            color_picker_dialog_card(tokens, picker).map(PainterMsg::Kit),
-            snap.dialog_offset,
+            color_picker_dialog_card(tokens, picker, snap.dialog_size.is_some(), Some(max_card_h)).map(PainterMsg::Kit),
+            snap.dialog_pos,
             snap.dialog_size,
+            window_size,
         );
     }
 
@@ -193,6 +216,7 @@ pub fn view<'a>(
                 base,
                 model,
                 1,
+                window_size,
                 PainterMsg::Kit,
                 snap.refine_image.as_ref().map(|image| image.thumbnail.clone()),
                 &tools,
@@ -204,12 +228,22 @@ pub fn view<'a>(
                 base,
                 model,
                 1,
+                window_size,
                 PainterMsg::Kit,
                 snap.color_range_thumbnail.clone(),
                 &[],
             );
         }
-        return dialog_model_overlay(tokens, base, model, 1, PainterMsg::Kit);
+        return dialog_model_overlay(
+            tokens,
+            base,
+            model,
+            1,
+            snap.dialog_pos,
+            snap.dialog_size,
+            window_size,
+            PainterMsg::Kit,
+        );
     }
 
     if snap.system_dialog_open {

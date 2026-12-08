@@ -2,7 +2,7 @@
 
 use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
 use photon_cz_engine_ui::{
-    ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, DialogTabSpec, Rgba8,
+    ButtonVariant, DialogButton, DialogButtonSlot, DialogChoice, DialogFieldKind, DialogFieldSpec, DialogTabSpec, Rgba8,
 };
 use serde_json::{Map, Value, json};
 
@@ -401,7 +401,13 @@ pub fn handle_effects_dialog_open(session: &mut Session, args: &Value) -> Result
             key: "st_position".to_string(),
             label: "Position".to_string(),
             label_key: Some("painter.fx.position".to_string()),
-            kind: DialogFieldKind::Select { options: vec!["outside".into(), "inside".into(), "center".into()] },
+            kind: DialogFieldKind::LocalizedSelect {
+                options: vec![
+                    DialogChoice { value: "outside".into(), label: "painter.edit.stroke.outside".into() },
+                    DialogChoice { value: "inside".into(), label: "painter.edit.stroke.inside".into() },
+                    DialogChoice { value: "center".into(), label: "painter.edit.stroke.center".into() },
+                ],
+            },
             disabled: false,
         },
         toggle_spec("co_enabled", "Enable Color Overlay", "painter.fx.enable"),

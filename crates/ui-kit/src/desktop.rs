@@ -28,6 +28,67 @@ pub const MAX_FONT_SCALE: f32 = 4.0;
 
 #[cfg(target_os = "linux")]
 const CUSTOM_CSD_ENV: &str = "PHOTON_CZ_CSD";
+#[cfg(target_os = "linux")]
+const UI_SCALE_OVERRIDE_ENV: &str = "PHOTON_CZ_UI_SCALE";
+
+/// Detected desktop environment family used to pick the right font/DPI scaling source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DesktopEnv {
+    Gnome,
+    Kde,
+    Wlroots,
+    #[default]
+    Other,
+}
+
+/// Classifies the active desktop environment from `XDG_CURRENT_DESKTOP` / `XDG_SESSION_DESKTOP`.
+pub fn classify_desktop_env(xdg_current_desktop: Option<&str>, xdg_session_desktop: Option<&str>) -> DesktopEnv {
+    let matches_any = |needles: &[&str]| {
+        [xdg_current_desktop, xdg_session_desktop].into_iter().flatten().any(|val| {
+            val.split(':').any(|part| {
+                let lower = part.trim().to_ascii_lowercase();
+                needles.iter().any(|n| lower == *n || lower.contains(n))
+            })
+        })
+    };
+    if matches_any(&["gnome"]) {
+        DesktopEnv::Gnome
+    } else if matches_any(&["kde", "plasma"]) {
+        DesktopEnv::Kde
+    } else if matches_any(&["hyprland", "sway", "wlroots", "niri", "river", "wayfire"]) {
+        DesktopEnv::Wlroots
+    } else {
+        DesktopEnv::Other
+    }
+}
+
+/// Detects the current desktop environment family.
+pub fn detect_desktop_env() -> DesktopEnv {
+    #[cfg(target_os = "linux")]
+    {
+        let current = env::var("XDG_CURRENT_DESKTOP").ok();
+        let session = env::var("XDG_SESSION_DESKTOP").ok();
+        classify_desktop_env(current.as_deref(), session.as_deref())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        DesktopEnv::Other
+    }
+}
+
+/// Parses KDE Plasma `~/.config/kcmfonts` (`forceFontDPI=<dpi>`) into a scale multiplier (`dpi / 96.0`).
+pub fn parse_kcmfonts_dpi_scale(raw: &str) -> Option<f32> {
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("forceFontDPI=")
+            && let Ok(dpi) = rest.trim().parse::<f64>()
+            && dpi > 0.0
+        {
+            return clamp_font_scale(dpi / 96.0);
+        }
+    }
+    None
+}
 
 /// Standard window titlebar action button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -305,23 +366,55 @@ pub fn is_wayland_session() -> bool {
     }
 }
 
-/// Detects the OS/desktop text scaling multiplier (e.g. `1.15` for GNOME `text-scaling-factor`).
+#[cfg(target_os = "linux")]
+fn detect_env_font_scale_override() -> Option<f32> {
+    if let Ok(raw) = env::var(UI_SCALE_OVERRIDE_ENV)
+        && let Ok(val) = raw.trim().parse::<f64>()
+        && let Some(scale) = clamp_font_scale(val)
+    {
+        return Some(scale);
+    }
+    if let Ok(raw) = env::var("GDK_DPI_SCALE")
+        && let Ok(val) = raw.trim().parse::<f64>()
+        && let Some(scale) = clamp_font_scale(val)
+    {
+        return Some(scale);
+    }
+    if let Ok(raw) = env::var("QT_FONT_DPI")
+        && let Ok(dpi) = raw.trim().parse::<f64>()
+        && dpi > 0.0
+        && let Some(scale) = clamp_font_scale(dpi / 96.0)
+    {
+        return Some(scale);
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn query_kde_kcmfonts_scale() -> Option<f32> {
+    let base = env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| env::var("HOME").ok().map(|home| format!("{home}/.config")))?;
+    let content = std::fs::read_to_string(format!("{base}/kcmfonts")).ok()?;
+    parse_kcmfonts_dpi_scale(&content)
+}
+
+/// Detects the OS/desktop text scaling multiplier (e.g. `1.15` for GNOME `text-scaling-factor`,
+/// or `forceFontDPI / 96` on KDE Plasma) without cross-reading GNOME settings on non-GNOME DEs.
 pub fn detect_system_font_scale() -> f32 {
     #[cfg(target_os = "linux")]
     {
-        if let Ok(raw) = env::var("GDK_DPI_SCALE")
-            && let Ok(val) = raw.trim().parse::<f64>()
-            && let Some(scale) = clamp_font_scale(val)
-        {
+        if let Some(scale) = detect_env_font_scale_override() {
             return scale;
         }
-        if let Some(scale) = query_portal_text_scaling_factor() {
-            return scale;
+        match detect_desktop_env() {
+            DesktopEnv::Gnome => {
+                query_portal_text_scaling_factor().or_else(query_gsettings_text_scaling_factor).unwrap_or(1.0)
+            }
+            DesktopEnv::Kde => query_kde_kcmfonts_scale().unwrap_or(1.0),
+            DesktopEnv::Wlroots | DesktopEnv::Other => 1.0,
         }
-        if let Some(scale) = query_gsettings_text_scaling_factor() {
-            return scale;
-        }
-        1.0
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -337,6 +430,12 @@ pub fn detect_system_font_scale() -> f32 {
 ///   GNOME's `text-scaling-factor`), so this returns `1.0` to avoid double-scaling.
 pub fn effective_ui_scale_multiplier() -> f32 {
     if is_wayland_session() { detect_system_font_scale() } else { 1.0 }
+}
+
+/// Resolves the effective UI scale multiplier from a user [`photon_cz_engine_ui::UiScalePreference`]
+/// and the live OS scale multiplier (`system_multiplier`).
+pub fn resolve_ui_scale(pref: photon_cz_engine_ui::UiScalePreference, system_multiplier: f32) -> f32 {
+    pref.fixed_multiplier().unwrap_or(system_multiplier).clamp(MIN_FONT_SCALE, MAX_FONT_SCALE)
 }
 
 #[cfg(target_os = "linux")]
@@ -470,12 +569,10 @@ where
         if !is_wayland_session() {
             return None;
         }
-        if env::var("GDK_DPI_SCALE")
-            .ok()
-            .and_then(|v| v.trim().parse::<f64>().ok())
-            .and_then(clamp_font_scale)
-            .is_some()
-        {
+        if detect_env_font_scale_override().is_some() {
+            return None;
+        }
+        if matches!(detect_desktop_env(), DesktopEnv::Wlroots | DesktopEnv::Other) {
             return None;
         }
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
@@ -591,5 +688,20 @@ mod tests {
         assert_eq!(parse_gsettings_scale("text-scaling-factor: 0.2"), Some(MIN_FONT_SCALE));
         assert_eq!(parse_gsettings_scale("text-scaling-factor: 9.0"), Some(MAX_FONT_SCALE));
         assert_eq!(parse_gsettings_scale("not-a-number"), None);
+    }
+
+    #[test]
+    fn classifies_desktop_environments_and_parses_kde_kcmfonts_dpi() {
+        assert_eq!(classify_desktop_env(Some("ubuntu:GNOME"), None), DesktopEnv::Gnome);
+        assert_eq!(classify_desktop_env(Some("KDE"), Some("plasma")), DesktopEnv::Kde);
+        assert_eq!(classify_desktop_env(Some("Hyprland"), None), DesktopEnv::Wlroots);
+        assert_eq!(classify_desktop_env(Some("sway"), None), DesktopEnv::Wlroots);
+        assert_eq!(classify_desktop_env(Some("XFCE"), None), DesktopEnv::Other);
+        assert_eq!(parse_kcmfonts_dpi_scale("[General]\nforceFontDPI=120\n"), Some(1.25));
+        assert_eq!(parse_kcmfonts_dpi_scale("[General]\nforceFontDPI=0\n"), None);
+        assert_eq!(parse_kcmfonts_dpi_scale("[General]\nantiAliasing=true\n"), None);
+        assert_eq!(resolve_ui_scale(photon_cz_engine_ui::UiScalePreference::Auto, 1.15), 1.15);
+        assert_eq!(resolve_ui_scale(photon_cz_engine_ui::UiScalePreference::Scale125, 1.15), 1.25);
+        assert_eq!(resolve_ui_scale(photon_cz_engine_ui::UiScalePreference::Scale85, 1.0), 0.85);
     }
 }

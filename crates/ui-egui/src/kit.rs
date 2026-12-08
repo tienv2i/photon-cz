@@ -74,6 +74,7 @@ pub fn action_button(
         model.active,
         enabled,
         ButtonSize::Compact,
+        0.0,
         model.tooltip.as_deref(),
     );
     if clicked {
@@ -121,13 +122,13 @@ pub fn icon_button(ui: &mut egui::Ui, tokens: ThemeTokens, icon: IconId, variant
 /// Renders a compact list/filmstrip item button using shared `ui-kit` styling.
 pub fn list_item_button(ui: &mut egui::Ui, tokens: ThemeTokens, label: &str, active: bool, enabled: bool) -> bool {
     let variant = if active { ButtonVariant::Primary } else { ButtonVariant::Secondary };
-    render_kit_button(ui, tokens, label, variant, active, enabled && ui.is_enabled(), ButtonSize::Compact, None)
+    render_kit_button(ui, tokens, label, variant, active, enabled && ui.is_enabled(), ButtonSize::Compact, 0.0, None)
 }
 
 /// Renders a themed dialog footer button (`ButtonSize::Standard`).
 pub fn dialog_button(ui: &mut egui::Ui, tokens: ThemeTokens, label: &str, variant: ButtonVariant) -> bool {
     let active = variant == ButtonVariant::Primary;
-    render_kit_button(ui, tokens, label, variant, active, true, ButtonSize::Standard, None)
+    render_kit_button(ui, tokens, label, variant, active, true, ButtonSize::Standard, 84.0, None)
 }
 
 /// Renders a seamless multi-option segmented toggle `[A | B | C]` with joined outer borders and 1px dividers.
@@ -364,6 +365,23 @@ pub fn dialog_field_row(
                         });
                     }
                 }
+                DialogFieldKind::LocalizedSelect { options } => {
+                    let labels: Vec<String> = options.iter().map(|c| c.label.clone()).collect();
+                    let active_label = options
+                        .iter()
+                        .find(|c| c.value == field.text_value)
+                        .map_or(field.text_value.as_str(), |c| c.label.as_str());
+                    if let Some(chosen_label) =
+                        segmented_group(ui, tokens, &labels, active_label, !field.disabled, ctrl_w)
+                        && let Some(choice) = options.iter().find(|c| c.label == chosen_label)
+                    {
+                        out_msgs.push(UiMessage::DialogFieldChanged {
+                            dialog_id,
+                            field: field.key.clone(),
+                            value: json!(choice.value),
+                        });
+                    }
+                }
                 _ => {}
             }
         });
@@ -476,16 +494,17 @@ pub fn divider(ui: &mut egui::Ui, tokens: ThemeTokens) {
 
 #[derive(Clone, Copy)]
 struct ModalCardState {
-    offset: Vec2,
+    top_left: Option<Pos2>,
     size: Option<[f32; 2]>,
 }
 
-/// Renders a full-screen dimmed backdrop and draggable + bottom-right-resizable modal dialog card.
+/// Renders a full-screen dimmed backdrop and top-left anchored draggable + resizable modal dialog card.
 pub fn modal_dialog_card(
     ctx: &egui::Context,
     tokens: ThemeTokens,
     dialog_id: u64,
-    add_contents: impl FnOnce(&mut egui::Ui, f32, Option<f32>, &mut Vec2),
+    has_tabs: bool,
+    add_contents: impl FnOnce(&mut egui::Ui, f32, f32, Option<f32>, &mut Vec2),
 ) {
     let screen = ctx.content_rect();
     egui::Area::new(egui::Id::unique("modal_backdrop"))
@@ -501,27 +520,32 @@ pub fn modal_dialog_card(
 
     let metrics = DialogMetrics::from_tokens(&tokens.raw);
     let state_id = egui::Id::unique(("modal_card_state", dialog_id));
-    let mut card_state = ctx
-        .data(|d| d.get_temp::<ModalCardState>(state_id))
-        .unwrap_or(ModalCardState { offset: Vec2::ZERO, size: None });
+    let mut card_state =
+        ctx.data(|d| d.get_temp::<ModalCardState>(state_id)).unwrap_or(ModalCardState { top_left: None, size: None });
 
-    let avail = [screen.width(), screen.height()];
-    let [cur_w, clamped_h] = metrics.clamp_size(avail, card_state.size.unwrap_or([metrics.card_width, 320.0]));
+    let avail = [screen.width().max(200.0), screen.height().max(160.0)];
+    let [cap_w, cap_h] = metrics.max_viewport_size(avail);
+    let [cur_w, clamped_h] =
+        metrics.clamp_size(avail, card_state.size.unwrap_or([metrics.card_width.min(cap_w), 420.0]));
     let cur_h = card_state.size.map(|_| clamped_h);
-    let inner_w = (cur_w - 2.0).max(200.0);
-    let body_target_h = cur_h.map(|h| (h - 94.0).max(72.0));
+    let inner_w = (cur_w - 2.0).max(160.0);
 
-    let clamped = metrics.clamp_offset(avail, [cur_w, clamped_h], [card_state.offset.x, card_state.offset.y]);
-    card_state.offset = Vec2::new(clamped[0], clamped[1]);
+    let init_pos = metrics.initial_top_left(avail, [cur_w, cur_h.unwrap_or(cap_h.min(440.0))]);
+    let raw_rel = card_state.top_left.map_or(init_pos, |p| [p.x - screen.min.x, p.y - screen.min.y]);
+    let clamp_h = cur_h.unwrap_or(metrics.min_height.min(cap_h));
+    let clamped_rel = metrics.clamp_top_left(avail, [cur_w, clamp_h], raw_rel);
+    let top_left = Pos2::new(screen.min.x + clamped_rel[0], screen.min.y + clamped_rel[1]);
+    let avail_h_from_y = (avail[1] - clamped_rel[1] - 12.0).max(120.0);
+    let body_target_h = cur_h.map(|h| metrics.body_max_height(h.min(avail_h_from_y), has_tabs));
 
-    let mut drag_offset = card_state.offset;
+    let mut drag_delta = Vec2::ZERO;
     let mut resize_delta = Vec2::ZERO;
     let mut rendered_size = Vec2::new(cur_w, cur_h.unwrap_or(320.0));
 
     let area_resp = egui::Area::new(egui::Id::unique(("modal_dialog", dialog_id)))
         .order(egui::Order::Foreground)
         .movable(false)
-        .anchor(Align2::CENTER_CENTER, drag_offset)
+        .fixed_pos(top_left)
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let frame_resp = Frame::new()
@@ -534,7 +558,7 @@ pub fn modal_dialog_card(
                     ui.set_max_width(inner_w);
                     ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
-                        add_contents(ui, inner_w, body_target_h, &mut drag_offset);
+                        add_contents(ui, inner_w, avail_h_from_y, body_target_h, &mut drag_delta);
                     });
                 });
             let rect = frame_resp.response.rect;
@@ -569,19 +593,22 @@ pub fn modal_dialog_card(
     let _ = area_resp;
 
     if resize_delta != Vec2::ZERO {
-        let base_w = rendered_size.x.max(metrics.min_width);
-        let base_h = cur_h.unwrap_or(rendered_size.y).max(metrics.min_height);
-        let [next_w, next_h] = metrics.clamp_size(avail, [base_w + resize_delta.x, base_h + resize_delta.y]);
-        drag_offset.x += (next_w - base_w) * 0.5;
-        drag_offset.y += (next_h - base_h) * 0.5;
+        let base_w = rendered_size.x.max(metrics.min_width.min(cap_w));
+        let base_h = cur_h.unwrap_or(rendered_size.y).max(metrics.min_height.min(cap_h));
+        let max_from_pos =
+            [(avail[0] - clamped_rel[0] - 12.0).max(160.0), (avail[1] - clamped_rel[1] - 12.0).max(120.0)];
+        let [next_w, next_h] = metrics.clamp_size(
+            [max_from_pos[0] + 24.0, max_from_pos[1] + 24.0],
+            [base_w + resize_delta.x, base_h + resize_delta.y],
+        );
         card_state.size = Some([next_w, next_h]);
     }
-    let next_off = metrics.clamp_offset(
+    let next_rel = metrics.clamp_top_left(
         avail,
-        [rendered_size.x, cur_h.unwrap_or(rendered_size.y)],
-        [drag_offset.x, drag_offset.y],
+        [rendered_size.x, cur_h.unwrap_or(metrics.min_height.min(cap_h))],
+        [clamped_rel[0] + drag_delta.x, clamped_rel[1] + drag_delta.y],
     );
-    card_state.offset = Vec2::new(next_off[0], next_off[1]);
+    card_state.top_left = Some(Pos2::new(screen.min.x + next_rel[0], screen.min.y + next_rel[1]));
     ctx.data_mut(|d| d.insert_temp(state_id, card_state));
 }
 
@@ -609,8 +636,11 @@ pub fn context_popup_menu(
         ContextMenuEntry::Separator => acc + 7.0,
     });
     let screen = ctx.content_rect();
-    let pos_x = anchor.x.clamp(screen.left() + 4.0, (screen.right() - m.width - 4.0).max(screen.left() + 4.0));
-    let pos_y = anchor.y.clamp(screen.top() + 4.0, (screen.bottom() - est_h - 4.0).max(screen.top() + 4.0));
+    let menu_w = m.width.min((screen.width() - 8.0).max(120.0));
+    let max_h = (screen.height() - 8.0).max(64.0);
+    let clamped_h = est_h.min(max_h);
+    let pos_x = anchor.x.clamp(screen.left() + 4.0, (screen.right() - menu_w - 4.0).max(screen.left() + 4.0));
+    let pos_y = anchor.y.clamp(screen.top() + 4.0, (screen.bottom() - clamped_h - 4.0).max(screen.top() + 4.0));
     let pos = Pos2::new(pos_x, pos_y);
 
     let mut outcome = ContextMenuOutcome::None;
@@ -625,64 +655,65 @@ pub fn context_popup_menu(
                 .corner_radius(CornerRadius::same(m.radius as u8))
                 .inner_margin(Margin::symmetric(0, m.pad_y as i8))
                 .show(ui, |ui| {
-                    ui.set_width(m.width);
+                    ui.set_width(menu_w);
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    for entry in entries {
-                        match entry {
-                            ContextMenuEntry::Separator => {
-                                let (r, _) = ui.allocate_exact_size(Vec2::new(m.width, 7.0), Sense::hover());
-                                ui.painter_at(r).hline(
-                                    (r.left() + 6.0)..=(r.right() - 6.0),
-                                    r.center().y,
-                                    Stroke::new(1.0, tokens.border),
-                                );
+                    egui::ScrollArea::vertical()
+                        .id_salt("canvas_context_menu_scroll")
+                        .auto_shrink([false, true])
+                        .max_height((max_h - m.pad_y * 2.0).max(48.0))
+                        .show(ui, |ui| {
+                            ui.set_width(menu_w);
+                            ui.spacing_mut().item_spacing = Vec2::ZERO;
+                            for entry in entries {
+                                match entry {
+                                    ContextMenuEntry::Separator => {
+                                        let (r, _) = ui.allocate_exact_size(Vec2::new(menu_w, 7.0), Sense::hover());
+                                        ui.painter_at(r).hline(
+                                            (r.left() + 6.0)..=(r.right() - 6.0),
+                                            r.center().y,
+                                            Stroke::new(1.0, tokens.border),
+                                        );
+                                    }
+                                    ContextMenuEntry::Item { id, label, shortcut, command_id, enabled } => {
+                                        let sense = if *enabled { Sense::click() } else { Sense::hover() };
+                                        let (r, mut item_resp) =
+                                            ui.allocate_exact_size(Vec2::new(menu_w, m.item_height), sense);
+                                        if *enabled && item_resp.hovered() {
+                                            item_resp = item_resp.on_hover_cursor(CursorIcon::PointingHand);
+                                            ui.painter_at(r).rect_filled(
+                                                r.shrink2(Vec2::new(4.0, 1.0)),
+                                                tokens.raw.radius_sm,
+                                                to_color32(tokens.raw.surface_hover),
+                                            );
+                                        }
+                                        let fg = if !enabled { tokens.text_muted } else { tokens.text };
+                                        let p = ui.painter_at(r);
+                                        p.text(
+                                            Pos2::new(r.left() + m.pad_x, r.center().y),
+                                            Align2::LEFT_CENTER,
+                                            label,
+                                            FontId::proportional(tokens.raw.font_size_sm),
+                                            fg,
+                                        );
+                                        if !shortcut.is_empty() {
+                                            p.text(
+                                                Pos2::new(r.right() - m.pad_x, r.center().y),
+                                                Align2::RIGHT_CENTER,
+                                                *shortcut,
+                                                FontId::proportional(tokens.raw.font_size_sm - 1.0),
+                                                tokens.text_muted,
+                                            );
+                                        }
+                                        if *enabled && item_resp.clicked() {
+                                            outcome = ContextMenuOutcome::Trigger {
+                                                control_id: id.clone(),
+                                                command_id: (*command_id).to_string(),
+                                            };
+                                        }
+                                    }
+                                }
                             }
-                            ContextMenuEntry::Item { id, label, shortcut, command_id, enabled } => {
-                                let sense = if *enabled { Sense::click() } else { Sense::hover() };
-                                let (r, mut item_resp) =
-                                    ui.allocate_exact_size(Vec2::new(m.width, m.item_height), sense);
-                                if *enabled && item_resp.hovered() {
-                                    item_resp = item_resp.on_hover_cursor(CursorIcon::PointingHand);
-                                    ui.painter_at(r).rect_filled(r.shrink2(Vec2::new(4.0, 1.0)), 4.0, tokens.accent);
-                                }
-                                let fg = if !enabled {
-                                    tokens.text_muted
-                                } else if item_resp.hovered()
-                                    && tokens.mode != photon_cz_engine::UiThemeMode::HighContrast
-                                {
-                                    Color32::WHITE
-                                } else if item_resp.hovered() {
-                                    Color32::BLACK
-                                } else {
-                                    tokens.text
-                                };
-                                let p = ui.painter_at(r);
-                                p.text(
-                                    Pos2::new(r.left() + m.pad_x, r.center().y),
-                                    Align2::LEFT_CENTER,
-                                    label,
-                                    FontId::proportional(tokens.raw.font_size_sm),
-                                    fg,
-                                );
-                                if !shortcut.is_empty() {
-                                    let sc_col = if item_resp.hovered() && *enabled { fg } else { tokens.text_muted };
-                                    p.text(
-                                        Pos2::new(r.right() - m.pad_x, r.center().y),
-                                        Align2::RIGHT_CENTER,
-                                        *shortcut,
-                                        FontId::proportional(tokens.raw.font_size_sm - 1.0),
-                                        sc_col,
-                                    );
-                                }
-                                if *enabled && item_resp.clicked() {
-                                    outcome = ContextMenuOutcome::Trigger {
-                                        control_id: id.clone(),
-                                        command_id: (*command_id).to_string(),
-                                    };
-                                }
-                            }
-                        }
-                    }
+                        });
                 });
         })
         .response;
@@ -781,6 +812,7 @@ fn render_kit_button(
     active: bool,
     enabled: bool,
     size: ButtonSize,
+    min_width: f32,
     tooltip: Option<&str>,
 ) -> bool {
     let pad = size.padding();
@@ -791,7 +823,10 @@ fn render_kit_button(
         f32::INFINITY,
         egui::TextStyle::Button,
     );
-    let desired = Vec2::new(galley.size().x + pad[0] * 2.0, (galley.size().y + pad[1] * 2.0).max(size.min_height()));
+    let desired = Vec2::new(
+        (galley.size().x + pad[0] * 2.0).max(min_width),
+        (galley.size().y + pad[1] * 2.0).max(size.min_height()),
+    );
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, mut resp) = ui.allocate_exact_size(desired, sense);
     if enabled && resp.hovered() {
@@ -1079,7 +1114,7 @@ mod tests {
             ..Default::default()
         };
         let mut out = ctx.run_ui(raw, |ui| {
-            modal_dialog_card(ui.ctx(), tokens, 1, |ui, _, _, _| {
+            modal_dialog_card(ui.ctx(), tokens, 1, false, |ui, _, _, _, _| {
                 let resp = ui.allocate_response(Vec2::new(120.0, 32.0), Sense::click());
                 btn_center = resp.rect.center();
                 clicked = resp.clicked();
@@ -1139,5 +1174,51 @@ mod tests {
             ],
         );
         assert!(clicked, "dialog remained clickable after clicking outside backdrop");
+    }
+
+    #[test]
+    fn dialog_button_enforces_84px_minimum_width() {
+        let ctx = egui::Context::default();
+        let tokens = ThemeTokens::from_mode(UiThemeMode::Dark);
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 420.0))),
+            ..Default::default()
+        };
+        let mut btn_rect = Rect::NOTHING;
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let _ = dialog_button(ui, tokens, "OK", ButtonVariant::Primary);
+                    btn_rect = ui.min_rect();
+                });
+            });
+        });
+        out.textures_delta.clear();
+        assert!(btn_rect.width() >= 84.0, "expected dialog_button width >= 84.0, got {}", btn_rect.width());
+    }
+
+    #[test]
+    fn resized_tabbed_modal_dialog_uses_body_max_height_with_tabs() {
+        let ctx = egui::Context::default();
+        let tokens = ThemeTokens::from_mode(UiThemeMode::Dark);
+        let state_id = egui::Id::unique(("modal_card_state", 77_u64));
+        ctx.data_mut(|d| d.insert_temp(state_id, ModalCardState { top_left: None, size: Some([528.0, 340.0]) }));
+
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 420.0))),
+            ..Default::default()
+        };
+        let mut observed_target_h = None;
+        let mut observed_avail_h = 0.0;
+        let mut out = ctx.run_ui(raw, |ui| {
+            modal_dialog_card(ui.ctx(), tokens, 77, true, |_, _, avail_h_from_y, body_target_h, _| {
+                observed_avail_h = avail_h_from_y;
+                observed_target_h = body_target_h;
+            });
+        });
+        out.textures_delta.clear();
+        let metrics = DialogMetrics::from_tokens(&tokens.raw);
+        let expected = metrics.body_max_height(340.0_f32.min(observed_avail_h), true);
+        assert_eq!(observed_target_h, Some(expected));
     }
 }

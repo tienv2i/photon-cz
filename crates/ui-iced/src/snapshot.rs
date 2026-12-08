@@ -27,7 +27,7 @@ pub struct UiSnapshot {
     pub tile_handles: TileHandleMap,
     pub thumb_handles: ThumbHandleMap,
     pub canvas_pointer: Option<Point>,
-    pub dialog_offset: [f32; 2],
+    pub dialog_pos: Option<[f32; 2]>,
     pub dialog_size: Option<[f32; 2]>,
     pub context_menu: Option<Point>,
     pub controls: Vec<ControlStatus>,
@@ -47,7 +47,7 @@ impl Default for UiSnapshot {
             tile_handles: BTreeMap::new(),
             thumb_handles: BTreeMap::new(),
             canvas_pointer: None,
-            dialog_offset: [0.0, 0.0],
+            dialog_pos: None,
             dialog_size: None,
             context_menu: None,
             controls: Vec::new(),
@@ -66,7 +66,7 @@ impl UiSnapshot {
         tile_handles: TileHandleMap,
         prev_thumbs: &ThumbHandleMap,
         canvas_pointer: Option<Point>,
-        dialog_offset: [f32; 2],
+        dialog_pos: Option<[f32; 2]>,
         dialog_size: Option<[f32; 2]>,
     ) -> Self {
         let ui = session.slot::<UiState>().cloned().unwrap_or_default();
@@ -107,7 +107,7 @@ impl UiSnapshot {
             tile_handles,
             thumb_handles,
             canvas_pointer,
-            dialog_offset,
+            dialog_pos,
             dialog_size,
             context_menu: None,
             controls,
@@ -206,20 +206,14 @@ mod tests {
     fn ui_snapshot_locks_background_while_modal_dialog_is_open() -> Result<(), Box<dyn std::error::Error>> {
         let mut session = Session::viewer();
         let empty = BTreeMap::new();
-        assert!(
-            !UiSnapshot::from_session(&session, None, BTreeMap::new(), &empty, None, [0.0, 0.0], None).is_ui_locked()
-        );
+        assert!(!UiSnapshot::from_session(&session, None, BTreeMap::new(), &empty, None, None, None).is_ui_locked());
 
         let _ = session
             .execute(CommandInvocation::new("ui.control.trigger", json!({ "control_id": "viewer.settings" })))?;
-        assert!(
-            UiSnapshot::from_session(&session, None, BTreeMap::new(), &empty, None, [0.0, 0.0], None).is_ui_locked()
-        );
+        assert!(UiSnapshot::from_session(&session, None, BTreeMap::new(), &empty, None, None, None).is_ui_locked());
 
         let _ = session.execute(CommandInvocation::new("ui.dialog.cancel", json!({})))?;
-        assert!(
-            !UiSnapshot::from_session(&session, None, BTreeMap::new(), &empty, None, [0.0, 0.0], None).is_ui_locked()
-        );
+        assert!(!UiSnapshot::from_session(&session, None, BTreeMap::new(), &empty, None, None, None).is_ui_locked());
         Ok(())
     }
 }

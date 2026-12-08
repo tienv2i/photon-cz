@@ -21,9 +21,9 @@ pub struct MenuBarMetrics {
 impl Default for MenuBarMetrics {
     fn default() -> Self {
         Self {
-            strip_height: 28.0,
-            item_pad_x: 10.0,
-            item_pad_y: 4.0,
+            strip_height: 32.0,
+            item_pad_x: 8.0,
+            item_pad_y: 5.0,
             dropdown_width: 248.0,
             row_height: 26.0,
             font_size: 12.0,

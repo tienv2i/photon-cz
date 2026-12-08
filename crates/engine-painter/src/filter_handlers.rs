@@ -9,8 +9,11 @@ use crate::adjustments::{brightness_contrast, desaturate, hue_saturation, invert
 use crate::channels::ChannelWriteMask;
 use crate::compose::flatten_document;
 use crate::doc::PainterDocumentSlot;
-use crate::filters::{RgbHistogram256, gaussian_blur_surface, sharpen_surface};
-use crate::geom::PixelSize;
+use crate::filters::{
+    RgbHistogram256, downsample_region_box, gaussian_blur_surface, preview_proxy_scale, sharpen_surface, target_region,
+    upsample_region_into_surface,
+};
+use crate::geom::{PixelRect, PixelSize};
 use crate::selection::SelectionMask;
 use crate::surface::TiledSurface;
 use crate::tools::{ActiveFilterOp, ActiveFilterSession, PainterState};
@@ -58,25 +61,80 @@ fn eval_filter_surface(
     }
 }
 
+fn selection_dirty_rect(size: PixelSize, mask: Option<&SelectionMask>) -> Option<PixelRect> {
+    let canvas = PixelRect::from_size(size);
+    let rect = mask.and_then(SelectionMask::bounds)?.intersect(&canvas);
+    (!rect.is_empty()).then_some(rect)
+}
+
+fn scale_filter_args_for_proxy(op: ActiveFilterOp, args: &Value, scale: u32) -> Value {
+    if scale <= 1 {
+        return args.clone();
+    }
+    let inv = 1.0 / scale as f32;
+    let mut obj = args.as_object().cloned().unwrap_or_default();
+    match op {
+        ActiveFilterOp::GaussianBlur => {
+            let r = arg_f32(args, "radius", 3.0, 0.0, 64.0) * inv;
+            obj.insert("radius".to_string(), json!(r));
+        }
+        ActiveFilterOp::Sharpen => {
+            let r = (arg_f32(args, "radius", 1.2, 0.1, 16.0) * inv).max(0.1);
+            obj.insert("radius".to_string(), json!(r));
+        }
+        ActiveFilterOp::BrightnessContrast | ActiveFilterOp::Levels | ActiveFilterOp::HueSaturation => {}
+    }
+    Value::Object(obj)
+}
+
+fn eval_filter_preview_surface(
+    op: ActiveFilterOp,
+    base: &TiledSurface,
+    size: PixelSize,
+    mask: Option<&SelectionMask>,
+    args: &Value,
+) -> (TiledSurface, u32) {
+    let region = target_region(size, mask);
+    if region.is_empty() {
+        return (base.clone(), 1);
+    }
+    let scale = preview_proxy_scale(region.width(), region.height());
+    if scale <= 1 {
+        return (eval_filter_surface(op, base, size, mask, args), 1);
+    }
+    let (proxy_in, proxy_size) = downsample_region_box(base, region, scale);
+    let proxy_args = scale_filter_args_for_proxy(op, args, scale);
+    let proxy_out = eval_filter_surface(op, &proxy_in, proxy_size, None, &proxy_args);
+    let preview = upsample_region_into_surface(base, &proxy_out, proxy_size, region, mask);
+    (preview, scale)
+}
+
 fn apply_direct_raster(
     session: &mut Session,
     op: impl FnOnce(&TiledSurface, PixelSize, Option<&SelectionMask>) -> TiledSurface,
 ) -> Result<(u64, u64)> {
-    let slot = session.slot_mut::<PainterDocumentSlot>()?;
-    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer selected".to_string()))?;
-    let size = doc.size;
-    let mask = doc.selection.clone();
-    let ch_mask = doc.channel_write_mask();
-    let next = {
-        let surf = doc.raster_surface_mut(lid).map_err(EngineError::Failed)?;
-        let raw = op(surf, size, mask.as_ref());
-        ChannelWriteMask::apply_surface_mask(surf, size, raw, ch_mask)
+    let (doc_id, lid, rev, dirty) = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer selected".to_string()))?;
+        let size = doc.size;
+        let mask = doc.selection.clone();
+        let dirty = selection_dirty_rect(size, mask.as_ref());
+        let ch_mask = doc.channel_write_mask();
+        let next = {
+            let surf = doc.raster_surface_mut(lid).map_err(EngineError::Failed)?;
+            let raw = op(surf, size, mask.as_ref());
+            ChannelWriteMask::apply_surface_mask(surf, size, raw, ch_mask)
+        };
+        let surf_mut = doc.raster_surface_mut(lid).map_err(EngineError::Failed)?;
+        *surf_mut = next;
+        doc.touch();
+        (doc.id, lid, doc.revision, dirty)
     };
-    let surf_mut = doc.raster_surface_mut(lid).map_err(EngineError::Failed)?;
-    *surf_mut = next;
-    doc.touch();
-    Ok((doc.id, lid))
+    if let Ok(ws) = session.slot_mut::<PainterState>() {
+        ws.record_dirty(doc_id, rev, dirty);
+    }
+    Ok((doc_id, lid))
 }
 
 fn restore_active_filter_surface(session: &mut Session, drop_session: bool) -> bool {
@@ -89,12 +147,21 @@ fn restore_active_filter_surface(session: &mut Session, drop_session: bool) -> b
     let Some(sess) = snapshot_opt else {
         return false;
     };
-    if let Ok(docs) = session.slot_mut::<PainterDocumentSlot>()
+    let restored_meta = if let Ok(docs) = session.slot_mut::<PainterDocumentSlot>()
         && let Some(doc) = docs.active_doc_mut().filter(|d| d.id == sess.doc_id)
         && let Ok(surf) = doc.raster_surface_mut(sess.layer_id)
     {
         *surf = sess.base_surface;
         doc.touch();
+        let dirty = selection_dirty_rect(doc.size, doc.selection.as_ref());
+        Some((doc.id, doc.revision, dirty))
+    } else {
+        None
+    };
+    if let Some((doc_id, rev, dirty)) = restored_meta {
+        if let Ok(ws) = session.slot_mut::<PainterState>() {
+            ws.record_dirty(doc_id, rev, dirty);
+        }
         return true;
     }
     false
@@ -195,18 +262,24 @@ pub fn handle_filter_preview(session: &mut Session, args: &Value) -> Result<Valu
         .active_filter
         .clone()
         .ok_or_else(|| EngineError::Failed("no active filter preview session".to_string()))?;
-    let slot = session.slot_mut::<PainterDocumentSlot>()?;
-    let doc = slot
-        .active_doc_mut()
-        .filter(|d| d.id == sess.doc_id)
-        .ok_or_else(|| EngineError::Failed("target document no longer active".to_string()))?;
-    let ch_mask = doc.channel_write_mask();
-    let raw = eval_filter_surface(sess.op, &sess.base_surface, doc.size, doc.selection.as_ref(), args);
-    let next = ChannelWriteMask::apply_surface_mask(&sess.base_surface, doc.size, raw, ch_mask);
-    let surf = doc.raster_surface_mut(sess.layer_id).map_err(EngineError::Failed)?;
-    *surf = next;
-    doc.touch();
-    Ok(json!({ "previewed": true }))
+    let (doc_id, rev, dirty, proxy_scale) = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot
+            .active_doc_mut()
+            .filter(|d| d.id == sess.doc_id)
+            .ok_or_else(|| EngineError::Failed("target document no longer active".to_string()))?;
+        let ch_mask = doc.channel_write_mask();
+        let dirty = selection_dirty_rect(doc.size, doc.selection.as_ref());
+        let (raw, proxy_scale) =
+            eval_filter_preview_surface(sess.op, &sess.base_surface, doc.size, doc.selection.as_ref(), args);
+        let next = ChannelWriteMask::apply_surface_mask(&sess.base_surface, doc.size, raw, ch_mask);
+        let surf = doc.raster_surface_mut(sess.layer_id).map_err(EngineError::Failed)?;
+        *surf = next;
+        doc.touch();
+        (doc.id, doc.revision, dirty, proxy_scale)
+    };
+    session.slot_mut::<PainterState>()?.record_dirty(doc_id, rev, dirty);
+    Ok(json!({ "previewed": true, "proxy_scale": proxy_scale }))
 }
 
 pub fn handle_filter_cancel(session: &mut Session, _args: &Value) -> Result<Value> {
@@ -397,4 +470,124 @@ pub fn handle_panel_histogram(session: &mut Session, _args: &Value) -> Result<Va
         "luma_bars_32": bars,
         "bins_luma": hist.bins_luma,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use photon_cz_engine_core::registry::Install;
+    use photon_cz_engine_ui::Rgba8;
+
+    fn boot_test_session() -> Session {
+        let mut install = Install::new();
+        photon_cz_engine_ui::register(&mut install);
+        crate::register(&mut install);
+        Session::from_install(install)
+    }
+
+    fn active_surface_clone(session: &mut Session) -> Result<TiledSurface> {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+        let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("missing layer".into()))?;
+        Ok(doc.raster_surface_mut(lid).map_err(EngineError::Failed)?.clone())
+    }
+
+    #[test]
+    fn large_canvas_live_preview_uses_proxy_cancel_restores_and_ok_commits_full_res() -> Result<()> {
+        let mut session = boot_test_session();
+        session.execute(CommandInvocation::new(
+            "painter.doc.new",
+            json!({ "width": 1280, "height": 1280, "title": "LargeProxy" }),
+        ))?;
+
+        // Paint a high-contrast 200x200 red square on a white background so Gaussian Blur is observable.
+        let (orig_surface, size) = {
+            let slot = session.slot_mut::<PainterDocumentSlot>()?;
+            let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+            let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("missing layer".into()))?;
+            let surf = doc.raster_surface_mut(lid).map_err(EngineError::Failed)?;
+            for y in 500..700 {
+                for x in 500..700 {
+                    surf.write_pixel(x, y, [220, 40, 40, 255]);
+                }
+            }
+            (surf.clone(), doc.size)
+        };
+        assert_eq!(preview_proxy_scale(size.width, size.height), 2);
+
+        // Open Gaussian Blur modal (initial preview uses 2x proxy) and update radius to 4.0.
+        session.execute(CommandInvocation::new("painter.dialog.gaussianBlur", json!({})))?;
+        let preview_res = handle_filter_preview(&mut session, &json!({ "radius": 4.0 }))?;
+        assert_eq!(preview_res.get("proxy_scale").and_then(Value::as_u64), Some(2));
+
+        // Verify preview blurred the boundary without corrupting interior/exterior uniform pixels.
+        let preview_surf = active_surface_clone(&mut session)?;
+        assert_eq!(preview_surf.read_pixel(10, 10), [255, 255, 255, 255]);
+        assert_eq!(preview_surf.read_pixel(600, 600), [220, 40, 40, 255]);
+        let edge_px = preview_surf.read_pixel(500, 600);
+        assert!(edge_px[0] > 220 && edge_px[1] > 40 && edge_px[1] < 255, "expected blurred edge, got {edge_px:?}");
+
+        // Cancel dialog -> exact original pixels restored.
+        session.execute(CommandInvocation::new("ui.dialog.cancel", json!({})))?;
+        let restored_surf = active_surface_clone(&mut session)?;
+        assert_eq!(restored_surf, orig_surface, "Cancel must restore exact pre-filter surface");
+
+        // Re-open, preview, then Commit (OK) -> must match exact full-resolution eval_filter_surface.
+        let params = json!({ "radius": 4.0 });
+        session.execute(CommandInvocation::new("painter.dialog.gaussianBlur", json!({})))?;
+        handle_filter_preview(&mut session, &params)?;
+        session.execute(CommandInvocation::new("painter.filter.commit", params.clone()))?;
+
+        let expected_full_res = eval_filter_surface(ActiveFilterOp::GaussianBlur, &orig_surface, size, None, &params);
+        let committed_surf = active_surface_clone(&mut session)?;
+        assert_eq!(committed_surf, expected_full_res, "OK commit must match exact full-resolution filter output");
+        Ok(())
+    }
+
+    #[test]
+    fn filter_preview_and_commit_record_selection_dirty_rect() -> Result<()> {
+        let mut session = boot_test_session();
+        session.execute(CommandInvocation::new(
+            "painter.doc.new",
+            json!({ "width": 512, "height": 512, "title": "SelDirty" }),
+        ))?;
+
+        let sel_bbox = PixelRect::new(64, 64, 192, 192);
+        {
+            let slot = session.slot_mut::<PainterDocumentSlot>()?;
+            let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+            let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("missing layer".into()))?;
+            let size = doc.size;
+            let surf = doc.raster_surface_mut(lid).map_err(EngineError::Failed)?;
+            *surf = TiledSurface::solid_rect(PixelRect::from_size(size), Rgba8::rgb(100, 100, 100));
+            doc.selection = Some(SelectionMask::rect(sel_bbox, size));
+        }
+
+        session.execute(CommandInvocation::new("painter.dialog.brightnessContrast", json!({})))?;
+        handle_filter_preview(&mut session, &json!({ "brightness": 40, "contrast": 0 }))?;
+        {
+            let rev = session
+                .slot::<PainterDocumentSlot>()?
+                .active_doc()
+                .ok_or_else(|| EngineError::Failed("missing doc".into()))?
+                .revision;
+            let ws = session.slot::<PainterState>()?;
+            assert_eq!(ws.last_dirty_rect, Some(sel_bbox));
+            assert_eq!(ws.last_dirty_revision, rev);
+        }
+
+        session.execute(CommandInvocation::new("painter.filter.commit", json!({ "brightness": 40, "contrast": 0 })))?;
+        let surf = active_surface_clone(&mut session)?;
+        assert_eq!(surf.read_pixel(10, 10), [100, 100, 100, 255]);
+        assert!(surf.read_pixel(128, 128)[0] > 100);
+        let rev = session
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| EngineError::Failed("missing doc".into()))?
+            .revision;
+        let ws = session.slot::<PainterState>()?;
+        assert_eq!(ws.last_dirty_rect, Some(sel_bbox));
+        assert_eq!(ws.last_dirty_revision, rev);
+        Ok(())
+    }
 }

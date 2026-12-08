@@ -6,7 +6,21 @@ use serde::{Deserialize, Serialize};
 
 use crate::geom::{PixelRect, PixelSize};
 use crate::selection::SelectionMask;
-use crate::surface::TiledSurface;
+use crate::surface::{TILE_SIZE, TiledSurface};
+
+/// Maximum longest-edge dimension (in pixels) used for live filter preview proxies.
+pub const PREVIEW_PROXY_MAX_EDGE: u32 = 1024;
+
+/// Computes the power-of-two downsample factor (`1`, `2`, `4`, `8`, ...) so the longest edge
+/// of `(width × height)` does not exceed [`PREVIEW_PROXY_MAX_EDGE`] (`1024 px`).
+pub const fn preview_proxy_scale(width: u32, height: u32) -> u32 {
+    let longest = if width > height { width } else { height };
+    let mut scale = 1u32;
+    while longest > PREVIEW_PROXY_MAX_EDGE.saturating_mul(scale) && scale < 64 {
+        scale <<= 1;
+    }
+    scale
+}
 
 /// 256-bin Luminance + Red/Green/Blue histogram computed over composited document pixels.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -220,12 +234,252 @@ pub fn sharpen_surface(
     out
 }
 
-fn target_region(size: PixelSize, mask: Option<&SelectionMask>) -> PixelRect {
+pub(crate) fn target_region(size: PixelSize, mask: Option<&SelectionMask>) -> PixelRect {
     let canvas = PixelRect::from_size(size);
     match mask.and_then(SelectionMask::bounds) {
         Some(b) => b.intersect(&canvas),
         None => canvas,
     }
+}
+
+/// Downsamples `region` of `surf` by integer `scale` (`>= 2`) via premultiplied box-area averaging
+/// into a compact `(proxy_w × proxy_h)` surface rooted at `(0, 0)`.
+pub fn downsample_region_box(surf: &TiledSurface, region: PixelRect, scale: u32) -> (TiledSurface, PixelSize) {
+    if region.is_empty() || scale == 0 {
+        return (TiledSurface::empty(), PixelSize::new(0, 0));
+    }
+    let rw = region.width();
+    let rh = region.height();
+    let proxy_w = rw.div_ceil(scale).max(1);
+    let proxy_h = rh.div_ceil(scale).max(1);
+    let proxy_size = PixelSize::new(proxy_w, proxy_h);
+    if surf.is_empty() {
+        return (TiledSurface::empty(), proxy_size);
+    }
+
+    let pw = proxy_w as usize;
+    let ph = proxy_h as usize;
+    let scale_us = scale as usize;
+    let tile_side = TILE_SIZE as i32;
+    let mut acc = vec![[0u32; 4]; pw.saturating_mul(ph)];
+
+    for (&(tx, ty), tile) in surf.tiles() {
+        let tile_left = tx * tile_side;
+        let tile_top = ty * tile_side;
+        let ix0 = region.x0.max(tile_left);
+        let iy0 = region.y0.max(tile_top);
+        let ix1 = region.x1.min(tile_left + tile_side);
+        let iy1 = region.y1.min(tile_top + tile_side);
+        if ix0 >= ix1 || iy0 >= iy1 {
+            continue;
+        }
+        for wy in iy0..iy1 {
+            let ly = (wy - tile_top) as usize;
+            let py = (wy - region.y0) as usize / scale_us;
+            let row_base = ly * TILE_SIZE;
+            let acc_row = py * pw;
+            for wx in ix0..ix1 {
+                let lx = (wx - tile_left) as usize;
+                let off = (row_base + lx) * 4;
+                let a = u32::from(tile[off + 3]);
+                if a == 0 {
+                    continue;
+                }
+                let px = (wx - region.x0) as usize / scale_us;
+                let slot = &mut acc[acc_row + px];
+                slot[0] += u32::from(tile[off]) * a;
+                slot[1] += u32::from(tile[off + 1]) * a;
+                slot[2] += u32::from(tile[off + 2]) * a;
+                slot[3] += a;
+            }
+        }
+    }
+
+    let mut proxy_rgba = vec![0u8; pw.saturating_mul(ph).saturating_mul(4)];
+    for py in 0..ph {
+        let cell_h = scale.min(rh - (py as u32) * scale);
+        for px in 0..pw {
+            let slot = acc[py * pw + px];
+            if slot[3] == 0 {
+                continue;
+            }
+            let cell_w = scale.min(rw - (px as u32) * scale);
+            let area = cell_w.saturating_mul(cell_h).max(1);
+            let out_a = ((slot[3] + area / 2) / area).min(255) as u8;
+            if out_a == 0 {
+                continue;
+            }
+            let a_sum = slot[3];
+            let off = (py * pw + px) * 4;
+            proxy_rgba[off] = ((slot[0] + a_sum / 2) / a_sum).min(255) as u8;
+            proxy_rgba[off + 1] = ((slot[1] + a_sum / 2) / a_sum).min(255) as u8;
+            proxy_rgba[off + 2] = ((slot[2] + a_sum / 2) / a_sum).min(255) as u8;
+            proxy_rgba[off + 3] = out_a;
+        }
+    }
+
+    (TiledSurface::from_rgba8(proxy_w, proxy_h, &proxy_rgba), proxy_size)
+}
+
+/// Upsamples `proxy` (`proxy_size`) back into `base` over `region` (respecting `mask`)
+/// using premultiplied bilinear interpolation, mutating only tiles overlapping `region`.
+pub fn upsample_region_into_surface(
+    base: &TiledSurface,
+    proxy: &TiledSurface,
+    proxy_size: PixelSize,
+    region: PixelRect,
+    mask: Option<&SelectionMask>,
+) -> TiledSurface {
+    if region.is_empty() || proxy_size.is_empty() {
+        return base.clone();
+    }
+    let proxy_rgba = proxy.to_rgba8(proxy_size.width, proxy_size.height);
+    let side = TILE_SIZE as i32;
+    let tx0 = region.x0.div_euclid(side);
+    let ty0 = region.y0.div_euclid(side);
+    let tx1 = (region.x1 - 1).div_euclid(side);
+    let ty1 = (region.y1 - 1).div_euclid(side);
+    let mut out = base.clone();
+    for ty in ty0..=ty1 {
+        for tx in tx0..=tx1 {
+            upsample_tile(&mut out, &proxy_rgba, proxy_size, region, mask, tx, ty);
+        }
+    }
+    out
+}
+
+fn upsample_tile(
+    out: &mut TiledSurface,
+    proxy_rgba: &[u8],
+    proxy_size: PixelSize,
+    region: PixelRect,
+    mask: Option<&SelectionMask>,
+    tx: i32,
+    ty: i32,
+) {
+    let side = TILE_SIZE as i32;
+    let tile_left = tx * side;
+    let tile_top = ty * side;
+    let ix0 = region.x0.max(tile_left);
+    let iy0 = region.y0.max(tile_top);
+    let ix1 = region.x1.min(tile_left + side);
+    let iy1 = region.y1.min(tile_top + side);
+    if ix0 >= ix1 || iy0 >= iy1 {
+        return;
+    }
+    let pw = proxy_size.width as usize;
+    let ph = proxy_size.height as usize;
+    let max_px = (pw - 1) as f32;
+    let max_py = (ph - 1) as f32;
+    let sx_scale = proxy_size.width as f32 / region.width() as f32;
+    let sy_scale = proxy_size.height as f32 / region.height() as f32;
+    let tile_buf = out.tile_mut(tx, ty);
+
+    for wy in iy0..iy1 {
+        let fy = (((wy - region.y0) as f32 + 0.5) * sy_scale - 0.5).clamp(0.0, max_py);
+        let y0 = fy.floor() as usize;
+        let y1 = (y0 + 1).min(ph - 1);
+        let wy_i = ((fy - y0 as f32) * 256.0).round().clamp(0.0, 256.0) as u32;
+        let ly = (wy - tile_top) as usize;
+        let row_base = ly * TILE_SIZE;
+
+        for wx in ix0..ix1 {
+            let cov = mask.map_or(255u8, |m| m.byte_at(wx, wy));
+            if cov == 0 {
+                continue;
+            }
+            let fx = (((wx - region.x0) as f32 + 0.5) * sx_scale - 0.5).clamp(0.0, max_px);
+            let x0 = fx.floor() as usize;
+            let x1 = (x0 + 1).min(pw - 1);
+            let wx_i = ((fx - x0 as f32) * 256.0).round().clamp(0.0, 256.0) as u32;
+            let sampled = sample_bilinear_rgba8(proxy_rgba, pw, (x0, y0, x1, y1), (wx_i, wy_i));
+            let off = (row_base + (wx - tile_left) as usize) * 4;
+            if cov == 255 {
+                tile_buf[off..off + 4].copy_from_slice(&sampled);
+            } else {
+                let orig = [tile_buf[off], tile_buf[off + 1], tile_buf[off + 2], tile_buf[off + 3]];
+                tile_buf[off..off + 4].copy_from_slice(&blend_rgba_cov(orig, sampled, cov));
+            }
+        }
+    }
+    out.prune_if_empty(tx, ty);
+}
+
+fn sample_bilinear_rgba8(
+    rgba: &[u8],
+    stride_px: usize,
+    coords: (usize, usize, usize, usize),
+    frac: (u32, u32),
+) -> [u8; 4] {
+    let (x0, y0, x1, y1) = coords;
+    let (wx, wy) = frac;
+    let o00 = (y0 * stride_px + x0) * 4;
+    let o10 = (y0 * stride_px + x1) * 4;
+    let o01 = (y1 * stride_px + x0) * 4;
+    let o11 = (y1 * stride_px + x1) * 4;
+    let w00 = (256 - wx) * (256 - wy);
+    let w10 = wx * (256 - wy);
+    let w01 = (256 - wx) * wy;
+    let w11 = wx * wy;
+    let a00 = u32::from(rgba[o00 + 3]);
+    let a10 = u32::from(rgba[o10 + 3]);
+    let a01 = u32::from(rgba[o01 + 3]);
+    let a11 = u32::from(rgba[o11 + 3]);
+    if a00 == 255 && a10 == 255 && a01 == 255 && a11 == 255 {
+        return [
+            ((u32::from(rgba[o00]) * w00
+                + u32::from(rgba[o10]) * w10
+                + u32::from(rgba[o01]) * w01
+                + u32::from(rgba[o11]) * w11
+                + 32768)
+                >> 16) as u8,
+            ((u32::from(rgba[o00 + 1]) * w00
+                + u32::from(rgba[o10 + 1]) * w10
+                + u32::from(rgba[o01 + 1]) * w01
+                + u32::from(rgba[o11 + 1]) * w11
+                + 32768)
+                >> 16) as u8,
+            ((u32::from(rgba[o00 + 2]) * w00
+                + u32::from(rgba[o10 + 2]) * w10
+                + u32::from(rgba[o01 + 2]) * w01
+                + u32::from(rgba[o11 + 2]) * w11
+                + 32768)
+                >> 16) as u8,
+            255,
+        ];
+    }
+    let wa00 = u64::from(w00 * a00);
+    let wa10 = u64::from(w10 * a10);
+    let wa01 = u64::from(w01 * a01);
+    let wa11 = u64::from(w11 * a11);
+    let sum_wa = wa00 + wa10 + wa01 + wa11;
+    let out_a = ((sum_wa + 32768) >> 16).min(255) as u8;
+    if out_a == 0 || sum_wa == 0 {
+        return [0, 0, 0, 0];
+    }
+    let half = sum_wa / 2;
+    let r = ((u64::from(rgba[o00]) * wa00
+        + u64::from(rgba[o10]) * wa10
+        + u64::from(rgba[o01]) * wa01
+        + u64::from(rgba[o11]) * wa11
+        + half)
+        / sum_wa)
+        .min(255) as u8;
+    let g = ((u64::from(rgba[o00 + 1]) * wa00
+        + u64::from(rgba[o10 + 1]) * wa10
+        + u64::from(rgba[o01 + 1]) * wa01
+        + u64::from(rgba[o11 + 1]) * wa11
+        + half)
+        / sum_wa)
+        .min(255) as u8;
+    let b = ((u64::from(rgba[o00 + 2]) * wa00
+        + u64::from(rgba[o10 + 2]) * wa10
+        + u64::from(rgba[o01 + 2]) * wa01
+        + u64::from(rgba[o11 + 2]) * wa11
+        + half)
+        / sum_wa)
+        .min(255) as u8;
+    [r, g, b, out_a]
 }
 
 fn convolve_1d_horiz(raw: &[u8], pw: usize, x: usize, y: usize, kernel: &[f32], k_half: i32) -> [f32; 4] {

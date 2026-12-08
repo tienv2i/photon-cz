@@ -1,7 +1,9 @@
 //! Shared two-pane `iced` New Document modal dialog (`L5`), modeled after `photon-painter`.
 
-use iced::widget::{button, center, column, container, opaque, row, scrollable, space, text, text_input, tooltip};
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Size};
+use iced::widget::{
+    button, center, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_input, tooltip,
+};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Size, mouse};
 use photon_cz_engine_ui::{ButtonVariant, IconId};
 use photon_cz_ui_kit::{ButtonSize, DialogMetrics, NewDocumentDialogSpec, PresetCardSpec, StudioChoiceSpec};
 
@@ -17,19 +19,35 @@ pub struct NewDocDraftInputs {
     pub ppi_text: String,
 }
 
+/// Default responsive `(width, height)` for the New Document modal dialog.
+pub fn new_document_default_size(window_size: Size) -> [f32; 2] {
+    let max_w = (window_size.width - 24.0).max(240.0);
+    let max_h = (window_size.height - 24.0).max(200.0);
+    let dlg_w = (window_size.width - 48.0).min(940.0).max(720.0_f32.min(max_w)).min(max_w);
+    let dlg_h = (window_size.height - 48.0).min(590.0).max(470.0_f32.min(max_h)).min(max_h);
+    [dlg_w, dlg_h]
+}
+
 /// Renders the two-pane New Document modal over an input-blocking dimmed backdrop.
+#[allow(clippy::too_many_arguments)]
 pub fn new_document_dialog_overlay<'a, Message: 'a>(
     tokens: ThemeTokens,
     base: Element<'a, Message>,
     spec: &'a NewDocumentDialogSpec,
     inputs: &'a NewDocDraftInputs,
+    dialog_pos: Option<[f32; 2]>,
+    dialog_size: Option<[f32; 2]>,
     window_size: Size,
     map_event: fn(StudioEvent) -> Message,
 ) -> Element<'a, Message> {
-    let dlg_w = (window_size.width - 48.0).clamp(720.0, 940.0);
-    let dlg_h = (window_size.height - 48.0).clamp(470.0, 590.0);
-    let card = new_document_dialog_card(tokens, spec, inputs).map(map_event);
-    modal_overlay(tokens, base, card, [0.0, 0.0], Some([dlg_w, dlg_h]))
+    let max_w = (window_size.width - 24.0).max(240.0);
+    let max_h = (window_size.height - 24.0).max(200.0);
+    let [default_w, default_h] = new_document_default_size(window_size);
+    let [dlg_w, dlg_h] = dialog_size.map_or([default_w, default_h], |[w, h]| {
+        [w.clamp(380.0_f32.min(max_w), max_w), h.clamp(260.0_f32.min(max_h), max_h)]
+    });
+    let card = new_document_dialog_card(tokens, spec, inputs, dlg_w).map(map_event);
+    modal_overlay(tokens, base, card, dialog_pos, Some([dlg_w, dlg_h]), window_size)
 }
 
 /// Renders the two-pane New Document card (`Search + Categories` top, `Presets Grid | Details` body).
@@ -37,25 +55,35 @@ pub fn new_document_dialog_card<'a>(
     tokens: ThemeTokens,
     spec: &'a NewDocumentDialogSpec,
     inputs: &'a NewDocDraftInputs,
+    dlg_w: f32,
 ) -> Element<'a, StudioEvent> {
+    let narrow = dlg_w < 680.0;
+    let grid_cols = if narrow { 2 } else { 4 };
     let metrics = DialogMetrics::from_tokens(&tokens.raw);
-    let close_btn = icon_button(tokens, IconId::Close, ButtonVariant::Ghost, StudioEvent::NewDocClose);
-    let header_content =
-        row![text(spec.title.clone()).size(metrics.title_font_size).color(tokens.text), space::horizontal(), close_btn]
-            .spacing(8)
-            .align_y(Alignment::Center);
-    let header = container(header_content)
+    let pad_x = metrics.header_padding[0];
+    let pad_y = metrics.header_padding[1];
+    let drag_label = container(
+        text(spec.title.clone()).size(metrics.title_font_size).color(tokens.text).wrapping(text::Wrapping::None),
+    )
+    .width(Length::Fill)
+    .padding(Padding { top: pad_y + 2.0, right: 8.0, bottom: pad_y + 2.0, left: pad_x })
+    .align_y(iced::alignment::Vertical::Center);
+    let drag_zone = mouse_area(drag_label).on_press(StudioEvent::NewDocDragStart).interaction(mouse::Interaction::Grab);
+    let close_btn = container(icon_button(tokens, IconId::Close, ButtonVariant::Ghost, StudioEvent::NewDocClose))
+        .padding(Padding { top: 0.0, right: pad_x, bottom: 0.0, left: 0.0 })
+        .align_y(iced::alignment::Vertical::Center);
+    let header = container(row![drag_zone, close_btn].spacing(0).align_y(Alignment::Center))
         .width(Length::Fill)
-        .padding([metrics.header_padding[1] as u16, metrics.header_padding[0] as u16])
         .style(move |_| tokens.dialog_header_style());
 
-    let top_row = top_filter_bar(tokens, spec);
-    let left_pane = preset_grid_pane(tokens, spec);
-    let right_pane = details_pane(tokens, spec, inputs);
+    let top_row = top_filter_bar(tokens, spec, narrow);
+    let left_pane = preset_grid_pane(tokens, spec, grid_cols);
+    let right_pane = details_pane(tokens, spec, inputs, narrow);
 
+    let (left_portion, right_portion) = if narrow { (50, 50) } else { (56, 44) };
     let two_panes = row![
-        container(left_pane).width(Length::FillPortion(56)).height(Length::Fill),
-        container(right_pane).width(Length::FillPortion(44)).height(Length::Fill),
+        container(left_pane).width(Length::FillPortion(left_portion)).height(Length::Fill),
+        container(right_pane).width(Length::FillPortion(right_portion)).height(Length::Fill),
     ]
     .spacing(12)
     .width(Length::Fill)
@@ -75,10 +103,20 @@ pub fn new_document_dialog_card<'a>(
         .spacing(metrics.footer_spacing)
         .align_y(Alignment::Center)
         .width(Length::Fill);
-    let footer = container(footer_row)
+    let footer_bar = container(footer_row)
         .width(Length::Fill)
         .padding([metrics.footer_padding[1] as u16, metrics.footer_padding[0] as u16])
         .style(move |_| tokens.dialog_footer_style());
+    let resize_grip =
+        crate::kit::dialog_resize_grip(tokens, metrics.resize_grip_size).map(|_| StudioEvent::NewDocResizeStart);
+    let grip_overlay = container(resize_grip)
+        .width(Length::Fill)
+        .height(Length::Shrink)
+        .align_x(iced::alignment::Horizontal::Right)
+        .padding(Padding { top: 0.0, right: 3.0, bottom: 3.0, left: 0.0 });
+    let footer = stack![footer_bar, column![space::vertical(), grip_overlay].width(Length::Fill).height(Length::Fill)]
+        .width(Length::Fill)
+        .height(Length::Shrink);
 
     let card = column![header, divider(tokens), body, divider(tokens), footer].width(Length::Fill).height(Length::Fill);
 
@@ -92,10 +130,11 @@ pub fn new_document_dialog_card<'a>(
     )
 }
 
-fn top_filter_bar<'a>(tokens: ThemeTokens, spec: &'a NewDocumentDialogSpec) -> Element<'a, StudioEvent> {
+fn top_filter_bar<'a>(tokens: ThemeTokens, spec: &'a NewDocumentDialogSpec, narrow: bool) -> Element<'a, StudioEvent> {
     let pad_input = tokens.raw.input_padding();
+    let search_w = if narrow { 156.0 } else { 215.0 };
     let search = text_input(&spec.search_hint, &spec.search_query)
-        .width(Length::Fixed(215.0))
+        .width(Length::Fixed(search_w))
         .size(tokens.raw.font_size_sm)
         .padding([pad_input[1], pad_input[0]])
         .style(move |_, st| tokens.input_style(st))
@@ -108,42 +147,52 @@ fn top_filter_bar<'a>(tokens: ThemeTokens, spec: &'a NewDocumentDialogSpec) -> E
         let active = cat.active;
         let variant = if active { ButtonVariant::Primary } else { ButtonVariant::Secondary };
         let fg = tokens.button_style(button::Status::Active, variant, active).text_color;
-        let btn = button(text(cat.label.clone()).size(11.0).color(fg).wrapping(text::Wrapping::None))
-            .padding([pad_chip[1], pad_chip[0]])
-            .style(move |_, st| tokens.button_style(st, variant, active))
-            .on_press(StudioEvent::NewDocSelectCategory(key));
+        let btn =
+            button(text(cat.label.clone()).size(tokens.raw.font_size_sm).color(fg).wrapping(text::Wrapping::None))
+                .padding([pad_chip[1], pad_chip[0]])
+                .style(move |_, st| tokens.button_style(st, variant, active))
+                .on_press(StudioEvent::NewDocSelectCategory(key));
         chips = chips.push(btn);
     }
 
-    row![search, chips].spacing(tokens.raw.label_gap()).align_y(Alignment::Center).width(Length::Fill).into()
+    let chips_scroll = scrollable(chips)
+        .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::new().width(3).margin(0).scroller_width(3)))
+        .width(Length::Fill);
+
+    row![search, chips_scroll].spacing(tokens.raw.label_gap()).align_y(Alignment::Center).width(Length::Fill).into()
 }
 
-fn preset_grid_pane<'a>(tokens: ThemeTokens, spec: &'a NewDocumentDialogSpec) -> Element<'a, StudioEvent> {
-    let mut col = column![].spacing(6).width(Length::Fill);
+fn preset_grid_pane<'a>(tokens: ThemeTokens, spec: &'a NewDocumentDialogSpec, cols: usize) -> Element<'a, StudioEvent> {
+    let mut grid_col = column![].spacing(6).width(Length::Fill);
 
     if !spec.recent_cards.is_empty() && spec.search_query.trim().is_empty() {
-        col = col.push(text(spec.recent_heading.clone()).size(11.0).color(tokens.text_muted));
-        col = col.push(preset_row_4col(tokens, &spec.recent_cards));
-        col = col.push(divider(tokens));
+        grid_col =
+            grid_col.push(text(spec.recent_heading.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted));
+        for chunk in spec.recent_cards.chunks(cols) {
+            grid_col = grid_col.push(preset_row_cols(tokens, chunk, cols));
+        }
+        grid_col = grid_col.push(divider(tokens));
     }
 
-    col = col.push(text(spec.grid_heading.clone()).size(11.0).color(tokens.text_muted));
+    grid_col = grid_col.push(text(spec.grid_heading.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted));
 
-    let mut grid_col = column![].spacing(6).width(Length::Fill);
     if spec.grid_cards.is_empty() {
         grid_col = grid_col.push(
             container(text(spec.empty_grid_label.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted))
                 .padding(16),
         );
     } else {
-        for chunk in spec.grid_cards.chunks(4) {
-            grid_col = grid_col.push(preset_row_4col(tokens, chunk));
+        for chunk in spec.grid_cards.chunks(cols) {
+            grid_col = grid_col.push(preset_row_cols(tokens, chunk, cols));
         }
     }
 
-    col = col.push(scrollable(grid_col).width(Length::Fill).height(Length::Fill));
+    let scroll = scrollable(grid_col)
+        .direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(4).margin(0).scroller_width(4)))
+        .width(Length::Fill)
+        .height(Length::Fill);
 
-    container(col)
+    container(scroll)
         .padding(tokens.raw.panel_padding())
         .width(Length::Fill)
         .height(Length::Fill)
@@ -151,9 +200,9 @@ fn preset_grid_pane<'a>(tokens: ThemeTokens, spec: &'a NewDocumentDialogSpec) ->
         .into()
 }
 
-fn preset_row_4col<'a>(tokens: ThemeTokens, cards: &'a [PresetCardSpec]) -> Element<'a, StudioEvent> {
+fn preset_row_cols<'a>(tokens: ThemeTokens, cards: &'a [PresetCardSpec], cols: usize) -> Element<'a, StudioEvent> {
     let mut r = row![].spacing(6).width(Length::Fill);
-    for idx in 0..4 {
+    for idx in 0..cols {
         if let Some(card) = cards.get(idx) {
             r = r.push(container(preset_card_tile(tokens, card)).width(Length::FillPortion(1)));
         } else {
@@ -184,17 +233,18 @@ fn preset_card_tile<'a>(tokens: ThemeTokens, card: &'a PresetCardSpec) -> Elemen
 
     let preview_box = container(center(silhouette)).width(Length::Fill).height(Length::Fixed(30.0));
 
+    let font_xs = (tokens.raw.font_size_sm - 1.0).max(10.0);
     let body = column![
         preview_box,
-        text(card.name.clone()).size(11.0).color(tokens.text).wrapping(text::Wrapping::None),
-        text(card.size_label.clone()).size(10.0).color(tokens.text_muted).wrapping(text::Wrapping::None),
-        text(card.ppi_label.clone()).size(10.0).color(tokens.text_muted).wrapping(text::Wrapping::None),
+        text(card.name.clone()).size(tokens.raw.font_size_sm).color(tokens.text).wrapping(text::Wrapping::None),
+        text(card.size_label.clone()).size(font_xs).color(tokens.text_muted).wrapping(text::Wrapping::None),
+        text(card.ppi_label.clone()).size(font_xs).color(tokens.text_muted).wrapping(text::Wrapping::None),
     ]
     .spacing(2)
     .align_x(Alignment::Center)
     .width(Length::Fill);
 
-    button(container(body).padding([6, 4]).width(Length::Fill).height(Length::Fixed(86.0)))
+    button(container(body).padding([6, 4]).width(Length::Fill).height(Length::Fixed(86.0)).clip(true))
         .width(Length::Fill)
         .padding(0)
         .style(move |_, st| card_button_style(tokens, st, selected))
@@ -206,12 +256,15 @@ fn details_pane<'a>(
     tokens: ThemeTokens,
     spec: &'a NewDocumentDialogSpec,
     inputs: &'a NewDocDraftInputs,
+    narrow: bool,
 ) -> Element<'a, StudioEvent> {
+    let label_w = if narrow { 64.0 } else { 86.0 };
+    let unit_w = if narrow { 96.0 } else { 128.0 };
     let name_input = compact_input(tokens, "", &spec.doc_name, StudioEvent::NewDocNameChanged);
 
     let unit_bar = choice_row(tokens, &spec.unit_choices, &spec.unit_key, StudioEvent::NewDocUnitChanged);
     let width_input = compact_input(tokens, "px", &inputs.width_text, StudioEvent::NewDocWidthTextChanged);
-    let width_ctrl = row![container(unit_bar).width(Length::Fixed(128.0)), width_input].spacing(6);
+    let width_ctrl = row![container(unit_bar).width(Length::Fixed(unit_w)), width_input].spacing(6);
 
     let swap_btn = tooltip(
         icon_button(tokens, IconId::Swap, ButtonVariant::Secondary, StudioEvent::NewDocSwapOrientation),
@@ -224,8 +277,9 @@ fn details_pane<'a>(
     let height_ctrl = row![swap_btn, height_input].spacing(6).align_y(Alignment::Center);
 
     let ppi_input = compact_input(tokens, "72", &inputs.ppi_text, StudioEvent::NewDocPpiTextChanged);
-    let ppi_ctrl =
-        row![text("PPI").size(11.0).color(tokens.text_muted), ppi_input].spacing(8).align_y(Alignment::Center);
+    let ppi_ctrl = row![text("PPI").size(tokens.raw.font_size_sm).color(tokens.text_muted), ppi_input]
+        .spacing(8)
+        .align_y(Alignment::Center);
 
     let color_bar =
         choice_row(tokens, &spec.color_model_choices, &spec.color_model_key, StudioEvent::NewDocColorModelChanged);
@@ -233,15 +287,15 @@ fn details_pane<'a>(
     let bg_mode_bar = choice_row(tokens, &spec.bg_mode_choices, &spec.bg_mode_key, StudioEvent::NewDocBgModeChanged);
 
     let mut details = column![
-        setting_row(tokens, &spec.name_label, name_input),
-        setting_row(tokens, &spec.width_label, width_ctrl),
-        setting_row(tokens, &spec.height_label, height_ctrl),
-        setting_row(tokens, &spec.resolution_label, ppi_ctrl),
+        setting_row(tokens, &spec.name_label, label_w, name_input),
+        setting_row(tokens, &spec.width_label, label_w, width_ctrl),
+        setting_row(tokens, &spec.height_label, label_w, height_ctrl),
+        setting_row(tokens, &spec.resolution_label, label_w, ppi_ctrl),
         divider(tokens),
-        setting_row(tokens, &spec.color_model_label, color_bar),
+        setting_row(tokens, &spec.color_model_label, label_w, color_bar),
         divider(tokens),
-        setting_row(tokens, &spec.background_label, bg_bar),
-        setting_row(tokens, &spec.bg_mode_label, bg_mode_bar),
+        setting_row(tokens, &spec.background_label, label_w, bg_bar),
+        setting_row(tokens, &spec.bg_mode_label, label_w, bg_mode_bar),
     ]
     .spacing(6)
     .width(Length::Fill);
@@ -272,7 +326,7 @@ fn details_pane<'a>(
     details = details
         .push(divider(tokens))
         .push(preset_actions)
-        .push(text(spec.summary_label.clone()).size(11.0).color(tokens.text_muted));
+        .push(text(spec.summary_label.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted));
 
     scrollable(details).width(Length::Fill).height(Length::Fill).into()
 }
@@ -280,10 +334,12 @@ fn details_pane<'a>(
 fn setting_row<'a>(
     tokens: ThemeTokens,
     label: &str,
+    label_w: f32,
     control: impl Into<Element<'a, StudioEvent>>,
 ) -> Element<'a, StudioEvent> {
     row![
-        container(text(label.to_string()).size(11.0).color(tokens.text_muted)).width(Length::Fixed(86.0)),
+        container(text(label.to_string()).size(tokens.raw.font_size_sm).color(tokens.text_muted))
+            .width(Length::Fixed(label_w)),
         container(control.into()).width(Length::Fill),
     ]
     .spacing(tokens.raw.label_gap())
@@ -332,8 +388,18 @@ fn action_btn<'a>(
     let active = variant == ButtonVariant::Primary;
     let fg = tokens.button_style(button::Status::Active, variant, active).text_color;
     let pad = ButtonSize::Standard.padding();
-    button(text(label.to_string()).size(tokens.raw.font_size_sm).color(fg).wrapping(text::Wrapping::None))
-        .padding(Padding { top: pad[1], bottom: pad[1], left: pad[0], right: pad[0] })
+    let min_content_w = (84.0 - pad[0] * 2.0).max(0.0);
+    let content = column![
+        text(label.to_string())
+            .size(ButtonSize::Standard.font_size(&tokens.raw))
+            .color(fg)
+            .wrapping(text::Wrapping::None),
+        space().width(Length::Fixed(min_content_w)).height(Length::Fixed(0.0)),
+    ]
+    .align_x(Alignment::Center);
+    button(container(content).height(Length::Fill).align_y(Alignment::Center))
+        .height(Length::Fixed(ButtonSize::Standard.min_height()))
+        .padding([0, pad[0] as u16])
         .style(move |_, st| tokens.button_style(st, variant, active))
         .on_press(event)
         .into()

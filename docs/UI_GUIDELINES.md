@@ -45,6 +45,22 @@ Every UI surface must conform to one of 4 patterns:
 
 ---
 
+## 2.5. Dialog, Menu & Popover Verification Checklist
+
+Every new or modified modal dialog, menu, context menu, or popover MUST pass all 7 checks before shipping:
+
+1. **Placement & Anchor**: Opens slightly above geometric center (optical center via `DialogMetrics::initial_top_left`); switching tabs or dragging the bottom-right resize grip keeps the **top-left corner fixed** so Header and Tab strip never jump.
+2. **i18n (`En` + `Vi`)**: Capture/inspect screenshots in both English and Vietnamese (`--attach screenshot`) — zero raw keys (`painter.*` / `ui.*`), zero clipped labels, zero label/control overlap.
+3. **Small-Window (`640×420`) & Smart Scroll**: Verify at both normal and compact (`640×420`) window sizes:
+   - Inside dialogs: **Titlebar + Tab strip + Footer buttons** remain 100% intact; only the inner **Body** shrinks and activates vertical scroll.
+   - Across dialogs, menus, context menus, and popovers: shrink-to-fit with **zero spurious scrollbar** when surrounding space is ample; clamp to viewport and scroll smoothly when constrained.
+4. **Structure & Alignment**: Adhere to the `4 px` grid, single `1 px` hairline dividers (no double borders), and `ButtonSize::Standard` (`Primary` / `Secondary` / `Danger`) for modal footer actions.
+5. **Theme & Contrast**: Verify at least `Dark` and `Light` themes — primary text, muted text, hover, active, and disabled states remain legible and distinct.
+6. **Edge States (`error` & dense tabs/fields)**: Active validation `error` banners or tall multi-field tabs never overflow or clip `OK` / `Cancel` footer buttons.
+7. **Backdrop Lock & Backend Parity**: `opaque` backdrop strictly blocks all background UI (except canvas-interactive floating panels such as `Refine Edge` / `Color Range`). Shared Viewer dialogs MUST be verified on both `ui-iced` and `ui-egui`.
+
+---
+
 ## 3. Studio Shell, ToolRail, Tabs & Menus (`photoncz-painter`)
 
 1. **Frame Order**:

@@ -11,16 +11,17 @@ use photon_cz_engine::painter::surface::TILE_SIZE;
 use photon_cz_engine::painter::transform::warp_src_point;
 use photon_cz_engine::{
     ActiveTransformSession, BlendMode, ChannelMask, ChannelTarget, CommandInvocation, DIRTY_TILE_SIZE, LayerKind,
-    LayerMask, LayerNode, MipLevel, PainterDocument, PainterDocumentSlot, PainterState, PixelRect, TiledSurface,
-    TransformMatrix, TransformResample, TransformTarget, TransformTargetKind, UiState, alpha_display_signature,
-    build_document_composite, compose_channel_display_pixel, flatten_slice, update_composite_dirty_tiles,
+    LayerMask, LayerNode, MipLevel, PainterDocument, PainterDocumentSlot, PainterState, PixelRect, RgbHistogram256,
+    TiledSurface, TransformMatrix, TransformResample, TransformTarget, TransformTargetKind, UiState,
+    alpha_display_signature, build_document_composite, compose_channel_display_pixel, flatten_slice,
+    update_composite_dirty_tiles,
 };
 use photon_cz_ui_iced_kit::{LayerThumbMap, StageAnchorMarker, StageLayerQuad, StageTransformQuad, StageWarpGrid};
 
 use crate::SharedSession;
 use crate::components::workspace::TileHandleMap;
 use crate::options_snapshot::build_options_bar;
-use crate::snapshot::{PainterSnapshot, build_transform_overlay_snapshot, build_warp_overlay_spec};
+use crate::snapshot::{PainterSnapshot, SnapshotCacheHints, build_transform_overlay_snapshot, build_warp_overlay_spec};
 
 mod lod;
 mod quick_mask;
@@ -63,6 +64,22 @@ pub(crate) struct TransformGpuPreview {
     pub(crate) nearest: bool,
 }
 
+pub(crate) struct VectorEditGpuPreview {
+    pub(crate) doc_id: u64,
+    pub(crate) layer_id: u64,
+    pub(crate) below_overview: Handle,
+    pub(crate) below_tiles: TileHandleMap,
+    pub(crate) above_quads: Vec<StageLayerQuad>,
+    pub(crate) layer_quad: Option<StageLayerQuad>,
+}
+
+struct CachedColorRangeHandles {
+    doc_id: u64,
+    gray: Arc<Vec<u8>>,
+    overlay: Handle,
+    thumbnail: Handle,
+}
+
 pub(crate) struct CachedGpuDocument {
     pub(crate) doc_id: u64,
     pub(crate) revision: u64,
@@ -90,8 +107,71 @@ pub(crate) struct CachedGpuDocument {
     pub(crate) channel_thumbs: LayerThumbMap,
     pub(crate) move_preview: Option<MoveGpuPreview>,
     pub(crate) transform_preview: Option<TransformGpuPreview>,
+    pub(crate) vector_edit_preview: Option<VectorEditGpuPreview>,
     pub(crate) transform_sel_runs: Option<Vec<([f32; 2], [f32; 2])>>,
+    pub(crate) histogram: Option<(u64, u64, RgbHistogram256)>,
+    color_range_handles: Option<CachedColorRangeHandles>,
     thumbs_dirty: bool,
+}
+
+fn maybe_run_color_picker_preview(guard: &mut photon_cz_engine::Session) {
+    let picker_open = guard
+        .slot::<UiState>()
+        .is_ok_and(|ui| ui.dialogs.iter().any(|d| d.kind == crate::color_picker_snapshot::PICKER_KIND));
+    if picker_open {
+        let _ = guard.execute(CommandInvocation::new("painter.colorPicker.preview", serde_json::json!({})));
+    }
+}
+
+fn ensure_cached_histogram<'a>(c: &'a mut CachedGpuDocument, doc: &PainterDocument) -> Option<&'a RgbHistogram256> {
+    if !c.histogram.as_ref().is_some_and(|(id, rev, _)| *id == doc.id && *rev == doc.revision) {
+        let mip_rgba = c.mip_levels.as_ref().and_then(|levels| {
+            levels
+                .iter()
+                .find(|m| m.width <= 512 && m.height <= 512)
+                .or_else(|| levels.last())
+                .map(|m| m.rgba8.as_slice())
+        });
+        let hist = if let Some(rgba) = mip_rgba {
+            RgbHistogram256::from_rgba8(rgba)
+        } else if !c.flat_rgba.is_empty() {
+            RgbHistogram256::from_rgba8(&c.flat_rgba)
+        } else {
+            let rgba = photon_cz_engine::flatten_document(doc);
+            RgbHistogram256::from_rgba8(&rgba)
+        };
+        c.histogram = Some((doc.id, doc.revision, hist));
+    }
+    c.histogram.as_ref().map(|(_, _, h)| h)
+}
+
+fn sync_color_range_handles(
+    c: &mut CachedGpuDocument,
+    preview: Option<&photon_cz_engine::painter::ColorRangePreview>,
+    doc_id: u64,
+) -> (Option<Handle>, Option<Handle>) {
+    let Some(preview) = preview.filter(|p| p.doc_id == doc_id) else {
+        c.color_range_handles = None;
+        return (None, None);
+    };
+    if let Some(cached) = c.color_range_handles.as_ref()
+        && cached.doc_id == doc_id
+        && Arc::ptr_eq(&cached.gray, &preview.gray)
+    {
+        return (Some(cached.overlay.clone()), Some(cached.thumbnail.clone()));
+    }
+    let (overlay, thumbnail) = color_range_handles(Some(preview), Some(doc_id));
+    if let (Some(ov), Some(th)) = (overlay.as_ref(), thumbnail.as_ref()) {
+        c.color_range_handles = Some(CachedColorRangeHandles {
+            doc_id,
+            gray: Arc::clone(&preview.gray),
+            overlay: ov.clone(),
+            thumbnail: th.clone(),
+        });
+    } else {
+        c.color_range_handles = None;
+    }
+    (overlay, thumbnail)
 }
 
 pub(crate) fn sync_snapshot_with_cache(
@@ -105,169 +185,208 @@ pub(crate) fn sync_snapshot_with_cache(
     let Ok(mut guard) = session.lock() else {
         return PainterSnapshot::default();
     };
-    // The canvas follows an open picker's pending colour: this is a quiet command that only
-    // refreshes a cloned preview document, so it is safe to run on every snapshot refresh.
-    let _ = guard.execute(CommandInvocation::new("painter.colorPicker.preview", serde_json::json!({})));
-    let mut snap =
-        PainterSnapshot::from_session(&guard, open_menu_id, hovered_submenu_id, open_tool_flyout_id, status_message);
-    if snap.splash_open {
-        *gpu_cache = None;
-        return snap;
-    }
-    if let Ok(docs) = guard.slot::<PainterDocumentSlot>()
-        && let Some(active_doc) = docs.active_doc()
-    {
-        let ws_state = guard.slot::<PainterState>().ok();
-        let preview = ws_state
-            .and_then(|ws| ws.color_picker_preview.as_ref())
-            .filter(|p| p.doc_id == active_doc.id && p.revision == active_doc.revision && p.key != 0);
-        let preview_key = preview.map_or(0, |p| p.key);
-        let preview_damage = preview.map(|p| p.damage);
-        let doc = preview.map_or(active_doc, |p| &p.doc);
-        let quick_mask_active = ws_state.is_some_and(|ws| ws.quick_mask);
-        let ws_dirty = ws_state
-            .filter(|ws| ws.last_dirty_doc_id == doc.id && ws.last_dirty_revision == doc.revision)
-            .and_then(|ws| ws.last_dirty_rect);
+    maybe_run_color_picker_preview(&mut guard);
 
-        let live_preview = ws_state.is_none_or(|ws| ws.transform_live_preview);
-        let alpha_sig = alpha_display_signature(doc);
-        let has_active_move = ws_state.is_some_and(|ws| ws.active_move.as_ref().is_some_and(|m| m.doc_id == doc.id));
-        let active_float = ws_state.and_then(|ws| ws.active_float.as_ref().filter(|f| f.doc_id == doc.id));
-        let float_previewing = active_float.is_some_and(|fl| fl.deferred && can_gpu_float_preview(doc, fl));
-        let active_transform = ws_state.and_then(|ws| ws.active_transform.as_ref().filter(|t| t.doc_id == doc.id));
-        if !has_active_move
-            && !float_previewing
-            && let Some(c) = gpu_cache.as_mut()
-        {
-            c.move_preview = None;
-        }
-        if (!live_preview || active_transform.is_none_or(|t| !t.deferred))
-            && let Some(c) = gpu_cache.as_mut()
-        {
-            c.transform_preview = None;
-        }
-        if active_transform.is_none()
-            && let Some(c) = gpu_cache.as_mut()
-        {
-            c.transform_sel_runs = None;
-        }
-        let cache_hit = gpu_cache.as_ref().is_some_and(|c| {
+    let Ok(docs) = guard.slot::<PainterDocumentSlot>() else {
+        *gpu_cache = None;
+        return PainterSnapshot::from_session(
+            &guard,
+            open_menu_id,
+            hovered_submenu_id,
+            open_tool_flyout_id,
+            status_message,
+        );
+    };
+    let Some(active_doc) = (!docs.splash_open).then(|| docs.active_doc()).flatten() else {
+        *gpu_cache = None;
+        return PainterSnapshot::from_session(
+            &guard,
+            open_menu_id,
+            hovered_submenu_id,
+            open_tool_flyout_id,
+            status_message,
+        );
+    };
+    let ws_state = guard.slot::<PainterState>().ok();
+    let preview = ws_state
+        .and_then(|ws| ws.color_picker_preview.as_ref())
+        .filter(|p| p.doc_id == active_doc.id && p.revision == active_doc.revision && p.key != 0);
+    let preview_key = preview.map_or(0, |p| p.key);
+    let preview_damage = preview.map(|p| p.damage);
+    let doc = preview.map_or(active_doc, |p| &p.doc);
+    let quick_mask_active = ws_state.is_some_and(|ws| ws.quick_mask);
+    let ws_dirty = ws_state
+        .filter(|ws| ws.last_dirty_doc_id == doc.id && ws.last_dirty_revision == doc.revision)
+        .and_then(|ws| ws.last_dirty_rect);
+
+    let live_preview = ws_state.is_none_or(|ws| ws.transform_live_preview);
+    let alpha_sig = alpha_display_signature(doc);
+    let has_active_move = ws_state.is_some_and(|ws| ws.active_move.as_ref().is_some_and(|m| m.doc_id == doc.id));
+    let active_float = ws_state.and_then(|ws| ws.active_float.as_ref().filter(|f| f.doc_id == doc.id));
+    let float_previewing = active_float.is_some_and(|fl| fl.deferred && can_gpu_float_preview(doc, fl));
+    let active_transform = ws_state.and_then(|ws| ws.active_transform.as_ref().filter(|t| t.doc_id == doc.id));
+    if !has_active_move
+        && !float_previewing
+        && let Some(c) = gpu_cache.as_mut()
+    {
+        c.move_preview = None;
+    }
+    if (!live_preview || active_transform.is_none_or(|t| !t.deferred))
+        && let Some(c) = gpu_cache.as_mut()
+    {
+        c.transform_preview = None;
+    }
+    if active_transform.is_none()
+        && let Some(c) = gpu_cache.as_mut()
+    {
+        c.transform_sel_runs = None;
+    }
+    if ws_state.is_none_or(|ws| ws.active_path_edit.as_ref().is_none_or(|s| s.doc_id != doc.id))
+        && let Some(c) = gpu_cache.as_mut()
+    {
+        c.vector_edit_preview = None;
+    }
+    let cache_hit = gpu_cache.as_ref().is_some_and(|c| {
+        c.doc_id == doc.id
+            && c.revision == doc.revision
+            && c.preview_key == preview_key
+            && c.channel_mask == doc.channel_mask
+            && c.alpha_display_sig == alpha_sig
+            && c.tiles_mirrored == doc.view_mirror_h
+    });
+    if !cache_hit
+        && let Some(c) = gpu_cache.as_mut().filter(|c| {
             c.doc_id == doc.id
                 && c.revision == doc.revision
                 && c.preview_key == preview_key
+                && c.pixel_revision == doc.pixel_revision()
+                && c.tiles_mirrored == doc.view_mirror_h
                 && c.channel_mask == doc.channel_mask
                 && c.alpha_display_sig == alpha_sig
-                && c.tiles_mirrored == doc.view_mirror_h
-        });
-        if !cache_hit
-            && let Some(c) = gpu_cache.as_mut().filter(|c| {
-                c.doc_id == doc.id
-                    && c.revision == doc.revision
-                    && c.preview_key == preview_key
-                    && c.pixel_revision == doc.pixel_revision()
-                    && c.tiles_mirrored == doc.view_mirror_h
-                    && c.channel_mask == doc.channel_mask
-                    && c.alpha_display_sig == alpha_sig
-                    && c.quick_mask_active == quick_mask_active
-            })
-        {
-            c.revision = doc.revision;
-            if !quick_mask_active {
-                (c.selection_outline, c.selection_edges_uv) = selection_preview(doc);
-            } else if let (Some(overlay), Some(rect)) = (c.quick_mask_tiles.as_mut(), ws_dirty) {
-                patch_quick_mask(doc, overlay, rect, ws_state);
-            } else {
-                c.quick_mask_tiles = Some(quick_mask::build(doc));
-            }
-        } else if !cache_hit {
-            let expected_len = (doc.size.width as usize).saturating_mul(doc.size.height as usize).saturating_mul(4);
-            let same_dims = gpu_cache.as_ref().is_some_and(|c| {
-                c.doc_id == doc.id
-                    && c.doc_width == doc.size.width
-                    && c.doc_height == doc.size.height
-                    && c.flat_rgba.len() == expected_len
-                    && c.tiles_mirrored == doc.view_mirror_h
-                    && c.channel_mask == doc.channel_mask
-                    && c.alpha_display_sig == alpha_sig
-            });
-            let preview_patch = preview_damage.filter(|_| same_dims);
-            let can_patch = same_dims && ws_dirty.is_some();
-            if let (Some(rect), Some(c)) = (preview_patch, gpu_cache.as_mut()) {
-                // The clone is transient: canvas tiles follow it, thumbnails stay on the
-                // committed document until OK (or Cancel) refreshes them once.
-                patch_cached_gpu_doc(c, doc, rect, quick_mask_active, false);
-                c.preview_key = preview_key;
-            } else if can_patch && let (Some(c), Some(rect)) = (gpu_cache.as_mut(), ws_dirty) {
-                patch_cached_gpu_doc(c, doc, rect, quick_mask_active, true);
-                c.preview_key = preview_key;
-            } else {
-                *gpu_cache = Some(build_cached_gpu_doc(doc, quick_mask_active));
-                if let Some(c) = gpu_cache.as_mut() {
-                    c.preview_key = preview_key;
-                }
-            }
-        } else if let Some(c) = gpu_cache.as_mut()
-            && c.quick_mask_active != quick_mask_active
-        {
-            c.quick_mask_active = quick_mask_active;
-            c.quick_mask_tiles = quick_mask_active.then(|| quick_mask::build(doc));
+                && c.quick_mask_active == quick_mask_active
+        })
+    {
+        c.revision = doc.revision;
+        if !quick_mask_active {
+            (c.selection_outline, c.selection_edges_uv) = selection_preview(doc);
+        } else if let (Some(overlay), Some(rect)) = (c.quick_mask_tiles.as_mut(), ws_dirty) {
+            patch_quick_mask(doc, overlay, rect, ws_state);
+        } else {
+            c.quick_mask_tiles = Some(quick_mask::build(doc));
         }
-        if let Some(c) = gpu_cache.as_mut() {
-            if c.selection_tint.is_some()
-                && ws_state.is_none_or(|ws| ws.active_tool != photon_cz_engine::PainterTool::SelectionBrush)
-            {
-                (c.selection_outline, c.selection_edges_uv) = selection_preview(doc);
+    } else if !cache_hit {
+        let expected_len = (doc.size.width as usize).saturating_mul(doc.size.height as usize).saturating_mul(4);
+        let same_dims = gpu_cache.as_ref().is_some_and(|c| {
+            c.doc_id == doc.id
+                && c.doc_width == doc.size.width
+                && c.doc_height == doc.size.height
+                && c.flat_rgba.len() == expected_len
+                && c.tiles_mirrored == doc.view_mirror_h
+                && c.channel_mask == doc.channel_mask
+                && c.alpha_display_sig == alpha_sig
+        });
+        let preview_patch = preview_damage.filter(|_| same_dims);
+        let can_patch = same_dims && ws_dirty.is_some();
+        if let (Some(rect), Some(c)) = (preview_patch, gpu_cache.as_mut()) {
+            // The clone is transient: canvas tiles follow it, thumbnails stay on the
+            // committed document until OK (or Cancel) refreshes them once.
+            patch_cached_gpu_doc(c, doc, rect, quick_mask_active, false);
+            c.preview_key = preview_key;
+        } else if can_patch && let (Some(c), Some(rect)) = (gpu_cache.as_mut(), ws_dirty) {
+            patch_cached_gpu_doc(c, doc, rect, quick_mask_active, true);
+            c.preview_key = preview_key;
+        } else {
+            *gpu_cache = Some(build_cached_gpu_doc(doc, quick_mask_active));
+            if let Some(c) = gpu_cache.as_mut() {
+                c.preview_key = preview_key;
             }
-            tint::sync(c, doc, ws_state, ws_dirty);
-            snap.selection_tint = c.selection_tint.as_ref().map(|tint| tint.overlay.clone());
-            if c.thumbs_dirty {
-                update_thumbs(c, doc);
-            }
-            if let Some(sess) = active_transform
-                && live_preview
-                && sess.deferred
-                && can_gpu_transform_preview(doc, sess)
-            {
-                sync_transform_gpu_preview(c, doc, sess, &mut snap);
-                sync_transform_selection_edges(c, doc, sess, &mut snap);
-                snap.overview_width = c.overview_width;
-                snap.overview_height = c.overview_height;
-                snap.quick_mask_tiles = c.quick_mask_tiles.clone();
-                return snap;
-            }
-            if let Some(fl) = active_float
-                && fl.deferred
-                && can_gpu_float_preview(doc, fl)
-            {
-                let snap_active = ws_state.is_some_and(|ws| ws.snap_enabled && ws.show_guides);
-                sync_float_gpu_preview(c, doc, fl, &mut snap, snap_active);
-                c.revision = doc.revision;
-                return snap;
-            }
-            let overview_handle = if doc.view_mirror_h {
-                if c.mirrored_overview.as_ref().is_none_or(|(rev, _)| c.tile_handles.is_empty() && *rev != c.revision) {
-                    let flipped = flip_rgba_horizontal(c.overview_width, c.overview_height, &c.checker_rgba);
-                    let handle = make_sync_handle(c.overview_width, c.overview_height, &flipped);
-                    c.mirrored_overview = Some((c.revision, handle));
-                }
-                c.mirrored_overview.as_ref().map_or_else(|| c.overview.clone(), |(_, h)| h.clone())
-            } else {
-                c.overview.clone()
-            };
-            snap.overview_handle = Some(overview_handle);
+        }
+    } else if let Some(c) = gpu_cache.as_mut()
+        && c.quick_mask_active != quick_mask_active
+    {
+        c.quick_mask_active = quick_mask_active;
+        c.quick_mask_tiles = quick_mask_active.then(|| quick_mask::build(doc));
+    }
+
+    let histogram_open = docs.right_flyout.as_deref() == Some("histogram");
+    let color_range_active = guard
+        .slot::<UiState>()
+        .is_ok_and(|ui| ui.dialogs.last().is_some_and(|d| d.kind == "painter.select.colorRange"));
+    let (cached_histogram, cached_color_range) = if let Some(c) = gpu_cache.as_mut() {
+        if c.selection_tint.is_some()
+            && ws_state.is_none_or(|ws| ws.active_tool != photon_cz_engine::PainterTool::SelectionBrush)
+        {
+            (c.selection_outline, c.selection_edges_uv) = selection_preview(doc);
+        }
+        tint::sync(c, doc, ws_state, ws_dirty);
+        if c.thumbs_dirty {
+            update_thumbs(c, doc);
+        }
+        let color_range = if color_range_active {
+            Some(sync_color_range_handles(c, ws_state.and_then(|ws| ws.color_range_preview.as_ref()), active_doc.id))
+        } else {
+            c.color_range_handles = None;
+            None
+        };
+        let hist = if histogram_open { ensure_cached_histogram(c, doc) } else { None };
+        (hist, color_range)
+    } else {
+        (None, None)
+    };
+
+    let mut snap = PainterSnapshot::from_session_with_cache(
+        &guard,
+        open_menu_id,
+        hovered_submenu_id,
+        open_tool_flyout_id,
+        status_message,
+        SnapshotCacheHints { histogram: cached_histogram, color_range_handles: cached_color_range },
+    );
+
+    if let Some(c) = gpu_cache.as_mut() {
+        snap.selection_tint = c.selection_tint.as_ref().map(|tint| tint.overlay.clone());
+        if let Some(sess) = active_transform
+            && live_preview
+            && sess.deferred
+            && can_gpu_transform_preview(doc, sess)
+        {
+            sync_transform_gpu_preview(c, doc, sess, &mut snap);
+            sync_transform_selection_edges(c, doc, sess, &mut snap);
             snap.overview_width = c.overview_width;
             snap.overview_height = c.overview_height;
-            snap.selection_outline = c.selection_outline.clone();
-            snap.selection_edges_uv = c.selection_edges_uv.clone();
-            if let Some(sess) = active_transform
-                && sess.deferred
-            {
-                sync_transform_selection_edges(c, doc, sess, &mut snap);
-            }
             snap.quick_mask_tiles = c.quick_mask_tiles.clone();
+            return snap;
         }
-    } else {
-        *gpu_cache = None;
+        if let Some(fl) = active_float
+            && fl.deferred
+            && can_gpu_float_preview(doc, fl)
+        {
+            let snap_active = ws_state.is_some_and(|ws| ws.snap_enabled && ws.show_guides);
+            sync_float_gpu_preview(c, doc, fl, &mut snap, snap_active);
+            c.revision = doc.revision;
+            return snap;
+        }
+        let overview_handle = if doc.view_mirror_h {
+            if c.mirrored_overview.as_ref().is_none_or(|(rev, _)| c.tile_handles.is_empty() && *rev != c.revision) {
+                let flipped = flip_rgba_horizontal(c.overview_width, c.overview_height, &c.checker_rgba);
+                let handle = make_sync_handle(c.overview_width, c.overview_height, &flipped);
+                c.mirrored_overview = Some((c.revision, handle));
+            }
+            c.mirrored_overview.as_ref().map_or_else(|| c.overview.clone(), |(_, h)| h.clone())
+        } else {
+            c.overview.clone()
+        };
+        snap.overview_handle = Some(overview_handle);
+        snap.overview_width = c.overview_width;
+        snap.overview_height = c.overview_height;
+        snap.selection_outline = c.selection_outline.clone();
+        snap.selection_edges_uv = c.selection_edges_uv.clone();
+        if let Some(sess) = active_transform
+            && sess.deferred
+        {
+            sync_transform_selection_edges(c, doc, sess, &mut snap);
+        }
+        snap.quick_mask_tiles = c.quick_mask_tiles.clone();
     }
     snap
 }
@@ -280,10 +399,17 @@ fn refresh_options_bar_from_session(
 ) {
     let ui = guard.slot::<UiState>().ok();
     let tr = |k: &str| ui.map_or_else(|| k.to_string(), |u| u.i18n.tr(u.locale, k));
-    let retouch = guard.slot::<RetouchState>().cloned().unwrap_or_default();
+    let default_retouch;
+    let retouch = match guard.slot::<RetouchState>() {
+        Ok(r) => r,
+        Err(_) => {
+            default_retouch = RetouchState::default();
+            &default_retouch
+        }
+    };
     snap.options_bar = build_options_bar(
         ws,
-        &retouch,
+        retouch,
         snap.active_doc.as_ref(),
         &docs.fonts.active_family,
         docs.right_flyout.as_deref(),
@@ -389,6 +515,7 @@ pub(crate) fn sync_stroke_canvas_only(
 
     if let Some(c) = gpu_cache.as_mut() {
         c.move_preview = None;
+        c.vector_edit_preview = None;
     }
     if let Some(sess) = active_transform {
         let live_preview = ws_state.is_none_or(|ws| ws.transform_live_preview);
@@ -544,6 +671,7 @@ fn patch_cached_gpu_doc(
     c.pixel_revision = doc.pixel_revision();
     c.channel_mask = doc.channel_mask;
     c.alpha_display_sig = alpha_display_signature(doc);
+    c.histogram = None;
     if c.tile_handles.is_empty() {
         c.mirrored_overview = None;
     }
@@ -678,7 +806,10 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
         channel_thumbs,
         move_preview: None,
         transform_preview: None,
+        vector_edit_preview: None,
         transform_sel_runs: None,
+        histogram: None,
+        color_range_handles: None,
         thumbs_dirty: false,
     }
 }
@@ -1055,6 +1186,68 @@ fn build_below_above_preview(
     (below_overview, below_tiles, above_quads)
 }
 
+/// Hot-path live GPU proxy quad for `PathSelect` node dragging (`<= 384 px` single quad).
+pub(crate) fn sync_path_edit_preview(
+    session: &SharedSession,
+    gpu_cache: &mut Option<CachedGpuDocument>,
+    snap: &mut PainterSnapshot,
+) {
+    let Ok(guard) = session.lock() else {
+        return;
+    };
+    let Ok(docs) = guard.slot::<PainterDocumentSlot>() else {
+        return;
+    };
+    let Some(doc) = docs.active_doc() else {
+        return;
+    };
+    let Ok(ws) = guard.slot::<PainterState>() else {
+        return;
+    };
+    let Some(sess) = ws.active_path_edit.as_ref().filter(|s| s.doc_id == doc.id) else {
+        if let Some(c) = gpu_cache.as_mut() {
+            c.vector_edit_preview = None;
+        }
+        return;
+    };
+    let Some(idx) = doc.layers.iter().position(|l| l.id == sess.layer_id) else {
+        return;
+    };
+    let layer = &doc.layers[idx];
+    let LayerKind::Vector(ref vec_data) = layer.kind else {
+        return;
+    };
+    let c = gpu_cache.get_or_insert_with(|| build_cached_gpu_doc(doc, ws.quick_mask));
+    let needs_build =
+        c.vector_edit_preview.as_ref().is_none_or(|vp| vp.doc_id != doc.id || vp.layer_id != sess.layer_id);
+    if needs_build {
+        let (below_overview, below_tiles, above_quads) = build_below_above_preview(doc, idx, None);
+        c.vector_edit_preview = Some(VectorEditGpuPreview {
+            doc_id: doc.id,
+            layer_id: sess.layer_id,
+            below_overview,
+            below_tiles,
+            above_quads,
+            layer_quad: None,
+        });
+    }
+    if let Some(vp) = c.vector_edit_preview.as_mut() {
+        let bounds = PixelRect::from_size(doc.size);
+        let dw = doc.size.width.max(1) as f32;
+        let dh = doc.size.height.max(1) as f32;
+        vp.layer_quad = vec_data.rasterize_proxy_rgba(bounds, 384).map(|(rect, pw, ph, rgba)| {
+            let handle = Handle::from_rgba(pw, ph, rgba);
+            let rect_uv = if doc.view_mirror_h {
+                [1.0 - (rect.x1 as f32 / dw), rect.y0 as f32 / dh, 1.0 - (rect.x0 as f32 / dw), rect.y1 as f32 / dh]
+            } else {
+                [rect.x0 as f32 / dw, rect.y0 as f32 / dh, rect.x1 as f32 / dw, rect.y1 as f32 / dh]
+            };
+            StageLayerQuad { handle, rect_uv, opacity: layer.opacity }
+        });
+        snap.overview_handle = Some(vp.below_overview.clone());
+    }
+}
+
 fn build_move_gpu_preview(doc: &PainterDocument, layer_id: u64) -> Option<MoveGpuPreview> {
     let idx = doc.layers.iter().position(|l| l.id == layer_id)?;
     let w = doc.size.width.max(1);
@@ -1406,6 +1599,9 @@ impl CachedGpuDocument {
                 nearest: tp.nearest,
             };
             return (&tp.below_tiles, Vec::new(), tp.above_quads.clone(), Some(quad));
+        }
+        if let Some(vp) = &self.vector_edit_preview {
+            return (&vp.below_tiles, vp.layer_quad.clone().into_iter().collect(), vp.above_quads.clone(), None);
         }
         let Some(mp) = &self.move_preview else {
             return (&self.tile_handles, Vec::new(), Vec::new(), None);

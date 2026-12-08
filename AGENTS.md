@@ -71,10 +71,33 @@
    - Tile-safe snapshot compositor: initialize working tile from current `target.tile`, read base from `pre_tile` only inside dirty rect (never wipe earlier dabs in the same tile).
    - Hoist `CoverageBuffer` tile lookup outside inner pixel loop; coalesce pointer moves & skip menu/thumb/histogram rebuilds during active stroke.
    - `5%` default spacing for hard-round presets; route Quick Mask & Layer Mask through `ActiveStrokeSession`; `draw_brush_cursor` respects `rotation + mirror_h`.
+7. **Dialog, Menu & Popover Contract** (Full checklist: [docs/UI_GUIDELINES.md](docs/UI_GUIDELINES.md) §2.5):
+   - **Placement & Anchor**: Open slightly above geometric center (`DialogMetrics::initial_top_left` optical center); remain **top-left anchored** on tab switches and bottom-right resize drags so Header and Tab strip never jump.
+   - **Small-Window & Smart Scroll (`640×420`)**: Dialogs MUST keep Titlebar + Tab strip + Footer buttons 100% intact (including with `error` banners or dense tabs/fields), shrinking/scrolling only the Body. Dialogs, Menus, Context Menus, and Popovers MUST shrink-to-fit with **zero spurious scrollbar** when space allows, and clamp + scroll cleanly when constrained.
+   - **Backdrop Lock & Parity**: Modal dialogs use an `opaque` backdrop locking all background UI (except canvas-interactive floating panels like `Refine Edge` / `Color Range`). Shared Viewer dialogs MUST verify parity across both `ui-iced` and `ui-egui`.
+   - **Verification Gate**: Verify every new/updated dialog or popover in `En` + `Vi`, `Dark` + `Light`, normal + compact (`640×420`) window sizes, and `error`/dense states.
 
 ---
 
-## 5. Code Quality, Workflow & Git Discipline
+## 5. Performance & Large-Image Invariants
+
+Design every new feature and interactive tool to obey these 5 invariants from day one:
+
+1. **Separate Hot-Path from Full `refresh_snapshot()`**:
+   - Continuous interactions (pointer drag, scrubber/slider drag, pan/zoom/rotate, selection/move/transform) MUST NOT call full `refresh_snapshot()` (never rebuild `MenuBar`, `Sidebar`, layer/channel thumbnails, or histogram on every frame).
+   - Coalesce pointer/slider events and update only the specific state/GPU slice that changed.
+2. **GPU-First Interactive Preview, CPU Commit Later**:
+   - Interactive transform/move/framing operations (Move, Transform, Crop, Selection Move, Marquee/Lasso/Shape/Gradient preview) MUST render live via GPU quads, UV offsets, or vector overlays during drag; rasterize or resample CPU pixels only on pointer release or `Commit`.
+3. **Dirty-Rect & Tile-Bounded (`256×256`)**:
+   - Every local pixel edit, composite, or GPU texture upload MUST be bounded to `dirty_rect` / touched `256×256` tiles. Never scan, clone, or re-upload the full canvas $O(W \times H)$ for local edits.
+4. **Viewport-Clipped / Proxy LOD for Heavy Live Previews**:
+   - Full-image $O(W \times H)$ effects (Filters, Adjustments, Color Range, Refine Edge) MUST run live slider previews on the visible viewport region or a downscaled proxy/mip (`choose_lod` / mip pyramid), running full-res whole-image processing only on `OK` / `Commit`.
+5. **No Large Buffers in `UiSnapshot` & Short `Session` Locks**:
+   - Keep GPU textures, mip caches, and thumbnails in revision-keyed / LRU caches in `L6`; never clone large pixel buffers on snapshot sync or hold `Mutex<Session>` across heavy work.
+
+---
+
+## 6. Code Quality, Workflow & Git Discipline
 
 - **Rust**: `edition = "2024"`, `unsafe_code = "forbid"`.
 - **Clippy workspace denies**: `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `unreachable`, `wildcard_imports`, `cognitive_complexity`, `too_many_arguments`.

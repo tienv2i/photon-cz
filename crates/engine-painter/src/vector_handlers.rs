@@ -1,7 +1,9 @@
 //! Shape, Pen, Vector Path, Type tool & Layer Rasterize command handlers (`L2`, zero GUI).
 
 use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, Rgba8};
+use photon_cz_engine_ui::{
+    ButtonVariant, DialogButton, DialogButtonSlot, DialogChoice, DialogFieldKind, DialogFieldSpec, Rgba8,
+};
 use serde_json::{Value, json};
 
 use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
@@ -79,42 +81,76 @@ pub fn handle_shape_create(session: &mut Session, args: &Value) -> Result<Value>
     let mut y1 =
         args.get("y1").and_then(Value::as_f64).ok_or_else(|| invalid("painter.shape.create", "missing `y1`"))?;
 
-    let ws = session.slot::<PainterState>()?.clone();
-    if ws.snap_enabled
-        && ws.show_guides
-        && let Ok(slot) = session.slot::<PainterDocumentSlot>()
-        && let Some(doc) = slot.active_doc()
-        && !doc.guides.is_empty()
-    {
-        (x0, y0) = snap_point_to_guides(x0, y0, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX);
-        (x1, y1) = snap_point_to_guides(x1, y1, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX);
-    }
-    let kind = args.get("kind").and_then(Value::as_str).and_then(ShapeKind::from_id).unwrap_or(ws.shape_kind);
-    let corner_radius = args.get("corner_radius").and_then(Value::as_f64).unwrap_or(f64::from(ws.shape_corner_radius));
-    let sides = args.get("sides").and_then(Value::as_u64).map_or(ws.shape_sides, |s| s as u32);
-    let star_ratio = args.get("star_ratio").and_then(Value::as_f64).unwrap_or(0.45);
-    let op = args.get("path_op").and_then(Value::as_str).and_then(PathOp::from_key).unwrap_or(ws.shape_path_op);
-    let fill_color = if args.get("fill_enabled").and_then(Value::as_bool).unwrap_or(ws.shape_fill_enabled)
-        && kind != ShapeKind::Line
-    {
-        Some(args.get("fill_color").and_then(parse_rgba).unwrap_or(ws.fg_color))
-    } else {
-        None
+    let (kind, corner_radius, sides, op, fill_color, stroke, add_to_active) = {
+        let ws = session.slot::<PainterState>()?;
+        if ws.snap_enabled
+            && ws.show_guides
+            && let Ok(slot) = session.slot::<PainterDocumentSlot>()
+            && let Some(doc) = slot.active_doc()
+            && !doc.guides.is_empty()
+        {
+            (x0, y0) = snap_point_to_guides(x0, y0, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX);
+            (x1, y1) = snap_point_to_guides(x1, y1, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX);
+        }
+        let kind = args.get("kind").and_then(Value::as_str).and_then(ShapeKind::from_id).unwrap_or(ws.shape_kind);
+        let corner_radius =
+            args.get("corner_radius").and_then(Value::as_f64).unwrap_or(f64::from(ws.shape_corner_radius));
+        let sides = args.get("sides").and_then(Value::as_u64).map_or(ws.shape_sides, |s| s as u32);
+        let op = args.get("path_op").and_then(Value::as_str).and_then(PathOp::from_key).unwrap_or(ws.shape_path_op);
+        let fill_color = if args.get("fill_enabled").and_then(Value::as_bool).unwrap_or(ws.shape_fill_enabled)
+            && kind != ShapeKind::Line
+        {
+            Some(args.get("fill_color").and_then(parse_rgba).unwrap_or(ws.fg_color))
+        } else {
+            None
+        };
+        let stroke_width = args.get("stroke_width").and_then(Value::as_f64).unwrap_or(f64::from(ws.shape_stroke_width));
+        let stroke_enabled = kind == ShapeKind::Line
+            || args.get("stroke_enabled").and_then(Value::as_bool).unwrap_or(ws.shape_stroke_enabled);
+        let stroke = stroke_enabled.then(|| ShapeStroke {
+            enabled: true,
+            width: stroke_width.max(1.0) as f32,
+            color: args.get("stroke_color").and_then(parse_rgba).unwrap_or(ws.bg_color),
+        });
+        let add_to_active = args.get("add_to_active").and_then(Value::as_bool).unwrap_or(ws.shape_add_to_active);
+        (kind, corner_radius, sides, op, fill_color, stroke, add_to_active)
     };
-    let stroke_width = args.get("stroke_width").and_then(Value::as_f64).unwrap_or(f64::from(ws.shape_stroke_width));
-    let stroke_enabled = kind == ShapeKind::Line
-        || args.get("stroke_enabled").and_then(Value::as_bool).unwrap_or(ws.shape_stroke_enabled);
-    let stroke = stroke_enabled.then(|| ShapeStroke {
-        enabled: true,
-        width: stroke_width.max(1.0) as f32,
-        color: args.get("stroke_color").and_then(parse_rgba).unwrap_or(ws.bg_color),
-    });
-    let add_to_active = args.get("add_to_active").and_then(Value::as_bool).unwrap_or(ws.shape_add_to_active);
+    let star_ratio = args.get("star_ratio").and_then(Value::as_f64).unwrap_or(0.45);
 
     let sub = build_shape_subpath(ShapeBuildSpec { kind, x0, y0, x1, y1, corner_radius, sides, star_ratio, op });
     let label = format!("{} Shape", kind.label());
     let (layer_id, subpath_count) = upsert_vector_subpath(session, sub, fill_color, stroke, &label, add_to_active)?;
     Ok(json!({ "layer_id": layer_id, "kind": kind.id(), "op": op.key(), "subpaths": subpath_count }))
+}
+
+fn subpath_dirty_rect(sub: &VectorSubpath, stroke: Option<ShapeStroke>, bounds: PixelRect) -> Option<PixelRect> {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for knot in &sub.knots {
+        for pt in [knot.anchor, knot.in_ctrl, knot.out_ctrl] {
+            min_x = min_x.min(pt[0]);
+            min_y = min_y.min(pt[1]);
+            max_x = max_x.max(pt[0]);
+            max_y = max_y.max(pt[1]);
+        }
+    }
+    if !min_x.is_finite() {
+        return None;
+    }
+    let pad = match stroke {
+        Some(s) if s.enabled => s.width.max(0.0).ceil() as i32 + 4,
+        _ => 4,
+    };
+    let rect = PixelRect::new(
+        (min_x.floor() as i32).saturating_sub(pad),
+        (min_y.floor() as i32).saturating_sub(pad),
+        (max_x.ceil() as i32).saturating_add(pad),
+        (max_y.ceil() as i32).saturating_add(pad),
+    )
+    .intersect(&bounds);
+    (!rect.is_empty()).then_some(rect)
 }
 
 fn upsert_vector_subpath(
@@ -125,29 +161,35 @@ fn upsert_vector_subpath(
     layer_name: &str,
     add_to_active: bool,
 ) -> Result<(u64, usize)> {
-    let slot = session.slot_mut::<PainterDocumentSlot>()?;
-    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let bounds = PixelRect::from_size(doc.size);
-    if add_to_active
-        && let Some(active_id) = doc.active_layer_id
-        && let Some(layer) = doc.layer_mut(active_id)
-        && !layer.locked
-        && let LayerKind::Vector(ref mut vec_data) = layer.kind
-    {
-        vec_data.path.subpaths.push(sub);
-        vec_data.rebuild_cache(bounds);
-        let count = vec_data.path.subpaths.len();
-        doc.touch();
-        return Ok((active_id, count));
-    }
-
-    let id = doc.alloc_layer_id();
-    let path = VectorPath { subpaths: vec![sub], fill_rule: FillRule::NonZero, inverted: false };
-    let data = VectorLayerData::new(path, fill_color, stroke, bounds);
-    doc.layers.push(LayerNode::new(id, format!("{layer_name} {id}"), LayerKind::Vector(data)));
-    doc.active_layer_id = Some(id);
-    doc.touch();
-    Ok((id, 1))
+    let (doc_id, rev, dirty, layer_id, count) = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let bounds = PixelRect::from_size(doc.size);
+        if add_to_active
+            && let Some(active_id) = doc.active_layer_id
+            && let Some(layer) = doc.layer_mut(active_id)
+            && !layer.locked
+            && let LayerKind::Vector(ref mut vec_data) = layer.kind
+        {
+            let dirty = subpath_dirty_rect(&sub, vec_data.stroke, bounds);
+            vec_data.path.subpaths.push(sub);
+            vec_data.rebuild_cache(bounds);
+            let count = vec_data.path.subpaths.len();
+            doc.touch();
+            (doc.id, doc.revision, dirty, active_id, count)
+        } else {
+            let dirty = subpath_dirty_rect(&sub, stroke, bounds);
+            let id = doc.alloc_layer_id();
+            let path = VectorPath { subpaths: vec![sub], fill_rule: FillRule::NonZero, inverted: false };
+            let data = VectorLayerData::new(path, fill_color, stroke, bounds);
+            doc.layers.push(LayerNode::new(id, format!("{layer_name} {id}"), LayerKind::Vector(data)));
+            doc.active_layer_id = Some(id);
+            doc.touch();
+            (doc.id, doc.revision, dirty, id, 1)
+        }
+    };
+    session.slot_mut::<PainterState>()?.record_dirty(doc_id, rev, dirty);
+    Ok((layer_id, count))
 }
 
 pub fn handle_pen_begin(session: &mut Session, args: &Value) -> Result<Value> {
@@ -208,16 +250,19 @@ pub fn handle_pen_close(session: &mut Session, args: &Value) -> Result<Value> {
     if pen_pts.len() < 2 {
         return Err(invalid("painter.pen.close", "pen path needs at least 2 anchor points"));
     }
-    let ws = session.slot::<PainterState>()?.clone();
+    let (path_op, fill, stroke, add_to_active) = {
+        let ws = session.slot::<PainterState>()?;
+        let fill = if closed && ws.shape_fill_enabled { Some(ws.fg_color) } else { None };
+        let stroke = (!closed || ws.shape_stroke_enabled).then(|| ShapeStroke {
+            enabled: true,
+            width: ws.shape_stroke_width.max(1.5),
+            color: if closed { ws.bg_color } else { ws.fg_color },
+        });
+        (ws.shape_path_op, fill, stroke, ws.shape_add_to_active)
+    };
     let knots = pen_pts.into_iter().map(|[x, y]| VectorKnot::corner(x, y)).collect();
-    let sub = VectorSubpath { knots, closed, op: ws.shape_path_op };
-    let fill = if closed && ws.shape_fill_enabled { Some(ws.fg_color) } else { None };
-    let stroke = (!closed || ws.shape_stroke_enabled).then(|| ShapeStroke {
-        enabled: true,
-        width: ws.shape_stroke_width.max(1.5),
-        color: if closed { ws.bg_color } else { ws.fg_color },
-    });
-    let (layer_id, _) = upsert_vector_subpath(session, sub, fill, stroke, "Pen Path", ws.shape_add_to_active)?;
+    let sub = VectorSubpath { knots, closed, op: path_op };
+    let (layer_id, _) = upsert_vector_subpath(session, sub, fill, stroke, "Pen Path", add_to_active)?;
     Ok(json!({ "layer_id": layer_id, "closed": closed }))
 }
 
@@ -444,8 +489,12 @@ pub fn handle_dialog_type(session: &mut Session, args: &Value) -> Result<Value> 
             key: "align".to_string(),
             label: "Alignment".to_string(),
             label_key: Some("painter.type.align".to_string()),
-            kind: DialogFieldKind::Select {
-                options: vec!["Left".to_string(), "Center".to_string(), "Right".to_string()],
+            kind: DialogFieldKind::LocalizedSelect {
+                options: vec![
+                    DialogChoice { value: "Left".to_string(), label: "painter.type.align.left".to_string() },
+                    DialogChoice { value: "Center".to_string(), label: "painter.type.align.center".to_string() },
+                    DialogChoice { value: "Right".to_string(), label: "painter.type.align.right".to_string() },
+                ],
             },
             disabled: false,
         },

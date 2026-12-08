@@ -52,9 +52,14 @@ impl PainterApp {
                 if self.open_menu_id.is_some() && self.open_menu_id.as_deref() != Some(&id) {
                     self.tab_context_menu = None;
                     self.layer_context_menu = None;
-                    self.open_menu_id = Some(id);
+                    self.open_menu_id = Some(id.clone());
                     self.hovered_submenu_id = None;
-                    self.refresh_snapshot();
+                    self.snapshot.tab_context_menu = None;
+                    self.snapshot.tab_context_items.clear();
+                    self.snapshot.layer_context_menu = None;
+                    self.snapshot.layer_context_items.clear();
+                    self.snapshot.open_menu_id = Some(id);
+                    self.snapshot.hovered_submenu_id = None;
                 }
                 Task::none()
             }
@@ -67,8 +72,8 @@ impl PainterApp {
             }
             StudioEvent::HoverSubmenu(sub) => {
                 if self.hovered_submenu_id != sub {
-                    self.hovered_submenu_id = sub;
-                    self.refresh_snapshot();
+                    self.hovered_submenu_id = sub.clone();
+                    self.snapshot.hovered_submenu_id = sub;
                 }
                 Task::none()
             }
@@ -213,9 +218,8 @@ impl PainterApp {
             StudioEvent::SelectTool(id) => self.select_tool_item(id, None),
             StudioEvent::SelectToolItem { id, sub_mode } => self.select_tool_item(id, sub_mode),
             StudioEvent::ToggleToolFlyout(id) => {
-                let top_inset = self.chrome.active_top_inset(false);
                 self.open_tool_flyout_anchor_y =
-                    if id.is_some() { self.window_pointer.map(|p| (p.y - top_inset).max(0.0)) } else { None };
+                    if id.is_some() { self.window_pointer.map(|p| p.y.max(0.0)) } else { None };
                 self.open_tool_flyout_id = id;
                 self.refresh_snapshot();
                 Task::none()
@@ -465,10 +469,7 @@ impl PainterApp {
             StudioEvent::OpenDocTabMenu(id) => {
                 self.open_menu_id = None;
                 self.hovered_submenu_id = None;
-                let top_inset = self.chrome.active_top_inset(false);
-                let anchor = self
-                    .window_pointer
-                    .map_or(Point::new(160.0, 96.0), |p| Point::new(p.x, (p.y - top_inset).max(0.0)));
+                let anchor = self.window_pointer.map_or(Point::new(160.0, 96.0), |p| Point::new(p.x, p.y.max(0.0)));
                 self.tab_context_menu = Some((id, anchor));
                 self.refresh_snapshot();
                 Task::none()
@@ -582,10 +583,7 @@ impl PainterApp {
                 self.open_menu_id = None;
                 self.hovered_submenu_id = None;
                 self.tab_context_menu = None;
-                let top_inset = self.chrome.active_top_inset(false);
-                let anchor = self
-                    .window_pointer
-                    .map_or(Point::new(1100.0, 420.0), |p| Point::new(p.x, (p.y - top_inset).max(0.0)));
+                let anchor = self.window_pointer.map_or(Point::new(1100.0, 420.0), |p| Point::new(p.x, p.y.max(0.0)));
                 self.layer_context_menu = Some((id, anchor));
                 self.refresh_snapshot();
             }

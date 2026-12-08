@@ -160,3 +160,21 @@ fn picker_commands_are_registered_for_cli_and_leave_no_history_step() -> Result<
     assert!(session.execute(CommandInvocation::new("engine.history.undo", json!({}))).is_err());
     Ok(())
 }
+
+#[test]
+fn switching_color_model_without_color_change_updates_model_and_channels() -> Result<()> {
+    let mut session = boot();
+    open(&mut session, "fg", json!({}))?;
+    for target in ["rgb", "cmyk", "lab", "oklch", "hsb"] {
+        let out = session.execute(CommandInvocation::new("painter.colorPicker.set", json!({ "model": target })))?;
+        assert_eq!(out.data.get("model").and_then(Value::as_str), Some(target));
+        let ui = session.slot::<UiState>()?;
+        let dialog = ui.dialogs.last().ok_or_else(|| EngineError::Failed("no dialog".into()))?;
+        assert_eq!(dialog.fields.get("model").and_then(Value::as_str), Some(target));
+        assert_eq!(
+            dialog.fields.get("model_values").and_then(|v| v.get("model")).and_then(Value::as_str),
+            Some(target)
+        );
+    }
+    Ok(())
+}

@@ -94,12 +94,13 @@ pub fn run_with_options(
         Box::new(move |cc| {
             install_noto_sans_only(&cc.egui_ctx);
             let initial_scale = effective_ui_scale_multiplier();
-            if (initial_scale - 1.0).abs() > 0.001 {
-                cc.egui_ctx.set_zoom_factor(initial_scale);
-            }
+            let system_scale_slot = Arc::new(Mutex::new(initial_scale));
+            let watcher_scale = Arc::clone(&system_scale_slot);
             let scale_ctx = cc.egui_ctx.clone();
             let font_scale_watcher = spawn_wayland_font_scale_watcher(move |scale| {
-                scale_ctx.set_zoom_factor(scale);
+                if let Ok(mut guard) = watcher_scale.lock() {
+                    *guard = scale;
+                }
                 scale_ctx.request_repaint();
             });
             let app_icon_tex = decoded_icon.as_ref().map(|(w, h, rgba)| {
@@ -120,6 +121,7 @@ pub fn run_with_options(
                 start_time,
                 bench_exit,
                 font_scale_watcher,
+                system_scale_slot,
                 chrome,
                 app_icon_tex,
             );
@@ -136,6 +138,8 @@ struct EguiViewerApp {
     last_title: String,
     _control_server: Option<LiveControlServer>,
     _font_scale_watcher: Option<FontScaleWatcher>,
+    system_scale: Arc<Mutex<f32>>,
+    applied_scale: f32,
     chrome: WindowChromeConfig,
     app_icon_tex: Option<egui::TextureHandle>,
     tiled_pool: TiledViewportPool,
@@ -154,6 +158,7 @@ struct EguiViewerApp {
     bench_reported: bool,
     frame_count: u32,
     applied_theme: Option<UiThemeMode>,
+    applied_appearance: Option<photon_cz_engine::UiAppearance>,
 }
 
 impl EguiViewerApp {
@@ -168,6 +173,7 @@ impl EguiViewerApp {
         start_time: Instant,
         bench_exit: bool,
         font_scale_watcher: Option<FontScaleWatcher>,
+        system_scale: Arc<Mutex<f32>>,
         chrome: WindowChromeConfig,
         app_icon_tex: Option<egui::TextureHandle>,
     ) -> Self {
@@ -202,6 +208,8 @@ impl EguiViewerApp {
             last_title,
             _control_server: server,
             _font_scale_watcher: font_scale_watcher,
+            system_scale,
+            applied_scale: 0.0,
             chrome,
             app_icon_tex,
             tiled_pool: TiledViewportPool::default(),
@@ -220,6 +228,7 @@ impl EguiViewerApp {
             bench_reported: false,
             frame_count: 0,
             applied_theme: None,
+            applied_appearance: None,
         }
     }
 
@@ -467,8 +476,18 @@ impl eframe::App for EguiViewerApp {
             self.last_title = next_title.clone();
             ctx.send_viewport_cmd(ViewportCommand::Title(next_title));
         }
-        let tokens = ThemeTokens::from_mode(self.snapshot.ui.theme);
-        if self.applied_theme != Some(self.snapshot.ui.theme) {
+        let appearance = self.snapshot.ui.appearance;
+        let tokens = ThemeTokens::from_appearance(self.snapshot.ui.theme, appearance);
+        let sys_scale = self.system_scale.lock().map_or(1.0, |g| *g);
+        let desired_scale = photon_cz_ui_kit::resolve_ui_scale(appearance.ui_scale, sys_scale);
+        if (desired_scale - self.applied_scale).abs() > 0.001 {
+            ctx.set_zoom_factor(desired_scale);
+            self.applied_scale = desired_scale;
+        }
+        if self.applied_appearance.map(|a| a.font_family) != Some(appearance.font_family) {
+            theme::install_ui_fonts(&ctx, appearance.font_family);
+        }
+        if self.applied_theme != Some(self.snapshot.ui.theme) || self.applied_appearance != Some(appearance) {
             tokens.apply(&ctx);
             let sys_theme = match self.snapshot.ui.theme {
                 UiThemeMode::Light => egui::SystemTheme::Light,
@@ -476,6 +495,7 @@ impl eframe::App for EguiViewerApp {
             };
             ctx.send_viewport_cmd(ViewportCommand::SetTheme(sys_theme));
             self.applied_theme = Some(self.snapshot.ui.theme);
+            self.applied_appearance = Some(appearance);
         }
 
         self.handle_shortcuts(&ctx);

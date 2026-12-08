@@ -76,6 +76,9 @@ pub const VIEWER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("viewer.print.printer", "Printer Queue", "Máy in"),
     ("viewer.print.paper", "Paper Size", "Khổ giấy"),
     ("viewer.print.fit", "Page Fit", "Tỉ lệ trang"),
+    ("viewer.print.fit.contain", "Contain", "Vừa trang"),
+    ("viewer.print.fit.cover", "Cover", "Lấp đầy trang"),
+    ("viewer.print.fit.actual", "Actual Size", "Kích thước thật"),
     ("viewer.print.copies", "Copies", "Số bản"),
     (
         "viewer.print.sent",
@@ -113,6 +116,12 @@ pub const VIEWER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("viewer.field.mouse", "Mouse", "Chuột"),
     ("viewer.field.toolbar", "Toolbar", "Thanh công cụ"),
     ("viewer.field.cli", "CLI", "CLI"),
+    ("viewer.help.mouse", "Scroll wheel: Zoom | Left-drag: Pan", "Cuộn chuột: Phóng/Thu | Kéo chuột trái: Di chuyển"),
+    (
+        "viewer.help.toolbar",
+        "Open, Export, Print, Settings, Zoom +/-/100%/Fit, Prev/Play/Next, Rotate L/R/0°, Film Strip, Full Screen",
+        "Mở, Xuất ảnh, In, Cài đặt, Phóng +/Thu -/100%/Vừa khung, Trước/Phát/Sau, Xoay Trái/Phải/0°, Dải ảnh, Toàn màn hình",
+    ),
 ];
 
 pub fn install_translations(catalog: &mut I18nCatalog) {

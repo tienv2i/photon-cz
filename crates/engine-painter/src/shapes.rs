@@ -205,12 +205,150 @@ impl VectorLayerData {
         data
     }
 
+    /// Tight bounding box of this vector path (padded for stroke + AA), intersected with `doc_bounds`.
+    pub fn tight_bounds(&self, doc_bounds: PixelRect) -> Option<PixelRect> {
+        if self.path.inverted {
+            return (!doc_bounds.is_empty()).then_some(doc_bounds);
+        }
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        for sub in &self.path.subpaths {
+            for k in &sub.knots {
+                for pt in [k.anchor, k.in_ctrl, k.out_ctrl] {
+                    min_x = min_x.min(pt[0]);
+                    min_y = min_y.min(pt[1]);
+                    max_x = max_x.max(pt[0]);
+                    max_y = max_y.max(pt[1]);
+                }
+            }
+        }
+        if !min_x.is_finite() {
+            return None;
+        }
+        let pad = self.stroke.filter(|s| s.enabled && s.width > 0.0).map_or(4, |s| s.width.ceil() as i32 + 4);
+        let raw = PixelRect::new(
+            (min_x.floor() as i32) - pad,
+            (min_y.floor() as i32) - pad,
+            (max_x.ceil() as i32) + pad,
+            (max_y.ceil() as i32) + pad,
+        );
+        let clipped = raw.intersect(&doc_bounds);
+        (!clipped.is_empty()).then_some(clipped)
+    }
+
+    /// Fast downscaled RGBA proxy rasterizer for live interactive node dragging (`<= max_edge` px).
+    /// Zero `TiledSurface` allocations; returns `(doc_bbox, proxy_w, proxy_h, rgba8)`.
+    pub fn rasterize_proxy_rgba(&self, doc_bounds: PixelRect, max_edge: u32) -> Option<(PixelRect, u32, u32, Vec<u8>)> {
+        let bbox = self.tight_bounds(doc_bounds)?;
+        let bw = bbox.width().max(1) as f64;
+        let bh = bbox.height().max(1) as f64;
+        let scale = (bw.max(bh) / f64::from(max_edge.max(1))).max(1.0);
+        let inv = 1.0 / scale;
+        let pw = (bw * inv).ceil().max(1.0) as u32;
+        let ph = (bh * inv).ceil().max(1.0) as u32;
+        let proxy_rect = PixelRect::new(0, 0, pw as i32, ph as i32);
+
+        let scaled_path = VectorPath {
+            subpaths: self
+                .path
+                .subpaths
+                .iter()
+                .map(|sub| VectorSubpath {
+                    knots: sub
+                        .knots
+                        .iter()
+                        .map(|k| VectorKnot {
+                            anchor: [
+                                (k.anchor[0] - f64::from(bbox.x0)) * inv,
+                                (k.anchor[1] - f64::from(bbox.y0)) * inv,
+                            ],
+                            in_ctrl: [
+                                (k.in_ctrl[0] - f64::from(bbox.x0)) * inv,
+                                (k.in_ctrl[1] - f64::from(bbox.y0)) * inv,
+                            ],
+                            out_ctrl: [
+                                (k.out_ctrl[0] - f64::from(bbox.x0)) * inv,
+                                (k.out_ctrl[1] - f64::from(bbox.y0)) * inv,
+                            ],
+                            smooth: k.smooth,
+                        })
+                        .collect(),
+                    closed: sub.closed,
+                    op: sub.op,
+                })
+                .collect(),
+            fill_rule: self.path.fill_rule,
+            inverted: self.path.inverted,
+        };
+
+        let len = (pw as usize) * (ph as usize);
+        let mut rgba = vec![0u8; len * 4];
+        if let Some(fill) = self.fill_color
+            && fill.a > 0
+            && !scaled_path.subpaths.is_empty()
+        {
+            let cov = scaled_path.compile_fill_rasterizer(DEFAULT_FLATTEN_TOL).render(proxy_rect);
+            let fa = f32::from(fill.a);
+            for (i, &a) in cov.iter().enumerate() {
+                if a <= 1e-4 {
+                    continue;
+                }
+                let alpha = if a >= 1.0 - 1e-4 { fill.a } else { (fa * a.clamp(0.0, 1.0)).round() as u8 };
+                if alpha > 0 {
+                    let off = i * 4;
+                    rgba[off] = fill.r;
+                    rgba[off + 1] = fill.g;
+                    rgba[off + 2] = fill.b;
+                    rgba[off + 3] = alpha;
+                }
+            }
+        }
+        if let Some(stroke) = self.stroke
+            && stroke.enabled
+            && stroke.width > 0.0
+            && stroke.color.a > 0
+            && !scaled_path.subpaths.is_empty()
+        {
+            let sw = (f64::from(stroke.width) * inv).max(1.0);
+            let cov = scaled_path.compile_stroke_rasterizer(sw, DEFAULT_FLATTEN_TOL).render(proxy_rect);
+            let sa_base = f32::from(stroke.color.a) / 255.0;
+            for (i, &a) in cov.iter().enumerate() {
+                if a <= 1e-4 {
+                    continue;
+                }
+                let sa = (sa_base * a.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                let off = i * 4;
+                let da = f32::from(rgba[off + 3]) / 255.0;
+                let out_a = sa + da * (1.0 - sa);
+                if out_a > 1e-5 {
+                    let inv_a = 1.0 / out_a;
+                    rgba[off] = ((f32::from(stroke.color.r) * sa + f32::from(rgba[off]) * da * (1.0 - sa)) * inv_a)
+                        .round() as u8;
+                    rgba[off + 1] = ((f32::from(stroke.color.g) * sa + f32::from(rgba[off + 1]) * da * (1.0 - sa))
+                        * inv_a)
+                        .round() as u8;
+                    rgba[off + 2] = ((f32::from(stroke.color.b) * sa + f32::from(rgba[off + 2]) * da * (1.0 - sa))
+                        * inv_a)
+                        .round() as u8;
+                    rgba[off + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+        Some((bbox, pw, ph, rgba))
+    }
+
     pub fn rebuild_cache(&mut self, doc_bounds: PixelRect) {
+        let Some(render_bounds) = self.tight_bounds(doc_bounds) else {
+            self.cache = TiledSurface::empty();
+            return;
+        };
         let mut out = if let Some(fill) = self.fill_color
             && fill.a > 0
             && !self.path.subpaths.is_empty()
         {
-            self.path.compile_fill_rasterizer(DEFAULT_FLATTEN_TOL).render_to_surface(doc_bounds, fill)
+            self.path.compile_fill_rasterizer(DEFAULT_FLATTEN_TOL).render_to_surface(render_bounds, fill)
         } else {
             TiledSurface::empty()
         };
@@ -224,8 +362,8 @@ impl VectorLayerData {
             let stroke_surf = self
                 .path
                 .compile_stroke_rasterizer(f64::from(stroke.width), DEFAULT_FLATTEN_TOL)
-                .render_to_surface(doc_bounds, stroke.color);
-            overlay_surface(&mut out, &stroke_surf, doc_bounds);
+                .render_to_surface(render_bounds, stroke.color);
+            overlay_surface(&mut out, &stroke_surf, render_bounds);
         }
         self.cache = out;
     }

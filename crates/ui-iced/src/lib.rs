@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use iced::futures::Stream;
 use iced::futures::sink::SinkExt;
-use iced::widget::column;
 use iced::widget::image::Handle;
+use iced::widget::{column, container, mouse_area, opaque, space, stack};
 use iced::{
     Element, Event, Length, Point, Size, Subscription, Task, Theme, clipboard, event, keyboard, mouse, stream, window,
 };
@@ -25,9 +25,10 @@ use photon_cz_engine::{
 };
 use photon_cz_system_dialog::{SystemDialogKind, SystemDialogManager, SystemDialogSpec, run_open_file_async};
 use photon_cz_ui_iced_kit::{
-    AppIconKind, DebugScreenshotOutcome, KitEvent, WindowChromeConfig, app_icon_handle, app_window_icon,
-    capture_window_screenshot_task, detect_window_chrome_config, effective_ui_scale_multiplier,
-    handle_window_chrome_event, system_font_scale_subscription, theme::ThemeTokens, wrap_with_window_chrome,
+    ADWAITA_SANS_REGULAR, AppIconKind, DebugScreenshotOutcome, KitEvent, NOTO_SERIF_REGULAR, WindowChromeConfig,
+    app_icon_handle, app_window_icon, capture_window_screenshot_task, detect_window_chrome_config,
+    effective_ui_scale_multiplier, handle_window_chrome_event, resolve_ui_scale, system_font_scale_subscription,
+    theme::ThemeTokens, ui_font, wrap_with_window_chrome,
 };
 pub use photon_cz_ui_iced_kit::{DEFAULT_FONT, NOTO_SANS_REGULAR, image_stage, kit, pill, theme};
 use photon_cz_ui_kit::{
@@ -78,6 +79,11 @@ pub fn run_gui(
             guard.execute_from(CommandSource::Cli, CommandInvocation::new("viewer.openFile", json!({ "path": path })));
     }
 
+    let boot_font = session
+        .lock()
+        .ok()
+        .and_then(|g| g.slot::<photon_cz_engine::UiState>().ok().map(|u| u.appearance.font_family))
+        .unwrap_or_default();
     iced::daemon(
         move || {
             GuiApp::boot(
@@ -95,7 +101,9 @@ pub fn run_gui(
         GuiApp::view,
     )
     .font(NOTO_SANS_REGULAR)
-    .default_font(DEFAULT_FONT)
+    .font(ADWAITA_SANS_REGULAR)
+    .font(NOTO_SERIF_REGULAR)
+    .default_font(ui_font(boot_font))
     .title(GuiApp::title)
     .theme(GuiApp::theme)
     .scale_factor(GuiApp::scale_factor)
@@ -129,7 +137,7 @@ struct GuiApp {
     canvas_pointer: Option<Point>,
     dialog_dragging: bool,
     dialog_drag_cursor: Option<Point>,
-    dialog_offset: [f32; 2],
+    dialog_pos: Option<[f32; 2]>,
     dialog_resizing: bool,
     dialog_resize_cursor: Option<Point>,
     dialog_size: Option<[f32; 2]>,
@@ -159,7 +167,7 @@ impl GuiApp {
     ) -> (Self, Task<UiMessage>) {
         let snapshot = session.lock().map_or_else(
             |_| UiSnapshot::default(),
-            |g| UiSnapshot::from_session(&g, None, BTreeMap::new(), &BTreeMap::new(), None, [0.0, 0.0], None),
+            |g| UiSnapshot::from_session(&g, None, BTreeMap::new(), &BTreeMap::new(), None, None, None),
         );
         let decode_ms = (has_initial_file && snapshot.viewer.load_status == LoadStatus::Ready)
             .then(|| start_time.elapsed().as_secs_f64() * 1000.0);
@@ -201,7 +209,7 @@ impl GuiApp {
             canvas_pointer: None,
             dialog_dragging: false,
             dialog_drag_cursor: None,
-            dialog_offset: [0.0, 0.0],
+            dialog_pos: None,
             dialog_resizing: false,
             dialog_resize_cursor: None,
             dialog_size: None,
@@ -225,11 +233,11 @@ impl GuiApp {
     }
 
     fn theme(&self, _native_id: window::Id) -> Theme {
-        ThemeTokens::from_mode(self.snapshot.ui.theme).to_iced_theme()
+        ThemeTokens::from_appearance(self.snapshot.ui.theme, self.snapshot.ui.appearance).to_iced_theme()
     }
 
     fn scale_factor(&self, _native_id: window::Id) -> f32 {
-        self.ui_scale_factor
+        resolve_ui_scale(self.snapshot.ui.appearance.ui_scale, self.ui_scale_factor)
     }
 
     fn subscription(&self) -> Subscription<UiMessage> {
@@ -502,7 +510,7 @@ impl GuiApp {
     }
 
     fn view(&self, native_id: window::Id) -> Element<'_, UiMessage> {
-        let tokens = ThemeTokens::from_mode(self.snapshot.ui.theme);
+        let tokens = ThemeTokens::from_appearance(self.snapshot.ui.theme, self.snapshot.ui.appearance);
         let logical_id = 1;
         let top_inset = self.chrome.active_top_inset(self.snapshot.viewer.fullscreen);
         let content_window_size = Size::new(self.window_size.width, (self.window_size.height - top_inset).max(100.0));
@@ -529,16 +537,19 @@ impl GuiApp {
                 main_layout.push(kit::divider(tokens)).push(components::status_bar::view(tokens, &self.snapshot));
         }
 
-        let content: Element<'_, UiMessage> =
-            if let Some(dialog) = components::dialog_host::view(tokens, &self.snapshot, logical_id) {
-                kit::modal_overlay(
-                    tokens,
-                    main_layout.into(),
-                    dialog,
-                    self.snapshot.dialog_offset,
-                    self.snapshot.dialog_size,
-                )
-            } else if let Some(anchor) = self.snapshot.context_menu {
+        let content: Element<'_, UiMessage> = if let Some(dialog) =
+            components::dialog_host::view(tokens, &self.snapshot, logical_id, content_window_size)
+        {
+            kit::modal_overlay(
+                tokens,
+                main_layout.into(),
+                dialog,
+                self.snapshot.dialog_pos,
+                self.snapshot.dialog_size,
+                content_window_size,
+            )
+        } else {
+            let base: Element<'_, UiMessage> = if let Some(anchor) = self.snapshot.context_menu {
                 let entries = build_canvas_context_menu(
                     &self.snapshot.ui,
                     self.snapshot.viewer.image.is_some(),
@@ -556,6 +567,22 @@ impl GuiApp {
             } else {
                 main_layout.into()
             };
+            if self.system_dialogs.is_open() {
+                let lock_shield: Element<'_, UiMessage> = opaque(
+                    mouse_area(
+                        container(space())
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .style(move |_| tokens.backdrop_style()),
+                    )
+                    .on_press(UiMessage::Kit(KitEvent::CloseContextMenu))
+                    .on_right_press(UiMessage::Kit(KitEvent::CloseContextMenu)),
+                );
+                stack![base, lock_shield].width(Length::Fill).height(Length::Fill).into()
+            } else {
+                base
+            }
+        };
 
         let body = kit::themed_shell(tokens, content);
         wrap_with_window_chrome(
@@ -590,38 +617,43 @@ impl GuiApp {
             json!({ "delta": wheel_delta, "canvas_size": canvas_size })
         };
         let cmd = CommandInvocation::new("viewer.zoom.step", params);
-        self.dispatch_gui("win:1".to_string(), "canvas.scroll".to_string(), cmd)
+        self.dispatch_view_only("win:1".to_string(), "canvas.scroll".to_string(), cmd)
     }
 
     fn handle_global_pointer_move(&mut self, pos: Point) -> Task<UiMessage> {
+        let top_inset = self.chrome.active_top_inset(self.snapshot.viewer.fullscreen);
+        let avail = [self.window_size.width.max(200.0), (self.window_size.height - top_inset).max(160.0)];
         if self.dialog_resizing {
             if let Some(prev) = self.dialog_resize_cursor.replace(pos) {
-                let m = DialogMetrics::from_tokens(&ThemeTokens::from_mode(self.snapshot.ui.theme).raw);
-                let avail = [self.window_size.width, self.window_size.height];
-                let [cur_w, cur_h] = self.dialog_size.unwrap_or([m.card_width, 320.0]);
-                let [next_w, next_h] = m.clamp_size(avail, [cur_w + pos.x - prev.x, cur_h + pos.y - prev.y]);
-                self.dialog_offset = m.clamp_offset(
-                    avail,
-                    [next_w, next_h],
-                    [self.dialog_offset[0] + (next_w - cur_w) * 0.5, self.dialog_offset[1] + (next_h - cur_h) * 0.5],
+                let m = DialogMetrics::from_tokens(
+                    &ThemeTokens::from_appearance(self.snapshot.ui.theme, self.snapshot.ui.appearance).raw,
                 );
+                let [cur_w, cur_h] = self.dialog_size.unwrap_or([m.card_width.min(avail[0] - 24.0), 320.0]);
+                let anchor = self.dialog_pos.unwrap_or_else(|| m.initial_top_left(avail, [cur_w, cur_h]));
+                let max_from_pos = [(avail[0] - anchor[0] - 12.0).max(160.0), (avail[1] - anchor[1] - 12.0).max(120.0)];
+                let [next_w, next_h] = m.clamp_size(
+                    [max_from_pos[0] + 24.0, max_from_pos[1] + 24.0],
+                    [cur_w + pos.x - prev.x, cur_h + pos.y - prev.y],
+                );
+                self.dialog_pos = Some(anchor);
                 self.dialog_size = Some([next_w, next_h]);
-                self.snapshot.dialog_offset = self.dialog_offset;
+                self.snapshot.dialog_pos = self.dialog_pos;
                 self.snapshot.dialog_size = self.dialog_size;
             }
             return Task::none();
         }
         if self.dialog_dragging {
             if let Some(prev) = self.dialog_drag_cursor.replace(pos) {
-                let m = DialogMetrics::from_tokens(&ThemeTokens::from_mode(self.snapshot.ui.theme).raw);
-                let avail = [self.window_size.width, self.window_size.height];
-                let card_size = self.dialog_size.unwrap_or([m.card_width, 260.0]);
-                self.dialog_offset = m.clamp_offset(
-                    avail,
-                    card_size,
-                    [self.dialog_offset[0] + pos.x - prev.x, self.dialog_offset[1] + pos.y - prev.y],
+                let m = DialogMetrics::from_tokens(
+                    &ThemeTokens::from_appearance(self.snapshot.ui.theme, self.snapshot.ui.appearance).raw,
                 );
-                self.snapshot.dialog_offset = self.dialog_offset;
+                let [cap_w, cap_h] = m.max_viewport_size(avail);
+                let card_w = self.dialog_size.map_or(m.card_width.min(cap_w), |s| s[0]);
+                let card_h = self.dialog_size.map_or(m.min_height.min(cap_h), |s| s[1]);
+                let cur = self.dialog_pos.unwrap_or_else(|| m.initial_top_left(avail, [card_w, cap_h.min(440.0)]));
+                self.dialog_pos =
+                    Some(m.clamp_top_left(avail, [card_w, card_h], [cur[0] + pos.x - prev.x, cur[1] + pos.y - prev.y]));
+                self.snapshot.dialog_pos = self.dialog_pos;
             }
             return Task::none();
         }
@@ -638,7 +670,7 @@ impl GuiApp {
         }
         let cmd =
             CommandInvocation::new("viewer.pan.by", json!({ "dx": dx, "dy": dy, "canvas_size": self.canvas_size() }));
-        self.dispatch_gui("win:1".to_string(), "canvas.drag".to_string(), cmd)
+        self.dispatch_view_only("win:1".to_string(), "canvas.drag".to_string(), cmd)
     }
 
     fn start_control_server(&mut self, tx: iced::futures::channel::mpsc::Sender<u64>) -> Task<UiMessage> {
@@ -671,6 +703,22 @@ impl GuiApp {
         self.sync_from_engine()
     }
 
+    fn dispatch_view_only(&mut self, window_id: String, control_id: String, cmd: CommandInvocation) -> Task<UiMessage> {
+        if let Ok(mut guard) = self.session.lock() {
+            let _ = guard.execute_from(CommandSource::Gui { window_id, control_id }, cmd);
+            self.snapshot.revision = guard.revision();
+            if let Ok(viewer) = guard.slot::<photon_cz_engine::ViewerState>() {
+                self.snapshot.viewer.zoom = viewer.zoom;
+                self.snapshot.viewer.fit_mode = viewer.fit_mode;
+                self.snapshot.viewer.pan = viewer.pan;
+                self.snapshot.viewer.last_canvas_size = viewer.last_canvas_size;
+            }
+        }
+        self.update_visible_tiles();
+        self.snapshot.tile_handles = self.tile_handles.clone();
+        Task::none()
+    }
+
     fn sync_from_engine(&mut self) -> Task<UiMessage> {
         let prev_handle = self
             .snapshot
@@ -690,12 +738,20 @@ impl GuiApp {
             }
             if next_dialog_id != self.last_dialog_id {
                 self.last_dialog_id = next_dialog_id;
-                self.dialog_offset = [0.0, 0.0];
                 self.dialog_dragging = false;
                 self.dialog_drag_cursor = None;
                 self.dialog_resizing = false;
                 self.dialog_resize_cursor = None;
                 self.dialog_size = None;
+                self.dialog_pos = next_dialog_id.map(|_| {
+                    let m = DialogMetrics::from_tokens(
+                        &ThemeTokens::from_appearance(self.snapshot.ui.theme, self.snapshot.ui.appearance).raw,
+                    );
+                    let top_inset = self.chrome.active_top_inset(self.snapshot.viewer.fullscreen);
+                    let avail = [self.window_size.width.max(200.0), (self.window_size.height - top_inset).max(160.0)];
+                    let [cap_w, cap_h] = m.max_viewport_size(avail);
+                    m.initial_top_left(avail, [m.card_width.min(cap_w), cap_h.min(440.0)])
+                });
             }
             self.snapshot = UiSnapshot::from_session(
                 &guard,
@@ -703,7 +759,7 @@ impl GuiApp {
                 BTreeMap::new(),
                 &self.thumb_handles,
                 self.canvas_pointer,
-                self.dialog_offset,
+                self.dialog_pos,
                 self.dialog_size,
             );
             self.snapshot.context_menu = self.context_menu;
@@ -965,8 +1021,7 @@ impl GuiApp {
                 },
                 CommandInvocation::new("ui.window.close", json!({ "window_id": logical_id })),
             );
-            self.snapshot =
-                UiSnapshot::from_session(&guard, None, BTreeMap::new(), &BTreeMap::new(), None, [0.0, 0.0], None);
+            self.snapshot = UiSnapshot::from_session(&guard, None, BTreeMap::new(), &BTreeMap::new(), None, None, None);
         }
         if self.windows.is_empty() { iced::exit() } else { Task::none() }
     }

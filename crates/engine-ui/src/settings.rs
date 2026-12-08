@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, DialogTabSpec, Locale, UiState,
-    UiThemeMode,
+    ButtonVariant, DialogButton, DialogButtonSlot, DialogChoice, DialogFieldKind, DialogFieldSpec, DialogTabSpec,
+    Locale, UiAppearance, UiFontFamily, UiFontSize, UiIconSize, UiScalePreference, UiState, UiThemeMode,
 };
 
 /// Selectable GUI rendering backend for `PhotonCZ Viewer`.
@@ -96,6 +96,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub theme: UiThemeMode,
     #[serde(default)]
+    pub appearance: UiAppearance,
+    #[serde(default)]
     pub locale: Locale,
     #[serde(default)]
     pub auto_hide_toolbar: bool,
@@ -115,6 +117,7 @@ impl Default for AppSettings {
             viewer_backend: ViewerBackend::default(),
             startup_fit: StartupWindowFit::default(),
             theme: UiThemeMode::default(),
+            appearance: UiAppearance::default(),
             locale: Locale::default(),
             auto_hide_toolbar: false,
             show_viewer_controls: true,
@@ -215,6 +218,7 @@ pub fn attach_storage(session: &mut Session, path: Option<PathBuf>, boot_backend
     }
     if let Ok(ui) = session.slot_mut::<UiState>() {
         ui.theme = loaded.theme;
+        ui.appearance = loaded.appearance;
         ui.locale = loaded.locale;
         ui.auto_hide_toolbar = loaded.auto_hide_toolbar;
         ui.show_viewer_controls = loaded.show_viewer_controls;
@@ -266,6 +270,10 @@ pub fn settings_table() -> Table {
                         "viewer_backend": { "type": "string", "enum": ["egui-glow", "iced-wgpu"] },
                         "startup_fit": { "type": "string", "enum": ["auto_fit", "fixed_size"] },
                         "theme": { "type": "string", "enum": ["dark", "light", "high_contrast"] },
+                        "ui_font": { "type": "string", "enum": ["noto_sans", "adwaita_sans", "noto_serif"] },
+                        "font_size": { "type": "string", "enum": ["small", "medium", "large"] },
+                        "icon_size": { "type": "string", "enum": ["compact", "standard", "large"] },
+                        "ui_scale": { "type": "string", "enum": ["auto", "scale_85", "scale_100", "scale_125", "scale_150", "scale_175", "scale_200"] },
                         "locale": { "type": "string", "enum": ["en", "vi"] },
                         "auto_hide_toolbar": { "type": "boolean" },
                         "show_viewer_controls": { "type": "boolean" },
@@ -286,6 +294,10 @@ pub fn settings_table() -> Table {
                     "type": "object",
                 "properties": {
                     "theme": { "type": "string", "enum": ["dark", "light", "high_contrast"] },
+                    "ui_font": { "type": "string", "enum": ["noto_sans", "adwaita_sans", "noto_serif"] },
+                    "font_size": { "type": "string", "enum": ["small", "medium", "large"] },
+                    "icon_size": { "type": "string", "enum": ["compact", "standard", "large"] },
+                    "ui_scale": { "type": "string", "enum": ["auto", "scale_85", "scale_100", "scale_125", "scale_150", "scale_175", "scale_200"] },
                     "locale": { "type": "string", "enum": ["en", "vi"] },
                     "auto_hide_toolbar": { "type": "boolean" },
                     "show_viewer_controls": { "type": "boolean" },
@@ -330,15 +342,24 @@ fn cmd_settings_open(s: &mut Session, _: &Value) -> Result<Value> {
         (slot.scope, cur.settings, cur.restart_note)
     };
     let defaults = AppSettings::default();
-    let default_note = s.slot::<UiState>()?.i18n.tr(defaults.locale, "ui.settings.restart_note");
-    let (field_specs, general_keys, fields, reset_fields) =
-        build_settings_dialog_schema(scope, &settings, &note_text, &defaults, &default_note);
+    let (field_specs, general_keys, appearance_keys, fields, reset_fields) = {
+        let ui = s.slot::<UiState>()?;
+        let default_note = ui.i18n.tr(defaults.locale, "ui.settings.restart_note");
+        let tr = |key: &str| ui.tr(key);
+        build_settings_dialog_schema(scope, &settings, &note_text, &defaults, &default_note, &tr)
+    };
     let tabs = vec![
         DialogTabSpec {
             id: "general".to_string(),
             label: "General".to_string(),
             label_key: Some("ui.settings.tab.general".to_string()),
             fields: general_keys,
+        },
+        DialogTabSpec {
+            id: "appearance".to_string(),
+            label: "Appearance".to_string(),
+            label_key: Some("ui.settings.tab.appearance".to_string()),
+            fields: appearance_keys,
         },
         DialogTabSpec {
             id: "debug".to_string(),
@@ -411,7 +432,93 @@ struct SettingsSlotSnapshot {
     restart_note: String,
 }
 
-type SettingsDialogSchema = (Vec<DialogFieldSpec>, Vec<String>, BTreeMap<String, Value>, BTreeMap<String, Value>);
+type SettingsDialogSchema =
+    (Vec<DialogFieldSpec>, Vec<String>, Vec<String>, BTreeMap<String, Value>, BTreeMap<String, Value>);
+
+fn appearance_field_specs(
+    settings: &AppSettings,
+    defaults: &AppSettings,
+    tr: &dyn Fn(&str) -> String,
+    fields: &mut BTreeMap<String, Value>,
+    reset_fields: &mut BTreeMap<String, Value>,
+) -> (Vec<DialogFieldSpec>, Vec<String>) {
+    let font_choices = UiFontFamily::ALL
+        .iter()
+        .map(|f| DialogChoice { value: f.as_str().to_string(), label: tr(f.label_key()) })
+        .collect();
+    let font_size_choices = UiFontSize::ALL
+        .iter()
+        .map(|s| DialogChoice { value: s.as_str().to_string(), label: tr(s.label_key()) })
+        .collect();
+    let icon_size_choices = UiIconSize::ALL
+        .iter()
+        .map(|s| DialogChoice { value: s.as_str().to_string(), label: tr(s.label_key()) })
+        .collect();
+    let scale_choices = UiScalePreference::ALL
+        .iter()
+        .map(|s| DialogChoice { value: s.as_str().to_string(), label: tr(s.label_key()) })
+        .collect();
+    let theme_choices = vec![
+        DialogChoice { value: "dark".to_string(), label: "ui.theme.dark".to_string() },
+        DialogChoice { value: "light".to_string(), label: "ui.theme.light".to_string() },
+        DialogChoice { value: "high_contrast".to_string(), label: "ui.theme.high_contrast".to_string() },
+    ];
+    let specs = vec![
+        DialogFieldSpec {
+            key: "theme".to_string(),
+            label: "Theme".to_string(),
+            label_key: Some("ui.settings.theme".to_string()),
+            kind: DialogFieldKind::LocalizedSelect { options: theme_choices },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "ui_font".to_string(),
+            label: "Font Family".to_string(),
+            label_key: Some("ui.settings.font".to_string()),
+            kind: DialogFieldKind::LocalizedSelect { options: font_choices },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "font_size".to_string(),
+            label: "Font Size".to_string(),
+            label_key: Some("ui.settings.font_size".to_string()),
+            kind: DialogFieldKind::LocalizedSelect { options: font_size_choices },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "icon_size".to_string(),
+            label: "Icon Size".to_string(),
+            label_key: Some("ui.settings.icon_size".to_string()),
+            kind: DialogFieldKind::LocalizedSelect { options: icon_size_choices },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "ui_scale".to_string(),
+            label: "UI Scale".to_string(),
+            label_key: Some("ui.settings.ui_scale".to_string()),
+            kind: DialogFieldKind::LocalizedSelect { options: scale_choices },
+            disabled: false,
+        },
+    ];
+    let keys = vec![
+        "theme".to_string(),
+        "ui_font".to_string(),
+        "font_size".to_string(),
+        "icon_size".to_string(),
+        "ui_scale".to_string(),
+    ];
+    fields.insert("theme".to_string(), serde_json::to_value(settings.theme).unwrap_or(json!("dark")));
+    fields.insert("ui_font".to_string(), json!(settings.appearance.font_family.as_str()));
+    fields.insert("font_size".to_string(), json!(settings.appearance.font_size.as_str()));
+    fields.insert("icon_size".to_string(), json!(settings.appearance.icon_size.as_str()));
+    fields.insert("ui_scale".to_string(), json!(settings.appearance.ui_scale.as_str()));
+    reset_fields.insert("theme".to_string(), serde_json::to_value(defaults.theme).unwrap_or(json!("dark")));
+    reset_fields.insert("ui_font".to_string(), json!(defaults.appearance.font_family.as_str()));
+    reset_fields.insert("font_size".to_string(), json!(defaults.appearance.font_size.as_str()));
+    reset_fields.insert("icon_size".to_string(), json!(defaults.appearance.icon_size.as_str()));
+    reset_fields.insert("ui_scale".to_string(), json!(defaults.appearance.ui_scale.as_str()));
+    (specs, keys)
+}
 
 fn build_settings_dialog_schema(
     scope: SettingsScope,
@@ -419,6 +526,7 @@ fn build_settings_dialog_schema(
     note_text: &str,
     defaults: &AppSettings,
     default_note: &str,
+    tr: &dyn Fn(&str) -> String,
 ) -> SettingsDialogSchema {
     let mut field_specs = Vec::new();
     let mut general_keys = Vec::new();
@@ -426,14 +534,27 @@ fn build_settings_dialog_schema(
     let mut reset_fields = BTreeMap::new();
 
     if scope == SettingsScope::Viewer {
+        let backend_choices = ViewerBackend::ALL_IDS
+            .iter()
+            .map(|id| DialogChoice {
+                value: (*id).to_string(),
+                label: match *id {
+                    "egui-glow" => "ui.settings.backend.egui_glow",
+                    _ => "ui.settings.backend.iced_wgpu",
+                }
+                .to_string(),
+            })
+            .collect();
+        let startup_fit_choices = StartupWindowFit::ALL_IDS
+            .iter()
+            .map(|id| DialogChoice { value: (*id).to_string(), label: format!("ui.settings.startup_fit.{id}") })
+            .collect();
         field_specs.extend([
             DialogFieldSpec {
                 key: "viewer_backend".to_string(),
                 label: "Renderer Backend".to_string(),
                 label_key: Some("ui.settings.backend".to_string()),
-                kind: DialogFieldKind::Select {
-                    options: ViewerBackend::ALL_IDS.iter().map(|s| (*s).to_string()).collect(),
-                },
+                kind: DialogFieldKind::LocalizedSelect { options: backend_choices },
                 disabled: false,
             },
             DialogFieldSpec {
@@ -447,9 +568,7 @@ fn build_settings_dialog_schema(
                 key: "startup_fit".to_string(),
                 label: "Startup Window".to_string(),
                 label_key: Some("ui.settings.startup_fit".to_string()),
-                kind: DialogFieldKind::Select {
-                    options: StartupWindowFit::ALL_IDS.iter().map(|s| (*s).to_string()).collect(),
-                },
+                kind: DialogFieldKind::LocalizedSelect { options: startup_fit_choices },
                 disabled: false,
             },
         ]);
@@ -462,29 +581,24 @@ fn build_settings_dialog_schema(
         reset_fields.insert("startup_fit".to_string(), json!(defaults.startup_fit.as_str()));
     }
 
-    field_specs.extend([
-        DialogFieldSpec {
-            key: "theme".to_string(),
-            label: "Theme".to_string(),
-            label_key: Some("ui.settings.theme".to_string()),
-            kind: DialogFieldKind::Select {
-                options: vec!["dark".to_string(), "light".to_string(), "high_contrast".to_string()],
-            },
-            disabled: false,
-        },
-        DialogFieldSpec {
-            key: "locale".to_string(),
-            label: "Language".to_string(),
-            label_key: Some("ui.settings.locale".to_string()),
-            kind: DialogFieldKind::Select { options: Locale::ALL.iter().map(|l| l.code().to_string()).collect() },
-            disabled: false,
-        },
-    ]);
-    general_keys.extend(["theme".to_string(), "locale".to_string()]);
-    fields.insert("theme".to_string(), serde_json::to_value(settings.theme).unwrap_or(json!("dark")));
+    let locale_choices = Locale::ALL
+        .iter()
+        .map(|l| DialogChoice { value: l.code().to_string(), label: format!("ui.settings.locale.{}", l.code()) })
+        .collect();
+    field_specs.push(DialogFieldSpec {
+        key: "locale".to_string(),
+        label: "Language".to_string(),
+        label_key: Some("ui.settings.locale".to_string()),
+        kind: DialogFieldKind::LocalizedSelect { options: locale_choices },
+        disabled: false,
+    });
+    general_keys.push("locale".to_string());
     fields.insert("locale".to_string(), json!(settings.locale.code()));
-    reset_fields.insert("theme".to_string(), serde_json::to_value(defaults.theme).unwrap_or(json!("dark")));
     reset_fields.insert("locale".to_string(), json!(defaults.locale.code()));
+
+    let (appearance_specs, appearance_keys) =
+        appearance_field_specs(settings, defaults, tr, &mut fields, &mut reset_fields);
+    field_specs.extend(appearance_specs);
 
     if scope == SettingsScope::Viewer {
         field_specs.extend([
@@ -546,13 +660,14 @@ fn build_settings_dialog_schema(
     fields.insert("debug_ime_input".to_string(), json!(""));
     reset_fields.insert("debug_ime_input".to_string(), json!(""));
 
-    (field_specs, general_keys, fields, reset_fields)
+    (field_specs, general_keys, appearance_keys, fields, reset_fields)
 }
 
 impl SettingsSlotSnapshot {
     fn from_slot(slot: &SettingsSlot, ui: &UiState) -> Self {
         let mut settings = slot.settings.clone();
         settings.theme = ui.theme;
+        settings.appearance = ui.appearance;
         settings.locale = ui.locale;
         settings.auto_hide_toolbar = ui.auto_hide_toolbar;
         settings.show_viewer_controls = ui.show_viewer_controls;
@@ -568,6 +683,10 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
         viewer_backend: Option<String>,
         startup_fit: Option<String>,
         theme: Option<UiThemeMode>,
+        ui_font: Option<String>,
+        font_size: Option<String>,
+        icon_size: Option<String>,
+        ui_scale: Option<String>,
         locale: Option<Locale>,
         auto_hide_toolbar: Option<bool>,
         show_viewer_controls: Option<bool>,
@@ -594,10 +713,22 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
         None => prev_startup_fit,
     };
 
-    let (next_theme, next_locale, auto_hide_tb, show_vc, show_sb, krita_mode) = {
+    let (next_theme, next_appearance, next_locale, auto_hide_tb, show_vc, show_sb, krita_mode) = {
         let ui = s.slot_mut::<UiState>()?;
         if let Some(t) = p.theme {
             ui.theme = t;
+        }
+        if let Some(raw) = p.ui_font.as_deref().and_then(UiFontFamily::from_id) {
+            ui.appearance.font_family = raw;
+        }
+        if let Some(raw) = p.font_size.as_deref().and_then(UiFontSize::from_id) {
+            ui.appearance.font_size = raw;
+        }
+        if let Some(raw) = p.icon_size.as_deref().and_then(UiIconSize::from_id) {
+            ui.appearance.icon_size = raw;
+        }
+        if let Some(raw) = p.ui_scale.as_deref().and_then(UiScalePreference::from_id) {
+            ui.appearance.ui_scale = raw;
         }
         if let Some(l) = p.locale {
             ui.locale = l;
@@ -615,7 +746,15 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
             ui.krita_canvas_mode = v;
         }
         ui.bump_revision();
-        (ui.theme, ui.locale, ui.auto_hide_toolbar, ui.show_viewer_controls, ui.show_status_bar, ui.krita_canvas_mode)
+        (
+            ui.theme,
+            ui.appearance,
+            ui.locale,
+            ui.auto_hide_toolbar,
+            ui.show_viewer_controls,
+            ui.show_status_bar,
+            ui.krita_canvas_mode,
+        )
     };
 
     let restart_required = boot_backend.map_or(next_backend != prev_backend, |b| b != next_backend);
@@ -624,6 +763,7 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
         slot.settings.viewer_backend = next_backend;
         slot.settings.startup_fit = next_startup_fit;
         slot.settings.theme = next_theme;
+        slot.settings.appearance = next_appearance;
         slot.settings.locale = next_locale;
         slot.settings.auto_hide_toolbar = auto_hide_tb;
         slot.settings.show_viewer_controls = show_vc;
@@ -652,6 +792,10 @@ fn cmd_settings_preview(s: &mut Session, params: &Value) -> Result<Value> {
     #[derive(Deserialize)]
     struct P {
         theme: Option<UiThemeMode>,
+        ui_font: Option<String>,
+        font_size: Option<String>,
+        icon_size: Option<String>,
+        ui_scale: Option<String>,
         locale: Option<Locale>,
         auto_hide_toolbar: Option<bool>,
         show_viewer_controls: Option<bool>,
@@ -662,6 +806,18 @@ fn cmd_settings_preview(s: &mut Session, params: &Value) -> Result<Value> {
     let ui = s.slot_mut::<UiState>()?;
     if let Some(t) = p.theme {
         ui.theme = t;
+    }
+    if let Some(raw) = p.ui_font.as_deref().and_then(UiFontFamily::from_id) {
+        ui.appearance.font_family = raw;
+    }
+    if let Some(raw) = p.font_size.as_deref().and_then(UiFontSize::from_id) {
+        ui.appearance.font_size = raw;
+    }
+    if let Some(raw) = p.icon_size.as_deref().and_then(UiIconSize::from_id) {
+        ui.appearance.icon_size = raw;
+    }
+    if let Some(raw) = p.ui_scale.as_deref().and_then(UiScalePreference::from_id) {
+        ui.appearance.ui_scale = raw;
     }
     if let Some(l) = p.locale {
         ui.locale = l;
@@ -692,6 +848,7 @@ fn cmd_settings_cancel(s: &mut Session, _: &Value) -> Result<Value> {
     let saved = s.slot::<SettingsSlot>()?.settings.clone();
     let ui = s.slot_mut::<UiState>()?;
     ui.theme = saved.theme;
+    ui.appearance = saved.appearance;
     ui.locale = saved.locale;
     ui.auto_hide_toolbar = saved.auto_hide_toolbar;
     ui.show_viewer_controls = saved.show_viewer_controls;
@@ -714,6 +871,12 @@ mod tests {
             viewer_backend: ViewerBackend::EguiGlow,
             startup_fit: StartupWindowFit::AutoFit,
             theme: UiThemeMode::Light,
+            appearance: UiAppearance {
+                font_family: UiFontFamily::AdwaitaSans,
+                font_size: UiFontSize::Large,
+                icon_size: UiIconSize::Compact,
+                ui_scale: UiScalePreference::Scale125,
+            },
             locale: Locale::Vi,
             auto_hide_toolbar: false,
             show_viewer_controls: true,
@@ -745,7 +908,19 @@ mod tests {
         let out = session.execute(CommandInvocation::new("settings.open", json!({})))?;
         let specs = out.data.get("field_specs").and_then(Value::as_array).ok_or("missing field_specs")?;
         let keys: Vec<&str> = specs.iter().filter_map(|f| f.get("key").and_then(Value::as_str)).collect();
-        assert_eq!(keys, vec!["theme", "locale", "krita_canvas_mode", "debug_ime_input"]);
+        assert_eq!(
+            keys,
+            vec![
+                "locale",
+                "theme",
+                "ui_font",
+                "font_size",
+                "icon_size",
+                "ui_scale",
+                "krita_canvas_mode",
+                "debug_ime_input"
+            ]
+        );
 
         // Applying Painter settings must not clobber Viewer's saved backend
         let _ =

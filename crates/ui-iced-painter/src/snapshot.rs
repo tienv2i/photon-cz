@@ -4,9 +4,9 @@ use iced::Point;
 use iced::widget::image::Handle;
 use photon_cz_engine::painter::RetouchState;
 use photon_cz_engine::{
-    CoreSession, DesignTokens, IconId, LassoMode, LayerKind, MarqueeMode, PainterDocumentSlot, PainterState,
-    PainterTool, PixelRect, Rgba8, SelectedPathNode, SymmetryMode, TransformMode, TransformParams, UiState,
-    UiThemeMode, symmetry_axis_segments_uv,
+    CoreSession, DesignTokens, IconId, LassoMode, LayerKind, MarqueeMode, PainterDocument, PainterDocumentSlot,
+    PainterState, PainterTool, PixelRect, Rgba8, SelectedPathNode, SymmetryMode, TransformMode, TransformParams,
+    UiState, UiThemeMode, symmetry_axis_segments_uv,
 };
 use photon_cz_ui_iced_kit::StageGuide;
 use photon_cz_ui_kit::ColorPickerSpec;
@@ -90,6 +90,7 @@ pub struct ColorPickerPreviewSpec {
 #[derive(Clone, Debug)]
 pub struct PainterSnapshot {
     pub theme: UiThemeMode,
+    pub appearance: photon_cz_engine::UiAppearance,
     pub splash_open: bool,
     pub active_tool: PainterTool,
     pub selection_op: photon_cz_engine::SelectOp,
@@ -126,7 +127,7 @@ pub struct PainterSnapshot {
     pub ui_dialog: Option<DialogViewModel>,
     pub color_picker: Option<ColorPickerSpec>,
     pub color_picker_preview: Option<ColorPickerPreviewSpec>,
-    pub dialog_offset: [f32; 2],
+    pub dialog_pos: Option<[f32; 2]>,
     pub dialog_size: Option<[f32; 2]>,
     pub(crate) refine_controls: Option<crate::input::refine::RefineControls>,
     pub(crate) refine_image: Option<RefineImage>,
@@ -176,6 +177,7 @@ impl Default for PainterSnapshot {
         let ui = UiState::default();
         Self {
             theme: ui.theme,
+            appearance: ui.appearance,
             splash_open: true,
             active_tool: PainterTool::Brush,
             selection_op: Default::default(),
@@ -247,7 +249,7 @@ impl Default for PainterSnapshot {
             ui_dialog: None,
             color_picker: None,
             color_picker_preview: None,
-            dialog_offset: [0.0, 0.0],
+            dialog_pos: None,
             dialog_size: None,
             refine_controls: None,
             refine_image: None,
@@ -362,6 +364,17 @@ fn deferred_move_offsets(
         .map(|f| (f.offset_x, f.offset_y, f.start_bbox))
 }
 
+/// Optional cached GPU/analysis data passed from `sync_snapshot_with_cache` to avoid redundant work.
+#[derive(Default)]
+pub(crate) struct SnapshotCacheHints<'a> {
+    pub histogram: Option<&'a photon_cz_engine::RgbHistogram256>,
+    pub color_range_handles: Option<(Option<Handle>, Option<Handle>)>,
+}
+
+fn slot_or<'a, T: Default + 'static>(session: &'a CoreSession, fallback: &'a mut Option<T>) -> &'a T {
+    session.slot::<T>().unwrap_or_else(|_| fallback.get_or_insert_with(T::default))
+}
+
 impl PainterSnapshot {
     pub fn from_session(
         session: &CoreSession,
@@ -370,10 +383,29 @@ impl PainterSnapshot {
         open_tool_flyout_id: Option<String>,
         status_message: Option<String>,
     ) -> Self {
-        let ui = session.slot::<UiState>().cloned().unwrap_or_default();
-        let docs = session.slot::<PainterDocumentSlot>().cloned().unwrap_or_default();
-        let ws = session.slot::<PainterState>().cloned().unwrap_or_default();
-        let retouch = session.slot::<RetouchState>().cloned().unwrap_or_default();
+        Self::from_session_with_cache(
+            session,
+            open_menu_id,
+            hovered_submenu_id,
+            open_tool_flyout_id,
+            status_message,
+            SnapshotCacheHints::default(),
+        )
+    }
+
+    pub(crate) fn from_session_with_cache(
+        session: &CoreSession,
+        open_menu_id: Option<String>,
+        hovered_submenu_id: Option<String>,
+        open_tool_flyout_id: Option<String>,
+        status_message: Option<String>,
+        cache_hints: SnapshotCacheHints<'_>,
+    ) -> Self {
+        let (mut fb_ui, mut fb_docs, mut fb_ws, mut fb_retouch) = (None, None, None, None);
+        let ui = slot_or::<UiState>(session, &mut fb_ui);
+        let docs = slot_or::<PainterDocumentSlot>(session, &mut fb_docs);
+        let ws = slot_or::<PainterState>(session, &mut fb_ws);
+        let retouch = slot_or::<RetouchState>(session, &mut fb_retouch);
         let tr = |k: &str| ui.i18n.tr(ui.locale, k);
 
         let active_doc = docs.active_doc().map(|doc| {
@@ -508,7 +540,7 @@ impl PainterSnapshot {
                     .collect(),
             },
         );
-        let doc_tabs = build_doc_tabs(&docs, splash_open, &tr);
+        let doc_tabs = build_doc_tabs(docs, splash_open, &tr);
         let tab_context_labels = TabContextLabels {
             close: tr("painter.tabs.close_tab"),
             close_others: tr("painter.tabs.close_others"),
@@ -549,10 +581,10 @@ impl PainterSnapshot {
             ],
             collapse_all: tr("painter.layers.collapse_all"),
         };
-        let splash = build_splash_spec(&docs, &ws, &tr);
-        let new_doc_dialog = build_new_doc_dialog_spec(&docs, &tr);
-        let color_picker = crate::color_picker_snapshot::build(&ui, &ws, tr);
-        let ui_dialog = if color_picker.is_some() { None } else { DialogViewModel::from_active(&ui) };
+        let splash = build_splash_spec(docs, ws, &tr);
+        let new_doc_dialog = build_new_doc_dialog_spec(docs, &tr);
+        let color_picker = crate::color_picker_snapshot::build(ui, ws, tr);
+        let ui_dialog = if color_picker.is_some() { None } else { DialogViewModel::from_active(ui) };
         let refine_controls =
             ui.dialogs.last().filter(|dialog| dialog.kind == "painter.select.refineEdge").map(|dialog| {
                 let get = |key| dialog.fields.get(key);
@@ -570,13 +602,18 @@ impl PainterSnapshot {
             });
         let color_range_active = ui.dialogs.last().is_some_and(|d| d.kind == "painter.select.colorRange");
         let (color_range_overlay, color_range_thumbnail) = if color_range_active {
-            crate::gpu_cache::color_range_handles(ws.color_range_preview.as_ref(), active_doc.as_ref().map(|d| d.id))
+            cache_hints.color_range_handles.unwrap_or_else(|| {
+                crate::gpu_cache::color_range_handles(
+                    ws.color_range_preview.as_ref(),
+                    active_doc.as_ref().map(|d| d.id),
+                )
+            })
         } else {
             (None, None)
         };
         let options_bar = build_options_bar(
-            &ws,
-            &retouch,
+            ws,
+            retouch,
             active_doc.as_ref(),
             &docs.fonts.active_family,
             docs.right_flyout.as_deref(),
@@ -604,7 +641,7 @@ impl PainterSnapshot {
         } else {
             (None, None)
         };
-        let brush_cursor = build_brush_cursor_spec(&ws, doc_visible, transform_overlay.is_some());
+        let brush_cursor = build_brush_cursor_spec(ws, doc_visible, transform_overlay.is_some());
         let (symmetry_lines_uv, symmetry_center_uv) = if doc_visible
             && let Some(d) = docs.active_doc()
             && d.symmetry_mode.is_active()
@@ -656,60 +693,11 @@ impl PainterSnapshot {
                         )
                 })
         });
-        let (vector_knots, mut vector_wire_segments) = if ws.active_tool == PainterTool::PathSelect && doc_visible {
-            docs.active_doc()
-                .and_then(|d| {
-                    let lid = d.active_layer_id?;
-                    let LayerKind::Vector(vec_data) = &d.layer(lid)?.kind else {
-                        return None;
-                    };
-                    let mut knots = Vec::new();
-                    let mut wires = Vec::new();
-                    for (si, sub) in vec_data.path.subpaths.iter().enumerate() {
-                        let (poly, closed) = sub.to_polyline(2.0);
-                        if poly.len() >= 2 {
-                            for w in poly.windows(2) {
-                                wires.push(([w[0].0, w[0].1], [w[1].0, w[1].1]));
-                            }
-                            if closed && let (Some(&first), Some(&last)) = (poly.first(), poly.last()) {
-                                wires.push(([last.0, last.1], [first.0, first.1]));
-                            }
-                        }
-                        for (ki, k) in sub.knots.iter().enumerate() {
-                            let is_sel = selected_path_node
-                                .is_some_and(|s| s.layer_id == lid && s.subpath_idx == si && s.knot_idx == ki);
-                            knots.push(VectorOverlayKnot {
-                                anchor: k.anchor,
-                                in_ctrl: k.in_ctrl,
-                                out_ctrl: k.out_ctrl,
-                                selected: is_sel,
-                            });
-                        }
-                    }
-                    Some((knots, wires))
-                })
-                .unwrap_or_default()
+        let (vector_knots, vector_wire_segments) = if doc_visible && let Some(d) = docs.active_doc() {
+            project_vector_overlay(d, ws)
         } else {
             (Vec::new(), Vec::new())
         };
-        if doc_visible && let Some(d) = docs.active_doc() {
-            for saved in &d.saved_paths {
-                if !saved.visible {
-                    continue;
-                }
-                for sub in &saved.path.subpaths {
-                    let (poly, closed) = sub.to_polyline(2.0);
-                    if poly.len() >= 2 {
-                        for w in poly.windows(2) {
-                            vector_wire_segments.push(([w[0].0, w[0].1], [w[1].0, w[1].1]));
-                        }
-                        if closed && let (Some(&first), Some(&last)) = (poly.first(), poly.last()) {
-                            vector_wire_segments.push(([last.0, last.1], [first.0, first.1]));
-                        }
-                    }
-                }
-            }
-        }
         let move_show_transform_box_uv = if doc_visible
             && ws.move_show_transform
             && ws.active_tool == PainterTool::Move
@@ -729,7 +717,7 @@ impl PainterSnapshot {
         // Deferred outline/float drags only record the integer delta, so expose it as a
         // document-UV offset for the GPU marching ants (and keep guide snap flags live across
         // full refreshes).
-        let deferred_offsets = deferred_move_offsets(doc_visible, &ws, docs.active_id);
+        let deferred_offsets = deferred_move_offsets(doc_visible, ws, docs.active_id);
         let selection_offset_uv = deferred_offsets.zip(docs.active_doc()).map_or([0.0, 0.0], |((ix, iy, _), d)| {
             [ix as f32 / d.size.width.max(1) as f32, iy as f32 / d.size.height.max(1) as f32]
         });
@@ -760,8 +748,8 @@ impl PainterSnapshot {
         } else {
             Vec::new()
         };
-        let tool_rail = build_tool_rail(&ws, &retouch, &tr);
-        let right_sidebar = build_right_sidebar(&docs, &ws, &session.history_entries(), &tr);
+        let tool_rail = build_tool_rail(ws, retouch, &tr);
+        let right_sidebar = build_right_sidebar(docs, ws, &session.history_entries(), cache_hints.histogram, &tr);
 
         let window_title = match &active_doc {
             Some(doc) if !splash_open => {
@@ -773,6 +761,7 @@ impl PainterSnapshot {
 
         Self {
             theme: ui.theme,
+            appearance: ui.appearance,
             splash_open,
             active_tool: ws.active_tool,
             selection_op: ws.selection_op,
@@ -803,7 +792,7 @@ impl PainterSnapshot {
             layer_context_menu: None,
             layer_context_items: Vec::new(),
             brush_picker_anchor: None,
-            brushes_spec: crate::sidebar_snapshot::build_brushes_spec(&ws, &tr),
+            brushes_spec: crate::sidebar_snapshot::build_brushes_spec(ws, &tr),
             splash,
             new_doc_dialog,
             ui_dialog,
@@ -811,7 +800,7 @@ impl PainterSnapshot {
             color_picker_preview: ws.color_picker_preview.as_ref().filter(|p| p.key != 0).map(|p| {
                 ColorPickerPreviewSpec { key: p.key, damage: [p.damage.x0, p.damage.y0, p.damage.x1, p.damage.y1] }
             }),
-            dialog_offset: [0.0, 0.0],
+            dialog_pos: None,
             dialog_size: None,
             refine_controls,
             refine_image: None,
@@ -1063,4 +1052,68 @@ pub(crate) fn build_warp_overlay_spec(
     let grid_curves_uv =
         sess.warp_display_mesh_grid(16).into_iter().map(|curve| curve.into_iter().map(to_uv).collect()).collect();
     Some(WarpOverlaySpec { points_uv, grid_curves_uv })
+}
+
+/// A single polyline segment (`start`, `end`) in document coordinates for vector wireframe overlays.
+pub(crate) type VectorWireSegment = ([f64; 2], [f64; 2]);
+
+/// Projects active vector layer knots/wireframes (when `PathSelect` is active) and visible saved
+/// path wireframes for the canvas overlay.
+pub(crate) fn project_vector_overlay(
+    doc: &PainterDocument,
+    ws: &PainterState,
+) -> (Vec<VectorOverlayKnot>, Vec<VectorWireSegment>) {
+    let (knots, mut wires) = if ws.active_tool == PainterTool::PathSelect {
+        doc.active_layer_id
+            .and_then(|lid| {
+                let LayerKind::Vector(vec_data) = &doc.layer(lid)?.kind else {
+                    return None;
+                };
+                let mut knots = Vec::new();
+                let mut wires = Vec::new();
+                for (si, sub) in vec_data.path.subpaths.iter().enumerate() {
+                    let (poly, closed) = sub.to_polyline(2.0);
+                    if poly.len() >= 2 {
+                        for w in poly.windows(2) {
+                            wires.push(([w[0].0, w[0].1], [w[1].0, w[1].1]));
+                        }
+                        if closed && let (Some(&first), Some(&last)) = (poly.first(), poly.last()) {
+                            wires.push(([last.0, last.1], [first.0, first.1]));
+                        }
+                    }
+                    for (ki, k) in sub.knots.iter().enumerate() {
+                        let is_sel = ws
+                            .selected_path_node
+                            .is_some_and(|s| s.layer_id == lid && s.subpath_idx == si && s.knot_idx == ki);
+                        knots.push(VectorOverlayKnot {
+                            anchor: k.anchor,
+                            in_ctrl: k.in_ctrl,
+                            out_ctrl: k.out_ctrl,
+                            selected: is_sel,
+                        });
+                    }
+                }
+                Some((knots, wires))
+            })
+            .unwrap_or_default()
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    for saved in &doc.saved_paths {
+        if !saved.visible {
+            continue;
+        }
+        for sub in &saved.path.subpaths {
+            let (poly, closed) = sub.to_polyline(2.0);
+            if poly.len() >= 2 {
+                for w in poly.windows(2) {
+                    wires.push(([w[0].0, w[0].1], [w[1].0, w[1].1]));
+                }
+                if closed && let (Some(&first), Some(&last)) = (poly.first(), poly.last()) {
+                    wires.push(([last.0, last.1], [first.0, first.1]));
+                }
+            }
+        }
+    }
+    (knots, wires)
 }

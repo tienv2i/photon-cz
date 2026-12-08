@@ -161,7 +161,16 @@ where
             clip,
         );
 
-        match self.field {
+        let overlay_clip = Rectangle {
+            x: bounds.x - 6.0,
+            y: bounds.y - 6.0,
+            width: bounds.width + 12.0,
+            height: bounds.height + 12.0,
+        }
+        .intersection(viewport)
+        .unwrap_or(clip);
+
+        renderer.with_layer(overlay_clip, |renderer| match self.field {
             GradientField::SvBox { sat, val, .. } => {
                 let px = bounds.x + sat.clamp(0.0, 1.0) * bounds.width;
                 let py = bounds.y + (1.0 - val.clamp(0.0, 1.0)) * bounds.height;
@@ -199,7 +208,7 @@ where
                     Color::from_rgba(0.0, 0.0, 0.0, 0.45),
                 );
             }
-        }
+        });
     }
 
     fn mouse_interaction(

@@ -826,6 +826,10 @@ fn cmd_copy_path(s: &mut Session, _: &Value) -> Result<Value> {
 }
 
 fn cmd_help_dialog(s: &mut Session, _: &Value) -> Result<Value> {
+    let (mouse_info, toolbar_info) = {
+        let ui = s.slot::<UiState>()?;
+        (ui.tr("viewer.help.mouse"), ui.tr("viewer.help.toolbar"))
+    };
     let out = s.execute(CommandInvocation::new(
         "ui.dialog.open",
         json!({
@@ -834,8 +838,8 @@ fn cmd_help_dialog(s: &mut Session, _: &Value) -> Result<Value> {
             "title_key": "viewer.dialog.help.title",
             "confirm_command": "ui.notice.clear",
             "fields": {
-                "mouse": "Scroll wheel: Zoom | Left-drag: Pan",
-                "toolbar": "Open, Export, Print, Settings, Zoom +/-/100%/Fit, Prev/Play/Next, Rotate L/R/0°, Film Strip, Full Screen",
+                "mouse": mouse_info,
+                "toolbar": toolbar_info,
                 "cli": "photon-cz-cli --attach 127.0.0.1:7878 run viewer.zoom.in"
             },
             "field_specs": [

@@ -87,7 +87,7 @@ where
 
         let max_main_x = (bounds.width - self.metrics.dropdown_width - 8.0).max(self.strip_left_pad);
         let main_x = btn_x.clamp(self.strip_left_pad, max_main_x);
-        let pos_x = if self.is_submenu {
+        let raw_x = if self.is_submenu {
             let sub_w = self.metrics.dropdown_width - 12.0;
             let right_x = main_x + self.metrics.dropdown_width - 2.0;
             if right_x + sub_w <= bounds.width - 8.0 { right_x } else { (main_x - sub_w + 2.0).max(8.0) }
@@ -95,8 +95,10 @@ where
             main_x
         };
 
-        let position = Point::new(pos_x, self.pos_y);
-        let available = bounds - Size::new(position.x, position.y);
+        let pos_x = raw_x.clamp(4.0, (bounds.width - 40.0).max(4.0));
+        let pos_y = self.pos_y.clamp(4.0, (bounds.height - 40.0).max(4.0));
+        let position = Point::new(pos_x, pos_y);
+        let available = Size::new((bounds.width - pos_x - 4.0).max(1.0), (bounds.height - pos_y - 4.0).max(1.0));
         let node =
             self.content.as_widget_mut().layout(tree, renderer, &Limits::new(Size::ZERO, available)).move_to(position);
         let size = limits.resolve(Length::Fill, Length::Fill, node.size());

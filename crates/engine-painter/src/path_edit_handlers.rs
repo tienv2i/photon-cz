@@ -4,7 +4,7 @@ use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::doc::{LayerKind, PainterDocumentSlot};
-use crate::geom::PixelRect;
+use crate::geom::{PixelRect, PixelSize};
 use crate::shapes::{VectorKnot, VectorLayerData};
 use crate::tools::{ActivePathEditSession, PainterState, PathHandleKind, SelectedPathNode};
 
@@ -30,6 +30,47 @@ fn handle_key(h: PathHandleKind) -> &'static str {
         PathHandleKind::InCtrl => "in_ctrl",
         PathHandleKind::OutCtrl => "out_ctrl",
     }
+}
+
+fn union_opt_rects(a: Option<PixelRect>, b: Option<PixelRect>) -> Option<PixelRect> {
+    match (a, b) {
+        (Some(ra), Some(rb)) => Some(ra.union(&rb)),
+        (Some(r), None) | (None, Some(r)) => Some(r),
+        (None, None) => None,
+    }
+}
+
+/// Computes the document-clamped dirty pixel rectangle covering all knots and handles of `data`.
+pub(crate) fn vector_data_dirty_rect(data: &VectorLayerData, size: PixelSize) -> Option<PixelRect> {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for sub in &data.path.subpaths {
+        for knot in &sub.knots {
+            for pt in [knot.anchor, knot.in_ctrl, knot.out_ctrl] {
+                min_x = min_x.min(pt[0]);
+                min_y = min_y.min(pt[1]);
+                max_x = max_x.max(pt[0]);
+                max_y = max_y.max(pt[1]);
+            }
+        }
+    }
+    if !min_x.is_finite() {
+        return None;
+    }
+    let pad = match data.stroke {
+        Some(s) if s.enabled => s.width.max(0.0).ceil() as i32 + 4,
+        _ => 4,
+    };
+    let rect = PixelRect::new(
+        (min_x.floor() as i32).saturating_sub(pad),
+        (min_y.floor() as i32).saturating_sub(pad),
+        (max_x.ceil() as i32).saturating_add(pad),
+        (max_y.ceil() as i32).saturating_add(pad),
+    )
+    .intersect(&PixelRect::from_size(size));
+    (!rect.is_empty()).then_some(rect)
 }
 
 /// Hit-tests handles on the currently selected knot first, then all anchors in the vector layer.
@@ -200,12 +241,63 @@ pub fn handle_path_move_node_begin(session: &mut Session, args: &Value) -> Resul
 }
 
 pub fn handle_path_move_node_step(session: &mut Session, args: &Value) -> Result<Value> {
-    let break_smooth = args.get("break_smooth").and_then(Value::as_bool);
+    let break_smooth_arg = args.get("break_smooth").and_then(Value::as_bool);
+    let preview = args.get("preview").and_then(Value::as_bool).unwrap_or(false);
+
+    if preview {
+        let (doc_id, layer_id, si, ki, handle, start_pos, break_smooth, start_knot) = {
+            let ws = session.slot_mut::<PainterState>()?;
+            let sess = ws
+                .active_path_edit
+                .as_mut()
+                .ok_or_else(|| EngineError::Failed("no active path node edit".to_string()))?;
+            if let Some(bs) = break_smooth_arg {
+                sess.break_smooth = bs;
+            }
+            let start_knot =
+                sess.start_data.path.subpaths.get(sess.subpath_idx).and_then(|s| s.knots.get(sess.knot_idx)).copied();
+            (
+                sess.doc_id,
+                sess.layer_id,
+                sess.subpath_idx,
+                sess.knot_idx,
+                sess.handle,
+                sess.start_pos,
+                sess.break_smooth,
+                start_knot,
+            )
+        };
+
+        let (dx, dy) = if let (Some(x), Some(y)) = (num_arg(args, "x"), num_arg(args, "y")) {
+            (x - start_pos[0], y - start_pos[1])
+        } else {
+            (num_arg(args, "dx").unwrap_or(0.0), num_arg(args, "dy").unwrap_or(0.0))
+        };
+
+        let docs = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = docs
+            .active_doc_mut()
+            .filter(|d| d.id == doc_id)
+            .ok_or_else(|| EngineError::Failed("path edit document closed".to_string()))?;
+        let layer = doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
+        let LayerKind::Vector(ref mut vec_data) = layer.kind else {
+            return Err(EngineError::Failed("target layer is not a vector layer".to_string()));
+        };
+        if let Some(orig_knot) = start_knot
+            && let Some(sub) = vec_data.path.subpaths.get_mut(si)
+            && let Some(knot) = sub.knots.get_mut(ki)
+        {
+            *knot = orig_knot;
+            apply_node_delta(knot, handle, dx, dy, break_smooth);
+        }
+        return Ok(json!({ "dx": dx, "dy": dy, "preview": true }));
+    }
+
     let sess = {
         let ws = session.slot_mut::<PainterState>()?;
         let sess =
             ws.active_path_edit.as_mut().ok_or_else(|| EngineError::Failed("no active path node edit".to_string()))?;
-        if let Some(bs) = break_smooth {
+        if let Some(bs) = break_smooth_arg {
             sess.break_smooth = bs;
         }
         sess.clone()
@@ -224,16 +316,27 @@ pub fn handle_path_move_node_step(session: &mut Session, args: &Value) -> Result
         apply_node_delta(knot, sess.handle, dx, dy, sess.break_smooth);
     }
 
-    let docs = session.slot_mut::<PainterDocumentSlot>()?;
-    let doc = docs
-        .active_doc_mut()
-        .filter(|d| d.id == sess.doc_id)
-        .ok_or_else(|| EngineError::Failed("path edit document closed".to_string()))?;
-    let bounds = PixelRect::from_size(doc.size);
-    next_data.rebuild_cache(bounds);
-    let layer = doc.layer_mut(sess.layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
-    layer.kind = LayerKind::Vector(next_data);
-    doc.touch();
+    let (doc_id, rev, dirty) = {
+        let docs = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = docs
+            .active_doc_mut()
+            .filter(|d| d.id == sess.doc_id)
+            .ok_or_else(|| EngineError::Failed("path edit document closed".to_string()))?;
+        let size = doc.size;
+        let bounds = PixelRect::from_size(size);
+        let old_bbox = doc.layer(sess.layer_id).and_then(|l| match &l.kind {
+            LayerKind::Vector(v) => vector_data_dirty_rect(v, size),
+            _ => None,
+        });
+        let new_bbox = vector_data_dirty_rect(&next_data, size);
+        let dirty = union_opt_rects(old_bbox, new_bbox);
+        next_data.rebuild_cache(bounds);
+        let layer = doc.layer_mut(sess.layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
+        layer.kind = LayerKind::Vector(next_data);
+        doc.touch();
+        (doc.id, doc.revision, dirty)
+    };
+    session.slot_mut::<PainterState>()?.record_dirty(doc_id, rev, dirty);
     Ok(json!({ "dx": dx, "dy": dy }))
 }
 
@@ -325,23 +428,31 @@ pub fn handle_path_commit_node_edit(session: &mut Session, args: &Value) -> Resu
     let dy = num_arg(args, "dy").unwrap_or(0.0);
     let break_smooth = args.get("break_smooth").and_then(Value::as_bool).unwrap_or(false);
 
-    let docs = session.slot_mut::<PainterDocumentSlot>()?;
-    let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let lid = layer_id.or(doc.active_layer_id).ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
-    let bounds = PixelRect::from_size(doc.size);
-    let layer = doc.layer_mut(lid).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
-    let LayerKind::Vector(ref mut vec_data) = layer.kind else {
-        return Err(EngineError::Failed("target layer is not a vector layer".to_string()));
+    let (doc_id, lid, rev, dirty) = {
+        let docs = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let lid = layer_id.or(doc.active_layer_id).ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+        let size = doc.size;
+        let bounds = PixelRect::from_size(size);
+        let layer = doc.layer_mut(lid).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
+        let LayerKind::Vector(ref mut vec_data) = layer.kind else {
+            return Err(EngineError::Failed("target layer is not a vector layer".to_string()));
+        };
+        let old_bbox = vector_data_dirty_rect(vec_data, size);
+        let knot = vec_data
+            .path
+            .subpaths
+            .get_mut(si)
+            .and_then(|s| s.knots.get_mut(ki))
+            .ok_or_else(|| invalid("painter.path.commitNodeEdit", "subpath/knot index out of range"))?;
+        apply_node_delta(knot, handle, dx, dy, break_smooth);
+        let new_bbox = vector_data_dirty_rect(vec_data, size);
+        let dirty = union_opt_rects(old_bbox, new_bbox);
+        vec_data.rebuild_cache(bounds);
+        doc.touch();
+        (doc.id, lid, doc.revision, dirty)
     };
-    let knot = vec_data
-        .path
-        .subpaths
-        .get_mut(si)
-        .and_then(|s| s.knots.get_mut(ki))
-        .ok_or_else(|| invalid("painter.path.commitNodeEdit", "subpath/knot index out of range"))?;
-    apply_node_delta(knot, handle, dx, dy, break_smooth);
-    vec_data.rebuild_cache(bounds);
-    doc.touch();
+    session.slot_mut::<PainterState>()?.record_dirty(doc_id, rev, dirty);
     Ok(json!({ "committed": true, "layer_id": lid, "subpath_idx": si, "knot_idx": ki }))
 }
 
@@ -457,4 +568,89 @@ pub fn handle_path_toggle_smooth(session: &mut Session, _args: &Value) -> Result
     vec_data.rebuild_cache(bounds);
     doc.touch();
     Ok(json!({ "smooth": is_smooth }))
+}
+
+#[cfg(test)]
+mod tests {
+    use photon_cz_engine_core::registry::Install;
+    use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+    use serde_json::json;
+
+    use crate::{LayerKind, PainterDocumentSlot, PainterState, PixelRect, register};
+
+    fn boot_session() -> Session {
+        let mut install = Install::new();
+        photon_cz_engine_ui::register(&mut install);
+        register(&mut install);
+        Session::from_install(install)
+    }
+
+    #[test]
+    fn preview_move_node_step_skips_rasterize_and_commit_records_bounded_dirty_rect() -> Result<()> {
+        let mut session = boot_session();
+        session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 1024, "height": 1024 })))?;
+        session.execute(CommandInvocation::new("painter.colors.set", json!({ "color": [20, 180, 60, 255] })))?;
+        session.execute(CommandInvocation::new(
+            "painter.shape.create",
+            json!({ "kind": "rectangle", "x0": 20.0, "y0": 20.0, "x1": 60.0, "y1": 60.0 }),
+        ))?;
+
+        let rev_before = session
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| EngineError::Failed("missing doc".into()))?
+            .revision;
+
+        let hit = session.execute(CommandInvocation::new(
+            "painter.path.moveNodeBegin",
+            json!({ "x": 60.0, "y": 60.0, "tolerance": 6.0 }),
+        ))?;
+        assert_eq!(hit.data.get("hit"), Some(&json!(true)));
+        let knot_idx =
+            hit.data.get("knot_idx").and_then(|v| v.as_u64()).ok_or_else(|| EngineError::Failed("knot_idx".into()))?
+                as usize;
+
+        let step = session.execute(CommandInvocation::new(
+            "painter.path.moveNodeStep",
+            json!({ "x": 90.0, "y": 100.0, "preview": true }),
+        ))?;
+        assert_eq!(step.data.get("preview"), Some(&json!(true)));
+
+        // Preview step does NOT bump doc.revision (GPU proxy quad renders live fill), and updates live knot coords.
+        {
+            let docs = session.slot::<PainterDocumentSlot>()?;
+            let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+            assert_eq!(doc.revision, rev_before);
+            let layer = doc.active_layer().ok_or_else(|| EngineError::Failed("missing layer".into()))?;
+            let LayerKind::Vector(ref vd) = layer.kind else {
+                return Err(EngineError::Failed("expected vector layer".into()));
+            };
+            assert_eq!(vd.path.subpaths[0].knots[knot_idx].anchor, [90.0, 100.0]);
+            let proxy = vd.rasterize_proxy_rgba(PixelRect::from_size(doc.size), 384);
+            assert!(proxy.is_some());
+        }
+
+        // Committing via moveNodeEnd rasterizes the updated vector and records a bounded dirty_rect.
+        let end = session.execute(CommandInvocation::new("painter.path.moveNodeEnd", json!({})))?;
+        assert_eq!(end.data.get("moved"), Some(&json!(true)));
+
+        let (doc_id, rev_after) = {
+            let docs = session.slot::<PainterDocumentSlot>()?;
+            let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+            (doc.id, doc.revision)
+        };
+        assert!(rev_after > rev_before);
+
+        let ws = session.slot::<PainterState>()?;
+        assert_eq!(ws.last_dirty_doc_id, doc_id);
+        assert_eq!(ws.last_dirty_revision, rev_after);
+        let dirty = ws.last_dirty_rect.ok_or_else(|| EngineError::Failed("expected bounded dirty_rect".into()))?;
+        assert_eq!(dirty, PixelRect::new(16, 16, 94, 104));
+        assert!(dirty.width() < 1024 && dirty.height() < 1024);
+
+        // Rasterized cache reflects the committed geometry (75, 75 is inside the stretched polygon).
+        let px = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 75.0, "y": 75.0 })))?;
+        assert_eq!(px.data.get("color"), Some(&json!([20, 180, 60, 255])));
+        Ok(())
+    }
 }

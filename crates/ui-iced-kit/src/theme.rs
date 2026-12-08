@@ -1,8 +1,8 @@
 //! Centralized theme tokens adapted from `engine-ui` `DesignTokens` and `photon-cz-ui-kit`.
 
 use iced::widget::{button, container, overlay::menu, pick_list, text_editor, text_input, toggler};
-use iced::{Border, Color, Theme, border::Radius, theme::Palette};
-use photon_cz_engine_ui::{ButtonVariant, DesignTokens, Rgba8, UiThemeMode};
+use iced::{Border, Color, Font, Theme, border::Radius, theme::Palette};
+use photon_cz_engine_ui::{ButtonVariant, DesignTokens, Rgba8, UiAppearance, UiThemeMode};
 use photon_cz_ui_kit::{ButtonInteractState, DialogMetrics, SegmentEdge, resolve_button_style, resolve_input_style};
 
 pub const fn to_iced_color(c: Rgba8) -> Color {
@@ -28,7 +28,19 @@ pub struct ThemeTokens {
 
 impl ThemeTokens {
     pub const fn from_mode(mode: UiThemeMode) -> Self {
-        let raw = DesignTokens::from_mode(mode);
+        Self::from_appearance(
+            mode,
+            UiAppearance {
+                font_family: photon_cz_engine_ui::UiFontFamily::NotoSans,
+                font_size: photon_cz_engine_ui::UiFontSize::Medium,
+                icon_size: photon_cz_engine_ui::UiIconSize::Standard,
+                ui_scale: photon_cz_engine_ui::UiScalePreference::Auto,
+            },
+        )
+    }
+
+    pub const fn from_appearance(mode: UiThemeMode, appearance: UiAppearance) -> Self {
+        let raw = DesignTokens::from_appearance(mode, appearance);
         Self {
             raw,
             mode,
@@ -43,6 +55,11 @@ impl ThemeTokens {
             success: to_iced_color(raw.success),
             backdrop: to_iced_color(raw.backdrop),
         }
+    }
+
+    /// Returns the active bundled [`iced::Font`] selected in Settings → Appearance.
+    pub const fn font(self) -> Font {
+        Font::with_name(self.raw.font_family.family_name())
     }
 
     pub fn to_iced_theme(self) -> Theme {

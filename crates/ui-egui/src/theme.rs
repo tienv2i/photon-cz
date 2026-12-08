@@ -2,12 +2,18 @@
 
 use std::sync::Arc;
 
-use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, ThemePreference, Visuals};
-use photon_cz_engine::{DesignTokens, Rgba8, UiThemeMode};
+use egui::{
+    Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, ThemePreference, Visuals,
+};
+use photon_cz_engine::{DesignTokens, Rgba8, UiAppearance, UiFontFamily, UiThemeMode};
 use photon_cz_ui_kit::resolve_input_style;
 
-/// Single embedded Noto Sans font (`NotoSans-Regular.ttf`) — identical across all GUIs.
+/// Embedded Noto Sans Regular font (`NotoSans-Regular.ttf`) — identical across all GUIs.
 pub const NOTO_SANS_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
+/// Embedded Adwaita Sans Regular font (`AdwaitaSans-Regular.ttf`).
+pub const ADWAITA_SANS_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/AdwaitaSans-Regular.ttf");
+/// Embedded Noto Serif Regular font (`NotoSerif-Regular.ttf`).
+pub const NOTO_SERIF_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSerif-Regular.ttf");
 
 /// Converts toolkit-agnostic [`Rgba8`] into an unmultiplied `egui::Color32` (matching `iced::Color`).
 pub fn to_color32(c: Rgba8) -> Color32 {
@@ -33,7 +39,11 @@ pub struct ThemeTokens {
 
 impl ThemeTokens {
     pub fn from_mode(mode: UiThemeMode) -> Self {
-        let raw = DesignTokens::from_mode(mode);
+        Self::from_appearance(mode, UiAppearance::default())
+    }
+
+    pub fn from_appearance(mode: UiThemeMode, appearance: UiAppearance) -> Self {
+        let raw = DesignTokens::from_appearance(mode, appearance);
         Self {
             raw,
             mode,
@@ -88,17 +98,36 @@ impl ThemeTokens {
         ctx.options_mut(|o| o.theme_preference = theme_pref);
         ctx.style_mut_of(active_theme, |s| {
             s.spacing.item_spacing = egui::Vec2::splat(self.raw.button_spacing);
+            s.text_styles.insert(TextStyle::Small, FontId::proportional(self.raw.font_size_sm));
+            s.text_styles.insert(TextStyle::Body, FontId::proportional(self.raw.font_size_md));
+            s.text_styles.insert(TextStyle::Button, FontId::proportional(self.raw.font_size_md));
+            s.text_styles.insert(TextStyle::Heading, FontId::proportional(self.raw.font_size_lg));
             s.visuals = visuals.clone();
         });
         ctx.set_visuals(visuals);
     }
 }
 
-/// Installs ONLY our embedded `NotoSans-Regular.ttf` into `egui` (no default_fonts, no system fonts).
-pub fn install_noto_sans_only(ctx: &egui::Context) {
+/// Installs our bundled UI fonts into `egui` with `selected` prioritized first (0 ms OS scan).
+pub fn install_ui_fonts(ctx: &egui::Context, selected: UiFontFamily) {
     let mut fonts = FontDefinitions::empty();
     fonts.font_data.insert("noto_sans".to_owned(), Arc::new(FontData::from_static(NOTO_SANS_REGULAR)));
-    fonts.families.entry(FontFamily::Proportional).or_default().push("noto_sans".to_owned());
+    fonts.font_data.insert("adwaita_sans".to_owned(), Arc::new(FontData::from_static(ADWAITA_SANS_REGULAR)));
+    fonts.font_data.insert("noto_serif".to_owned(), Arc::new(FontData::from_static(NOTO_SERIF_REGULAR)));
+    let order: [&str; 3] = match selected {
+        UiFontFamily::NotoSans => ["noto_sans", "adwaita_sans", "noto_serif"],
+        UiFontFamily::AdwaitaSans => ["adwaita_sans", "noto_sans", "noto_serif"],
+        UiFontFamily::NotoSerif => ["noto_serif", "noto_sans", "adwaita_sans"],
+    };
+    let prop = fonts.families.entry(FontFamily::Proportional).or_default();
+    for name in order {
+        prop.push(name.to_owned());
+    }
     fonts.families.entry(FontFamily::Monospace).or_default().push("noto_sans".to_owned());
     ctx.set_fonts(fonts);
+}
+
+/// Installs ONLY our embedded `NotoSans-Regular.ttf` as primary font into `egui`.
+pub fn install_noto_sans_only(ctx: &egui::Context) {
+    install_ui_fonts(ctx, UiFontFamily::NotoSans);
 }

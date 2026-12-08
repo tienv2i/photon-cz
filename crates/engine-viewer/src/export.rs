@@ -7,7 +7,9 @@ use std::process::Command;
 use photon_cz_codecs::{EXPORT_FORMATS, mime_from_extension, probe_image_dimensions, rotate_and_encode_rgba};
 use photon_cz_engine_core::registry::parse_params;
 use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, UiState};
+use photon_cz_engine_ui::{
+    ButtonVariant, DialogButton, DialogButtonSlot, DialogChoice, DialogFieldKind, DialogFieldSpec, UiState,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -358,7 +360,13 @@ pub(crate) fn cmd_print_dialog(s: &mut Session, _: &Value) -> Result<Value> {
             key: "fit".to_string(),
             label: "Page Fit".to_string(),
             label_key: Some("viewer.print.fit".to_string()),
-            kind: DialogFieldKind::Select { options: vec!["Contain".into(), "Cover".into(), "Actual".into()] },
+            kind: DialogFieldKind::LocalizedSelect {
+                options: vec![
+                    DialogChoice { value: "Contain".into(), label: "viewer.print.fit.contain".into() },
+                    DialogChoice { value: "Cover".into(), label: "viewer.print.fit.cover".into() },
+                    DialogChoice { value: "Actual".into(), label: "viewer.print.fit.actual".into() },
+                ],
+            },
             disabled: false,
         },
         DialogFieldSpec {
