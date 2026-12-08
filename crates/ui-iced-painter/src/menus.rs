@@ -931,6 +931,23 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         ],
                     },
                     MenuNode::Separator,
+                    act(
+                        "select.save_to_channel",
+                        "painter.menu.select.save_selection",
+                        "",
+                        "painter.dialog.saveSelection",
+                        json!({}),
+                        has_doc,
+                    ),
+                    act(
+                        "select.load_from_channel",
+                        "painter.menu.select.load_selection",
+                        "",
+                        "painter.dialog.loadSelection",
+                        json!({}),
+                        has_doc,
+                    ),
+                    MenuNode::Separator,
                     MenuBarModel::check(
                         "select.qmask",
                         tr("painter.menu.select.quick_mask"),

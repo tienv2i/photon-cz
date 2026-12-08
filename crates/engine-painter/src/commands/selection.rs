@@ -191,6 +191,22 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             crate::alpha_channel_handlers::handle_select_load_from_channel,
             true,
         ),
+        cmd(
+            "painter.dialog.saveSelection",
+            "Save Selection Dialog",
+            "Open modal dialog to save active selection into an Alpha channel",
+            has_active_doc,
+            crate::alpha_channel_handlers::handle_dialog_save_selection,
+            false,
+        ),
+        cmd(
+            "painter.dialog.loadSelection",
+            "Load Selection Dialog",
+            "Open modal dialog to load a channel or composite luminosity as selection",
+            has_active_doc,
+            crate::alpha_channel_handlers::handle_dialog_load_selection,
+            false,
+        ),
         cmd_schema(
             "painter.select.modify.feather",
             "Feather Selection",

@@ -1,7 +1,7 @@
 //! Command handlers for Alpha/Spot channels CRUD & Save/Load Selection (`L2`, zero GUI).
 
-use photon_cz_engine_core::{EngineError, Result, Session};
-use photon_cz_engine_ui::Rgba8;
+use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_cz_engine_ui::{DialogFieldKind, DialogFieldSpec, Rgba8};
 use serde_json::{Value, json};
 
 use crate::alpha_channels::{AlphaChannel, ChannelIndicates, SpotInk, selection_from_composite_luminosity};
@@ -340,4 +340,143 @@ pub fn handle_select_load_from_channel(session: &mut Session, args: &Value) -> R
     };
     doc.touch();
     Ok(json!({ "has_selection": doc.selection.is_some() }))
+}
+
+fn dialog_field(key: &str, label: &str, label_key: &str, kind: DialogFieldKind) -> DialogFieldSpec {
+    DialogFieldSpec {
+        key: key.to_string(),
+        label: label.to_string(),
+        label_key: Some(label_key.to_string()),
+        kind,
+        disabled: false,
+    }
+}
+
+pub fn handle_dialog_save_selection(session: &mut Session, _args: &Value) -> Result<Value> {
+    let default_name = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(no_doc)?;
+        doc.next_alpha_channel_name(false)
+    };
+    let field_specs = vec![
+        dialog_field("name", "Name", "painter.dialog.name", DialogFieldKind::Text),
+        dialog_field(
+            "op",
+            "Operation",
+            "painter.channels.op",
+            DialogFieldKind::Select {
+                options: vec![
+                    "new".to_string(),
+                    "replace".to_string(),
+                    "add".to_string(),
+                    "subtract".to_string(),
+                    "intersect".to_string(),
+                ],
+            },
+        ),
+        dialog_field(
+            "indicates",
+            "Color Indicates",
+            "painter.channels.indicates",
+            DialogFieldKind::Select { options: vec!["masked_areas".to_string(), "selected_areas".to_string()] },
+        ),
+    ];
+    session.execute(CommandInvocation::new(
+        "ui.dialog.open",
+        json!({
+            "kind": "save_selection",
+            "title": "Save Selection",
+            "title_key": "painter.menu.select.save_selection",
+            "confirm_command": "painter.select.save_to_channel",
+            "fields": { "name": default_name, "op": "new", "indicates": "masked_areas" },
+            "field_specs": field_specs,
+        }),
+    ))?;
+    Ok(json!({ "opened": "save_selection" }))
+}
+
+pub fn handle_dialog_load_selection(session: &mut Session, _args: &Value) -> Result<Value> {
+    let (default_source, max_idx) = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(no_doc)?;
+        let src = if doc.alpha_channels.is_empty() { "composite" } else { "channel" };
+        (src, doc.alpha_channels.len().saturating_sub(1) as f64)
+    };
+    let field_specs = vec![
+        dialog_field(
+            "source",
+            "Source",
+            "painter.channels.source",
+            DialogFieldKind::Select { options: vec!["channel".to_string(), "composite".to_string()] },
+        ),
+        dialog_field(
+            "index",
+            "Channel Index",
+            "painter.channels.index",
+            DialogFieldKind::Number { min: 0.0, max: max_idx, step: 1.0 },
+        ),
+        dialog_field(
+            "op",
+            "Operation",
+            "painter.channels.op",
+            DialogFieldKind::Select {
+                options: vec![
+                    "replace".to_string(),
+                    "add".to_string(),
+                    "subtract".to_string(),
+                    "intersect".to_string(),
+                ],
+            },
+        ),
+        dialog_field("invert", "Invert", "painter.channels.invert", DialogFieldKind::Toggle),
+    ];
+    session.execute(CommandInvocation::new(
+        "ui.dialog.open",
+        json!({
+            "kind": "load_selection",
+            "title": "Load Selection",
+            "title_key": "painter.menu.select.load_selection",
+            "confirm_command": "painter.select.load_from_channel",
+            "fields": { "source": default_source, "index": 0, "op": "replace", "invert": false },
+            "field_specs": field_specs,
+        }),
+    ))?;
+    Ok(json!({ "opened": "load_selection" }))
+}
+
+pub fn handle_dialog_channel_options(session: &mut Session, args: &Value) -> Result<Value> {
+    let (id, name, opacity, indicates) = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(no_doc)?;
+        let idx = resolve_alpha_index(doc, args)?;
+        let ch = &doc.alpha_channels[idx];
+        (ch.id, ch.name.clone(), f64::from(ch.opacity), ch.indicates.key().to_string())
+    };
+    let field_specs = vec![
+        dialog_field("name", "Name", "painter.dialog.name", DialogFieldKind::Text),
+        dialog_field(
+            "opacity",
+            "Opacity",
+            "painter.layers.opacity_label",
+            DialogFieldKind::Number { min: 0.0, max: 1.0, step: 0.05 },
+        ),
+        dialog_field(
+            "indicates",
+            "Color Indicates",
+            "painter.channels.indicates",
+            DialogFieldKind::Select { options: vec!["masked_areas".to_string(), "selected_areas".to_string()] },
+        ),
+    ];
+    session.execute(CommandInvocation::new(
+        "ui.dialog.open",
+        json!({
+            "kind": "channel_options",
+            "title": "Channel Options",
+            "title_key": "painter.channels.options",
+            "confirm_command": "painter.channels.options",
+            "fields": { "id": id, "name": name, "opacity": opacity, "indicates": indicates },
+            "field_specs": field_specs,
+        }),
+    ))?;
+    Ok(json!({ "opened": "channel_options", "id": id }))
 }

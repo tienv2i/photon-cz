@@ -45,6 +45,7 @@ pub struct CanvasGpuView<'a> {
     pub mip_levels: Option<&'a [MipLevel]>,
     pub tile_handles: Option<&'a TileHandleMap>,
     pub layer_thumbs: Option<&'a LayerThumbMap>,
+    pub channel_thumbs: Option<&'a LayerThumbMap>,
     pub preview_rect_uv: Option<[f32; 4]>,
     pub preview_line_uv: Option<([f32; 2], [f32; 2])>,
     pub preview_poly_uv: Vec<[f32; 2]>,
@@ -68,8 +69,13 @@ pub fn view<'a>(
     let options_bar = studio::themed_options_bar(tokens, &snap.options_bar).map(PainterMsg::Studio);
     let tool_rail = studio::themed_tool_rail(tokens, &snap.tool_rail).map(PainterMsg::Studio);
     let tab_bar = studio::themed_document_tab_bar(tokens, &snap.doc_tabs).map(PainterMsg::Studio);
-    let right_dock =
-        studio::themed_right_sidebar_with_thumbs(tokens, &snap.right_sidebar, gpu.layer_thumbs).map(PainterMsg::Studio);
+    let right_dock = studio::themed_right_sidebar_with_panel_thumbs(
+        tokens,
+        &snap.right_sidebar,
+        gpu.layer_thumbs,
+        gpu.channel_thumbs,
+    )
+    .map(PainterMsg::Studio);
 
     let new_doc_inputs = gpu.new_doc_inputs;
     let center_surface: Element<'a, PainterMsg> = if snap.splash_open {

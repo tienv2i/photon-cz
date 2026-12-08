@@ -815,21 +815,46 @@ pub struct HistoryPanelSpec {
     pub entries: Vec<HistoryEntrySpec>,
 }
 
-/// One color channel row inside [`ChannelsPanelSpec`] (`L4`, zero GUI).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ChannelRowSpec {
-    pub key: String,
-    pub label: String,
-    pub visible: bool,
-    pub swatch: Rgba8,
+/// Channel row category inside [`ChannelsPanelSpec`] (`L4`, zero GUI).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelRowKind {
+    Composite,
+    Color,
+    LayerMask,
+    Alpha,
+    QuickMask,
 }
 
-/// View-model for an interactive Studio Channels (R/G/B/A) panel (`L4`, zero GUI).
+/// One channel row inside [`ChannelsPanelSpec`] (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelRowSpec {
+    pub id: u64,
+    pub key: String,
+    pub kind: ChannelRowKind,
+    pub alpha_id: Option<u64>,
+    pub label: String,
+    pub shortcut: String,
+    pub visible: bool,
+    pub active: bool,
+    pub swatch: Rgba8,
+    pub is_spot: bool,
+}
+
+/// View-model for an interactive PhotoCraft-style Studio Channels panel (`L4`, zero GUI).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelsPanelSpec {
     pub has_doc: bool,
-    pub reset_label: String,
+    pub has_selection: bool,
+    pub has_active_alpha: bool,
     pub channels: Vec<ChannelRowSpec>,
+    pub reset_tooltip: String,
+    pub load_selection_tooltip: String,
+    pub save_selection_tooltip: String,
+    pub new_channel_tooltip: String,
+    pub delete_channel_tooltip: String,
+    pub options_tooltip: String,
+    pub eye_tooltip: String,
 }
 
 /// One saved vector path row inside [`PathsPanelSpec`] (`L4`, zero GUI).

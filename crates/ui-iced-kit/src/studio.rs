@@ -97,6 +97,7 @@ pub enum StudioEvent {
     DeleteBrushPreset(String),
     ResetBrushPresets,
     CloseBrushPicker,
+    SelectChannel { target: String, alpha_id: Option<u64> },
 }
 
 fn rgba(c: Rgba8) -> Color {
@@ -1069,7 +1070,7 @@ fn build_fg_bg_swatches<'a>(tokens: ThemeTokens, spec: &'a ToolRailSpec) -> Elem
 
 /// Renders PhotoCraft-style 2-column Right Sidebar (Collapsed Icon Strip + Active Flyout + Expanded Panel Stack).
 pub fn themed_right_sidebar<'a>(tokens: ThemeTokens, spec: &'a RightSidebarSpec) -> Element<'a, StudioEvent> {
-    themed_right_sidebar_with_thumbs(tokens, spec, None)
+    themed_right_sidebar_with_panel_thumbs(tokens, spec, None, None)
 }
 
 /// Renders PhotoCraft-style 2-column Right Sidebar with optional ephemeral GPU layer thumbnails.
@@ -1077,6 +1078,16 @@ pub fn themed_right_sidebar_with_thumbs<'a>(
     tokens: ThemeTokens,
     spec: &'a RightSidebarSpec,
     layer_thumbs: Option<&'a LayerThumbMap>,
+) -> Element<'a, StudioEvent> {
+    themed_right_sidebar_with_panel_thumbs(tokens, spec, layer_thumbs, None)
+}
+
+/// Renders PhotoCraft-style 2-column Right Sidebar with ephemeral GPU layer & channel thumbnails.
+pub fn themed_right_sidebar_with_panel_thumbs<'a>(
+    tokens: ThemeTokens,
+    spec: &'a RightSidebarSpec,
+    layer_thumbs: Option<&'a LayerThumbMap>,
+    channel_thumbs: Option<&'a LayerThumbMap>,
 ) -> Element<'a, StudioEvent> {
     if !spec.visible {
         return space().width(0).height(Length::Fill).into();
@@ -1131,8 +1142,14 @@ pub fn themed_right_sidebar_with_thumbs<'a>(
         if idx > 0 {
             groups_col = groups_col.push(divider(tokens));
         }
-        groups_col =
-            groups_col.push(sidebar_group_card(tokens, m, grp, idx + 1 == spec.expanded_groups.len(), layer_thumbs));
+        groups_col = groups_col.push(sidebar_group_card(
+            tokens,
+            m,
+            grp,
+            idx + 1 == spec.expanded_groups.len(),
+            layer_thumbs,
+            channel_thumbs,
+        ));
     }
 
     let main_dock = container(groups_col)
@@ -1144,7 +1161,7 @@ pub fn themed_right_sidebar_with_thumbs<'a>(
     if let Some(fid) = spec.active_flyout_id.as_deref()
         && let Some(tab) = spec.collapsed_icons.iter().find(|t| t.id == fid)
     {
-        let flyout = container(flyout_panel_card(tokens, tab, layer_thumbs))
+        let flyout = container(flyout_panel_card(tokens, tab, layer_thumbs, channel_thumbs))
             .width(Length::Fixed(m.right_flyout_width))
             .height(Length::Fill)
             .style(move |_| tokens.panel_style());
@@ -1166,6 +1183,7 @@ fn sidebar_group_card<'a>(
     grp: &'a SidebarGroupSpec,
     fill_remaining: bool,
     layer_thumbs: Option<&'a LayerThumbMap>,
+    channel_thumbs: Option<&'a LayerThumbMap>,
 ) -> Element<'a, StudioEvent> {
     let mut tabs_row = row![].spacing(2).align_y(Alignment::Center);
     for (idx, tab) in grp.tabs.iter().enumerate() {
@@ -1185,7 +1203,7 @@ fn sidebar_group_card<'a>(
         .style(move |_| tokens.dialog_header_style());
 
     let body: Element<'a, StudioEvent> = if let Some(active) = grp.tabs.get(grp.active_tab) {
-        tab_panel_body(tokens, active, [8, 10], layer_thumbs)
+        tab_panel_body(tokens, active, [8, 10], layer_thumbs, channel_thumbs)
     } else {
         space().into()
     };
@@ -1203,6 +1221,7 @@ fn flyout_panel_card<'a>(
     tokens: ThemeTokens,
     tab: &'a SidebarPanelTab,
     layer_thumbs: Option<&'a LayerThumbMap>,
+    channel_thumbs: Option<&'a LayerThumbMap>,
 ) -> Element<'a, StudioEvent> {
     let head = row![
         vector_icon_widget(tab.icon, 14.0, tokens.accent),
@@ -1212,7 +1231,7 @@ fn flyout_panel_card<'a>(
     ]
     .spacing(6)
     .align_y(Alignment::Center);
-    let body = tab_panel_body(tokens, tab, [10, 10], layer_thumbs);
+    let body = tab_panel_body(tokens, tab, [10, 10], layer_thumbs, channel_thumbs);
     column![
         container(head).padding([6, 10]).width(Length::Fill).style(move |_| tokens.dialog_header_style()),
         divider(tokens),
@@ -1228,6 +1247,7 @@ fn tab_panel_body<'a>(
     tab: &'a SidebarPanelTab,
     pad: [u16; 2],
     layer_thumbs: Option<&'a LayerThumbMap>,
+    channel_thumbs: Option<&'a LayerThumbMap>,
 ) -> Element<'a, StudioEvent> {
     if let Some(layers) = &tab.layers_panel {
         layers_panel_body(tokens, layers, layer_thumbs)
@@ -1240,7 +1260,7 @@ fn tab_panel_body<'a>(
     } else if let Some(history) = &tab.history_panel {
         history_panel_body(tokens, history)
     } else if let Some(channels) = &tab.channels_panel {
-        channels_panel_body(tokens, channels)
+        channels_panel_body(tokens, channels, channel_thumbs)
     } else if let Some(paths) = &tab.paths_panel {
         paths_panel_body(tokens, paths)
     } else if let Some(navigator) = &tab.navigator_panel {

@@ -515,6 +515,21 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             true,
         ),
         cmd_schema(
+            "painter.dialog.channelOptions",
+            "Channel Options Dialog",
+            "Open modal dialog to edit Alpha or Spot channel options",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "index": { "type": "integer", "minimum": 0 }
+                }
+            }),
+            has_active_doc,
+            crate::alpha_channel_handlers::handle_dialog_channel_options,
+            false,
+        ),
+        cmd_schema(
             "painter.guides.add",
             "Add Guide",
             "Add a horizontal or vertical alignment guide to the active document",

@@ -538,6 +538,25 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.move.align.top", "Align Top", "Căn trên"),
     ("painter.move.align.center_y", "Align Middle V", "Căn giữa dọc"),
     ("painter.move.align.bottom", "Align Bottom", "Căn dưới"),
+    // Channels Panel & Save/Load Selection
+    ("painter.channels.composite_rgb", "RGB", "RGB"),
+    ("painter.channels.composite_gray", "Gray", "Độ xám"),
+    ("painter.channels.gray", "Gray", "Xám"),
+    ("painter.channels.quick_mask", "Quick Mask", "Mặt nạ nhanh"),
+    ("painter.channels.mask_suffix", "Mask", "Mặt nạ"),
+    ("painter.channels.options", "Channel Options…", "Tùy chọn kênh…"),
+    ("painter.channels.load_sel_tip", "Load channel as selection", "Tải kênh làm vùng chọn"),
+    ("painter.channels.save_sel_tip", "Save selection as channel", "Lưu vùng chọn thành kênh"),
+    ("painter.channels.new_tip", "Create new channel", "Tạo kênh alpha mới"),
+    ("painter.channels.delete_tip", "Delete selected channel", "Xóa kênh đang chọn"),
+    ("painter.channels.eye_tip", "Toggle channel visibility", "Ẩn/hiện kênh"),
+    ("painter.channels.op", "Operation", "Phép toán"),
+    ("painter.channels.indicates", "Color Indicates", "Vùng màu đại diện"),
+    ("painter.channels.source", "Source", "Nguồn"),
+    ("painter.channels.index", "Channel Index", "Chỉ số kênh"),
+    ("painter.channels.invert", "Invert", "Đảo ngược"),
+    ("painter.menu.select.save_selection", "Save Selection…", "Lưu vùng chọn…"),
+    ("painter.menu.select.load_selection", "Load Selection…", "Tải vùng chọn…"),
 ];
 
 #[cfg(test)]

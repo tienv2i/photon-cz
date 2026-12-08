@@ -1,13 +1,19 @@
 //! Interactive `iced` sidebar panels (`L5`, domain-agnostic):
 //! History Jump, Channels (R/G/B/A), Saved Paths, and Navigator (minimap zoom/pan).
 
-use iced::widget::{button, center, column, container, row, scrollable, slider, space, text, tooltip};
+use iced::widget::{
+    button, center, column, container, image, mouse_area, row, scrollable, slider, space, text, tooltip,
+};
 use iced::{Alignment, Background, Border, Color, Element, Length, Shadow, Theme};
 use photon_cz_engine_ui::{ButtonVariant, IconId, Rgba8};
-use photon_cz_ui_kit::{ChannelsPanelSpec, HistoryPanelSpec, NavigatorPanelSpec, PathsPanelSpec, StudioChromeMetrics};
+use photon_cz_ui_kit::{
+    ChannelRowKind, ChannelRowSpec, ChannelsPanelSpec, HistoryPanelSpec, NavigatorPanelSpec, PathsPanelSpec,
+    StudioChromeMetrics,
+};
 use serde_json::json;
 
 use crate::kit::{divider, icon_button_enabled};
+use crate::layers_panel::LayerThumbMap;
 use crate::pill::vector_icon_widget;
 use crate::studio::StudioEvent;
 use crate::theme::ThemeTokens;
@@ -96,66 +102,233 @@ pub fn history_panel_body<'a>(tokens: ThemeTokens, history: &'a HistoryPanelSpec
     scrollable(list).width(Length::Fill).height(Length::Fill).into()
 }
 
-/// Interactive Channels panel toggling R / G / B / A visibility + Reset All.
-pub fn channels_panel_body<'a>(tokens: ThemeTokens, channels: &'a ChannelsPanelSpec) -> Element<'a, StudioEvent> {
-    let mut rows = column![].spacing(4).padding(tokens.raw.panel_padding()).width(Length::Fill);
+/// PhotoCraft-style Channels panel (Composite, Color channels, Masks, Alpha/Spot rows + 4 footer icons).
+pub fn channels_panel_body<'a>(
+    tokens: ThemeTokens,
+    channels: &'a ChannelsPanelSpec,
+    thumbs: Option<&'a LayerThumbMap>,
+) -> Element<'a, StudioEvent> {
+    let mut rows = column![].spacing(2).padding([4, 6]).width(Length::Fill);
     for ch in &channels.channels {
-        let key = ch.key.clone();
-        let vis = ch.visible;
-        let sw = rgba(ch.swatch);
-        let badge = container(space()).width(Length::Fixed(14.0)).height(Length::Fixed(14.0)).style(move |_| {
-            container::Style {
-                background: Some(Background::Color(if vis { sw } else { Color::TRANSPARENT })),
-                border: Border { color: sw, width: 1.5, radius: 2.0.into() },
-                ..container::Style::default()
-            }
-        });
-        let fg = if vis && channels.has_doc { tokens.text } else { tokens.text_muted };
-        let row_content = row![
-            badge,
-            text(ch.label.clone()).size(tokens.raw.font_size_sm).color(fg).wrapping(text::Wrapping::None),
-            space::horizontal(),
-            text(if vis { "ON" } else { "OFF" })
-                .size(10.0)
-                .color(if vis { tokens.accent } else { tokens.text_muted })
-                .wrapping(text::Wrapping::None),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center)
-        .width(Length::Fill);
-        let mut btn = button(row_content).width(Length::Fill).padding([5, 8]).style(flat_row_style(tokens, vis));
-        if channels.has_doc {
-            btn = btn.on_press(StudioEvent::RunCommand {
-                command_id: "painter.channels.toggle".to_string(),
-                params: json!({ "channel": key }),
-            });
-        }
-        rows = rows.push(btn);
+        let thumb = thumbs.and_then(|m| m.get(&ch.id));
+        rows = rows.push(channel_row_widget(tokens, channels, ch, thumb));
     }
+    let footer = channels_footer(tokens, channels);
 
-    let reset_btn = button(center(
-        text(channels.reset_label.clone())
-            .size(tokens.raw.font_size_sm)
-            .color(if channels.has_doc { tokens.text } else { tokens.text_muted })
-            .wrapping(text::Wrapping::None),
-    ))
-    .width(Length::Fill)
-    .padding([5, 8])
-    .style(move |_, st| tokens.button_style(st, ButtonVariant::Secondary, false))
-    .on_press_maybe(
-        channels
-            .has_doc
-            .then(|| StudioEvent::RunCommand { command_id: "painter.channels.reset".to_string(), params: json!({}) }),
+    column![scrollable(rows).width(Length::Fill).height(Length::Fill), divider(tokens), footer,]
+        .spacing(0)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+fn channel_eye_event(ch: &ChannelRowSpec) -> StudioEvent {
+    match ch.kind {
+        ChannelRowKind::Composite => {
+            if ch.visible {
+                StudioEvent::RunCommand {
+                    command_id: "painter.channels.toggle".to_string(),
+                    params: json!({ "channel": "rgb" }),
+                }
+            } else {
+                StudioEvent::RunCommand { command_id: "painter.channels.reset".to_string(), params: json!({}) }
+            }
+        }
+        ChannelRowKind::Color => StudioEvent::RunCommand {
+            command_id: "painter.channels.toggle".to_string(),
+            params: json!({ "channel": ch.key }),
+        },
+        ChannelRowKind::Alpha => {
+            if let Some(aid) = ch.alpha_id {
+                StudioEvent::RunCommand {
+                    command_id: "painter.channels.toggle".to_string(),
+                    params: json!({ "channel": "alpha", "id": aid }),
+                }
+            } else {
+                StudioEvent::RunCommand {
+                    command_id: "painter.channels.toggle".to_string(),
+                    params: json!({ "channel": "alpha" }),
+                }
+            }
+        }
+        ChannelRowKind::LayerMask => {
+            StudioEvent::RunCommand { command_id: "painter.mask.toggle".to_string(), params: json!({}) }
+        }
+        ChannelRowKind::QuickMask => StudioEvent::ToggleQuickMask,
+    }
+}
+
+fn channel_thumb_tile<'a>(
+    tokens: ThemeTokens,
+    ch: &'a ChannelRowSpec,
+    thumb: Option<&'a image::Handle>,
+) -> Element<'a, StudioEvent> {
+    let border_col = if ch.active { tokens.accent } else { tokens.border };
+    if let Some(handle) = thumb {
+        return container(image(handle.clone()).width(Length::Fixed(24.0)).height(Length::Fixed(24.0)))
+            .width(Length::Fixed(26.0))
+            .height(Length::Fixed(26.0))
+            .padding(1)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(rgba(tokens.raw.canvas_backdrop))),
+                border: Border { color: border_col, width: 1.0, radius: 2.0.into() },
+                ..container::Style::default()
+            })
+            .into();
+    }
+    let sw = rgba(ch.swatch);
+    container(space())
+        .width(Length::Fixed(26.0))
+        .height(Length::Fixed(26.0))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(sw)),
+            border: Border { color: border_col, width: 1.0, radius: 2.0.into() },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+fn channel_row_widget<'a>(
+    tokens: ThemeTokens,
+    spec: &'a ChannelsPanelSpec,
+    ch: &'a ChannelRowSpec,
+    thumb: Option<&'a image::Handle>,
+) -> Element<'a, StudioEvent> {
+    let vis_icon = if ch.visible { IconId::Eye } else { IconId::EyeOff };
+    let eye_col = if !spec.has_doc {
+        Color { a: 0.4, ..tokens.text_muted }
+    } else if ch.visible {
+        tokens.text
+    } else {
+        tokens.text_muted
+    };
+    let eye_btn = with_tip(
+        tokens,
+        button(center(vector_icon_widget(vis_icon, 13.0, eye_col)))
+            .width(Length::Fixed(22.0))
+            .height(Length::Fixed(22.0))
+            .padding(0)
+            .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
+            .on_press_maybe(spec.has_doc.then(|| channel_eye_event(ch))),
+        &spec.eye_tooltip,
     );
 
-    column![
-        scrollable(rows).width(Length::Fill).height(Length::Fill),
-        divider(tokens),
-        container(reset_btn).padding(tokens.raw.panel_padding()).width(Length::Fill),
+    let thumb_tile = channel_thumb_tile(tokens, ch, thumb);
+    let fg = if !spec.has_doc {
+        tokens.text_muted
+    } else if ch.active || ch.visible {
+        tokens.text
+    } else {
+        tokens.text_muted
+    };
+    let mut main_row = row![
+        thumb_tile,
+        text(ch.label.clone()).size(tokens.raw.font_size_sm).color(fg).wrapping(text::Wrapping::None),
+        space::horizontal(),
     ]
-    .spacing(0)
+    .spacing(6)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+
+    if !ch.shortcut.is_empty() {
+        main_row =
+            main_row.push(text(ch.shortcut.clone()).size(10.0).color(tokens.text_muted).wrapping(text::Wrapping::None));
+    }
+
+    let select_ev = StudioEvent::SelectChannel { target: ch.key.clone(), alpha_id: ch.alpha_id };
+    let target_btn = button(main_row)
+        .width(Length::Fill)
+        .padding([3, 6])
+        .style(flat_row_style(tokens, ch.active))
+        .on_press_maybe(spec.has_doc.then_some(select_ev));
+
+    let full_row = row![eye_btn, target_btn].spacing(4).align_y(Alignment::Center).width(Length::Fill);
+    if ch.kind == ChannelRowKind::Alpha
+        && let Some(aid) = ch.alpha_id
+    {
+        return mouse_area(full_row)
+            .on_right_press(StudioEvent::RunCommand {
+                command_id: "painter.dialog.channelOptions".to_string(),
+                params: json!({ "id": aid }),
+            })
+            .into();
+    }
+    full_row.into()
+}
+
+fn channels_footer<'a>(tokens: ThemeTokens, channels: &'a ChannelsPanelSpec) -> Element<'a, StudioEvent> {
+    let has_doc = channels.has_doc;
+    let load_ev = if let Some(active_alpha) =
+        channels.channels.iter().find(|c| c.kind == ChannelRowKind::Alpha && c.active).and_then(|c| c.alpha_id)
+    {
+        StudioEvent::RunCommand {
+            command_id: "painter.select.load_from_channel".to_string(),
+            params: json!({ "id": active_alpha }),
+        }
+    } else {
+        StudioEvent::RunCommand {
+            command_id: "painter.select.load_from_channel".to_string(),
+            params: json!({ "source": "composite" }),
+        }
+    };
+    let load_btn = with_tip(
+        tokens,
+        icon_button_enabled(tokens, IconId::Marquee, ButtonVariant::Ghost, has_doc, load_ev),
+        &channels.load_selection_tooltip,
+    );
+    let save_btn = with_tip(
+        tokens,
+        icon_button_enabled(
+            tokens,
+            IconId::LayerMask,
+            ButtonVariant::Ghost,
+            has_doc && channels.has_selection,
+            StudioEvent::RunCommand { command_id: "painter.select.save_to_channel".to_string(), params: json!({}) },
+        ),
+        &channels.save_selection_tooltip,
+    );
+    let new_btn = with_tip(
+        tokens,
+        icon_button_enabled(
+            tokens,
+            IconId::NewFile,
+            ButtonVariant::Ghost,
+            has_doc,
+            StudioEvent::RunCommand { command_id: "painter.channels.new".to_string(), params: json!({}) },
+        ),
+        &channels.new_channel_tooltip,
+    );
+    let delete_btn = with_tip(
+        tokens,
+        icon_button_enabled(
+            tokens,
+            IconId::Trash,
+            ButtonVariant::Ghost,
+            has_doc && channels.has_active_alpha,
+            StudioEvent::RunCommand { command_id: "painter.channels.delete".to_string(), params: json!({}) },
+        ),
+        &channels.delete_channel_tooltip,
+    );
+    let reset_btn = with_tip(
+        tokens,
+        icon_button_enabled(
+            tokens,
+            IconId::ResetColors,
+            ButtonVariant::Ghost,
+            has_doc,
+            StudioEvent::RunCommand { command_id: "painter.channels.reset".to_string(), params: json!({}) },
+        ),
+        &channels.reset_tooltip,
+    );
+
+    container(
+        row![load_btn, save_btn, new_btn, delete_btn, space::horizontal(), reset_btn]
+            .spacing(4)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+    )
+    .padding([4, 8])
     .width(Length::Fill)
-    .height(Length::Fill)
     .into()
 }
 

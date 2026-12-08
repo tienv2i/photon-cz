@@ -2,15 +2,16 @@
 
 use photon_cz_engine::painter::{BlurBrushMode, RetouchState, ToneMode};
 use photon_cz_engine::{
-    AdjustmentData, BlendMode, ChannelMask, IconId, LassoMode, LayerEditTarget, LayerKind, LayerNode, MarqueeMode,
-    PainterDocument, PainterDocumentSlot, PainterState, PainterTool, RgbHistogram256, Rgba8, ScreenMode, TOOL_SECTIONS,
-    flatten_document,
+    AdjustmentData, BlendMode, ChannelMask, ChannelTarget, ColorMode, IconId, LassoMode, LayerEditTarget, LayerKind,
+    LayerNode, MarqueeMode, PainterDocument, PainterDocumentSlot, PainterState, PainterTool, RgbHistogram256, Rgba8,
+    ScreenMode, TOOL_SECTIONS, flatten_document,
 };
 use photon_cz_ui_kit::{
-    BrushDynamicsUiSpec, BrushPresetEntrySpec, BrushesPanelSpec, ChannelRowSpec, ChannelsPanelSpec, ColorPanelSpec,
-    HistoryEntrySpec, HistoryPanelSpec, LayerRowSpec, LayersPanelSpec, NavigatorPanelSpec, OptionControlSpec,
-    PathRowSpec, PathsPanelSpec, RightSidebarSpec, SidebarGroupSpec, SidebarPanelTab, SwatchEntrySpec,
-    SwatchesPanelSpec, ToolItemSpec, ToolRailSpec, ToolSectionSpec, ToolSlotSpec, format_hex_rgb, rgb_to_hsv,
+    BrushDynamicsUiSpec, BrushPresetEntrySpec, BrushesPanelSpec, ChannelRowKind, ChannelRowSpec, ChannelsPanelSpec,
+    ColorPanelSpec, HistoryEntrySpec, HistoryPanelSpec, LayerRowSpec, LayersPanelSpec, NavigatorPanelSpec,
+    OptionControlSpec, PathRowSpec, PathsPanelSpec, RightSidebarSpec, SidebarGroupSpec, SidebarPanelTab,
+    SwatchEntrySpec, SwatchesPanelSpec, ToolItemSpec, ToolRailSpec, ToolSectionSpec, ToolSlotSpec, format_hex_rgb,
+    rgb_to_hsv,
 };
 use serde_json::json;
 
@@ -592,37 +593,7 @@ pub(crate) fn build_right_sidebar(
         ..summary_tab("history", tr("painter.panel.history"), IconId::History, Vec::new())
     };
 
-    let mask = doc.map_or(ChannelMask::all(), |d| d.channel_mask);
-    let channels_spec = ChannelsPanelSpec {
-        has_doc: doc.is_some(),
-        reset_label: tr("painter.channels.reset"),
-        channels: vec![
-            ChannelRowSpec {
-                key: "r".to_string(),
-                label: tr("painter.channels.red"),
-                visible: mask.r,
-                swatch: Rgba8::rgb(232, 68, 68),
-            },
-            ChannelRowSpec {
-                key: "g".to_string(),
-                label: tr("painter.channels.green"),
-                visible: mask.g,
-                swatch: Rgba8::rgb(64, 198, 96),
-            },
-            ChannelRowSpec {
-                key: "b".to_string(),
-                label: tr("painter.channels.blue"),
-                visible: mask.b,
-                swatch: Rgba8::rgb(68, 136, 240),
-            },
-            ChannelRowSpec {
-                key: "a".to_string(),
-                label: tr("painter.channels.alpha"),
-                visible: mask.a,
-                swatch: Rgba8::rgb(200, 204, 214),
-            },
-        ],
-    };
+    let channels_spec = build_channels_panel_spec(doc, ws, tr);
     let channels_tab = SidebarPanelTab {
         channels_panel: Some(channels_spec),
         ..summary_tab("channels", tr("painter.panel.channels"), IconId::Channels, Vec::new())
@@ -815,5 +786,135 @@ pub(crate) fn build_brushes_spec(ws: &PainterState, tr: &dyn Fn(&str) -> String)
                 builtin: p.builtin,
             })
             .collect(),
+    }
+}
+
+fn build_channels_panel_spec(
+    doc: Option<&PainterDocument>,
+    ws: &PainterState,
+    tr: &dyn Fn(&str) -> String,
+) -> ChannelsPanelSpec {
+    let mask = doc.map_or(ChannelMask::all(), |d| d.channel_mask);
+    let target = doc.map_or(ChannelTarget::Composite, |d| d.channel_target);
+    let is_gray = doc.is_some_and(|d| matches!(d.color_mode, ColorMode::Grayscale8));
+    let mut rows = Vec::new();
+
+    // 1. Composite (RGB or Gray)
+    rows.push(ChannelRowSpec {
+        id: 0,
+        key: "composite".to_string(),
+        kind: ChannelRowKind::Composite,
+        alpha_id: None,
+        label: tr(if is_gray { "painter.channels.composite_gray" } else { "painter.channels.composite_rgb" }),
+        shortcut: "Ctrl+2".to_string(),
+        visible: if is_gray { mask.r } else { mask.r && mask.g && mask.b },
+        active: target == ChannelTarget::Composite,
+        swatch: Rgba8::rgb(200, 204, 214),
+        is_spot: false,
+    });
+
+    // 2. Per-mode color channels
+    let bits = target.active_color_bits();
+    if is_gray {
+        rows.push(ChannelRowSpec {
+            id: 1,
+            key: "r".to_string(),
+            kind: ChannelRowKind::Color,
+            alpha_id: None,
+            label: tr("painter.channels.gray"),
+            shortcut: "Ctrl+3".to_string(),
+            visible: mask.r,
+            active: (bits & 0b001) != 0,
+            swatch: Rgba8::rgb(190, 194, 204),
+            is_spot: false,
+        });
+    } else {
+        let color_rows = [
+            (1u64, "r", "painter.channels.red", "Ctrl+3", mask.r, 0b001u8, Rgba8::rgb(232, 68, 68)),
+            (2u64, "g", "painter.channels.green", "Ctrl+4", mask.g, 0b010u8, Rgba8::rgb(64, 198, 96)),
+            (3u64, "b", "painter.channels.blue", "Ctrl+5", mask.b, 0b100u8, Rgba8::rgb(68, 136, 240)),
+        ];
+        for (id, key, label_key, sc, vis, bit, swatch) in color_rows {
+            rows.push(ChannelRowSpec {
+                id,
+                key: key.to_string(),
+                kind: ChannelRowKind::Color,
+                alpha_id: None,
+                label: tr(label_key),
+                shortcut: sc.to_string(),
+                visible: vis,
+                active: (bits & bit) != 0,
+                swatch,
+                is_spot: false,
+            });
+        }
+    }
+
+    // 3. Active Layer Mask (when layer has mask)
+    if let Some(d) = doc
+        && let Some(layer) = d.active_layer()
+        && let Some(lmask) = layer.mask.as_ref()
+    {
+        rows.push(ChannelRowSpec {
+            id: 10,
+            key: "mask".to_string(),
+            kind: ChannelRowKind::LayerMask,
+            alpha_id: None,
+            label: format!("{} {}", layer.name, tr("painter.channels.mask_suffix")),
+            shortcut: "Ctrl+\\".to_string(),
+            visible: lmask.enabled,
+            active: target == ChannelTarget::LayerMask || d.is_editing_mask(),
+            swatch: Rgba8::rgb(220, 224, 232),
+            is_spot: false,
+        });
+    }
+
+    // 4. Persistent Alpha / Spot channels
+    if let Some(d) = doc {
+        for (idx, ch) in d.alpha_channels.iter().enumerate() {
+            let shortcut = if idx < 4 { format!("Ctrl+{}", idx + 6) } else { String::new() };
+            rows.push(ChannelRowSpec {
+                id: 1000u64.saturating_add(ch.id),
+                key: "alpha".to_string(),
+                kind: ChannelRowKind::Alpha,
+                alpha_id: Some(ch.id),
+                label: ch.name.clone(),
+                shortcut,
+                visible: ch.visible,
+                active: target == ChannelTarget::Alpha(idx),
+                swatch: ch.spot.map_or(ch.color, |s| s.color),
+                is_spot: ch.spot.is_some(),
+            });
+        }
+    }
+
+    // 5. Quick Mask (when active)
+    if ws.quick_mask {
+        rows.push(ChannelRowSpec {
+            id: 11,
+            key: "quick_mask".to_string(),
+            kind: ChannelRowKind::QuickMask,
+            alpha_id: None,
+            label: tr("painter.channels.quick_mask"),
+            shortcut: "Q".to_string(),
+            visible: true,
+            active: true,
+            swatch: Rgba8::rgb(220, 60, 60),
+            is_spot: false,
+        });
+    }
+
+    ChannelsPanelSpec {
+        has_doc: doc.is_some(),
+        has_selection: doc.is_some_and(|d| d.selection.is_some()),
+        has_active_alpha: doc.is_some_and(|d| d.active_alpha_index().is_some()),
+        channels: rows,
+        reset_tooltip: tr("painter.channels.reset"),
+        load_selection_tooltip: tr("painter.channels.load_sel_tip"),
+        save_selection_tooltip: tr("painter.channels.save_sel_tip"),
+        new_channel_tooltip: tr("painter.channels.new_tip"),
+        delete_channel_tooltip: tr("painter.channels.delete_tip"),
+        options_tooltip: tr("painter.channels.options"),
+        eye_tooltip: tr("painter.channels.eye_tip"),
     }
 }

@@ -311,6 +311,7 @@ impl PainterApp {
             mip_levels: self.gpu_cache.as_ref().and_then(|c| c.mip_levels.as_deref()).map(Vec::as_slice),
             tile_handles: self.gpu_cache.as_ref().map(|c| &c.tile_handles),
             layer_thumbs: self.gpu_cache.as_ref().map(|c| &c.layer_thumbs),
+            channel_thumbs: self.gpu_cache.as_ref().map(|c| &c.channel_thumbs),
             preview_rect_uv,
             preview_line_uv,
             preview_poly_uv,
@@ -1559,5 +1560,78 @@ mod tests {
         // Reset back to Composite restores full color in display checker buffer.
         app.exec("ch.reset", CommandInvocation::new("painter.channels.reset", json!({})));
         assert_eq!(app.gpu_cache.as_ref().map(|c| &c.checker_rgba[0..4]), Some(&[210u8, 90, 40, 255][..]));
+    }
+
+    #[test]
+    fn channels_phase3_dynamic_rows_thumbs_ctrl_click_load_menu_and_shortcuts() {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(session.clone(), 0, [1400.0, 900.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })));
+        app.exec("m.add", CommandInvocation::new("painter.mask.add", json!({ "mode": "reveal_all" })));
+        app.exec(
+            "s.rect",
+            CommandInvocation::new("painter.select.rect", json!({ "x0": 4, "y0": 4, "x1": 16, "y1": 16 })),
+        );
+        app.exec("s.save", CommandInvocation::new("painter.select.save_to_channel", json!({ "name": "Alpha A" })));
+        app.exec("q.on", CommandInvocation::new("painter.select.quick_mask.toggle", json!({})));
+
+        let ch_panel = app
+            .snapshot
+            .right_sidebar
+            .expanded_groups
+            .iter()
+            .flat_map(|g| &g.tabs)
+            .chain(&app.snapshot.right_sidebar.collapsed_icons)
+            .find(|t| t.id == "channels")
+            .and_then(|t| t.channels_panel.as_ref());
+        assert!(ch_panel.is_some());
+        if let Some(cp) = ch_panel {
+            assert!(cp.has_selection);
+            // Composite + R/G/B + Layer Mask + Alpha A + Quick Mask = 7 rows
+            assert_eq!(cp.channels.len(), 7);
+            assert!(cp.channels.iter().any(|r| r.key == "mask"));
+            assert!(cp.channels.iter().any(|r| r.label == "Alpha A"));
+            assert!(cp.channels.iter().any(|r| r.key == "quick_mask"));
+        }
+        assert!(app.gpu_cache.as_ref().is_some_and(|c| c.channel_thumbs.contains_key(&0)));
+
+        // Ctrl+3 targets Red; Ctrl+\ targets Mask; Ctrl+Alt+2 loads Luminosity; Ctrl+2 restores Composite
+        let k3 = keyboard::Key::Character("3".into());
+        assert_eq!(
+            crate::shortcuts::shortcut_command(&k3, keyboard::Modifiers::COMMAND, true, false).map(|c| c.id),
+            Some("painter.channels.target".to_string())
+        );
+        let k2 = keyboard::Key::Character("2".into());
+        assert_eq!(
+            crate::shortcuts::shortcut_command(
+                &k2,
+                keyboard::Modifiers::COMMAND | keyboard::Modifiers::ALT,
+                true,
+                false,
+            )
+            .map(|c| c.id),
+            Some("painter.select.load_from_channel".to_string())
+        );
+        let kbs = keyboard::Key::Character("\\".into());
+        assert_eq!(
+            crate::shortcuts::shortcut_command(&kbs, keyboard::Modifiers::COMMAND, true, false).map(|c| c.id),
+            Some("painter.channels.target".to_string())
+        );
+
+        // Ctrl+Click Alpha row loads channel as selection
+        app.exec("s.desel", CommandInvocation::new("painter.select.deselect", json!({})));
+        let aid = session.lock().ok().and_then(|g| {
+            g.slot::<PainterDocumentSlot>()
+                .ok()
+                .and_then(|d| d.active_doc().and_then(|doc| doc.alpha_channels.first().map(|a| a.id)))
+        });
+        app.modifiers = keyboard::Modifiers::COMMAND;
+        let _ = app.handle_studio_event(StudioEvent::SelectChannel { target: "alpha".into(), alpha_id: aid });
+        app.modifiers = keyboard::Modifiers::empty();
+        assert!(app.snapshot.active_doc.as_ref().is_some_and(|d| d.has_selection));
+
+        // Select -> Save Selection menu opens modal dialog
+        app.exec("dlg.save", CommandInvocation::new("painter.dialog.saveSelection", json!({})));
+        assert!(app.snapshot.ui_dialog.is_some());
     }
 }

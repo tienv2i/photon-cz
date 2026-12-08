@@ -351,7 +351,8 @@ impl PainterApp {
             | StudioEvent::StartLayerRename(_)
             | StudioEvent::LayerRenameChanged(_)
             | StudioEvent::LayerRenameCommit
-            | StudioEvent::LayerRenameCancel => {
+            | StudioEvent::LayerRenameCancel
+            | StudioEvent::SelectChannel { .. } => {
                 self.handle_layer_studio_event(ev);
                 Task::none()
             }
@@ -487,6 +488,31 @@ impl PainterApp {
             StudioEvent::LayerRenameCancel => {
                 self.renaming_layer = None;
                 self.refresh_snapshot();
+            }
+            StudioEvent::SelectChannel { target, alpha_id } => {
+                if self.modifiers.command() {
+                    let params = if target == "composite" {
+                        serde_json::json!({ "source": "composite" })
+                    } else if let Some(aid) = alpha_id {
+                        serde_json::json!({ "id": aid })
+                    } else if matches!(target.as_str(), "r" | "g" | "b") {
+                        serde_json::json!({ "source": "composite" })
+                    } else {
+                        serde_json::json!({})
+                    };
+                    self.exec("channels.load_sel", CommandInvocation::new("painter.select.load_from_channel", params));
+                } else {
+                    let mut params = serde_json::json!({ "target": target });
+                    if let Some(obj) = params.as_object_mut() {
+                        if let Some(aid) = alpha_id {
+                            obj.insert("id".to_string(), serde_json::json!(aid));
+                        }
+                        if self.modifiers.shift() {
+                            obj.insert("extend".to_string(), serde_json::json!(true));
+                        }
+                    }
+                    self.exec("channels.target", CommandInvocation::new("painter.channels.target", params));
+                }
             }
             _ => {}
         }

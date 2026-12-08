@@ -36,6 +36,7 @@ pub(crate) struct CachedGpuDocument {
     pub(crate) mip_levels: Option<Arc<Vec<MipLevel>>>,
     pub(crate) tile_handles: TileHandleMap,
     pub(crate) layer_thumbs: LayerThumbMap,
+    pub(crate) channel_thumbs: LayerThumbMap,
 }
 
 pub(crate) fn sync_snapshot_with_cache(
@@ -239,10 +240,14 @@ fn patch_cached_gpu_doc(
     c.mirrored_overview = None;
     if rebuild_thumbs {
         c.layer_thumbs = build_layer_thumbs(doc);
+        c.channel_thumbs = build_channel_thumbs(doc, &c.flat_rgba);
     }
     if c.quick_mask_active != quick_mask_active {
         c.quick_mask_active = quick_mask_active;
         c.quick_mask_overlay = quick_mask_active.then(|| build_quick_mask_handle(doc));
+        if rebuild_thumbs {
+            c.channel_thumbs = build_channel_thumbs(doc, &c.flat_rgba);
+        }
     }
 }
 
@@ -375,6 +380,7 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
         None
     };
     let quick_mask_overlay = quick_mask_active.then(|| build_quick_mask_handle(doc));
+    let channel_thumbs = build_channel_thumbs(doc, &composed.rgba8);
     CachedGpuDocument {
         doc_id: doc.id,
         revision: doc.revision,
@@ -395,7 +401,83 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
         mip_levels: composed.pyramid,
         tile_handles,
         layer_thumbs: build_layer_thumbs(doc),
+        channel_thumbs,
     }
+}
+
+/// Renders compact 24×24 thumbnails for Composite, R/G/B, active Layer Mask, Quick Mask, and Alpha channels.
+fn build_channel_thumbs(doc: &PainterDocument, flat_rgba: &[u8]) -> LayerThumbMap {
+    const S: u32 = 24;
+    let mut map = LayerThumbMap::new();
+    let dw = doc.size.width.max(1);
+    let dh = doc.size.height.max(1);
+    let expected = (dw as usize).saturating_mul(dh as usize).saturating_mul(4);
+    if flat_rgba.len() >= expected {
+        let mut comp = vec![0u8; (S * S * 4) as usize];
+        let mut r_buf = vec![0u8; (S * S * 4) as usize];
+        let mut g_buf = vec![0u8; (S * S * 4) as usize];
+        let mut b_buf = vec![0u8; (S * S * 4) as usize];
+        for ty in 0..S {
+            let sy = ((u64::from(ty) * u64::from(dh)) / u64::from(S)) as usize;
+            for tx in 0..S {
+                let sx = ((u64::from(tx) * u64::from(dw)) / u64::from(S)) as usize;
+                let si = (sy * dw as usize + sx) * 4;
+                let px = [flat_rgba[si], flat_rgba[si + 1], flat_rgba[si + 2], flat_rgba[si + 3]];
+                let dark = ((tx / 4) + (ty / 4)) % 2 == 0;
+                let bg = if dark { 72u16 } else { 104u16 };
+                let a = u16::from(px[3]);
+                let inv = 255 - a;
+                let idx = ((ty * S + tx) * 4) as usize;
+                comp[idx] = ((u16::from(px[0]) * a + bg * inv) / 255) as u8;
+                comp[idx + 1] = ((u16::from(px[1]) * a + bg * inv) / 255) as u8;
+                comp[idx + 2] = ((u16::from(px[2]) * a + bg * inv) / 255) as u8;
+                comp[idx + 3] = 255;
+                let put_gray = |buf: &mut Vec<u8>, v: u8| {
+                    buf[idx] = v;
+                    buf[idx + 1] = v;
+                    buf[idx + 2] = v;
+                    buf[idx + 3] = 255;
+                };
+                put_gray(&mut r_buf, px[0]);
+                put_gray(&mut g_buf, px[1]);
+                put_gray(&mut b_buf, px[2]);
+            }
+        }
+        map.insert(0, Handle::from_rgba(S, S, comp));
+        map.insert(1, Handle::from_rgba(S, S, r_buf));
+        map.insert(2, Handle::from_rgba(S, S, g_buf));
+        map.insert(3, Handle::from_rgba(S, S, b_buf));
+    }
+
+    let sample_gray = |read_fn: &dyn Fn(i32, i32) -> u8| -> Handle {
+        let mut buf = vec![0u8; (S * S * 4) as usize];
+        for ty in 0..S {
+            let sy = ((u64::from(ty) * u64::from(dh)) / u64::from(S)) as i32;
+            for tx in 0..S {
+                let sx = ((u64::from(tx) * u64::from(dw)) / u64::from(S)) as i32;
+                let v = read_fn(sx, sy);
+                let idx = ((ty * S + tx) * 4) as usize;
+                buf[idx] = v;
+                buf[idx + 1] = v;
+                buf[idx + 2] = v;
+                buf[idx + 3] = 255;
+            }
+        }
+        Handle::from_rgba(S, S, buf)
+    };
+
+    if let Some(layer) = doc.active_layer()
+        && let Some(mask) = layer.mask.as_ref()
+    {
+        map.insert(10, sample_gray(&|x, y| mask.raw_byte_at(x, y)));
+    }
+    if let Some(sel) = doc.selection.as_ref() {
+        map.insert(11, sample_gray(&|x, y| sel.byte_at(x, y)));
+    }
+    for ch in &doc.alpha_channels {
+        map.insert(1000u64.saturating_add(ch.id), sample_gray(&|x, y| ch.surface.raw_byte_at(x, y)));
+    }
+    map
 }
 
 /// Renders compact 24×24 checkerboard-composited thumbnails for raster layers (ephemeral GPU cache in `L6`).

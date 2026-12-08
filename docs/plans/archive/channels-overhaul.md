@@ -1,6 +1,6 @@
 # Plan: Channels System Overhaul (`photon-cz`)
 
-- **Status:** Active
+- **Status:** Completed (Archived)
 - **Reference:** `photocraft` (`v0.23.1-nightly`, `bb1eebce58` — `channel_cmds.rs`, `channels_panel.rs`, `channel_view.rs`)
 - **Rule:** Commit after each Phase passes `cargo xtask ci` (with `Based-on: photocraft v0.23.1-nightly (bb1eebce58)` trailer). Archive to `docs/plans/archive/` upon completion.
 
