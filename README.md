@@ -55,9 +55,8 @@ photon-cz-cli --profile painter commands
 
 ## Documentation
 - Architecture & shared layers: [docs/architecture.md](docs/architecture.md)
-- Painter technical spec & completed phases: [docs/PAINTER_SPEC_AND_ROADMAP.md](docs/PAINTER_SPEC_AND_ROADMAP.md)
-- Painter active roadmap (Steps 2–5): [docs/PAINTER_PLAN.md](docs/PAINTER_PLAN.md)
-- Painter archived roadmap (Phases A–G & Steps 0–1): [docs/archive/PAINTER_ROADMAP_PHASE_A_G_AND_STEP1.md](docs/archive/PAINTER_ROADMAP_PHASE_A_G_AND_STEP1.md)
-- Contributor & AI coding rules: [AGENTS.md](AGENTS.md)
+- Active plans: [docs/plans/brush-and-toolbar-redesign.md](docs/plans/brush-and-toolbar-redesign.md)
+- Archived plans & roadmaps: [docs/plans/archive/](docs/plans/archive/)
+- AI coding rules & workflow: [AGENTS.md](AGENTS.md)
 - UI-Kit & visual design contract: [docs/UI_GUIDELINES.md](docs/UI_GUIDELINES.md)
 - Benchmark suite: [benchmark/README.md](benchmark/README.md)

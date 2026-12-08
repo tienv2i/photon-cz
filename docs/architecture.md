@@ -25,6 +25,7 @@ L6            crates/ui-egui                  Viewer egui UI-Kit adapter & compo
 L5            crates/system-dialog          Shared OS/Portal async Open/Save/Folder file dialog manager (`rfd`, 0% GUI toolkit)
 L5            crates/ui-iced-kit            Shared domain-agnostic iced UI-Kit, ThemeTokens, window_titlebar (GNOME Wayland CSD), app_window_icon, color_picker, studio chrome, pill bar, modal overlay, debug screenshot capture & InteractiveImageStage
 L4            crates/ui-kit                 Shared pure button, desktop (Wayland font scale & GNOME chrome), dialog tabs, input, pill bar, shortcut, menu, studio/color specs, filename truncation & HSV math (0% GUI)
+L4            crates/mcp                    Rhai-sandboxed MCP Code Mode server (`search` + `execute`, 0% GUI)
 L4            crates/automation             HeadlessRunner, JSON-lines RPC, LiveControlServer, RpcClient (0% GUI)
 L3            crates/engine                 App profile assembly (`Session::viewer()`, `Session::painter()`, `Session::painter_desktop()` with `settings.json` + `painter_history.json`)
 L2            crates/engine-viewer          Viewer state, playlist, zoom/pan/rotate/nav, export/print/trash handlers (0% GUI)
@@ -37,8 +38,8 @@ Exempt        xtask                           `layers`, `ci`, `benchmark`, `inst
 
 ## Key Guidelines
 
-- Contributor & agent rules: [AGENTS.md](../AGENTS.md)
-- Painter technical spec & completed phases: [docs/PAINTER_SPEC_AND_ROADMAP.md](PAINTER_SPEC_AND_ROADMAP.md)
-- Painter active roadmap (Steps 2–5): [docs/PAINTER_PLAN.md](PAINTER_PLAN.md)
-- UI-Kit, Button, Dialog & i18n standard: [docs/UI_GUIDELINES.md](UI_GUIDELINES.md)
+- AI coding rules & workflow: [AGENTS.md](../AGENTS.md)
+- Active plans: [docs/plans/brush-and-toolbar-redesign.md](plans/brush-and-toolbar-redesign.md)
+- Archived plans & roadmaps: [docs/plans/archive/](plans/archive/)
+- UI-Kit, Studio & Brush design contract: [docs/UI_GUIDELINES.md](UI_GUIDELINES.md)
 - Sample benchmark assets generator: [benchmark/README.md](../benchmark/README.md)
