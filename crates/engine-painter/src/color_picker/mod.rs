@@ -1,0 +1,12 @@
+//! Color Picker engine core (`L2`, zero GUI): native model values, web-safe snapping, gamut checks.
+
+pub mod convert;
+pub mod i18n;
+pub mod model;
+
+pub use model::{
+    ColorModelId, MAX_RECENT_COLORS, ModelValues, is_web_safe, remember_recent, web_safe_channel, web_safe_snap,
+};
+
+#[cfg(test)]
+mod tests;

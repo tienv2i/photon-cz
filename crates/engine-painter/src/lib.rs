@@ -8,6 +8,7 @@ pub mod alpha_channels;
 mod brush_step4_tests;
 pub mod channels;
 pub mod color;
+pub mod color_picker;
 mod commands;
 pub mod compose;
 pub mod dirty_tiles;
@@ -104,6 +105,9 @@ pub use channels::{
     apply_channel_view_to_rgba, compose_channel_display_pixel, flatten_display_rgba, sample_display_pixel,
 };
 pub use color::BlendMode;
+pub use color_picker::{
+    ColorModelId, MAX_RECENT_COLORS, ModelValues, is_web_safe, remember_recent, web_safe_channel, web_safe_snap,
+};
 pub use compose::{
     CompositeOutput, build_document_composite, flatten_document, flatten_document_region, flatten_slice,
 };
@@ -183,6 +187,7 @@ pub fn register(install: &mut Install) {
 fn init_painter_ui(session: &mut Session) -> Result<()> {
     let ui = session.slot_mut::<UiState>()?;
     ui.i18n.insert_batch(i18n::PAINTER_TRANSLATIONS);
+    ui.i18n.insert_batch(color_picker::i18n::COLOR_PICKER_TRANSLATIONS);
 
     ui.controls.insert(
         "painter.doc.new".to_string(),

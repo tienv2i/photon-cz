@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::color_picker::ModelValues;
 use photon_cz_engine_ui::{IconId, Rgba8};
 use serde::{Deserialize, Serialize};
 
@@ -734,6 +735,12 @@ pub struct PainterState {
     #[serde(default)]
     pub picker_target_bg: bool,
     #[serde(default)]
+    pub picker_model: Option<ModelValues>,
+    #[serde(default)]
+    pub recent_colors: Vec<Rgba8>,
+    #[serde(skip)]
+    pub color_picker_tool_restore: Option<PainterTool>,
+    #[serde(default)]
     pub selection_op: crate::selection::SelectOp,
     pub selection_feather_px: f32,
     pub marquee_style: MarqueeStyle,
@@ -946,6 +953,9 @@ impl Default for PainterState {
             bg_color: Rgba8::rgb(255, 255, 255),
             picker_hue_deg: 240.0,
             picker_target_bg: false,
+            picker_model: None,
+            recent_colors: Vec::new(),
+            color_picker_tool_restore: None,
             selection_op: crate::selection::SelectOp::Replace,
             selection_feather_px: 0.0,
             marquee_style: MarqueeStyle::Normal,
