@@ -140,7 +140,10 @@ pub use tools::{
     BrushPreset, LassoMode, MarqueeMode, MoveAutoTarget, PainterState, PainterTool, PathHandleKind, ScreenMode,
     SelectedPathNode, SwatchColor, TOOL_SECTIONS, WorkspacePreset, default_brush_presets,
 };
-pub use transform::{ActiveTransformSession, TransformParams, TransformResample, TransformTarget, TransformTargetKind};
+pub use transform::{
+    ActiveTransformSession, Homography, TransformAnchor, TransformMatrix, TransformMode, TransformParams,
+    TransformResample, TransformTarget, TransformTargetKind, is_valid_convex_quad, quad_winding,
+};
 pub use vector::{FillRule, PathOp, Rasterizer};
 
 /// Attaches disk persistence (`painter_history.json`) for Painter open history and custom presets,

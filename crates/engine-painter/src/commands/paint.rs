@@ -230,7 +230,10 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                 "type": "object",
                 "properties": {
                     "target": { "type": "string", "enum": ["layer", "selection"] },
-                    "resample": { "type": "string", "enum": ["bilinear", "bicubic"] }
+                    "mode": { "type": "string", "enum": ["free_transform", "scale", "rotate", "skew", "distort", "perspective", "warp"] },
+                    "anchor": { "type": "string", "enum": ["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right"] },
+                    "link_scale": { "type": "boolean" },
+                    "resample": { "type": "string", "enum": ["nearest", "bilinear", "bicubic"] }
                 }
             }),
             has_active_doc,
@@ -240,10 +243,13 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.transform.update",
             "Update Free Transform",
-            "Update live Free Transform parameters (scale, rotate, skew, translate, pivot, resample)",
+            "Update live Free Transform parameters (scale, rotate, skew, distort, perspective, translate, anchor, pivot, resample, preview)",
             json!({
                 "type": "object",
                 "properties": {
+                    "mode": { "type": "string", "enum": ["free_transform", "scale", "rotate", "skew", "distort", "perspective", "warp"] },
+                    "anchor": { "type": "string", "enum": ["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right"] },
+                    "link_scale": { "type": "boolean" },
                     "tx": { "type": "number" },
                     "ty": { "type": "number" },
                     "delta_tx": { "type": "number" },
@@ -258,7 +264,9 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "flip_v": { "type": "boolean" },
                     "pivot_x": { "type": "number" },
                     "pivot_y": { "type": "number" },
-                    "resample": { "type": "string", "enum": ["bilinear", "bicubic"] },
+                    "corner_offsets": { "type": "array" },
+                    "resample": { "type": "string", "enum": ["nearest", "bilinear", "bicubic"] },
+                    "preview": { "type": "boolean" },
                     "reset": { "type": "boolean" }
                 }
             }),
@@ -273,7 +281,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             json!({
                 "type": "object",
                 "properties": {
-                    "axis": { "type": "string", "enum": ["horizontal", "vertical", "h", "v"] }
+                    "axis": { "type": "string", "enum": ["horizontal", "vertical", "h", "v"] },
+                    "preview": { "type": "boolean" }
                 },
                 "required": ["axis"]
             }),
@@ -288,7 +297,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             json!({
                 "type": "object",
                 "properties": {
-                    "resample": { "type": "string", "enum": ["bilinear", "bicubic"] }
+                    "resample": { "type": "string", "enum": ["nearest", "bilinear", "bicubic"] }
                 }
             }),
             has_active_doc,

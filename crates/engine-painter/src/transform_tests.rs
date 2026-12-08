@@ -9,7 +9,10 @@ use crate::doc::{LayerKind, PainterDocumentSlot};
 use crate::geom::PixelRect;
 use crate::surface::TiledSurface;
 use crate::tools::PainterState;
-use crate::transform::{TransformParams, TransformResample, transform_surface};
+use crate::transform::{
+    Homography, TransformAnchor, TransformMatrix, TransformMode, TransformParams, TransformResample,
+    is_valid_convex_quad, transform_surface, transform_surface_matrix,
+};
 
 fn painter_session() -> Session {
     let mut install = Install::new();
@@ -290,4 +293,211 @@ fn bilinear_and_bicubic_resampling_produce_valid_smooth_output() {
     // Both produce non-empty anti-aliased transformed surfaces.
     assert!(!bil.is_empty());
     assert!(!bic.is_empty());
+}
+
+#[test]
+fn nearest_resample_and_integer_translation_fast_path_stay_crisp() {
+    let surf = TiledSurface::solid_rect(PixelRect::new(10, 10, 20, 20), Rgba8::rgb(200, 50, 90));
+    let src_bounds = [10.0, 10.0, 20.0, 20.0];
+    let clip = PixelRect::new(0, 0, 64, 64);
+
+    // Pure integer translation uses O(tiles) translated fast-path
+    let mut t = TransformParams::identity([15.0, 15.0]);
+    t.tx = 12.0;
+    t.ty = 8.0;
+    let shifted = transform_surface(&surf, src_bounds, t.to_affine(), clip, TransformResample::Bilinear);
+    assert_eq!(shifted.read_pixel(22, 18), [200, 50, 90, 255]);
+    assert_eq!(shifted.read_pixel(21, 18), [0, 0, 0, 0]);
+
+    // Nearest neighbor scaling keeps crisp unblended colors on boundaries
+    let mut s = TransformParams::identity([15.0, 15.0]);
+    s.scale_x = 2.0;
+    s.scale_y = 2.0;
+    let nearest = transform_surface(&surf, src_bounds, s.to_affine(), clip, TransformResample::Nearest);
+    assert_eq!(nearest.read_pixel(5, 5), [200, 50, 90, 255]);
+    assert_eq!(nearest.read_pixel(24, 24), [200, 50, 90, 255]);
+    assert_eq!(nearest.read_pixel(4, 5), [0, 0, 0, 0]);
+}
+
+#[test]
+fn homography_perspective_distort_and_affine_skew_fast_path() {
+    let src_bounds = [10.0, 10.0, 30.0, 30.0];
+    let surf = TiledSurface::solid_rect(PixelRect::new(10, 10, 30, 30), Rgba8::rgb(40, 200, 120));
+    let clip = PixelRect::new(0, 0, 64, 64);
+
+    // Symmetric parallelogram (Skew) resolves to Affine fast-path
+    let mut skew = TransformParams::identity([20.0, 20.0]);
+    skew.mode = TransformMode::Skew;
+    skew.corner_offsets = [[4.0, 0.0], [4.0, 0.0], [0.0, 0.0], [0.0, 0.0]];
+    assert!(matches!(skew.effective_matrix(src_bounds), Some(TransformMatrix::Affine(_))));
+
+    // Asymmetric trapezoid (Perspective) uses Projective 3x3 Homography
+    let mut persp = TransformParams::identity([20.0, 20.0]);
+    persp.mode = TransformMode::Perspective;
+    persp.corner_offsets = [[4.0, 0.0], [-4.0, 0.0], [4.0, 0.0], [-4.0, 0.0]];
+    let mat = persp.effective_matrix(src_bounds);
+    assert!(matches!(mat, Some(TransformMatrix::Projective(_))));
+    if let Some(m) = mat {
+        let warped = transform_surface_matrix(&surf, src_bounds, m, clip, TransformResample::Bilinear);
+        // Center stays filled while top corners pinched inward
+        assert_eq!(warped.read_pixel(20, 20), [40, 200, 120, 255]);
+        assert_eq!(warped.read_pixel(11, 11), [0, 0, 0, 0]);
+        assert_eq!(warped.read_pixel(8, 28), [40, 200, 120, 255]);
+    }
+}
+
+#[test]
+fn folded_concave_quad_rejected_safely_in_math_and_command() {
+    // Bowtie / concave quads rejected
+    let bowtie = [[0.0, 0.0], [20.0, 20.0], [20.0, 0.0], [0.0, 20.0]];
+    let concave = [[0.0, 0.0], [20.0, 0.0], [5.0, 5.0], [0.0, 20.0]];
+    assert!(!is_valid_convex_quad(bowtie));
+    assert!(!is_valid_convex_quad(concave));
+    assert!(Homography::from_rect_to_quad([0.0, 0.0, 20.0, 20.0], bowtie).is_none());
+    assert!(Homography::from_rect_to_quad([0.0, 0.0, 20.0, 20.0], concave).is_none());
+
+    let mut s = painter_session();
+    fill_active_raster_rect(&mut s, PixelRect::new(10, 10, 30, 30), Rgba8::rgb(255, 80, 20));
+    assert!(s.execute(CommandInvocation::new("painter.transform.begin", json!({ "mode": "distort" }))).is_ok());
+
+    // Valid distort succeeds
+    assert!(
+        s.execute(CommandInvocation::new(
+            "painter.transform.update",
+            json!({ "corner_offsets": [[2.0, 2.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]] })
+        ))
+        .is_ok()
+    );
+
+    // Folded quad update is rejected without corrupting session state
+    let bad = s.execute(CommandInvocation::new(
+        "painter.transform.update",
+        json!({ "corner_offsets": [[25.0, 25.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]] }),
+    ));
+    assert!(bad.is_err());
+    let offsets = s
+        .slot::<PainterState>()
+        .ok()
+        .and_then(|ws| ws.active_transform.as_ref().map(|t| t.params.corner_offsets));
+    assert_eq!(offsets, Some([[2.0, 2.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]));
+}
+
+#[test]
+fn anchor_presets_link_scale_and_corner_handles_stay_consistent() {
+    let mut s = painter_session();
+    fill_active_raster_rect(&mut s, PixelRect::new(10, 10, 30, 30), Rgba8::rgb(60, 120, 200));
+    assert!(
+        s.execute(CommandInvocation::new("painter.transform.begin", json!({ "link_scale": true, "mode": "distort" })))
+            .is_ok()
+    );
+
+    // link_scale=true scales scale_y proportionally when only scale_x is sent
+    assert!(s.execute(CommandInvocation::new("painter.transform.update", json!({ "scale_x": 1.5 }))).is_ok());
+    let corners_before = s
+        .slot::<PainterState>()
+        .ok()
+        .and_then(|ws| ws.active_transform.as_ref().map(|t| (t.params.scale_y, t.transformed_corners())));
+    assert!(corners_before.is_some());
+    let before_corners = if let Some((sy, c)) = corners_before {
+        assert!((sy - 1.5).abs() < 1e-6);
+        c
+    } else {
+        [[0.0; 2]; 4]
+    };
+
+    // Switching anchor to top_left preserves transformed corners (zero jump) and rotates around top_left
+    assert!(s.execute(CommandInvocation::new("painter.transform.update", json!({ "anchor": "top_left" }))).is_ok());
+    let after_anchor = s
+        .slot::<PainterState>()
+        .ok()
+        .and_then(|ws| ws.active_transform.as_ref().map(|t| (t.params.anchor, t.params.pivot, t.transformed_corners())));
+    assert!(after_anchor.is_some());
+    if let Some((anchor, pivot, after_corners)) = after_anchor {
+        assert_eq!(anchor, TransformAnchor::TopLeft);
+        assert_eq!(pivot, [10.0, 10.0]);
+        for (a, b) in before_corners.iter().zip(after_corners.iter()) {
+            assert!((a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6);
+        }
+    }
+
+    // Adding corner_offsets updates corners, handles, and rotation handle consistently
+    assert!(
+        s.execute(CommandInvocation::new(
+            "painter.transform.update",
+            json!({ "corner_offsets": [[0.0, 0.0], [6.0, 0.0], [0.0, 0.0], [0.0, 0.0]] })
+        ))
+        .is_ok()
+    );
+    let geom = s.slot::<PainterState>().ok().and_then(|ws| {
+        ws.active_transform
+            .as_ref()
+            .map(|t| (t.transformed_corners(), t.transformed_handles(), t.rotation_handle_pos(10.0)))
+    });
+    if let Some((corners, handles, rot)) = geom {
+        assert_eq!(handles[0], corners[0]);
+        assert_eq!(handles[2], corners[1]);
+        assert!((handles[1][0] - (corners[0][0] + corners[1][0]) * 0.5).abs() < 1e-6);
+        assert!(rot[1] < handles[1][1]);
+    }
+}
+
+#[test]
+fn deferred_preview_skips_cpu_resample_until_flush_or_commit() {
+    let mut s = painter_session();
+    fill_active_raster_rect(&mut s, PixelRect::new(10, 10, 20, 20), Rgba8::rgb(220, 40, 40));
+    let _ = s.execute(CommandInvocation::new("painter.layer.setOpacity", json!({ "opacity": 1.0 })));
+
+    assert!(s.execute(CommandInvocation::new("painter.transform.begin", json!({}))).is_ok());
+    let rev0 = s.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc().map(|doc| doc.revision)).unwrap_or(0);
+
+    // Preview update bumps revision and updates corners, but leaves pixels at original [10..20, 10..20]
+    let preview_out = s.execute(CommandInvocation::new(
+        "painter.transform.update",
+        json!({ "tx": 25.0, "ty": 10.0, "preview": true }),
+    ));
+    assert!(preview_out.is_ok());
+    let rev1 = s.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc().map(|doc| doc.revision)).unwrap_or(0);
+    assert!(rev1 > rev0);
+    assert!(s.slot::<PainterState>().ok().is_some_and(|ws| ws.active_transform.as_ref().is_some_and(|t| t.deferred)));
+    assert_eq!(read_active_pixel(&s, 15, 15), [220, 40, 40, 255]);
+    assert_eq!(read_active_pixel(&s, 40, 25), [0, 0, 0, 0]);
+
+    // Preview flip also stays deferred
+    assert!(
+        s.execute(CommandInvocation::new("painter.transform.flip", json!({ "axis": "horizontal", "preview": true })))
+            .is_ok()
+    );
+    assert!(s.slot::<PainterState>().ok().is_some_and(|ws| ws.active_transform.as_ref().is_some_and(|t| t.deferred)));
+
+    // Commit flushes deferred transform to the document cleanly
+    assert!(s.execute(CommandInvocation::new("painter.transform.commit", json!({}))).is_ok());
+    assert_eq!(read_active_pixel(&s, 40, 25), [220, 40, 40, 255]);
+    assert_eq!(read_active_pixel(&s, 15, 15), [0, 0, 0, 0]);
+
+    // Begin + preview + cancel restores instantly
+    assert!(s.execute(CommandInvocation::new("painter.transform.begin", json!({}))).is_ok());
+    assert!(
+        s.execute(CommandInvocation::new("painter.transform.update", json!({ "tx": -20.0, "preview": true })))
+            .is_ok()
+    );
+    assert!(s.execute(CommandInvocation::new("painter.transform.cancel", json!({}))).is_ok());
+    assert_eq!(read_active_pixel(&s, 40, 25), [220, 40, 40, 255]);
+}
+
+#[test]
+fn large_surface_bicubic_resample_perf_completes_quickly() {
+    let surf = TiledSurface::solid_rect(PixelRect::new(64, 64, 832, 832), Rgba8::rgb(90, 150, 210));
+    let src_bounds = [64.0, 64.0, 832.0, 832.0];
+    let clip = PixelRect::new(0, 0, 1024, 1024);
+    let mut p = TransformParams::identity([448.0, 448.0]);
+    p.rotation_deg = 17.5;
+    p.scale_x = 1.15;
+    p.scale_y = 0.95;
+
+    let start = std::time::Instant::now();
+    let out = transform_surface(&surf, src_bounds, p.to_affine(), clip, TransformResample::Bicubic);
+    let elapsed = start.elapsed();
+
+    assert_eq!(out.read_pixel(448, 448), [90, 150, 210, 255]);
+    assert!(elapsed.as_secs_f64() < 2.0, "bicubic resample took too long: {elapsed:?}");
 }
