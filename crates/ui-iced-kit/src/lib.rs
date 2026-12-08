@@ -7,6 +7,7 @@ pub mod color_picker;
 pub mod image_stage;
 pub mod inline_text;
 pub mod kit;
+pub mod layers_panel;
 pub(crate) mod menu_pin;
 pub mod new_document;
 pub mod pill;
@@ -29,11 +30,13 @@ pub use image_stage::{
     StageOverlay, StagePointerEvent, StagePointerKind, TileQuad,
 };
 pub use inline_text::inline_text_editor_card;
+pub use layers_panel::LayerThumbMap;
 pub use new_document::{NewDocDraftInputs, new_document_dialog_card, new_document_dialog_overlay};
 pub use pill::{action_icon_button, floating_pill_bar, vector_icon_widget};
 pub use studio::{
-    StudioEvent, menubar_dropdown_overlay, splash_workspace_screen, tab_context_menu_overlay, themed_document_tab_bar,
-    themed_menubar, themed_options_bar, themed_right_sidebar, themed_tool_rail,
+    StudioEvent, context_menu_overlay, menubar_dropdown_overlay, splash_workspace_screen, tab_context_menu_overlay,
+    themed_document_tab_bar, themed_menubar, themed_options_bar, themed_right_sidebar,
+    themed_right_sidebar_with_thumbs, themed_tool_rail,
 };
 pub use theme::{ThemeTokens, to_iced_color};
 pub use titlebar::{WindowChromeEvent, handle_window_chrome_event, window_titlebar, wrap_with_window_chrome};

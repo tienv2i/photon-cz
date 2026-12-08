@@ -502,6 +502,27 @@ pub fn handle_view_toggle_sidebar_flyout(session: &mut Session, args: &Value) ->
     Ok(json!({}))
 }
 
+fn apply_cursor_anchored_zoom(doc: &mut crate::doc::PainterDocument, cur: f32, next: f32, args: &Value) {
+    if cur <= 1e-4 {
+        return;
+    }
+    let anchor = args
+        .get("anchor_stage")
+        .and_then(Value::as_array)
+        .and_then(|a| if a.len() >= 2 { Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32]) } else { None });
+    let stage = args
+        .get("stage_size")
+        .and_then(Value::as_array)
+        .and_then(|a| if a.len() >= 2 { Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32]) } else { None });
+    if let (Some([ax, ay]), Some([sw, sh])) = (anchor, stage) {
+        let ratio = next / cur;
+        let rx = ax - sw * 0.5;
+        let ry = ay - sh * 0.5;
+        doc.pan[0] = doc.pan[0] * ratio + rx * (1.0 - ratio);
+        doc.pan[1] = doc.pan[1] * ratio + ry * (1.0 - ratio);
+    }
+}
+
 pub fn handle_view_zoom_step(session: &mut Session, args: &Value) -> Result<Value> {
     let delta = args.get("delta").and_then(Value::as_f64).unwrap_or(0.0) as f32;
     let base_fit = args.get("fit_zoom").and_then(Value::as_f64).unwrap_or(1.0) as f32;
@@ -510,8 +531,9 @@ pub fn handle_view_zoom_step(session: &mut Session, args: &Value) -> Result<Valu
     let cur = doc.zoom_override.unwrap_or(base_fit).max(0.05);
     let factor = 2.0f32.powf((delta / 240.0).clamp(-2.0, 2.0));
     let next = (cur * factor).clamp(0.05, 32.0);
+    apply_cursor_anchored_zoom(doc, cur, next, args);
     doc.zoom_override = Some(next);
-    Ok(json!({ "zoom": next }))
+    Ok(json!({ "zoom": next, "pan": doc.pan }))
 }
 
 pub fn handle_view_zoom_set(session: &mut Session, args: &Value) -> Result<Value> {
@@ -520,10 +542,13 @@ pub fn handle_view_zoom_set(session: &mut Session, args: &Value) -> Result<Value
         .and_then(Value::as_f64)
         .map(|v| (v as f32).clamp(0.05, 32.0))
         .ok_or_else(|| invalid("painter.view.zoomSet", "missing numeric `zoom`"))?;
+    let base_fit = args.get("fit_zoom").and_then(Value::as_f64).unwrap_or(1.0) as f32;
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let cur = doc.zoom_override.unwrap_or(base_fit).max(0.05);
+    apply_cursor_anchored_zoom(doc, cur, zoom, args);
     doc.zoom_override = Some(zoom);
-    Ok(json!({ "zoom": zoom }))
+    Ok(json!({ "zoom": zoom, "pan": doc.pan }))
 }
 
 pub fn handle_view_zoom_reset(session: &mut Session, args: &Value) -> Result<Value> {
@@ -554,12 +579,21 @@ pub fn handle_view_pan(session: &mut Session, args: &Value) -> Result<Value> {
 pub fn handle_view_rotate(session: &mut Session, args: &Value) -> Result<Value> {
     let angle = args.get("angle_deg").and_then(Value::as_f64);
     let delta = args.get("delta_deg").and_then(Value::as_f64);
+    let respect_mirror = args.get("respect_mirror").and_then(Value::as_bool).unwrap_or(false);
     if angle.is_none() && delta.is_none() {
         return Err(invalid("painter.view.rotate", "expected numeric `angle_deg` or `delta_deg`"));
     }
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let next = if let Some(a) = angle { a as f32 } else { doc.view_rotation_deg + delta.unwrap_or(0.0) as f32 };
+    let next = if let Some(a) = angle {
+        a as f32
+    } else {
+        let mut d = delta.unwrap_or(0.0) as f32;
+        if respect_mirror && doc.view_mirror_h {
+            d = -d;
+        }
+        doc.view_rotation_deg + d
+    };
     doc.set_view_rotation_deg(next);
     Ok(json!({
         "angle_deg": doc.view_rotation_deg,
@@ -572,6 +606,24 @@ pub fn handle_view_rotate_reset(session: &mut Session, _args: &Value) -> Result<
     let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     doc.set_view_rotation_deg(0.0);
     Ok(json!({ "angle_deg": 0.0, "angle_rad": 0.0 }))
+}
+
+pub fn handle_view_toggle_mirror(session: &mut Session, args: &Value) -> Result<Value> {
+    let docs = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let next = args.get("enabled").and_then(Value::as_bool).unwrap_or(!doc.view_mirror_h);
+    doc.view_mirror_h = next;
+    Ok(json!({ "mirror_h": next }))
+}
+
+pub fn handle_view_reset_all(session: &mut Session, _args: &Value) -> Result<Value> {
+    let docs = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    doc.zoom_override = None;
+    doc.pan = [0.0, 0.0];
+    doc.set_view_rotation_deg(0.0);
+    doc.view_mirror_h = false;
+    Ok(json!({ "fit": true, "pan": [0.0, 0.0], "angle_deg": 0.0, "mirror_h": false }))
 }
 
 pub fn handle_fonts_load_system(session: &mut Session, _args: &Value) -> Result<Value> {

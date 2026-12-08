@@ -381,5 +381,82 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             layer_ops_handlers::handle_layer_reorder,
             true,
         ),
+        cmd_schema(
+            "painter.layer.rename",
+            "Rename Layer",
+            "Rename the active or specified layer",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "name": { "type": "string" }
+                },
+                "required": ["name"]
+            }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_rename,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.setExpanded",
+            "Toggle Group Expanded",
+            "Expand or collapse a layer group or all groups in the document",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "all": { "type": "boolean" },
+                    "expanded": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_set_expanded,
+            false,
+        ),
+        cmd_schema(
+            "painter.layer.setLabelColor",
+            "Set Layer Label Color",
+            "Assign a PhotoCraft color label tag to a layer",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "color": { "type": "string", "enum": ["none", "red", "orange", "yellow", "green", "blue", "violet", "gray"] }
+                },
+                "required": ["color"]
+            }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_set_label_color,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.addGroup",
+            "New Layer Group",
+            "Create a new empty layer group above the active layer",
+            json!({
+                "type": "object",
+                "properties": { "name": { "type": "string" } }
+            }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_add_group,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.moveTo",
+            "Move Layer Relative",
+            "Move a layer above, below, or into a target layer",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "target_id": { "type": "integer" },
+                    "position": { "type": "string", "enum": ["above", "below", "into"] }
+                },
+                "required": ["target_id", "position"]
+            }),
+            has_active_doc,
+            layer_ops_handlers::handle_layer_move_to,
+            true,
+        ),
     ]
 }

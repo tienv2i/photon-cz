@@ -2,10 +2,18 @@
 
 use crate::color::BlendMode;
 use crate::compose::{flatten_document, flatten_slice};
-use crate::doc::{LayerKind, LayerNode, PainterDocument};
+use crate::doc::{LayerKind, LayerLabelColor, LayerNode, PainterDocument};
 use crate::effects::LayerEffects;
 use crate::mask::LayerEditTarget;
 use crate::surface::TiledSurface;
+
+/// Relative drop target position for [`move_layer_relative`] (PhotoCraft `layer.moveTo` parity).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MovePosition {
+    Above,
+    Below,
+    Into,
+}
 
 /// Reorder / reparent action executed by [`reorder_layer`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -353,6 +361,132 @@ fn move_layer_out_of_group(
     let gp_vec =
         children_vec_mut(layers, grandparent_id).ok_or_else(|| "grandparent container not found".to_string())?;
     gp_vec.insert((group_idx + 1).min(gp_vec.len()), node);
+    Ok(true)
+}
+
+/// Renames `target_id` to `new_name` (non-empty trimmed).
+pub fn rename_layer(doc: &mut PainterDocument, target_id: u64, new_name: &str) -> Result<String, String> {
+    let trimmed = new_name.trim();
+    if trimmed.is_empty() {
+        return Err("layer name must not be empty".to_string());
+    }
+    let layer = doc.layer_mut(target_id).ok_or_else(|| format!("layer {target_id} not found"))?;
+    layer.name = trimmed.to_string();
+    doc.touch();
+    Ok(trimmed.to_string())
+}
+
+/// Sets or toggles `expanded` on a group layer `target_id`.
+pub fn set_layer_expanded(doc: &mut PainterDocument, target_id: u64, expanded: Option<bool>) -> Result<bool, String> {
+    let layer = doc.layer_mut(target_id).ok_or_else(|| format!("layer {target_id} not found"))?;
+    if !matches!(layer.kind, LayerKind::Group { .. }) {
+        return Err(format!("layer {target_id} is not a group"));
+    }
+    let next = expanded.unwrap_or(!layer.expanded);
+    layer.expanded = next;
+    Ok(next)
+}
+
+/// Expands or collapses every group layer in the document (PhotoCraft `Collapse All Groups`).
+pub fn set_all_groups_expanded(doc: &mut PainterDocument, expanded: bool) -> usize {
+    fn visit(layers: &mut [LayerNode], expanded: bool) -> usize {
+        let mut count = 0;
+        for layer in layers {
+            if let LayerKind::Group { children, .. } = &mut layer.kind {
+                layer.expanded = expanded;
+                count += 1;
+                count += visit(children, expanded);
+            }
+        }
+        count
+    }
+    visit(&mut doc.layers, expanded)
+}
+
+/// Sets the color label tag on `target_id`.
+pub fn set_layer_label_color(
+    doc: &mut PainterDocument,
+    target_id: u64,
+    color: LayerLabelColor,
+) -> Result<LayerLabelColor, String> {
+    let layer = doc.layer_mut(target_id).ok_or_else(|| format!("layer {target_id} not found"))?;
+    layer.label_color = color;
+    doc.touch();
+    Ok(color)
+}
+
+/// Creates a new empty `Group` layer directly above the active layer (or at top of stack).
+pub fn add_empty_group(doc: &mut PainterDocument, name: Option<String>) -> u64 {
+    let group_id = doc.alloc_layer_id();
+    let label = name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("Group {group_id}"));
+    let group = LayerNode::new(group_id, label, LayerKind::Group { children: Vec::new(), pass_through: true });
+    if let Some(active) = doc.active_layer_id
+        && let Some((parent_id, idx)) = find_parent_and_index(&doc.layers, active)
+        && let Some(container) = children_vec_mut(&mut doc.layers, parent_id)
+    {
+        container.insert((idx + 1).min(container.len()), group);
+    } else {
+        doc.layers.push(group);
+    }
+    doc.active_layer_id = Some(group_id);
+    doc.edit_target = LayerEditTarget::Content;
+    doc.touch();
+    group_id
+}
+
+/// Moves `source_id` relative to `target_id` (`Above`, `Below`, or `Into` a group).
+pub fn move_layer_relative(
+    doc: &mut PainterDocument,
+    source_id: u64,
+    target_id: u64,
+    position: MovePosition,
+) -> Result<bool, String> {
+    if source_id == target_id {
+        return Ok(false);
+    }
+    if let Some(src_node) = find_node(&doc.layers, source_id)
+        && subtree_contains_id(src_node, target_id)
+    {
+        return Err("cannot move a group into itself or its descendant".to_string());
+    }
+    let (src_parent, src_idx) =
+        find_parent_and_index(&doc.layers, source_id).ok_or_else(|| format!("layer {source_id} not found"))?;
+    let target_is_group = find_node(&doc.layers, target_id).is_some_and(|n| matches!(n.kind, LayerKind::Group { .. }));
+    if position == MovePosition::Into && !target_is_group {
+        return Err(format!("target layer {target_id} is not a group"));
+    }
+
+    let node = {
+        let src_vec =
+            children_vec_mut(&mut doc.layers, src_parent).ok_or_else(|| "source container not found".to_string())?;
+        src_vec.remove(src_idx)
+    };
+
+    let (dst_parent, insert_idx) = match position {
+        MovePosition::Into => {
+            if let Some(grp) = doc.layer_mut(target_id) {
+                grp.expanded = true;
+            }
+            let dst_len = children_vec(&doc.layers, Some(target_id)).map_or(0, <[LayerNode]>::len);
+            (Some(target_id), dst_len)
+        }
+        MovePosition::Above => {
+            let (tp, ti) =
+                find_parent_and_index(&doc.layers, target_id).ok_or_else(|| format!("target {target_id} not found"))?;
+            (tp, ti + 1)
+        }
+        MovePosition::Below => {
+            let (tp, ti) =
+                find_parent_and_index(&doc.layers, target_id).ok_or_else(|| format!("target {target_id} not found"))?;
+            (tp, ti)
+        }
+    };
+
+    let dst_vec =
+        children_vec_mut(&mut doc.layers, dst_parent).ok_or_else(|| "destination container not found".to_string())?;
+    dst_vec.insert(insert_idx.min(dst_vec.len()), node);
+    doc.active_layer_id = Some(source_id);
+    doc.touch();
     Ok(true)
 }
 

@@ -9,9 +9,9 @@ use photon_cz_engine::{
 };
 use photon_cz_ui_iced_kit::StageGuide;
 use photon_cz_ui_kit::{
-    BrushCursorSpec, DialogViewModel, DocumentTabBarSpec, DocumentTabSpec, InlineTextOverlaySpec, MenuBarModel,
-    MenuNode, NewDocumentDialogSpec, OptionsBarSpec, RightSidebarSpec, SplashSpec, TabContextLabels, ToolRailSpec,
-    TransformOverlaySpec, build_tab_context_menu,
+    BrushCursorSpec, DialogViewModel, DocumentTabBarSpec, DocumentTabSpec, InlineTextOverlaySpec, LayerContextLabels,
+    MenuBarModel, MenuNode, NewDocumentDialogSpec, OptionsBarSpec, RightSidebarSpec, SplashSpec, TabContextLabels,
+    ToolRailSpec, TransformOverlaySpec, build_layer_row_context_menu, build_tab_context_menu,
 };
 
 use crate::menus::{MenuEnableFlags, build_painter_menu_bar};
@@ -35,6 +35,7 @@ pub struct ActiveDocSummary {
     pub pan: [f32; 2],
     pub view_rotation_deg: f32,
     pub view_rotation_rad: f32,
+    pub view_mirror_h: bool,
     pub dirty: bool,
     pub has_selection: bool,
     pub has_vector_layer: bool,
@@ -80,6 +81,9 @@ pub struct PainterSnapshot {
     pub tab_context_labels: TabContextLabels,
     pub tab_context_menu: Option<(u64, Point)>,
     pub tab_context_items: Vec<MenuNode>,
+    pub layer_context_labels: LayerContextLabels,
+    pub layer_context_menu: Option<(u64, Point)>,
+    pub layer_context_items: Vec<MenuNode>,
     pub splash: SplashSpec,
     pub new_doc_dialog: Option<NewDocumentDialogSpec>,
     pub ui_dialog: Option<DialogViewModel>,
@@ -139,6 +143,9 @@ impl Default for PainterSnapshot {
             },
             tab_context_menu: None,
             tab_context_items: Vec::new(),
+            layer_context_labels: LayerContextLabels::default(),
+            layer_context_menu: None,
+            layer_context_items: Vec::new(),
             splash: SplashSpec {
                 app_title: "PhotonCZ Painter".to_string(),
                 version_label: format!("v{}", env!("CARGO_PKG_VERSION")),
@@ -240,6 +247,7 @@ impl PainterSnapshot {
                 pan: doc.pan,
                 view_rotation_deg: doc.view_rotation_deg,
                 view_rotation_rad: doc.view_rotation_rad(),
+                view_mirror_h: doc.view_mirror_h,
                 dirty: doc.dirty,
                 has_selection: doc.selection.as_ref().is_some_and(|s| !s.is_empty()),
                 has_vector_layer: matches!(active_kind, Some(LayerKind::Vector(_))),
@@ -316,6 +324,7 @@ impl PainterSnapshot {
                 show_rulers: ws.show_rulers,
                 show_guides: ws.show_guides,
                 snap_enabled: ws.snap_enabled,
+                view_mirror_h: doc_visible && active_doc.as_ref().is_some_and(|d| d.view_mirror_h),
                 guides_locked,
                 has_guides,
                 symmetry_mode,
@@ -335,6 +344,39 @@ impl PainterSnapshot {
             close_right: tr("painter.tabs.close_right"),
             close_saved: tr("painter.tabs.close_saved"),
             close_all: tr("painter.tabs.close_all"),
+        };
+        let layer_context_labels = LayerContextLabels {
+            layer_style: tr("painter.menu.layer.style"),
+            duplicate: tr("painter.menu.layer.duplicate"),
+            delete: tr("painter.menu.layer.delete"),
+            rename: tr("painter.layers.rename"),
+            group: tr("painter.menu.layer.group"),
+            ungroup: tr("painter.menu.layer.ungroup"),
+            merge_down: tr("painter.menu.layer.merge_down"),
+            merge_visible: tr("painter.menu.layer.merge_visible"),
+            flatten: tr("painter.menu.layer.flatten"),
+            rasterize: tr("painter.menu.layer.rasterize"),
+            add_mask: tr("painter.layers.add_mask_tip"),
+            enable_mask: tr("painter.menu.layer.mask.enable"),
+            disable_mask: tr("painter.layers.mask_disable"),
+            apply_mask: tr("painter.menu.layer.mask.apply"),
+            delete_mask: tr("painter.menu.layer.mask.remove"),
+            clip_create: tr("painter.layers.clip_create"),
+            clip_release: tr("painter.layers.clip_release"),
+            lock: tr("painter.menu.layer.lock"),
+            lock_alpha: tr("painter.menu.layer.lock_alpha"),
+            label_color: tr("painter.layers.label_color"),
+            color_names: [
+                ("none".to_string(), tr("painter.layers.color.none")),
+                ("red".to_string(), tr("painter.layers.color.red")),
+                ("orange".to_string(), tr("painter.layers.color.orange")),
+                ("yellow".to_string(), tr("painter.layers.color.yellow")),
+                ("green".to_string(), tr("painter.layers.color.green")),
+                ("blue".to_string(), tr("painter.layers.color.blue")),
+                ("violet".to_string(), tr("painter.layers.color.violet")),
+                ("gray".to_string(), tr("painter.layers.color.gray")),
+            ],
+            collapse_all: tr("painter.layers.collapse_all"),
         };
         let splash = build_splash_spec(&docs, &ws, &tr);
         let new_doc_dialog = build_new_doc_dialog_spec(&docs, &tr);
@@ -550,6 +592,9 @@ impl PainterSnapshot {
             tab_context_labels,
             tab_context_menu: None,
             tab_context_items: Vec::new(),
+            layer_context_labels,
+            layer_context_menu: None,
+            layer_context_items: Vec::new(),
             splash,
             new_doc_dialog,
             ui_dialog,
@@ -597,6 +642,55 @@ impl PainterSnapshot {
         } else {
             self.tab_context_menu = None;
             self.tab_context_items.clear();
+        }
+    }
+
+    pub fn apply_layer_ui_state(&mut self, show_filter: bool, filter_query: &str, renaming: Option<(u64, &str)>) {
+        let q = filter_query.trim().to_ascii_lowercase();
+        for grp in &mut self.right_sidebar.expanded_groups {
+            for tab in &mut grp.tabs {
+                if let Some(lp) = tab.layers_panel.as_mut() {
+                    lp.show_filter = show_filter;
+                    lp.filter_query = filter_query.to_string();
+                    if let Some((rid, draft)) = renaming {
+                        lp.renaming_layer_id = Some(rid);
+                        lp.rename_draft = draft.to_string();
+                    } else {
+                        lp.renaming_layer_id = None;
+                        lp.rename_draft.clear();
+                    }
+                    if show_filter && !q.is_empty() {
+                        lp.rows.retain(|r| r.name.to_ascii_lowercase().contains(&q));
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn apply_layer_context(&mut self, menu: Option<(u64, Point)>) {
+        let Some((target_id, pos)) = menu else {
+            self.layer_context_menu = None;
+            self.layer_context_items.clear();
+            return;
+        };
+        let mut found = None;
+        for grp in &self.right_sidebar.expanded_groups {
+            for tab in &grp.tabs {
+                if let Some(lp) = tab.layers_panel.as_ref()
+                    && let Some(row) = lp.rows.iter().find(|r| r.id == target_id)
+                {
+                    let can_ungroup = row.is_group || row.depth > 0;
+                    found =
+                        Some(build_layer_row_context_menu(row, lp.can_delete, can_ungroup, &self.layer_context_labels));
+                }
+            }
+        }
+        if let Some(items) = found.filter(|v| !v.is_empty()) {
+            self.layer_context_menu = Some((target_id, pos));
+            self.layer_context_items = items;
+        } else {
+            self.layer_context_menu = None;
+            self.layer_context_items.clear();
         }
     }
 }

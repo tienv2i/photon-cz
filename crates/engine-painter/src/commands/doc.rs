@@ -255,6 +255,23 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             false,
         ),
         cmd("painter.view.pan", "Pan View", "Pan viewport offset", has_active_doc, handlers::handle_view_pan, false),
+        cmd_schema(
+            "painter.view.toggleMirror",
+            "Mirror Canvas View",
+            "Flip the active canvas view horizontally without modifying document pixels",
+            json!({ "type": "object", "properties": { "enabled": { "type": "boolean" } } }),
+            has_active_doc,
+            handlers::handle_view_toggle_mirror,
+            false,
+        ),
+        cmd(
+            "painter.view.resetAll",
+            "Reset View",
+            "Reset canvas zoom, pan, rotation, and horizontal mirror",
+            has_active_doc,
+            handlers::handle_view_reset_all,
+            false,
+        ),
         cmd(
             "painter.fonts.loadSystem",
             "Load System Fonts",

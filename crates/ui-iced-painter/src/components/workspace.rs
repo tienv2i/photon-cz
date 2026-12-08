@@ -7,8 +7,8 @@ use iced::{Alignment, Background, Element, Length, Point, Size, keyboard, mouse}
 use photon_cz_engine::{MipLevel, PainterTool, TILE_CONTENT_PX, choose_lod};
 use photon_cz_system_dialog::SystemDialogResult;
 use photon_cz_ui_iced_kit::{
-    DebugScreenshotOutcome, ImageStage, InteractiveImageStage, KitEvent, NewDocDraftInputs, StageAnchorMarker,
-    StageOverlay, StagePointerEvent, StudioEvent, ThemeTokens, TileQuad, inline_text_editor_card,
+    DebugScreenshotOutcome, ImageStage, InteractiveImageStage, KitEvent, LayerThumbMap, NewDocDraftInputs,
+    StageAnchorMarker, StageOverlay, StagePointerEvent, StudioEvent, ThemeTokens, TileQuad, inline_text_editor_card,
     kit::dialog_model_overlay, kit::divider, new_document_dialog_overlay, studio,
 };
 
@@ -25,6 +25,7 @@ pub enum PainterMsg {
     InlineTextCancel,
     PointerMoved(Point),
     KeyPressed { key: keyboard::Key, modifiers: keyboard::Modifiers },
+    KeyReleased { key: keyboard::Key, modifiers: keyboard::Modifiers },
     ModifiersChanged(keyboard::Modifiers),
     StageResized(Size),
     WindowRescaled(iced::window::Id),
@@ -43,6 +44,7 @@ pub type TileHandleMap = BTreeMap<(u8, u32, u32), (u32, u32, iced::widget::image
 pub struct CanvasGpuView<'a> {
     pub mip_levels: Option<&'a [MipLevel]>,
     pub tile_handles: Option<&'a TileHandleMap>,
+    pub layer_thumbs: Option<&'a LayerThumbMap>,
     pub preview_rect_uv: Option<[f32; 4]>,
     pub preview_line_uv: Option<([f32; 2], [f32; 2])>,
     pub preview_poly_uv: Vec<[f32; 2]>,
@@ -50,6 +52,7 @@ pub struct CanvasGpuView<'a> {
     pub vector_markers_uv: Vec<StageAnchorMarker>,
     pub new_doc_inputs: &'a NewDocDraftInputs,
     pub inline_text_content: &'a text_editor::Content,
+    pub cursor_override: Option<mouse::Interaction>,
 }
 
 /// Renders the maximized Photoshop/PhotoCraft Studio workspace or centered Splash screen.
@@ -65,7 +68,8 @@ pub fn view<'a>(
     let options_bar = studio::themed_options_bar(tokens, &snap.options_bar).map(PainterMsg::Studio);
     let tool_rail = studio::themed_tool_rail(tokens, &snap.tool_rail).map(PainterMsg::Studio);
     let tab_bar = studio::themed_document_tab_bar(tokens, &snap.doc_tabs).map(PainterMsg::Studio);
-    let right_dock = studio::themed_right_sidebar(tokens, &snap.right_sidebar).map(PainterMsg::Studio);
+    let right_dock =
+        studio::themed_right_sidebar_with_thumbs(tokens, &snap.right_sidebar, gpu.layer_thumbs).map(PainterMsg::Studio);
 
     let new_doc_inputs = gpu.new_doc_inputs;
     let center_surface: Element<'a, PainterMsg> = if snap.splash_open {
@@ -97,6 +101,16 @@ pub fn view<'a>(
             root.into(),
             anchor,
             &snap.tab_context_items,
+            window_size,
+            PainterMsg::Studio,
+        )
+    } else if let Some((_, anchor)) = snap.layer_context_menu {
+        studio::context_menu_overlay(
+            tokens,
+            root.into(),
+            anchor,
+            &snap.layer_context_items,
+            snap.hovered_submenu_id.as_deref(),
             window_size,
             PainterMsg::Studio,
         )
@@ -166,6 +180,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let tiles_map = gpu.tile_handles;
             let inline_spec = snap.inline_text.clone();
             let inline_content = gpu.inline_text_content;
+            let cursor_override = gpu.cursor_override;
 
             responsive(move |bounds| {
                 let ov = StageOverlay {
@@ -189,8 +204,9 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     doc_width: doc_owned.width,
                     doc_height: doc_owned.height,
                 };
+                let interaction = cursor_override.unwrap_or_else(|| cursor_interaction(active_tool));
                 let stage_el =
-                    render_pixel_stage(&doc_owned, active_tool, &handle_clone, Some(ov), mips, tiles_map, bounds);
+                    render_pixel_stage(&doc_owned, interaction, &handle_clone, Some(ov), mips, tiles_map, bounds);
                 if let Some(spec) = inline_spec.as_ref() {
                     let [px, py] = project_doc_to_stage_clamped(&doc_owned, spec.origin_doc, bounds);
                     let card = inline_text_editor_card(
@@ -226,7 +242,16 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
 
     let footer_hint = snap.active_doc.as_ref().map_or_else(String::new, |doc| {
         let zoom_pct = doc.zoom_override.map_or("Fit".to_string(), |z| format!("{:.0}%", z * 100.0));
-        format!("{}  ·  {} × {} px ({} layers)  ·  Zoom {zoom_pct}", doc.title, doc.width, doc.height, doc.layer_count)
+        let rot = if doc.view_rotation_deg.abs() > 0.05 {
+            format!("  ·  {:.1}°", doc.view_rotation_deg)
+        } else {
+            String::new()
+        };
+        let mir = if doc.view_mirror_h { "  ·  Mirrored" } else { "" };
+        format!(
+            "{}  ·  {} × {} px ({} layers)  ·  Zoom {zoom_pct}{rot}{mir}",
+            doc.title, doc.width, doc.height, doc.layer_count
+        )
     });
 
     let canvas_box = container(stage)
@@ -252,7 +277,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
 
 fn render_pixel_stage<'a>(
     doc: &ActiveDocSummary,
-    active_tool: PainterTool,
+    interaction: mouse::Interaction,
     overview: &iced::widget::image::Handle,
     overlay: Option<StageOverlay>,
     mip_levels: Option<&[MipLevel]>,
@@ -276,7 +301,8 @@ fn render_pixel_stage<'a>(
     let (sin, cos) = rad.sin_cos();
 
     let mut tiles = Vec::new();
-    if let (Some(levels), Some(tile_map)) = (mip_levels, tile_handles)
+    if !doc.view_mirror_h
+        && let (Some(levels), Some(tile_map)) = (mip_levels, tile_handles)
         && !levels.is_empty()
     {
         let lod = choose_lod(zoom, levels.len());
@@ -307,7 +333,8 @@ fn render_pixel_stage<'a>(
                 tiles.push(TileQuad { handle: handle.clone(), rel_x: tile_x, rel_y: tile_y, width: tw, height: th });
             }
         }
-    } else if let Some(tile_map) = tile_handles
+    } else if !doc.view_mirror_h
+        && let Some(tile_map) = tile_handles
         && !tile_map.is_empty()
     {
         const GPU_TILE_PX: u32 = 256;
@@ -336,12 +363,20 @@ fn render_pixel_stage<'a>(
         }
     }
 
-    let stage = ImageStage { overview: overview.clone(), draw_w, draw_h, pan: doc.pan, rad, tiles };
+    let stage = ImageStage {
+        overview: overview.clone(),
+        draw_w,
+        draw_h,
+        pan: doc.pan,
+        rad,
+        mirror_h: doc.view_mirror_h,
+        tiles,
+    };
     InteractiveImageStage {
         stage,
         doc_width: doc.width,
         doc_height: doc.height,
-        interaction: cursor_interaction(active_tool),
+        interaction,
         overlay,
         on_pointer: Box::new(PainterMsg::StagePointer),
     }
@@ -360,7 +395,9 @@ fn project_doc_to_stage_clamped(doc: &ActiveDocSummary, origin_doc: [f64; 2], bo
     let img_cx = (bounds.width - draw_w) * 0.5 + doc.pan[0] + draw_w * 0.5;
     let img_cy = (bounds.height - draw_h) * 0.5 + doc.pan[1] + draw_h * 0.5;
     let (sin, cos) = doc.view_rotation_rad.sin_cos();
-    let local_x = (origin_doc[0] as f32 / w - 0.5) * draw_w;
+    let u_raw = origin_doc[0] as f32 / w;
+    let u = if doc.view_mirror_h { 1.0 - u_raw } else { u_raw };
+    let local_x = (u - 0.5) * draw_w;
     let local_y = (origin_doc[1] as f32 / h - 0.5) * draw_h;
     let sx = img_cx + local_x * cos - local_y * sin;
     let sy = img_cy + local_x * sin + local_y * cos;

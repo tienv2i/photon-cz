@@ -4,10 +4,11 @@
 use photon_cz_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
-use crate::doc::PainterDocumentSlot;
+use crate::doc::{LayerLabelColor, PainterDocumentSlot};
 use crate::layer_ops::{
-    ReorderAction, duplicate_layer, flatten_image, group_layers, merge_down, merge_visible, reorder_layer,
-    set_layer_lock, set_layer_lock_alpha, ungroup_layer,
+    MovePosition, ReorderAction, add_empty_group, duplicate_layer, flatten_image, group_layers, merge_down,
+    merge_visible, move_layer_relative, rename_layer, reorder_layer, set_all_groups_expanded, set_layer_expanded,
+    set_layer_label_color, set_layer_lock, set_layer_lock_alpha, ungroup_layer,
 };
 
 fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
@@ -117,4 +118,75 @@ fn parse_reorder_action(args: &Value) -> Result<ReorderAction> {
         return Ok(ReorderAction::MoveTo { parent_id, index });
     }
     Err(invalid("painter.layer.reorder", "missing `direction`, `target_group_id`, or `parent_id`/`index`"))
+}
+
+pub fn handle_layer_rename(session: &mut Session, args: &Value) -> Result<Value> {
+    let name = args
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("painter.layer.rename", "missing string `name`"))?;
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
+    let id = resolve_target_id(args, doc.active_layer_id)?;
+    let saved = rename_layer(doc, id, name).map_err(EngineError::Failed)?;
+    Ok(json!({ "layer_id": id, "name": saved }))
+}
+
+pub fn handle_layer_set_expanded(session: &mut Session, args: &Value) -> Result<Value> {
+    let all = args.get("all").and_then(Value::as_bool).unwrap_or(false);
+    let expanded = args.get("expanded").and_then(Value::as_bool);
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
+    if all {
+        let next = expanded.unwrap_or(false);
+        let count = set_all_groups_expanded(doc, next);
+        return Ok(json!({ "all": true, "expanded": next, "count": count }));
+    }
+    let id = resolve_target_id(args, doc.active_layer_id)?;
+    let next = set_layer_expanded(doc, id, expanded).map_err(EngineError::Failed)?;
+    Ok(json!({ "layer_id": id, "expanded": next }))
+}
+
+pub fn handle_layer_set_label_color(session: &mut Session, args: &Value) -> Result<Value> {
+    let raw = args
+        .get("color")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("painter.layer.setLabelColor", "missing string `color`"))?;
+    let color = LayerLabelColor::parse(raw)
+        .ok_or_else(|| invalid("painter.layer.setLabelColor", format!("unknown label color `{raw}`")))?;
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
+    let id = resolve_target_id(args, doc.active_layer_id)?;
+    let saved = set_layer_label_color(doc, id, color).map_err(EngineError::Failed)?;
+    Ok(json!({ "layer_id": id, "color": saved.key() }))
+}
+
+pub fn handle_layer_add_group(session: &mut Session, args: &Value) -> Result<Value> {
+    let name = args.get("name").and_then(Value::as_str).map(str::to_string);
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
+    let group_id = add_empty_group(doc, name);
+    Ok(json!({ "group_id": group_id, "layer_count": doc.layers.len() }))
+}
+
+pub fn handle_layer_move_to(session: &mut Session, args: &Value) -> Result<Value> {
+    let target_id = args
+        .get("target_id")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| invalid("painter.layer.moveTo", "missing integer `target_id`"))?;
+    let pos_raw = args
+        .get("position")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("painter.layer.moveTo", "missing string `position` (`above`|`below`|`into`)"))?;
+    let pos = match pos_raw.trim().to_ascii_lowercase().as_str() {
+        "above" | "before" => MovePosition::Above,
+        "below" | "after" => MovePosition::Below,
+        "into" | "inside" => MovePosition::Into,
+        other => return Err(invalid("painter.layer.moveTo", format!("unknown position `{other}`"))),
+    };
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
+    let id = resolve_target_id(args, doc.active_layer_id)?;
+    let moved = move_layer_relative(doc, id, target_id, pos).map_err(EngineError::Failed)?;
+    Ok(json!({ "layer_id": id, "target_id": target_id, "position": pos_raw, "moved": moved }))
 }

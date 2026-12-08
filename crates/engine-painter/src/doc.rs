@@ -102,6 +102,70 @@ impl LayerKind {
     }
 }
 
+/// Layer color tag matching PhotoCraft / Photoshop layer labels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerLabelColor {
+    #[default]
+    None,
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Violet,
+    Gray,
+}
+
+impl LayerLabelColor {
+    pub const ALL: [Self; 8] =
+        [Self::None, Self::Red, Self::Orange, Self::Yellow, Self::Green, Self::Blue, Self::Violet, Self::Gray];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Red => "red",
+            Self::Orange => "orange",
+            Self::Yellow => "yellow",
+            Self::Green => "green",
+            Self::Blue => "blue",
+            Self::Violet => "violet",
+            Self::Gray => "gray",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "none" | "" => Some(Self::None),
+            "red" => Some(Self::Red),
+            "orange" => Some(Self::Orange),
+            "yellow" => Some(Self::Yellow),
+            "green" => Some(Self::Green),
+            "blue" => Some(Self::Blue),
+            "violet" | "purple" => Some(Self::Violet),
+            "gray" | "grey" => Some(Self::Gray),
+            _ => None,
+        }
+    }
+
+    pub const fn rgba(self) -> Option<Rgba8> {
+        match self {
+            Self::None => None,
+            Self::Red => Some(Rgba8::rgb(224, 82, 82)),
+            Self::Orange => Some(Rgba8::rgb(232, 146, 56)),
+            Self::Yellow => Some(Rgba8::rgb(230, 198, 64)),
+            Self::Green => Some(Rgba8::rgb(82, 184, 108)),
+            Self::Blue => Some(Rgba8::rgb(78, 146, 232)),
+            Self::Violet => Some(Rgba8::rgb(164, 108, 224)),
+            Self::Gray => Some(Rgba8::rgb(138, 144, 154)),
+        }
+    }
+}
+
+fn default_expanded() -> bool {
+    true
+}
+
 /// Single layer entry inside a layered painting document.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LayerNode {
@@ -120,6 +184,10 @@ pub struct LayerNode {
     pub clip_to_below: bool,
     #[serde(default)]
     pub effects: LayerEffects,
+    #[serde(default = "default_expanded")]
+    pub expanded: bool,
+    #[serde(default)]
+    pub label_color: LayerLabelColor,
 }
 
 impl LayerNode {
@@ -137,6 +205,8 @@ impl LayerNode {
             mask: None,
             clip_to_below: false,
             effects: LayerEffects::default(),
+            expanded: true,
+            label_color: LayerLabelColor::None,
         }
     }
 }
@@ -164,6 +234,9 @@ pub struct PainterDocument {
     /// Non-destructive canvas view rotation in degrees, normalized to `(-180, 180]`.
     #[serde(default)]
     pub view_rotation_deg: f32,
+    /// Non-destructive horizontal view mirror (Krita/PhotoCraft Flip View Horizontal).
+    #[serde(default)]
+    pub view_mirror_h: bool,
     #[serde(default)]
     pub channel_mask: ChannelMask,
     #[serde(default)]
@@ -214,6 +287,7 @@ impl PainterDocument {
             zoom_override: None,
             pan: [0.0, 0.0],
             view_rotation_deg: 0.0,
+            view_mirror_h: false,
             channel_mask: ChannelMask::all(),
             saved_paths: Vec::new(),
             active_path_id: None,
@@ -276,6 +350,7 @@ impl PainterDocument {
             zoom_override: None,
             pan: [0.0, 0.0],
             view_rotation_deg: 0.0,
+            view_mirror_h: false,
             channel_mask: ChannelMask::all(),
             saved_paths: Vec::new(),
             active_path_id: None,

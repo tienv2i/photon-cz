@@ -19,6 +19,7 @@ pub struct StageCoordSpace {
     pub draw_h: f32,
     pub pan: [f32; 2],
     pub rad: f32,
+    pub mirror_h: bool,
     pub doc_width: u32,
     pub doc_height: u32,
 }
@@ -36,7 +37,8 @@ impl StageCoordSpace {
         } else {
             (vx, vy)
         };
-        let u = (ux + self.draw_w * 0.5) / self.draw_w.max(1e-3);
+        let u_raw = (ux + self.draw_w * 0.5) / self.draw_w.max(1e-3);
+        let u = if self.mirror_h { 1.0 - u_raw } else { u_raw };
         let v = (uy + self.draw_h * 0.5) / self.draw_h.max(1e-3);
         [f64::from(u) * f64::from(self.doc_width.max(1)), f64::from(v) * f64::from(self.doc_height.max(1))]
     }
@@ -74,6 +76,7 @@ pub struct ImageStage {
     pub draw_h: f32,
     pub pan: [f32; 2],
     pub rad: f32,
+    pub mirror_h: bool,
     pub tiles: Vec<TileQuad>,
 }
 
@@ -254,6 +257,7 @@ impl<Message> InteractiveImageStage<'_, Message> {
             draw_h: self.stage.draw_h,
             pan: self.stage.pan,
             rad: self.stage.rad,
+            mirror_h: self.stage.mirror_h,
             doc_width: self.doc_width,
             doc_height: self.doc_height,
         }
@@ -415,6 +419,7 @@ pub struct UvMap {
     pub draw_h: f32,
     pub cos: f32,
     pub sin: f32,
+    pub mirror_h: bool,
 }
 
 impl UvMap {
@@ -428,12 +433,14 @@ impl UvMap {
             draw_h: stage.draw_h,
             cos,
             sin,
+            mirror_h: stage.mirror_h,
         }
     }
 
-    /// Maps `[u, v]` (0..=1) to rotated screen `(x, y)`.
+    /// Maps `[u, v]` (0..=1) to rotated (and optionally horizontally mirrored) screen `(x, y)`.
     pub fn map(&self, uv: [f32; 2]) -> (f32, f32) {
-        let dx = (uv[0] - 0.5) * self.draw_w;
+        let u = if self.mirror_h { 1.0 - uv[0] } else { uv[0] };
+        let dx = (u - 0.5) * self.draw_w;
         let dy = (uv[1] - 0.5) * self.draw_h;
         (self.cx + dx * self.cos - dy * self.sin, self.cy + dx * self.sin + dy * self.cos)
     }
@@ -1031,32 +1038,36 @@ mod tests {
 
     #[test]
     fn uv_round_trips_through_rotation_and_to_doc() {
-        for deg in [0.0_f32, 30.0, 90.0, -45.0] {
-            let rad = deg.to_radians();
-            let bounds = Rectangle::new(Point::new(0.0, 0.0), Size::new(1000.0, 800.0));
-            let stage = ImageStage {
-                overview: iced::advanced::image::Handle::from_rgba(1, 1, vec![0u8; 4]),
-                draw_w: 400.0,
-                draw_h: 200.0,
-                pan: [40.0, -20.0],
-                rad,
-                tiles: Vec::new(),
-            };
-            let m = UvMap::new(&stage, bounds);
-            let space = StageCoordSpace {
-                stage_size: bounds.size(),
-                draw_w: 400.0,
-                draw_h: 200.0,
-                pan: [40.0, -20.0],
-                rad,
-                doc_width: 200,
-                doc_height: 100,
-            };
-            for uv in [[0.0, 0.0], [1.0, 0.0], [0.25, 0.8], [0.5, 0.5]] {
-                let (x, y) = m.map(uv);
-                let d = space.to_doc(Point::new(x, y));
-                assert!((d[0] - f64::from(uv[0]) * 200.0).abs() < 1e-2, "{deg} {uv:?} {d:?}");
-                assert!((d[1] - f64::from(uv[1]) * 100.0).abs() < 1e-2, "{deg} {uv:?} {d:?}");
+        for mirror_h in [false, true] {
+            for deg in [0.0_f32, 30.0, 90.0, -45.0] {
+                let rad = deg.to_radians();
+                let bounds = Rectangle::new(Point::new(0.0, 0.0), Size::new(1000.0, 800.0));
+                let stage = ImageStage {
+                    overview: iced::advanced::image::Handle::from_rgba(1, 1, vec![0u8; 4]),
+                    draw_w: 400.0,
+                    draw_h: 200.0,
+                    pan: [40.0, -20.0],
+                    rad,
+                    mirror_h,
+                    tiles: Vec::new(),
+                };
+                let m = UvMap::new(&stage, bounds);
+                let space = StageCoordSpace {
+                    stage_size: bounds.size(),
+                    draw_w: 400.0,
+                    draw_h: 200.0,
+                    pan: [40.0, -20.0],
+                    rad,
+                    mirror_h,
+                    doc_width: 200,
+                    doc_height: 100,
+                };
+                for uv in [[0.0, 0.0], [1.0, 0.0], [0.25, 0.8], [0.5, 0.5]] {
+                    let (x, y) = m.map(uv);
+                    let d = space.to_doc(Point::new(x, y));
+                    assert!((d[0] - f64::from(uv[0]) * 200.0).abs() < 1e-2, "{mirror_h} {deg} {uv:?} {d:?}");
+                    assert!((d[1] - f64::from(uv[1]) * 100.0).abs() < 1e-2, "{mirror_h} {deg} {uv:?} {d:?}");
+                }
             }
         }
     }
@@ -1069,6 +1080,7 @@ mod tests {
             draw_h: 200.0,
             pan: [50.0, -25.0],
             rad: 0.0,
+            mirror_h: false,
             doc_width: 200,
             doc_height: 100,
         };

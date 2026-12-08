@@ -18,6 +18,7 @@ impl PainterApp {
         match ev {
             StudioEvent::ToggleMenu(id) => {
                 self.tab_context_menu = None;
+                self.layer_context_menu = None;
                 self.hovered_submenu_id = None;
                 self.open_menu_id = if self.open_menu_id.as_deref() == Some(&id) { None } else { Some(id) };
                 self.refresh_snapshot();
@@ -26,6 +27,7 @@ impl PainterApp {
             StudioEvent::HoverMenu(id) => {
                 if self.open_menu_id.is_some() && self.open_menu_id.as_deref() != Some(&id) {
                     self.tab_context_menu = None;
+                    self.layer_context_menu = None;
                     self.open_menu_id = Some(id);
                     self.hovered_submenu_id = None;
                     self.refresh_snapshot();
@@ -35,6 +37,7 @@ impl PainterApp {
             StudioEvent::CloseMenu => {
                 self.open_menu_id = None;
                 self.hovered_submenu_id = None;
+                self.layer_context_menu = None;
                 self.refresh_snapshot();
                 Task::none()
             }
@@ -49,6 +52,24 @@ impl PainterApp {
                 self.open_menu_id = None;
                 self.hovered_submenu_id = None;
                 self.tab_context_menu = None;
+                self.layer_context_menu = None;
+                if command_id == "painter.layer.startRename" {
+                    if let Some(lid) = params.get("id").and_then(serde_json::Value::as_u64) {
+                        let current = self
+                            .session
+                            .lock()
+                            .ok()
+                            .and_then(|g| {
+                                g.slot::<photon_cz_engine::PainterDocumentSlot>()
+                                    .ok()
+                                    .and_then(|d| d.active_doc().and_then(|doc| doc.layer(lid).map(|l| l.name.clone())))
+                            })
+                            .unwrap_or_default();
+                        self.renaming_layer = Some((lid, current));
+                        self.refresh_snapshot();
+                    }
+                    return Task::none();
+                }
                 if command_id == "painter.dialog.open" {
                     return self.open_system_file_dialog(SystemDialogKind::OpenFile);
                 }
@@ -325,6 +346,8 @@ impl PainterApp {
             }
             StudioEvent::CloseTabContextMenu => {
                 self.tab_context_menu = None;
+                self.layer_context_menu = None;
+                self.hovered_submenu_id = None;
                 self.refresh_snapshot();
                 Task::none()
             }
@@ -335,37 +358,22 @@ impl PainterApp {
                 self.exec("tabs.home", CommandInvocation::new("painter.doc.openSplash", serde_json::json!({})));
                 Task::none()
             }
-            StudioEvent::SelectLayer(id) => {
-                self.exec(
-                    "layers.select",
-                    CommandInvocation::new("painter.layer.select", serde_json::json!({ "id": id })),
-                );
-                Task::none()
-            }
-            StudioEvent::ToggleLayerVisibility(id) => {
-                self.exec(
-                    "layers.vis",
-                    CommandInvocation::new("painter.layer.setVisibility", serde_json::json!({ "id": id })),
-                );
-                Task::none()
-            }
-            StudioEvent::AddLayer => {
-                self.exec("layers.add", CommandInvocation::new("painter.layer.add", serde_json::json!({})));
-                Task::none()
-            }
-            StudioEvent::DeleteLayer(id) => {
-                self.exec(
-                    "layers.delete",
-                    CommandInvocation::new("painter.layer.delete", serde_json::json!({ "id": id })),
-                );
-                Task::none()
-            }
-            StudioEvent::CycleLayerBlend(delta) => {
-                self.cycle_active_layer_blend(delta);
-                Task::none()
-            }
-            StudioEvent::StepLayerOpacity(delta) => {
-                self.step_active_layer_opacity(delta);
+            StudioEvent::SelectLayer(_)
+            | StudioEvent::ToggleLayerVisibility(_)
+            | StudioEvent::AddLayer
+            | StudioEvent::DeleteLayer(_)
+            | StudioEvent::CycleLayerBlend(_)
+            | StudioEvent::StepLayerOpacity(_)
+            | StudioEvent::SetLayerBlend(_)
+            | StudioEvent::SetLayerOpacity(_)
+            | StudioEvent::OpenLayerContextMenu(_)
+            | StudioEvent::ToggleLayerFilter
+            | StudioEvent::LayerFilterChanged(_)
+            | StudioEvent::StartLayerRename(_)
+            | StudioEvent::LayerRenameChanged(_)
+            | StudioEvent::LayerRenameCommit
+            | StudioEvent::LayerRenameCancel => {
+                self.handle_layer_studio_event(ev);
                 Task::none()
             }
             StudioEvent::SelectBrushPreset(id) => {
@@ -394,6 +402,108 @@ impl PainterApp {
                 self.handle_new_doc_studio_event(other);
                 Task::none()
             }
+        }
+    }
+
+    fn handle_layer_studio_event(&mut self, ev: StudioEvent) {
+        match ev {
+            StudioEvent::SelectLayer(id) => {
+                self.exec(
+                    "layers.select",
+                    CommandInvocation::new("painter.layer.select", serde_json::json!({ "id": id })),
+                );
+            }
+            StudioEvent::ToggleLayerVisibility(id) => {
+                self.exec(
+                    "layers.vis",
+                    CommandInvocation::new("painter.layer.setVisibility", serde_json::json!({ "id": id })),
+                );
+            }
+            StudioEvent::AddLayer => {
+                self.exec("layers.add", CommandInvocation::new("painter.layer.add", serde_json::json!({})));
+            }
+            StudioEvent::DeleteLayer(id) => {
+                self.exec(
+                    "layers.delete",
+                    CommandInvocation::new("painter.layer.delete", serde_json::json!({ "id": id })),
+                );
+            }
+            StudioEvent::CycleLayerBlend(delta) => self.cycle_active_layer_blend(delta),
+            StudioEvent::StepLayerOpacity(delta) => self.step_active_layer_opacity(delta),
+            StudioEvent::SetLayerBlend(label) => {
+                self.exec(
+                    "layers.blend",
+                    CommandInvocation::new("painter.layer.setBlend", serde_json::json!({ "blend": label })),
+                );
+            }
+            StudioEvent::SetLayerOpacity(opacity) => {
+                self.exec(
+                    "layers.opacity",
+                    CommandInvocation::new("painter.layer.setOpacity", serde_json::json!({ "opacity": opacity })),
+                );
+            }
+            StudioEvent::OpenLayerContextMenu(id) => {
+                self.open_menu_id = None;
+                self.hovered_submenu_id = None;
+                self.tab_context_menu = None;
+                let top_inset = self.chrome.active_top_inset(false);
+                let anchor = self
+                    .window_pointer
+                    .map_or(Point::new(1100.0, 420.0), |p| Point::new(p.x, (p.y - top_inset).max(0.0)));
+                self.layer_context_menu = Some((id, anchor));
+                self.refresh_snapshot();
+            }
+            StudioEvent::ToggleLayerFilter => {
+                self.layer_filter_open = !self.layer_filter_open;
+                if !self.layer_filter_open {
+                    self.layer_filter_query.clear();
+                }
+                self.refresh_snapshot();
+            }
+            StudioEvent::LayerFilterChanged(q) => {
+                self.layer_filter_query = q;
+                self.refresh_snapshot();
+            }
+            StudioEvent::StartLayerRename(id) => {
+                let current = self
+                    .session
+                    .lock()
+                    .ok()
+                    .and_then(|g| {
+                        g.slot::<photon_cz_engine::PainterDocumentSlot>()
+                            .ok()
+                            .and_then(|d| d.active_doc().and_then(|doc| doc.layer(id).map(|l| l.name.clone())))
+                    })
+                    .unwrap_or_default();
+                self.renaming_layer = Some((id, current));
+                self.refresh_snapshot();
+            }
+            StudioEvent::LayerRenameChanged(text) => {
+                if let Some((_, ref mut draft)) = self.renaming_layer {
+                    *draft = text;
+                    self.refresh_snapshot();
+                }
+            }
+            StudioEvent::LayerRenameCommit => {
+                if let Some((id, name)) = self.renaming_layer.take() {
+                    if !name.trim().is_empty() {
+                        self.exec(
+                            "layers.rename",
+                            CommandInvocation::new(
+                                "painter.layer.rename",
+                                serde_json::json!({ "id": id, "name": name }),
+                            ),
+                        );
+                    } else {
+                        self.refresh_snapshot();
+                    }
+                }
+            }
+            StudioEvent::LayerRenameCancel => {
+                self.renaming_layer = None;
+                self.refresh_snapshot();
+            }
+            _ => {}
         }
     }
 }

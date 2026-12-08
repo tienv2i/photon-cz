@@ -86,8 +86,8 @@ pub use dirty_tiles::{
     update_document_composite_incremental,
 };
 pub use doc::{
-    ColorMode, LayerKind, LayerNode, LazyFontCatalog, MAX_RECENT_FILES, PainterDocument, PainterDocumentSlot,
-    PainterHistoryStore, RecentEntry, SharedRgbaBuffer, normalize_deg,
+    ColorMode, LayerKind, LayerLabelColor, LayerNode, LazyFontCatalog, MAX_RECENT_FILES, PainterDocument,
+    PainterDocumentSlot, PainterHistoryStore, RecentEntry, SharedRgbaBuffer, normalize_deg,
 };
 pub use effects::{ColorOverlayEffect, DropShadowEffect, LayerEffects, OuterGlowEffect, StrokeEffect, StrokePosition};
 pub use filters::RgbHistogram256;
@@ -95,7 +95,7 @@ pub use geom::{PixelRect, PixelSize};
 pub use gradient::{GradientKind, GradientParams, GradientPreset};
 pub use inline_text::ActiveInlineTextSession;
 pub use io::{ExportDocumentReport, ImportDocumentReport, open_document_from_path, save_document_to_path};
-pub use layer_ops::{ReorderAction, can_merge_down, can_move_into_group, is_layer_in_group};
+pub use layer_ops::{MovePosition, ReorderAction, can_merge_down, can_move_into_group, is_layer_in_group};
 pub use mask::{ActiveLayerMaskStroke, LayerEditTarget, LayerMask};
 pub use new_doc::{
     DocBgMode, DocBgPreset, DocUnit, DocumentPreset, NewDocumentDraft, NewDocumentModalState, PresetCategory,

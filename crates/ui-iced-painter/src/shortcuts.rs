@@ -46,6 +46,21 @@ impl PainterApp {
             }
             return Task::none();
         }
+        if self.renaming_layer.is_some() {
+            if let keyboard::Key::Named(named) = key {
+                match named {
+                    keyboard::key::Named::Escape => {
+                        self.renaming_layer = None;
+                        self.refresh_snapshot();
+                    }
+                    keyboard::key::Named::Enter => {
+                        let _ = self.handle_studio_event(photon_cz_ui_iced_kit::StudioEvent::LayerRenameCommit);
+                    }
+                    _ => {}
+                }
+            }
+            return Task::none();
+        }
         if self.snapshot.inline_text.is_some() {
             if let keyboard::Key::Named(named) = key {
                 match named {
@@ -70,75 +85,7 @@ impl PainterApp {
         if let keyboard::Key::Named(named) = key {
             match named {
                 keyboard::key::Named::Escape => {
-                    if self.snapshot.transform_overlay.is_some() {
-                        self.transform_drag = None;
-                        self.exec(
-                            "key.escape.transform",
-                            CommandInvocation::new("painter.transform.cancel", serde_json::json!({})),
-                        );
-                        return Task::none();
-                    }
-                    if self.painting {
-                        self.painting = false;
-                        self.exec("key.escape", CommandInvocation::new("painter.stroke.cancel", serde_json::json!({})));
-                        return Task::none();
-                    }
-                    if self.retouching {
-                        self.retouching = false;
-                        self.exec(
-                            "key.escape.retouch",
-                            CommandInvocation::new("painter.retouch.cancel", serde_json::json!({})),
-                        );
-                        return Task::none();
-                    }
-                    if self.rotating_view || self.snapshot.active_tool == PainterTool::RotateView {
-                        self.rotating_view = false;
-                        self.exec(
-                            "key.escape.rotate",
-                            CommandInvocation::new("painter.view.rotate.reset", serde_json::json!({})),
-                        );
-                        return Task::none();
-                    }
-                    if self.editing_path_node {
-                        self.editing_path_node = false;
-                        self.exec(
-                            "key.escape.path_node",
-                            CommandInvocation::new("painter.path.moveNodeCancel", serde_json::json!({})),
-                        );
-                        return Task::none();
-                    }
-                    if self.moving_layer {
-                        self.moving_layer = false;
-                        self.exec(
-                            "key.escape.move",
-                            CommandInvocation::new("painter.layer.moveCancel", serde_json::json!({})),
-                        );
-                        return Task::none();
-                    }
-                    if !self.snapshot.pen_points.is_empty() {
-                        self.exec(
-                            "key.escape.pen",
-                            CommandInvocation::new("painter.pen.cancel", serde_json::json!({})),
-                        );
-                        return Task::none();
-                    }
-                    if self.drag_box.is_some()
-                        || !self.lasso_pts.is_empty()
-                        || !self.quick_select_pts.is_empty()
-                        || self.crop_draft.is_some()
-                    {
-                        self.drag_box = None;
-                        self.lasso_pts.clear();
-                        self.quick_select_pts.clear();
-                        self.crop_draft = None;
-                        return Task::none();
-                    }
-                    if self.open_menu_id.is_some() || self.tab_context_menu.is_some() {
-                        self.open_menu_id = None;
-                        self.hovered_submenu_id = None;
-                        self.tab_context_menu = None;
-                        self.refresh_snapshot();
-                    }
+                    self.handle_escape_shortcut();
                     return Task::none();
                 }
                 keyboard::key::Named::Enter => {
@@ -205,6 +152,54 @@ impl PainterApp {
             self.exec("shortcut", cmd);
         }
         Task::none()
+    }
+
+    fn handle_escape_shortcut(&mut self) {
+        if self.snapshot.transform_overlay.is_some() {
+            self.transform_drag = None;
+            self.exec(
+                "key.escape.transform",
+                CommandInvocation::new("painter.transform.cancel", serde_json::json!({})),
+            );
+        } else if self.painting {
+            self.painting = false;
+            self.exec("key.escape", CommandInvocation::new("painter.stroke.cancel", serde_json::json!({})));
+        } else if self.retouching {
+            self.retouching = false;
+            self.exec("key.escape.retouch", CommandInvocation::new("painter.retouch.cancel", serde_json::json!({})));
+        } else if self.rotating_view || self.snapshot.active_tool == PainterTool::RotateView {
+            self.rotating_view = false;
+            self.exec("key.escape.rotate", CommandInvocation::new("painter.view.rotate.reset", serde_json::json!({})));
+        } else if self.editing_path_node {
+            self.editing_path_node = false;
+            self.exec(
+                "key.escape.path_node",
+                CommandInvocation::new("painter.path.moveNodeCancel", serde_json::json!({})),
+            );
+        } else if self.moving_layer {
+            self.moving_layer = false;
+            self.exec("key.escape.move", CommandInvocation::new("painter.layer.moveCancel", serde_json::json!({})));
+        } else if !self.snapshot.pen_points.is_empty() {
+            self.exec("key.escape.pen", CommandInvocation::new("painter.pen.cancel", serde_json::json!({})));
+        } else if self.drag_box.is_some()
+            || !self.lasso_pts.is_empty()
+            || !self.quick_select_pts.is_empty()
+            || self.crop_draft.is_some()
+        {
+            self.drag_box = None;
+            self.lasso_pts.clear();
+            self.quick_select_pts.clear();
+            self.crop_draft = None;
+        } else if self.renaming_layer.is_some() {
+            self.renaming_layer = None;
+            self.refresh_snapshot();
+        } else if self.open_menu_id.is_some() || self.tab_context_menu.is_some() || self.layer_context_menu.is_some() {
+            self.open_menu_id = None;
+            self.hovered_submenu_id = None;
+            self.tab_context_menu = None;
+            self.layer_context_menu = None;
+            self.refresh_snapshot();
+        }
     }
 }
 

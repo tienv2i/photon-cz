@@ -115,6 +115,21 @@ pub enum IconId {
     ScreenMode = 65,
     Menu = 66,
     ChevronDown = 67,
+    Eye = 68,
+    EyeOff = 69,
+    Lock = 70,
+    LockAlpha = 71,
+    Folder = 72,
+    FolderOpen = 73,
+    LayerMask = 74,
+    ClippingMask = 75,
+    Effects = 76,
+    ArrowUp = 77,
+    ArrowDown = 78,
+    Search = 79,
+    MirrorHorizontal = 80,
+    GroupAdd = 81,
+    Ungroup = 82,
 }
 
 impl IconId {

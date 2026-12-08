@@ -4,7 +4,7 @@ use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
 use photon_cz_engine_ui::{DialogFieldKind, DialogFieldSpec};
 use serde_json::{Value, json};
 
-use crate::doc::PainterDocumentSlot;
+use crate::doc::{LayerKind, PainterDocumentSlot};
 use crate::selection::{SelectOp, SelectionMask};
 use crate::selection_wand::{SampleBuffer, combine_selection, magic_wand_mask, quick_select_mask};
 use crate::tools::PainterState;
@@ -69,11 +69,22 @@ pub fn handle_select_magic_wand(session: &mut Session, args: &Value) -> Result<V
 
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
+    if !sample_all && doc.active_layer().is_some_and(|l| matches!(l.kind, LayerKind::Group { .. })) {
+        return Err(EngineError::Failed(
+            "Cannot use Magic Wand on a layer group (enable Sample All Layers or pick a layer).".to_string(),
+        ));
+    }
     let buf = SampleBuffer::from_document(doc, sample_all);
     let incoming = magic_wand_mask(&buf, (x, y), tol, contiguous, anti_alias);
     doc.selection = combine_selection(doc.selection.as_ref(), incoming, op, doc.size);
     doc.touch();
-    Ok(summary(doc.selection.as_ref()))
+    let mut out = summary(doc.selection.as_ref());
+    if doc.selection.is_none()
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("warning".to_string(), json!("No pixels are selected."));
+    }
+    Ok(out)
 }
 
 fn parse_quick_points(args: &Value, cmd: &str) -> Result<Vec<[f32; 2]>> {
@@ -120,6 +131,14 @@ pub fn handle_select_quick(session: &mut Session, args: &Value) -> Result<Value>
 
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
+    let dw = doc.size.width as f32;
+    let dh = doc.size.height as f32;
+    let all_off_canvas = pts.iter().all(|&[px, py]| px < 0.0 || py < 0.0 || px >= dw || py >= dh);
+    if all_off_canvas {
+        doc.selection = None;
+        doc.touch();
+        return Ok(summary(None));
+    }
     let buf = SampleBuffer::from_document(doc, sample_all);
     let incoming = quick_select_mask(&buf, &pts, radius, tol);
     doc.selection = combine_selection(doc.selection.as_ref(), incoming, op, doc.size);

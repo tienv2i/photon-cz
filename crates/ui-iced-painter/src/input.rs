@@ -16,6 +16,23 @@ pub(crate) struct TransformDragState {
     pub src_bounds: [f64; 4],
 }
 
+/// Krita-style smooth zoom drag state (`Ctrl+Middle-drag` or `Ctrl+Space+Left-drag`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ZoomDragState {
+    pub anchor_stage: iced::Point,
+    pub stage_size: iced::Size,
+    pub start_y: f32,
+    pub start_zoom: f32,
+    pub fit_zoom: f32,
+}
+
+/// Krita-style interactive brush resize drag (`Shift+Left-drag` when Brush/Eraser active).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BrushResizeState {
+    pub start_x: f32,
+    pub start_size: f32,
+}
+
 impl PainterApp {
     pub(crate) fn handle_stage_pointer(&mut self, ev: StagePointerEvent) -> Task<PainterMsg> {
         if self.system_dialogs.is_open() {
@@ -33,23 +50,51 @@ impl PainterApp {
             StagePointerKind::Pressed(btn) => self.on_stage_press(btn, ev),
             StagePointerKind::Moved => self.on_stage_move(ev),
             StagePointerKind::Released(btn) => self.on_stage_release(btn),
-            StagePointerKind::Scrolled(delta) => self.handle_canvas_scroll(delta),
+            StagePointerKind::Scrolled(delta) => self.handle_canvas_scroll(delta, ev),
         }
     }
 
     pub(crate) fn on_stage_press(&mut self, btn: mouse::Button, ev: StagePointerEvent) -> Task<PainterMsg> {
         self.last_pointer = Some(ev.stage_pos);
         self.last_doc_pointer = Some(ev.doc_pos);
-        if btn == mouse::Button::Middle
-            || (btn == mouse::Button::Left && self.snapshot.active_tool == PainterTool::Hand)
-        {
+        let nav_trigger = btn == mouse::Button::Middle || (btn == mouse::Button::Left && self.space_held);
+        if nav_trigger {
+            if self.modifiers.command() {
+                let fit_zoom = self.compute_fit_zoom(ev.stage_size);
+                let start_zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(fit_zoom);
+                self.zooming_drag = Some(ZoomDragState {
+                    anchor_stage: ev.stage_pos,
+                    stage_size: ev.stage_size,
+                    start_y: ev.stage_pos.y,
+                    start_zoom: start_zoom.max(0.05),
+                    fit_zoom,
+                });
+                return Task::none();
+            }
+            if self.modifiers.shift() {
+                self.rotating_view = true;
+                return Task::none();
+            }
+            self.panning = true;
+            return Task::none();
+        }
+        if btn == mouse::Button::Left && self.snapshot.active_tool == PainterTool::Hand {
             self.panning = true;
             return Task::none();
         }
         if btn == mouse::Button::Right && self.snapshot.active_tool == PainterTool::Zoom {
+            let fit_zoom = self.compute_fit_zoom(ev.stage_size);
             self.exec(
                 "canvas.zoom",
-                CommandInvocation::new("painter.view.zoomStep", serde_json::json!({ "delta": -120.0 })),
+                CommandInvocation::new(
+                    "painter.view.zoomStep",
+                    serde_json::json!({
+                        "delta": -120.0,
+                        "fit_zoom": fit_zoom,
+                        "anchor_stage": [ev.stage_pos.x, ev.stage_pos.y],
+                        "stage_size": [ev.stage_size.width, ev.stage_size.height],
+                    }),
+                ),
             );
             return Task::none();
         }
@@ -83,6 +128,28 @@ impl PainterApp {
         }
         match self.snapshot.active_tool {
             PainterTool::Brush | PainterTool::Eraser => {
+                // Krita-style Shift+Left-drag resizes brush interactively; Ctrl/Alt+Left-click samples color.
+                if self.modifiers.shift() && !self.modifiers.command() && !self.modifiers.alt() {
+                    let start_size = self
+                        .session
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.brush_size))
+                        .unwrap_or(16.0);
+                    self.resizing_brush = Some(BrushResizeState { start_x: ev.stage_pos.x, start_size });
+                    return Task::none();
+                }
+                if self.modifiers.alt() || self.modifiers.command() {
+                    self.eyedropping = true;
+                    self.exec(
+                        "canvas.eyedrop",
+                        CommandInvocation::new(
+                            "painter.tool.eyedrop",
+                            serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                        ),
+                    );
+                    return Task::none();
+                }
                 self.painting = true;
                 self.exec(
                     "canvas.stroke.begin",
@@ -218,9 +285,18 @@ impl PainterApp {
                 );
             }
             PainterTool::Zoom => {
+                let fit_zoom = self.compute_fit_zoom(ev.stage_size);
                 self.exec(
                     "canvas.zoom",
-                    CommandInvocation::new("painter.view.zoomStep", serde_json::json!({ "delta": 120.0 })),
+                    CommandInvocation::new(
+                        "painter.view.zoomStep",
+                        serde_json::json!({
+                            "delta": 120.0,
+                            "fit_zoom": fit_zoom,
+                            "anchor_stage": [ev.stage_pos.x, ev.stage_pos.y],
+                            "stage_size": [ev.stage_size.width, ev.stage_size.height],
+                        }),
+                    ),
                 );
             }
             _ => {}
@@ -231,6 +307,33 @@ impl PainterApp {
     pub(crate) fn on_stage_move(&mut self, ev: StagePointerEvent) -> Task<PainterMsg> {
         let prev_doc = self.last_doc_pointer.replace(ev.doc_pos);
         if let Some(prev) = self.last_pointer.replace(ev.stage_pos) {
+            if let Some(zd) = self.zooming_drag {
+                let dy = ev.stage_pos.y - zd.start_y;
+                let factor = 2.0f32.powf((-dy / 140.0).clamp(-4.0, 4.0));
+                let next_zoom = (zd.start_zoom * factor).clamp(0.05, 32.0);
+                self.exec(
+                    "canvas.zoom.drag",
+                    CommandInvocation::new(
+                        "painter.view.zoomSet",
+                        serde_json::json!({
+                            "zoom": next_zoom,
+                            "fit_zoom": zd.fit_zoom,
+                            "anchor_stage": [zd.anchor_stage.x, zd.anchor_stage.y],
+                            "stage_size": [zd.stage_size.width, zd.stage_size.height],
+                        }),
+                    ),
+                );
+                return Task::none();
+            }
+            if let Some(br) = self.resizing_brush {
+                let dx = ev.stage_pos.x - br.start_x;
+                let next_size = (br.start_size + dx * 0.4).clamp(1.0, 500.0);
+                self.exec(
+                    "canvas.brush.resize",
+                    CommandInvocation::new("painter.brush.set", serde_json::json!({ "size": next_size })),
+                );
+                return Task::none();
+            }
             if self.panning {
                 let dx = ev.stage_pos.x - prev.x;
                 let dy = ev.stage_pos.y - prev.y;
@@ -291,7 +394,18 @@ impl PainterApp {
                 );
             }
         } else if let Some((tool, start, end)) = &mut self.drag_box {
-            *end = constrain_drag_end(*tool, *start, ev.doc_pos, self.modifiers.shift());
+            if self.space_held
+                && let Some(prev) = prev_doc
+            {
+                let dx = ev.doc_pos[0] - prev[0];
+                let dy = ev.doc_pos[1] - prev[1];
+                start[0] += dx;
+                start[1] += dy;
+                end[0] += dx;
+                end[1] += dy;
+            } else {
+                *end = constrain_drag_end(*tool, *start, ev.doc_pos, self.modifiers.shift());
+            }
         } else if !self.lasso_pts.is_empty() {
             let push = self
                 .lasso_pts
@@ -322,6 +436,8 @@ impl PainterApp {
 
     pub(crate) fn on_stage_release(&mut self, _btn: mouse::Button) -> Task<PainterMsg> {
         self.panning = false;
+        self.zooming_drag = None;
+        self.resizing_brush = None;
         self.rotating_view = false;
         self.eyedropping = false;
         self.transform_drag = None;
@@ -440,7 +556,10 @@ impl PainterApp {
         if delta.abs() > 0.05 {
             self.exec(
                 "canvas.view.rotate",
-                CommandInvocation::new("painter.view.rotate", serde_json::json!({ "delta_deg": delta })),
+                CommandInvocation::new(
+                    "painter.view.rotate",
+                    serde_json::json!({ "delta_deg": delta, "respect_mirror": true }),
+                ),
             );
         }
     }
@@ -514,18 +633,42 @@ impl PainterApp {
         self.exec("canvas.transform.update", CommandInvocation::new("painter.transform.update", params));
     }
 
-    pub(crate) fn handle_canvas_scroll(&mut self, delta: mouse::ScrollDelta) -> Task<PainterMsg> {
+    pub(crate) fn handle_canvas_scroll(
+        &mut self,
+        delta: mouse::ScrollDelta,
+        ev: StagePointerEvent,
+    ) -> Task<PainterMsg> {
         let y = match delta {
             mouse::ScrollDelta::Lines { y, .. } => y * 60.0,
             mouse::ScrollDelta::Pixels { y, .. } => y,
         };
         if y.abs() > 0.1 {
+            let fit_zoom = self.compute_fit_zoom(ev.stage_size);
             self.exec(
                 "canvas.zoom",
-                CommandInvocation::new("painter.view.zoomStep", serde_json::json!({ "delta": y })),
+                CommandInvocation::new(
+                    "painter.view.zoomStep",
+                    serde_json::json!({
+                        "delta": y,
+                        "fit_zoom": fit_zoom,
+                        "anchor_stage": [ev.stage_pos.x, ev.stage_pos.y],
+                        "stage_size": [ev.stage_size.width, ev.stage_size.height],
+                    }),
+                ),
             );
         }
         Task::none()
+    }
+
+    fn compute_fit_zoom(&self, stage_size: iced::Size) -> f32 {
+        let Some(doc) = self.snapshot.active_doc.as_ref() else {
+            return 1.0;
+        };
+        let w = doc.width.max(1) as f32;
+        let h = doc.height.max(1) as f32;
+        let pad_w = (stage_size.width - 32.0).max(64.0);
+        let pad_h = (stage_size.height - 32.0).max(64.0);
+        (pad_w / w).min(pad_h / h).clamp(0.05, 4.0)
     }
 }
 

@@ -264,9 +264,15 @@ impl PainterApp {
         let next_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
         if prev_active != next_active {
             self.tab_context_menu = None;
+            self.layer_context_menu = None;
+            self.renaming_layer = None;
         }
+        let rename_ref = self.renaming_layer.as_ref().map(|(id, s)| (*id, s.as_str()));
+        self.snapshot.apply_layer_ui_state(self.layer_filter_open, &self.layer_filter_query, rename_ref);
         self.snapshot.apply_tab_context(self.tab_context_menu);
         self.tab_context_menu = self.snapshot.tab_context_menu;
+        self.snapshot.apply_layer_context(self.layer_context_menu);
+        self.layer_context_menu = self.snapshot.layer_context_menu;
         self.snapshot.system_dialog_open = self.system_dialogs.is_open();
         self.sync_new_doc_text_buffers();
         self.sync_inline_text_buffer();
@@ -289,6 +295,7 @@ impl PainterApp {
         self.open_menu_id = None;
         self.hovered_submenu_id = None;
         self.tab_context_menu = None;
+        self.layer_context_menu = None;
         self.open_tool_flyout_id = None;
         let Some(id) = self.system_dialogs.begin(kind) else {
             self.refresh_snapshot();

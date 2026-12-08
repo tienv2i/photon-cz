@@ -88,9 +88,12 @@ impl Default for TileSpillStore {
 
 impl TileSpillStore {
     /// Creates a new spill store with the given RAM budget and an isolated temp directory.
+    ///
+    /// On Linux, avoids RAM-backed `tmpfs` `/tmp` mounts by falling back to `/var/tmp` when
+    /// available (matching PhotoCraft `#17144`), so spilled tiles truly free system RAM.
     pub fn new(max_ram_bytes: usize) -> Self {
         let seq = NEXT_STORE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("photon-cz-spill-{}-{seq}", std::process::id()));
+        let dir = resolve_scratch_base_dir().join(format!("photon-cz-spill-{}-{seq}", std::process::id()));
         Self::with_dir(max_ram_bytes, dir)
     }
 
@@ -331,4 +334,65 @@ pub fn handle_memory_purge_history(session: &mut Session, _args: &Value) -> Resu
         "can_undo": session.can_undo(),
         "can_redo": session.can_redo(),
     }))
+}
+
+/// Resolves a disk-backed scratch base directory, avoiding RAM-backed `tmpfs` `/tmp` on Linux
+/// when `/var/tmp` is available on disk (PhotoCraft `#17144`).
+pub(crate) fn resolve_scratch_base_dir() -> PathBuf {
+    let default_tmp = std::env::temp_dir();
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(mounts) = fs::read_to_string("/proc/mounts")
+            && is_path_on_tmpfs_from_mounts(&default_tmp, &mounts)
+        {
+            let var_tmp = PathBuf::from("/var/tmp");
+            if var_tmp.is_dir() && !is_path_on_tmpfs_from_mounts(&var_tmp, &mounts) {
+                return var_tmp;
+            }
+        }
+    }
+    default_tmp
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_path_on_tmpfs_from_mounts(path: &Path, proc_mounts: &str) -> bool {
+    let path_str = path.to_string_lossy();
+    let mut best_len = 0usize;
+    let mut best_fs = "";
+    for line in proc_mounts.lines() {
+        let mut cols = line.split_whitespace();
+        let Some(_dev) = cols.next() else { continue };
+        let Some(mount_point) = cols.next() else { continue };
+        let Some(fs_type) = cols.next() else { continue };
+        let matches = if mount_point == "/" {
+            path_str.starts_with('/')
+        } else {
+            path_str == mount_point
+                || (path_str.starts_with(mount_point) && path_str.as_bytes().get(mount_point.len()) == Some(&b'/'))
+        };
+        if matches && mount_point.len() >= best_len {
+            best_len = mount_point.len();
+            best_fs = fs_type;
+        }
+    }
+    matches!(best_fs, "tmpfs" | "ramfs")
+}
+
+#[cfg(test)]
+mod scratch_tests {
+    use std::path::Path;
+
+    use super::is_path_on_tmpfs_from_mounts;
+
+    #[test]
+    fn detects_tmpfs_mount_and_keeps_disk_var_tmp() {
+        let mounts = "\
+/dev/nvme0n1p2 / ext4 rw,relatime 0 0
+tmpfs /tmp tmpfs rw,nosuid,nodev 0 0
+";
+        assert!(is_path_on_tmpfs_from_mounts(Path::new("/tmp"), mounts));
+        assert!(is_path_on_tmpfs_from_mounts(Path::new("/tmp/photon-cz"), mounts));
+        assert!(!is_path_on_tmpfs_from_mounts(Path::new("/var/tmp"), mounts));
+        assert!(!is_path_on_tmpfs_from_mounts(Path::new("/tmp2"), mounts));
+    }
 }

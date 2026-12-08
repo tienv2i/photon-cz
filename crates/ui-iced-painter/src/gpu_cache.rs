@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use iced::widget::image::Handle;
 use photon_cz_engine::{
-    CompositeOutput, DIRTY_TILE_SIZE, MipLevel, PainterDocument, PainterDocumentSlot, PainterState, PixelRect,
-    SelectionMask, TileRect, build_document_composite, update_composite_dirty_tiles,
+    CompositeOutput, DIRTY_TILE_SIZE, LayerKind, LayerNode, MipLevel, PainterDocument, PainterDocumentSlot,
+    PainterState, PixelRect, SelectionMask, TileRect, build_document_composite, update_composite_dirty_tiles,
     update_document_composite_incremental,
 };
-use photon_cz_ui_iced_kit::StageAnchorMarker;
+use photon_cz_ui_iced_kit::{LayerThumbMap, StageAnchorMarker};
 
 use crate::SharedSession;
 use crate::components::workspace::TileHandleMap;
@@ -25,12 +25,14 @@ pub(crate) struct CachedGpuDocument {
     pub(crate) flat_rgba: Vec<u8>,
     pub(crate) checker_rgba: Vec<u8>,
     pub(crate) overview: Handle,
+    pub(crate) mirrored_overview: Option<(u64, Handle)>,
     pub(crate) selection_outline: Option<Handle>,
     pub(crate) selection_edges_uv: Vec<([f32; 2], [f32; 2])>,
     pub(crate) quick_mask_active: bool,
     pub(crate) quick_mask_overlay: Option<Handle>,
     pub(crate) mip_levels: Option<Arc<Vec<MipLevel>>>,
     pub(crate) tile_handles: TileHandleMap,
+    pub(crate) layer_thumbs: LayerThumbMap,
 }
 
 pub(crate) fn sync_snapshot_with_cache(
@@ -81,8 +83,18 @@ pub(crate) fn sync_snapshot_with_cache(
             c.quick_mask_active = quick_mask_active;
             c.quick_mask_overlay = quick_mask_active.then(|| build_quick_mask_handle(doc));
         }
-        if let Some(c) = gpu_cache.as_ref() {
-            snap.overview_handle = Some(c.overview.clone());
+        if let Some(c) = gpu_cache.as_mut() {
+            let overview_handle = if doc.view_mirror_h {
+                if !c.mirrored_overview.as_ref().is_some_and(|(rev, _)| *rev == c.revision) {
+                    let flipped = flip_rgba_horizontal(c.overview_width, c.overview_height, &c.checker_rgba);
+                    let handle = make_sync_handle(c.overview_width, c.overview_height, &flipped);
+                    c.mirrored_overview = Some((c.revision, handle));
+                }
+                c.mirrored_overview.as_ref().map_or_else(|| c.overview.clone(), |(_, h)| h.clone())
+            } else {
+                c.overview.clone()
+            };
+            snap.overview_handle = Some(overview_handle);
             snap.overview_width = c.overview_width;
             snap.overview_height = c.overview_height;
             snap.selection_outline = c.selection_outline.clone();
@@ -144,10 +156,31 @@ fn patch_cached_gpu_doc(c: &mut CachedGpuDocument, doc: &PainterDocument, rect: 
         c.tile_handles.clear();
     }
     c.revision = doc.revision;
+    c.mirrored_overview = None;
+    c.layer_thumbs = build_layer_thumbs(doc);
     if c.quick_mask_active != quick_mask_active {
         c.quick_mask_active = quick_mask_active;
         c.quick_mask_overlay = quick_mask_active.then(|| build_quick_mask_handle(doc));
     }
+}
+
+fn flip_rgba_horizontal(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+    let w_us = w.max(1) as usize;
+    let h_us = h.max(1) as usize;
+    let row_bytes = w_us * 4;
+    if rgba.len() < row_bytes * h_us {
+        return rgba.to_vec();
+    }
+    let mut out = vec![0u8; row_bytes * h_us];
+    for y in 0..h_us {
+        let row_off = y * row_bytes;
+        for x in 0..w_us {
+            let src = row_off + (w_us - 1 - x) * 4;
+            let dst = row_off + x * 4;
+            out[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
+        }
+    }
+    out
 }
 
 /// Creates an `iced` RGBA handle strictly `< 2 MB` (`MAX_SYNC_SIZE` in `iced_wgpu`) so upload is always synchronous.
@@ -269,12 +302,55 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
         flat_rgba: composed.rgba8.as_ref().clone(),
         checker_rgba: checker,
         overview,
+        mirrored_overview: None,
         selection_outline,
         selection_edges_uv,
         quick_mask_active,
         quick_mask_overlay,
         mip_levels: composed.pyramid,
         tile_handles,
+        layer_thumbs: build_layer_thumbs(doc),
+    }
+}
+
+/// Renders compact 24×24 checkerboard-composited thumbnails for raster layers (ephemeral GPU cache in `L6`).
+fn build_layer_thumbs(doc: &PainterDocument) -> LayerThumbMap {
+    let mut map = LayerThumbMap::new();
+    let doc_w = doc.size.width.max(1);
+    let doc_h = doc.size.height.max(1);
+    collect_layer_thumbs(&doc.layers, doc_w, doc_h, &mut map);
+    map
+}
+
+fn collect_layer_thumbs(layers: &[LayerNode], doc_w: u32, doc_h: u32, out: &mut LayerThumbMap) {
+    const THUMB_SIDE: u32 = 24;
+    for layer in layers {
+        match &layer.kind {
+            LayerKind::Raster(surface) => {
+                let mut rgba = vec![0u8; (THUMB_SIDE * THUMB_SIDE * 4) as usize];
+                for ty in 0..THUMB_SIDE {
+                    let sy = ((u64::from(ty) * u64::from(doc_h)) / u64::from(THUMB_SIDE)) as i32;
+                    for tx in 0..THUMB_SIDE {
+                        let sx = ((u64::from(tx) * u64::from(doc_w)) / u64::from(THUMB_SIDE)) as i32;
+                        let px = surface.read_pixel(sx, sy);
+                        let dark = ((tx / 4) + (ty / 4)) % 2 == 0;
+                        let bg = if dark { 72u16 } else { 104u16 };
+                        let a = u16::from(px[3]);
+                        let inv = 255 - a;
+                        let idx = ((ty * THUMB_SIDE + tx) * 4) as usize;
+                        rgba[idx] = ((u16::from(px[0]) * a + bg * inv) / 255) as u8;
+                        rgba[idx + 1] = ((u16::from(px[1]) * a + bg * inv) / 255) as u8;
+                        rgba[idx + 2] = ((u16::from(px[2]) * a + bg * inv) / 255) as u8;
+                        rgba[idx + 3] = 255;
+                    }
+                }
+                out.insert(layer.id, Handle::from_rgba(THUMB_SIDE, THUMB_SIDE, rgba));
+            }
+            LayerKind::Group { children, .. } => {
+                collect_layer_thumbs(children, doc_w, doc_h, out);
+            }
+            _ => {}
+        }
     }
 }
 

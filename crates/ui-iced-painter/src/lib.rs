@@ -96,9 +96,16 @@ struct PainterApp {
     hovered_submenu_id: Option<String>,
     open_tool_flyout_id: Option<String>,
     tab_context_menu: Option<(u64, Point)>,
+    layer_context_menu: Option<(u64, Point)>,
+    layer_filter_open: bool,
+    layer_filter_query: String,
+    renaming_layer: Option<(u64, String)>,
     system_dialogs: SystemDialogManager,
     status_message: Option<String>,
     panning: bool,
+    space_held: bool,
+    zooming_drag: Option<input::ZoomDragState>,
+    resizing_brush: Option<input::BrushResizeState>,
     painting: bool,
     retouching: bool,
     rotating_view: bool,
@@ -152,9 +159,16 @@ impl PainterApp {
             hovered_submenu_id: None,
             open_tool_flyout_id: None,
             tab_context_menu: None,
+            layer_context_menu: None,
+            layer_filter_open: false,
+            layer_filter_query: String::new(),
+            renaming_layer: None,
             system_dialogs: SystemDialogManager::new(),
             status_message: None,
             panning: false,
+            space_held: false,
+            zooming_drag: None,
+            resizing_brush: None,
             painting: false,
             retouching: false,
             rotating_view: false,
@@ -203,6 +217,9 @@ impl PainterApp {
                 Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
                     Some(PainterMsg::KeyPressed { key, modifiers })
                 }
+                Event::Keyboard(keyboard::Event::KeyReleased { key, modifiers, .. }) => {
+                    Some(PainterMsg::KeyReleased { key, modifiers })
+                }
                 Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                     Some(PainterMsg::ModifiersChanged(modifiers))
                 }
@@ -236,9 +253,26 @@ impl PainterApp {
         let (vector_lines_uv, vector_markers_uv) =
             build_vector_overlay_uv(&self.snapshot.vector_knots, &self.snapshot.vector_wire_segments, doc_w, doc_h);
 
+        let cursor_override = if self.panning {
+            Some(mouse::Interaction::Grabbing)
+        } else if self.resizing_brush.is_some() {
+            Some(mouse::Interaction::ResizingHorizontally)
+        } else if self.zooming_drag.is_some() {
+            Some(mouse::Interaction::ResizingVertically)
+        } else if self.rotating_view {
+            Some(mouse::Interaction::Pointer)
+        } else if self.eyedropping {
+            Some(mouse::Interaction::Crosshair)
+        } else if self.space_held {
+            Some(mouse::Interaction::Grab)
+        } else {
+            None
+        };
+
         let gpu = CanvasGpuView {
             mip_levels: self.gpu_cache.as_ref().and_then(|c| c.mip_levels.as_deref()).map(Vec::as_slice),
             tile_handles: self.gpu_cache.as_ref().map(|c| &c.tile_handles),
+            layer_thumbs: self.gpu_cache.as_ref().map(|c| &c.layer_thumbs),
             preview_rect_uv,
             preview_line_uv,
             preview_poly_uv,
@@ -246,6 +280,7 @@ impl PainterApp {
             vector_markers_uv,
             new_doc_inputs: &self.new_doc_inputs,
             inline_text_content: &self.inline_text_content,
+            cursor_override,
         };
         let top_inset = self.chrome.active_top_inset(false);
         let workspace_size = Size::new(self.window_size.width, (self.window_size.height - top_inset).max(100.0));
@@ -310,7 +345,22 @@ impl PainterApp {
             }
             PainterMsg::KeyPressed { key, modifiers } => {
                 self.modifiers = modifiers;
+                if matches!(key, keyboard::Key::Named(keyboard::key::Named::Space))
+                    && self.snapshot.inline_text.is_none()
+                    && self.snapshot.ui_dialog.is_none()
+                    && self.snapshot.new_doc_dialog.is_none()
+                {
+                    self.space_held = true;
+                    return Task::none();
+                }
                 self.handle_key_shortcut(key, modifiers)
+            }
+            PainterMsg::KeyReleased { key, modifiers } => {
+                self.modifiers = modifiers;
+                if matches!(key, keyboard::Key::Named(keyboard::key::Named::Space)) {
+                    self.space_held = false;
+                }
+                Task::none()
             }
             PainterMsg::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers;
@@ -890,5 +940,156 @@ mod tests {
             n,
             photon_cz_ui_kit::MenuNode::Action { id, .. } if id == "view.rotate_reset"
         ))));
+    }
+
+    #[test]
+    fn photocraft_layers_panel_context_menu_filter_rename_and_blend() {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
+        app.exec("t.new", CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })));
+        app.exec("t.add", CommandInvocation::new("painter.layer.add", json!({ "name": "Sketch" })));
+        let active_id = app.snapshot.right_sidebar.expanded_groups[1].tabs[0]
+            .layers_panel
+            .as_ref()
+            .and_then(|lp| lp.active_layer_id)
+            .unwrap_or(0);
+        assert!(active_id > 0);
+
+        // Blend dropdown & continuous opacity slider
+        let _ = app.handle_studio_event(StudioEvent::SetLayerBlend("Multiply".to_string()));
+        let _ = app.handle_studio_event(StudioEvent::SetLayerOpacity(0.45));
+        let lp = app.snapshot.right_sidebar.expanded_groups[1].tabs[0].layers_panel.as_ref();
+        assert_eq!(lp.map(|p| p.active_blend_label.as_str()), Some("Multiply"));
+        assert_eq!(lp.map(|p| p.active_opacity_pct), Some(45));
+
+        // Right-click context menu populates PhotoCraft items and includes Label Color submenu
+        let _ = app.handle_studio_event(StudioEvent::OpenLayerContextMenu(active_id));
+        assert!(app.snapshot.layer_context_menu.is_some());
+        assert!(app.snapshot.layer_context_items.iter().any(|n| matches!(
+            n,
+            photon_cz_ui_kit::MenuNode::Submenu { id, children, .. } if id == "layer.ctx.label_color" && children.len() == 8
+        )));
+
+        // Inline rename commits cleanly
+        let _ = app.handle_studio_event(StudioEvent::StartLayerRename(active_id));
+        let _ = app.handle_studio_event(StudioEvent::LayerRenameChanged("Clean Ink".to_string()));
+        let _ = app.handle_studio_event(StudioEvent::LayerRenameCommit);
+        assert!(app.renaming_layer.is_none());
+        let rows = &app.snapshot.right_sidebar.expanded_groups[1].tabs[0]
+            .layers_panel
+            .as_ref()
+            .map(|p| p.rows.clone())
+            .unwrap_or_default();
+        assert!(rows.iter().any(|r| r.id == active_id && r.name == "Clean Ink"));
+
+        // Layer filter narrows visible rows
+        let _ = app.handle_studio_event(StudioEvent::ToggleLayerFilter);
+        let _ = app.handle_studio_event(StudioEvent::LayerFilterChanged("ink".to_string()));
+        let filtered_count =
+            app.snapshot.right_sidebar.expanded_groups[1].tabs[0].layers_panel.as_ref().map_or(0, |p| p.rows.len());
+        assert_eq!(filtered_count, 1);
+
+        // Clipping mask base layer gets underlined (#20388)
+        let _ = app.handle_studio_event(StudioEvent::ToggleLayerFilter);
+        app.exec("t.clip", CommandInvocation::new("painter.layer.toggleClippingMask", json!({ "id": active_id })));
+        let rows_after_clip = &app.snapshot.right_sidebar.expanded_groups[1].tabs[0]
+            .layers_panel
+            .as_ref()
+            .map(|p| p.rows.clone())
+            .unwrap_or_default();
+        assert!(rows_after_clip.iter().any(|r| r.id == active_id && r.clip_to_below && !r.is_clipping_base));
+        assert!(rows_after_clip.iter().any(|r| r.id != active_id && !r.clip_to_below && r.is_clipping_base));
+    }
+
+    #[test]
+    fn krita_canvas_gestures_space_pan_ctrl_zoom_shift_rotate_and_brush_resize() {
+        use iced::{Point, Size, keyboard, mouse};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
+        app.exec("t.new", CommandInvocation::new("painter.doc.new", json!({ "width": 200, "height": 100 })));
+        app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
+
+        // 1. Space + Left-drag pans while keeping Brush active
+        app.space_held = true;
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [100.0, 50.0],
+            stage_pos: Point::new(500.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [100.0, 50.0],
+            stage_pos: Point::new(560.0, 430.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [100.0, 50.0],
+            stage_pos: Point::new(560.0, 430.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        app.space_held = false;
+        let pan = app.snapshot.active_doc.as_ref().map_or([0.0, 0.0], |d| d.pan);
+        assert!((pan[0] - 60.0).abs() < 1e-2 && (pan[1] - 30.0).abs() < 1e-2);
+        assert_eq!(app.snapshot.active_tool, photon_cz_engine::PainterTool::Brush);
+
+        // 2. Shift + Left-drag with Brush resizes brush interactively
+        let start_brush = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<photon_cz_engine::PainterState>().ok().map(|w| w.brush_size))
+            .unwrap_or(0.0);
+        app.modifiers = keyboard::Modifiers::SHIFT;
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [100.0, 50.0],
+            stage_pos: Point::new(500.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [100.0, 50.0],
+            stage_pos: Point::new(550.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [100.0, 50.0],
+            stage_pos: Point::new(550.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        app.modifiers = keyboard::Modifiers::empty();
+        let next_brush = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<photon_cz_engine::PainterState>().ok().map(|w| w.brush_size))
+            .unwrap_or(0.0);
+        assert!(next_brush > start_brush + 10.0, "expected brush size to grow: {start_brush} -> {next_brush}");
+
+        // 3. Ctrl + Middle-drag zooms smoothly
+        app.modifiers = keyboard::Modifiers::CTRL;
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Middle),
+            doc_pos: [100.0, 50.0],
+            stage_pos: Point::new(500.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [100.0, 50.0],
+            stage_pos: Point::new(500.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Middle),
+            doc_pos: [100.0, 50.0],
+            stage_pos: Point::new(500.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        app.modifiers = keyboard::Modifiers::empty();
+        assert!(app.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).is_some_and(|z| z > 1.0));
     }
 }

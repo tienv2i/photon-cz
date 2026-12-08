@@ -55,6 +55,11 @@ pub(crate) fn build_layers_panel(doc: Option<&PainterDocument>, tr: &dyn Fn(&str
         return LayersPanelSpec {
             add_label: tr("painter.layers.add"),
             delete_label: tr("painter.layers.delete_tip"),
+            new_group_tooltip: tr("painter.layers.new_group_tip"),
+            search_placeholder: tr("painter.layers.search_placeholder"),
+            filter_tooltip: tr("painter.layers.filter_tip"),
+            opacity_label: tr("painter.layers.opacity_label"),
+            lock_label: tr("painter.layers.lock_label"),
             visibility_tooltip: tr("painter.layers.visibility_tip"),
             blend_prev_tooltip: tr("painter.layers.blend_prev_tip"),
             blend_next_tooltip: tr("painter.layers.blend_next_tip"),
@@ -70,6 +75,8 @@ pub(crate) fn build_layers_panel(doc: Option<&PainterDocument>, tr: &dyn Fn(&str
             move_down_tooltip: tr("painter.layers.move_down_tip"),
             group_tooltip: tr("painter.layers.group_tip"),
             ungroup_tooltip: tr("painter.layers.ungroup_tip"),
+            blend_options: BlendMode::all().iter().map(|b| b.label().to_string()).collect(),
+            active_is_group: false,
             active_has_mask: false,
             active_clipped: false,
             active_locked: false,
@@ -79,22 +86,37 @@ pub(crate) fn build_layers_panel(doc: Option<&PainterDocument>, tr: &dyn Fn(&str
             active_opacity_pct: 100,
             active_layer_id: None,
             can_delete: false,
+            filter_query: String::new(),
+            show_filter: false,
+            renaming_layer_id: None,
+            rename_draft: String::new(),
             rows: Vec::new(),
         };
     };
 
     let active_layer = doc.active_layer();
+    let active_is_group = active_layer.is_some_and(|l| matches!(l.kind, LayerKind::Group { .. }));
+    let mut blend_options: Vec<String> = Vec::with_capacity(BlendMode::all().len() + 1);
+    if active_is_group {
+        blend_options.push(BlendMode::PassThrough.label().to_string());
+    }
+    blend_options.extend(BlendMode::all().iter().map(|b| b.label().to_string()));
     let active_blend_label = active_layer.map_or("Normal", |l| l.blend.label()).to_string();
     let active_opacity_pct = active_layer.map_or(100, |l| (l.opacity * 100.0).round().clamp(0.0, 100.0) as u8);
     let editing_mask = doc.edit_target == LayerEditTarget::Mask;
-    let active_can_ungroup = active_layer.is_some_and(|l| matches!(l.kind, LayerKind::Group { .. }))
-        || doc.active_layer_id.is_some_and(|id| photon_cz_engine::painter::is_layer_in_group(doc, id));
+    let active_can_ungroup =
+        active_is_group || doc.active_layer_id.is_some_and(|id| photon_cz_engine::painter::is_layer_in_group(doc, id));
     let mut rows = Vec::new();
-    collect_layer_rows(&doc.layers, doc.active_layer_id, editing_mask, 0, &mut rows);
+    collect_layer_rows(doc, &doc.layers, doc.active_layer_id, editing_mask, 0, &mut rows);
 
     LayersPanelSpec {
         add_label: tr("painter.layers.add"),
         delete_label: tr("painter.layers.delete_tip"),
+        new_group_tooltip: tr("painter.layers.new_group_tip"),
+        search_placeholder: tr("painter.layers.search_placeholder"),
+        filter_tooltip: tr("painter.layers.filter_tip"),
+        opacity_label: tr("painter.layers.opacity_label"),
+        lock_label: tr("painter.layers.lock_label"),
         visibility_tooltip: tr("painter.layers.visibility_tip"),
         blend_prev_tooltip: tr("painter.layers.blend_prev_tip"),
         blend_next_tooltip: tr("painter.layers.blend_next_tip"),
@@ -110,6 +132,8 @@ pub(crate) fn build_layers_panel(doc: Option<&PainterDocument>, tr: &dyn Fn(&str
         move_down_tooltip: tr("painter.layers.move_down_tip"),
         group_tooltip: tr("painter.layers.group_tip"),
         ungroup_tooltip: tr("painter.layers.ungroup_tip"),
+        blend_options,
+        active_is_group,
         active_has_mask: active_layer.is_some_and(|l| l.mask.is_some()),
         active_clipped: active_layer.is_some_and(|l| l.clip_to_below),
         active_locked: active_layer.is_some_and(|l| l.locked),
@@ -119,19 +143,46 @@ pub(crate) fn build_layers_panel(doc: Option<&PainterDocument>, tr: &dyn Fn(&str
         active_opacity_pct,
         active_layer_id: doc.active_layer_id,
         can_delete: doc.layers.len() > 1 && doc.active_layer_id.is_some() && !active_layer.is_some_and(|l| l.locked),
+        filter_query: String::new(),
+        show_filter: false,
+        renaming_layer_id: None,
+        rename_draft: String::new(),
         rows,
     }
 }
 
 pub(crate) fn collect_layer_rows(
+    doc: &PainterDocument,
     layers: &[LayerNode],
     active_id: Option<u64>,
     editing_mask: bool,
     depth: usize,
     out: &mut Vec<LayerRowSpec>,
 ) {
-    for l in layers.iter().rev() {
+    for (rev_idx, l) in layers.iter().rev().enumerate() {
+        let orig_idx = layers.len() - 1 - rev_idx;
+        let above = layers.get(orig_idx + 1);
+        let is_clipping_base = !l.clip_to_below && above.is_some_and(|a| a.clip_to_below);
         let is_active = Some(l.id) == active_id;
+        let is_group = matches!(l.kind, LayerKind::Group { .. });
+        let kind_icon = match &l.kind {
+            LayerKind::Raster(_) => IconId::Layers,
+            LayerKind::Vector(_) => IconId::Shape,
+            LayerKind::Text(_) => IconId::Text,
+            LayerKind::Group { .. } => {
+                if l.expanded {
+                    IconId::FolderOpen
+                } else {
+                    IconId::Folder
+                }
+            }
+            LayerKind::SolidFill { .. } => IconId::Fill,
+            LayerKind::Adjustment(_) => IconId::Adjustments,
+        };
+        let fill_swatch = match &l.kind {
+            LayerKind::SolidFill { color } => Some(*color),
+            _ => None,
+        };
         out.push(LayerRowSpec {
             id: l.id,
             name: l.name.clone(),
@@ -142,16 +193,25 @@ pub(crate) fn collect_layer_rows(
             active: is_active,
             locked: l.locked,
             lock_alpha: l.lock_alpha,
-            is_group: matches!(l.kind, LayerKind::Group { .. }),
+            is_group,
+            expanded: l.expanded,
             depth: depth.min(255) as u8,
             has_mask: l.mask.is_some(),
             mask_enabled: l.mask.as_ref().is_some_and(|m| m.enabled),
             editing_mask: is_active && editing_mask && l.mask.is_some(),
             clip_to_below: l.clip_to_below,
+            is_clipping_base,
             has_effects: l.effects.has_any_enabled(),
+            label_color: l.label_color.rgba(),
+            fill_swatch,
+            kind_icon,
+            can_rasterize: matches!(l.kind, LayerKind::Vector(_) | LayerKind::Text(_)),
+            can_merge_down: photon_cz_engine::painter::can_merge_down(doc, l.id),
         });
-        if let LayerKind::Group { children, .. } = &l.kind {
-            collect_layer_rows(children, active_id, editing_mask, depth + 1, out);
+        if let LayerKind::Group { children, .. } = &l.kind
+            && l.expanded
+        {
+            collect_layer_rows(doc, children, active_id, editing_mask, depth + 1, out);
         }
     }
 }

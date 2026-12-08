@@ -313,3 +313,109 @@ fn reorder_layers_up_down_top_bottom_and_into_out_of_groups() -> Result<()> {
     assert_eq!(active_doc(&s)?.layers.len(), 2);
     Ok(())
 }
+
+#[test]
+fn photocraft_layer_rename_expand_label_group_and_move_to() -> Result<()> {
+    let mut s = painter_session();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32, "bg_preset": "white" })))?;
+    let bg_id = active_doc(&s)?.layers[0].id;
+    let l2 = s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "Ink" })))?.data["layer_id"]
+        .as_u64()
+        .ok_or_else(|| EngineError::Failed("missing layer_id".into()))?;
+    let grp =
+        s.execute(CommandInvocation::new("painter.layer.addGroup", json!({ "name": "Folder" })))?.data["group_id"]
+            .as_u64()
+            .ok_or_else(|| EngineError::Failed("missing group_id".into()))?;
+
+    // Rename & label color
+    s.execute(CommandInvocation::new("painter.layer.rename", json!({ "id": l2, "name": "Lineart" })))?;
+    s.execute(CommandInvocation::new("painter.layer.setLabelColor", json!({ "id": l2, "color": "blue" })))?;
+    {
+        let doc = active_doc(&s)?;
+        let layer = doc.layer(l2).ok_or_else(|| EngineError::Failed("missing layer".into()))?;
+        assert_eq!(layer.name, "Lineart");
+        assert_eq!(layer.label_color, crate::doc::LayerLabelColor::Blue);
+    }
+
+    // Move l2 into grp, then collapse all groups, then expand grp
+    s.execute(CommandInvocation::new(
+        "painter.layer.moveTo",
+        json!({ "id": l2, "target_id": grp, "position": "into" }),
+    ))?;
+    s.execute(CommandInvocation::new("painter.layer.setExpanded", json!({ "all": true, "expanded": false })))?;
+    assert!(active_doc(&s)?.layer(grp).is_some_and(|g| !g.expanded));
+    s.execute(CommandInvocation::new("painter.layer.setExpanded", json!({ "id": grp, "expanded": true })))?;
+    assert!(active_doc(&s)?.layer(grp).is_some_and(|g| g.expanded));
+
+    // Move l2 below bg_id
+    s.execute(CommandInvocation::new(
+        "painter.layer.moveTo",
+        json!({ "id": l2, "target_id": bg_id, "position": "below" }),
+    ))?;
+    assert_eq!(active_doc(&s)?.layers[0].id, l2);
+    Ok(())
+}
+
+#[test]
+fn krita_view_cursor_zoom_mirror_and_reset_all() -> Result<()> {
+    let mut s = painter_session();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 100, "height": 100, "bg_preset": "white" })))?;
+    // Cursor-anchored zoom: cursor at (300, 100) on a (400, 200) stage -> offset from center is (+100, 0).
+    // Zooming from 1.0 -> 2.0 (delta = 240.0) should shift pan.x by 100 * (1 - 2) = -100 so point under cursor stays fixed.
+    s.execute(CommandInvocation::new(
+        "painter.view.zoomStep",
+        json!({ "delta": 240.0, "fit_zoom": 1.0, "anchor_stage": [300.0, 100.0], "stage_size": [400.0, 200.0] }),
+    ))?;
+    {
+        let doc = active_doc(&s)?;
+        assert!((doc.zoom_override.unwrap_or(0.0) - 2.0).abs() < 1e-3);
+        assert!((doc.pan[0] - (-100.0)).abs() < 1e-2);
+        assert!(doc.pan[1].abs() < 1e-2);
+    }
+
+    // Mirror horizontally and verify respect_mirror flips relative rotation direction
+    s.execute(CommandInvocation::new("painter.view.toggleMirror", json!({})))?;
+    assert!(active_doc(&s)?.view_mirror_h);
+    s.execute(CommandInvocation::new("painter.view.rotate", json!({ "delta_deg": 15.0, "respect_mirror": true })))?;
+    assert!((active_doc(&s)?.view_rotation_deg - (-15.0)).abs() < 1e-3);
+
+    // Reset all restores zoom, pan, rotation, mirror
+    s.execute(CommandInvocation::new("painter.view.resetAll", json!({})))?;
+    let doc = active_doc(&s)?;
+    assert_eq!(doc.zoom_override, None);
+    assert_eq!(doc.pan, [0.0, 0.0]);
+    assert_eq!(doc.view_rotation_deg, 0.0);
+    assert!(!doc.view_mirror_h);
+    Ok(())
+}
+
+#[test]
+fn photocraft_selection_wand_group_refusal_empty_warning_and_pasteboard_deselect() -> Result<()> {
+    let mut s = painter_session();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32, "bg_preset": "white" })))?;
+    s.execute(CommandInvocation::new("painter.layer.addGroup", json!({ "name": "Grp" })))?;
+
+    // Magic Wand on a group with sample_all_layers=false is refused (#11784)
+    assert!(
+        s.execute(CommandInvocation::new(
+            "painter.select.magic_wand",
+            json!({ "x": 8, "y": 8, "sample_all_layers": false }),
+        ))
+        .is_err()
+    );
+
+    // Clicking off-canvas on an empty selection reports warning (#11781)
+    s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "Ink" })))?;
+    let res = s.execute(CommandInvocation::new(
+        "painter.select.magic_wand",
+        json!({ "x": -10, "y": -10, "sample_all_layers": false }),
+    ))?;
+    assert_eq!(res.data["warning"], "No pixels are selected.");
+
+    // Create a selection, then Quick Select click on pasteboard deselects cleanly (#12931)
+    s.execute(CommandInvocation::new("painter.select.all", json!({})))?;
+    assert!(active_doc(&s)?.selection.is_some());
+    s.execute(CommandInvocation::new("painter.select.quick", json!({ "points": [[-5.0, -5.0]] })))?;
+    assert!(active_doc(&s)?.selection.is_none());
+    Ok(())
+}

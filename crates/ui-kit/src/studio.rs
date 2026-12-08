@@ -347,6 +347,8 @@ pub struct LayerRowSpec {
     pub lock_alpha: bool,
     #[serde(default)]
     pub is_group: bool,
+    #[serde(default = "default_true_row")]
+    pub expanded: bool,
     #[serde(default)]
     pub depth: u8,
     #[serde(default)]
@@ -358,7 +360,27 @@ pub struct LayerRowSpec {
     #[serde(default)]
     pub clip_to_below: bool,
     #[serde(default)]
+    pub is_clipping_base: bool,
+    #[serde(default)]
     pub has_effects: bool,
+    #[serde(default)]
+    pub label_color: Option<Rgba8>,
+    #[serde(default)]
+    pub fill_swatch: Option<Rgba8>,
+    #[serde(default = "default_layer_icon")]
+    pub kind_icon: IconId,
+    #[serde(default)]
+    pub can_rasterize: bool,
+    #[serde(default)]
+    pub can_merge_down: bool,
+}
+
+fn default_true_row() -> bool {
+    true
+}
+
+fn default_layer_icon() -> IconId {
+    IconId::Layers
 }
 
 /// Pure view-model for a Photoshop/PhotoCraft-style Layers inspector panel.
@@ -366,6 +388,16 @@ pub struct LayerRowSpec {
 pub struct LayersPanelSpec {
     pub add_label: String,
     pub delete_label: String,
+    #[serde(default)]
+    pub new_group_tooltip: String,
+    #[serde(default)]
+    pub search_placeholder: String,
+    #[serde(default)]
+    pub filter_tooltip: String,
+    #[serde(default)]
+    pub opacity_label: String,
+    #[serde(default)]
+    pub lock_label: String,
     #[serde(default)]
     pub visibility_tooltip: String,
     #[serde(default)]
@@ -397,6 +429,10 @@ pub struct LayersPanelSpec {
     #[serde(default)]
     pub ungroup_tooltip: String,
     #[serde(default)]
+    pub blend_options: Vec<String>,
+    #[serde(default)]
+    pub active_is_group: bool,
+    #[serde(default)]
     pub active_has_mask: bool,
     #[serde(default)]
     pub active_clipped: bool,
@@ -410,7 +446,213 @@ pub struct LayersPanelSpec {
     pub active_opacity_pct: u8,
     pub active_layer_id: Option<u64>,
     pub can_delete: bool,
+    #[serde(default)]
+    pub filter_query: String,
+    #[serde(default)]
+    pub show_filter: bool,
+    #[serde(default)]
+    pub renaming_layer_id: Option<u64>,
+    #[serde(default)]
+    pub rename_draft: String,
     pub rows: Vec<LayerRowSpec>,
+}
+
+/// Translated labels for PhotoCraft-style Layer Row right-click context menu.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LayerContextLabels {
+    pub layer_style: String,
+    pub duplicate: String,
+    pub delete: String,
+    pub rename: String,
+    pub group: String,
+    pub ungroup: String,
+    pub merge_down: String,
+    pub merge_visible: String,
+    pub flatten: String,
+    pub rasterize: String,
+    pub add_mask: String,
+    pub enable_mask: String,
+    pub disable_mask: String,
+    pub apply_mask: String,
+    pub delete_mask: String,
+    pub clip_create: String,
+    pub clip_release: String,
+    pub lock: String,
+    pub lock_alpha: String,
+    pub label_color: String,
+    pub color_names: [(String, String); 8],
+    pub collapse_all: String,
+}
+
+/// Builds a pure [`MenuNode`] list for a layer row context menu (PhotoCraft order & engine parity).
+pub fn build_layer_row_context_menu(
+    row: &LayerRowSpec,
+    can_delete: bool,
+    can_ungroup: bool,
+    labels: &LayerContextLabels,
+) -> Vec<MenuNode> {
+    let id = row.id;
+    let act = |mid: &str, label: &str, shortcut: &str, cmd: &str, params: serde_json::Value, enabled: bool| {
+        MenuBarModel::action(mid, label, shortcut, cmd, params, enabled)
+    };
+    let mut items = vec![
+        act(
+            "layer.ctx.fx",
+            &labels.layer_style,
+            "",
+            "painter.effectsDialog.open",
+            serde_json::json!({ "id": id }),
+            true,
+        ),
+        MenuNode::Separator,
+        act(
+            "layer.ctx.duplicate",
+            &labels.duplicate,
+            "Ctrl+J",
+            "painter.layer.duplicate",
+            serde_json::json!({ "id": id }),
+            true,
+        ),
+        act(
+            "layer.ctx.delete",
+            &labels.delete,
+            "",
+            "painter.layer.delete",
+            serde_json::json!({ "id": id }),
+            can_delete && !row.locked,
+        ),
+        act("layer.ctx.rename", &labels.rename, "", "painter.layer.startRename", serde_json::json!({ "id": id }), true),
+        act("layer.ctx.group", &labels.group, "Ctrl+G", "painter.layer.group", serde_json::json!({ "id": id }), true),
+        act(
+            "layer.ctx.ungroup",
+            &labels.ungroup,
+            "Ctrl+Shift+G",
+            "painter.layer.ungroup",
+            serde_json::json!({ "id": id }),
+            can_ungroup,
+        ),
+        MenuNode::Separator,
+        act(
+            "layer.ctx.merge_down",
+            &labels.merge_down,
+            "Ctrl+E",
+            "painter.layer.mergeDown",
+            serde_json::json!({ "id": id }),
+            row.can_merge_down && !row.locked,
+        ),
+        act(
+            "layer.ctx.merge_visible",
+            &labels.merge_visible,
+            "Ctrl+Shift+E",
+            "painter.layer.mergeVisible",
+            serde_json::json!({}),
+            true,
+        ),
+        act("layer.ctx.flatten", &labels.flatten, "", "painter.layer.flattenImage", serde_json::json!({}), true),
+    ];
+    if row.can_rasterize {
+        items.push(act(
+            "layer.ctx.rasterize",
+            &labels.rasterize,
+            "",
+            "painter.layer.rasterize",
+            serde_json::json!({ "id": id }),
+            !row.locked,
+        ));
+    }
+    items.push(MenuNode::Separator);
+    if row.has_mask {
+        items.push(act(
+            "layer.ctx.mask_toggle",
+            if row.mask_enabled { &labels.disable_mask } else { &labels.enable_mask },
+            "",
+            "painter.mask.toggle",
+            serde_json::json!({ "id": id, "enabled": !row.mask_enabled }),
+            true,
+        ));
+        items.push(act(
+            "layer.ctx.mask_apply",
+            &labels.apply_mask,
+            "",
+            "painter.mask.apply",
+            serde_json::json!({ "id": id }),
+            !row.locked,
+        ));
+        items.push(act(
+            "layer.ctx.mask_delete",
+            &labels.delete_mask,
+            "",
+            "painter.mask.remove",
+            serde_json::json!({ "id": id }),
+            true,
+        ));
+    } else {
+        items.push(act(
+            "layer.ctx.mask_add",
+            &labels.add_mask,
+            "",
+            "painter.mask.add",
+            serde_json::json!({ "id": id, "mode": "reveal_all" }),
+            true,
+        ));
+    }
+    items.push(act(
+        "layer.ctx.clip",
+        if row.clip_to_below { &labels.clip_release } else { &labels.clip_create },
+        "Ctrl+Alt+G",
+        "painter.layer.toggleClippingMask",
+        serde_json::json!({ "id": id }),
+        true,
+    ));
+    items.push(MenuNode::Separator);
+    items.push(MenuBarModel::check(
+        "layer.ctx.lock",
+        &labels.lock,
+        "",
+        "painter.layer.toggleLock",
+        serde_json::json!({ "id": id }),
+        true,
+        row.locked,
+    ));
+    items.push(MenuBarModel::check(
+        "layer.ctx.lock_alpha",
+        &labels.lock_alpha,
+        "",
+        "painter.layer.toggleLockAlpha",
+        serde_json::json!({ "id": id }),
+        true,
+        row.lock_alpha,
+    ));
+    let color_children: Vec<MenuNode> = labels
+        .color_names
+        .iter()
+        .map(|(key, lbl)| {
+            act(
+                &format!("layer.ctx.color.{key}"),
+                lbl,
+                "",
+                "painter.layer.setLabelColor",
+                serde_json::json!({ "id": id, "color": key }),
+                true,
+            )
+        })
+        .collect();
+    items.push(MenuNode::Submenu {
+        id: "layer.ctx.label_color".to_string(),
+        label: labels.label_color.clone(),
+        enabled: true,
+        children: color_children,
+    });
+    items.push(MenuNode::Separator);
+    items.push(act(
+        "layer.ctx.collapse_all",
+        &labels.collapse_all,
+        "",
+        "painter.layer.setExpanded",
+        serde_json::json!({ "all": true, "expanded": false }),
+        true,
+    ));
+    items
 }
 
 /// View-model for an interactive HSV/RGB Color Picker sidebar panel (`L4`, zero GUI).

@@ -8,15 +8,15 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Shadow, Size, Theme};
 use photon_cz_engine_ui::{ButtonVariant, IconId, Rgba8};
 use photon_cz_ui_kit::{
-    BrushesPanelSpec, ButtonSize, DocumentTabBarSpec, DocumentTabSpec, LayerRowSpec, LayersPanelSpec, MenuBarMetrics,
-    MenuBarModel, MenuNode, OptionControlSpec, OptionsBarSpec, RightSidebarSpec, SidebarGroupSpec, SidebarPanelTab,
-    SplashSpec, StudioChromeMetrics, ToolRailSpec, ToolSlotSpec, truncate_filename_preserving_ext,
-    truncate_path_middle,
+    BrushesPanelSpec, ButtonSize, DocumentTabBarSpec, DocumentTabSpec, MenuBarMetrics, MenuBarModel, MenuNode,
+    OptionControlSpec, OptionsBarSpec, RightSidebarSpec, SidebarGroupSpec, SidebarPanelTab, SplashSpec,
+    StudioChromeMetrics, ToolRailSpec, ToolSlotSpec, truncate_filename_preserving_ext, truncate_path_middle,
 };
 use serde_json::{Value, json};
 
 use crate::color_picker::{color_panel_body, swatches_panel_body};
 use crate::kit::{divider, icon_button, icon_button_enabled};
+use crate::layers_panel::{LayerThumbMap, layers_panel_body};
 use crate::menu_pin::AnchoredMenuPin;
 use crate::pill::vector_icon_widget;
 use crate::sidebar_panels::{channels_panel_body, history_panel_body, navigator_panel_body, paths_panel_body};
@@ -78,6 +78,15 @@ pub enum StudioEvent {
     DeleteLayer(u64),
     CycleLayerBlend(i8),
     StepLayerOpacity(f32),
+    SetLayerBlend(String),
+    SetLayerOpacity(f32),
+    OpenLayerContextMenu(u64),
+    ToggleLayerFilter,
+    LayerFilterChanged(String),
+    StartLayerRename(u64),
+    LayerRenameChanged(String),
+    LayerRenameCommit,
+    LayerRenameCancel,
     SelectBrushPreset(String),
     AddBrushPreset,
     DeleteBrushPreset(String),
@@ -467,11 +476,24 @@ fn document_tab_chip<'a>(
 
 /// Renders a right-click context menu over the Document Tab Bar (`Close`, `Close Others`,
 /// `Close to the Right`, `Close Saved`, `Close All`).
-pub fn tab_context_menu_overlay<'a, Message: 'a>(
+pub fn tab_context_menu_overlay<'a, Message: Clone + 'a>(
     tokens: ThemeTokens,
     base: Element<'a, Message>,
     anchor: Point,
     items: &'a [MenuNode],
+    window_size: Size,
+    map_event: fn(StudioEvent) -> Message,
+) -> Element<'a, Message> {
+    context_menu_overlay(tokens, base, anchor, items, None, window_size, map_event)
+}
+
+/// Renders a general context menu overlay (with viewport clamping and auto-flipping submenus).
+pub fn context_menu_overlay<'a, Message: Clone + 'a>(
+    tokens: ThemeTokens,
+    base: Element<'a, Message>,
+    anchor: Point,
+    items: &'a [MenuNode],
+    hovered_submenu_id: Option<&str>,
     window_size: Size,
     map_event: fn(StudioEvent) -> Message,
 ) -> Element<'a, Message> {
@@ -488,10 +510,13 @@ pub fn tab_context_menu_overlay<'a, Message: 'a>(
     let pos_y = anchor.y.clamp(4.0, (window_size.height - est_h - 4.0).max(4.0));
 
     let mut rows = column![].spacing(1).width(Length::Fixed(menu_w));
+    let mut sub_anchor: Option<(f32, &[MenuNode])> = None;
+    let mut y_cursor = 4.0_f32;
     for node in items {
         match node {
             MenuNode::Separator => {
                 rows = rows.push(container(divider(tokens)).padding([3, 8]).width(Length::Fill));
+                y_cursor += 8.0;
             }
             MenuNode::Action { label, shortcut, command_id, params, enabled, checked, .. } => {
                 rows = rows.push(menu_action_row(
@@ -505,25 +530,70 @@ pub fn tab_context_menu_overlay<'a, Message: 'a>(
                     *checked,
                     false,
                 ));
+                y_cursor += m.row_height + 1.0;
             }
-            MenuNode::Submenu { label, .. } => {
-                rows = rows
-                    .push(container(text(label.clone()).size(m.font_size).color(tokens.text_muted)).padding([4, 10]));
+            MenuNode::Submenu { id, label, enabled, children } => {
+                let is_open = *enabled && hovered_submenu_id == Some(id.as_str());
+                if is_open {
+                    sub_anchor = Some((y_cursor, children.as_slice()));
+                }
+                let sid = id.clone();
+                let fg = if *enabled { tokens.text } else { tokens.text_muted };
+                let row_inner = row![
+                    text(label.clone()).size(m.font_size).color(fg).wrapping(text::Wrapping::None),
+                    space::horizontal(),
+                    vector_icon_widget(IconId::ChevronRight, 10.0, fg),
+                ]
+                .align_y(Alignment::Center)
+                .width(Length::Fill);
+                let sub_btn = button(row_inner)
+                    .width(Length::Fill)
+                    .height(Length::Fixed(m.row_height))
+                    .padding([2, 10])
+                    .style(flat_tab_style(tokens, is_open))
+                    .on_press_maybe(enabled.then(|| StudioEvent::HoverSubmenu(Some(sid.clone()))));
+                rows = rows.push(mouse_area(sub_btn).on_enter(StudioEvent::HoverSubmenu(Some(sid))));
+                y_cursor += m.row_height + 1.0;
             }
         }
     }
-
-    let card: Element<'a, StudioEvent> =
-        opaque(container(rows).padding([4, 4]).width(Length::Fixed(menu_w)).style(move |_| tokens.panel_style()));
-    let dismiss: Element<'a, StudioEvent> = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
-        .on_press(StudioEvent::CloseTabContextMenu)
-        .on_right_press(StudioEvent::CloseTabContextMenu)
-        .into();
-
-    stack![base, dismiss.map(map_event), Element::from(pin(card).x(pos_x).y(pos_y)).map(map_event)]
+    let card = container(rows).padding([4, 0]).style(move |_| tokens.panel_style());
+    let dismiss = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
+        .on_press(map_event(StudioEvent::CloseTabContextMenu))
+        .on_right_press(map_event(StudioEvent::CloseTabContextMenu));
+    let mut overlay_stack = stack![base, dismiss, pin(opaque(card).map(map_event)).x(pos_x).y(pos_y)]
         .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+
+    if let Some((row_y, children)) = sub_anchor
+        && !children.is_empty()
+    {
+        let sub_w = 160.0_f32;
+        let sub_h = children.len() as f32 * (m.row_height + 1.0) + 8.0;
+        let fits_right = pos_x + menu_w + sub_w + 4.0 <= window_size.width;
+        let sub_x = if fits_right { pos_x + menu_w - 2.0 } else { (pos_x - sub_w + 2.0).max(4.0) };
+        let sub_y = (pos_y + row_y).clamp(4.0, (window_size.height - sub_h - 4.0).max(4.0));
+        let mut sub_rows = column![].spacing(1).width(Length::Fixed(sub_w));
+        for child in children {
+            if let MenuNode::Action { label, shortcut, command_id, params, enabled, checked, .. } = child {
+                sub_rows = sub_rows.push(menu_action_row(
+                    tokens,
+                    m,
+                    label,
+                    shortcut,
+                    command_id,
+                    params.clone(),
+                    *enabled,
+                    *checked,
+                    false,
+                ));
+            }
+        }
+        let sub_card = container(sub_rows).padding([4, 0]).style(move |_| tokens.panel_style());
+        overlay_stack = overlay_stack.push(pin(opaque(sub_card).map(map_event)).x(sub_x).y(sub_y));
+    }
+
+    overlay_stack.into()
 }
 
 fn doc_tab_style(tokens: ThemeTokens, active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
@@ -836,6 +906,15 @@ fn build_fg_bg_swatches<'a>(tokens: ThemeTokens, spec: &'a ToolRailSpec) -> Elem
 
 /// Renders PhotoCraft-style 2-column Right Sidebar (Collapsed Icon Strip + Active Flyout + Expanded Panel Stack).
 pub fn themed_right_sidebar<'a>(tokens: ThemeTokens, spec: &'a RightSidebarSpec) -> Element<'a, StudioEvent> {
+    themed_right_sidebar_with_thumbs(tokens, spec, None)
+}
+
+/// Renders PhotoCraft-style 2-column Right Sidebar with optional ephemeral GPU layer thumbnails.
+pub fn themed_right_sidebar_with_thumbs<'a>(
+    tokens: ThemeTokens,
+    spec: &'a RightSidebarSpec,
+    layer_thumbs: Option<&'a LayerThumbMap>,
+) -> Element<'a, StudioEvent> {
     if !spec.visible {
         return space().width(0).height(Length::Fill).into();
     }
@@ -889,7 +968,8 @@ pub fn themed_right_sidebar<'a>(tokens: ThemeTokens, spec: &'a RightSidebarSpec)
         if idx > 0 {
             groups_col = groups_col.push(divider(tokens));
         }
-        groups_col = groups_col.push(sidebar_group_card(tokens, m, grp, idx + 1 == spec.expanded_groups.len()));
+        groups_col =
+            groups_col.push(sidebar_group_card(tokens, m, grp, idx + 1 == spec.expanded_groups.len(), layer_thumbs));
     }
 
     let main_dock = container(groups_col)
@@ -901,7 +981,7 @@ pub fn themed_right_sidebar<'a>(tokens: ThemeTokens, spec: &'a RightSidebarSpec)
     if let Some(fid) = spec.active_flyout_id.as_deref()
         && let Some(tab) = spec.collapsed_icons.iter().find(|t| t.id == fid)
     {
-        let flyout = container(flyout_panel_card(tokens, tab))
+        let flyout = container(flyout_panel_card(tokens, tab, layer_thumbs))
             .width(Length::Fixed(m.right_flyout_width))
             .height(Length::Fill)
             .style(move |_| tokens.panel_style());
@@ -922,6 +1002,7 @@ fn sidebar_group_card<'a>(
     m: StudioChromeMetrics,
     grp: &'a SidebarGroupSpec,
     fill_remaining: bool,
+    layer_thumbs: Option<&'a LayerThumbMap>,
 ) -> Element<'a, StudioEvent> {
     let mut tabs_row = row![].spacing(2).align_y(Alignment::Center);
     for (idx, tab) in grp.tabs.iter().enumerate() {
@@ -941,7 +1022,7 @@ fn sidebar_group_card<'a>(
         .style(move |_| tokens.dialog_header_style());
 
     let body: Element<'a, StudioEvent> = if let Some(active) = grp.tabs.get(grp.active_tab) {
-        tab_panel_body(tokens, active, [8, 10])
+        tab_panel_body(tokens, active, [8, 10], layer_thumbs)
     } else {
         space().into()
     };
@@ -955,7 +1036,11 @@ fn sidebar_group_card<'a>(
     card.into()
 }
 
-fn flyout_panel_card<'a>(tokens: ThemeTokens, tab: &'a SidebarPanelTab) -> Element<'a, StudioEvent> {
+fn flyout_panel_card<'a>(
+    tokens: ThemeTokens,
+    tab: &'a SidebarPanelTab,
+    layer_thumbs: Option<&'a LayerThumbMap>,
+) -> Element<'a, StudioEvent> {
     let head = row![
         vector_icon_widget(tab.icon, 14.0, tokens.accent),
         text(tab.label.clone()).size(tokens.raw.font_size_md).color(tokens.text),
@@ -964,7 +1049,7 @@ fn flyout_panel_card<'a>(tokens: ThemeTokens, tab: &'a SidebarPanelTab) -> Eleme
     ]
     .spacing(6)
     .align_y(Alignment::Center);
-    let body = tab_panel_body(tokens, tab, [10, 10]);
+    let body = tab_panel_body(tokens, tab, [10, 10], layer_thumbs);
     column![
         container(head).padding([6, 10]).width(Length::Fill).style(move |_| tokens.dialog_header_style()),
         divider(tokens),
@@ -975,9 +1060,14 @@ fn flyout_panel_card<'a>(tokens: ThemeTokens, tab: &'a SidebarPanelTab) -> Eleme
     .into()
 }
 
-fn tab_panel_body<'a>(tokens: ThemeTokens, tab: &'a SidebarPanelTab, pad: [u16; 2]) -> Element<'a, StudioEvent> {
+fn tab_panel_body<'a>(
+    tokens: ThemeTokens,
+    tab: &'a SidebarPanelTab,
+    pad: [u16; 2],
+    layer_thumbs: Option<&'a LayerThumbMap>,
+) -> Element<'a, StudioEvent> {
     if let Some(layers) = &tab.layers_panel {
-        layers_panel_body(tokens, layers)
+        layers_panel_body(tokens, layers, layer_thumbs)
     } else if let Some(color) = &tab.color_panel {
         color_panel_body(tokens, color)
     } else if let Some(swatches) = &tab.swatches_panel {
@@ -1235,409 +1325,6 @@ fn histogram_chart_box<'a>(tokens: ThemeTokens, bars: &[f32]) -> Element<'a, Stu
         .width(Length::Fill)
         .height(Length::Fixed(84.0))
         .style(move |_| tokens.panel_style())
-        .into()
-}
-
-fn layers_panel_body<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Element<'a, StudioEvent> {
-    let blend_bar = row![
-        with_tip(
-            tokens,
-            icon_button_enabled(
-                tokens,
-                IconId::ChevronLeft,
-                ButtonVariant::Ghost,
-                true,
-                StudioEvent::CycleLayerBlend(-1)
-            ),
-            &layers.blend_prev_tooltip,
-        ),
-        container(text(layers.active_blend_label.clone()).size(tokens.raw.font_size_sm).color(tokens.text))
-            .width(Length::Fill)
-            .padding(tokens.raw.input_padding())
-            .style(move |_| tokens.panel_style()),
-        with_tip(
-            tokens,
-            icon_button_enabled(
-                tokens,
-                IconId::ChevronRight,
-                ButtonVariant::Ghost,
-                true,
-                StudioEvent::CycleLayerBlend(1)
-            ),
-            &layers.blend_next_tooltip,
-        ),
-    ]
-    .spacing(3)
-    .align_y(Alignment::Center);
-
-    let pad_compact = ButtonSize::Compact.padding();
-    let op_bar = row![
-        with_tip(
-            tokens,
-            button(text("-").size(tokens.raw.font_size_sm))
-                .padding([pad_compact[1] as u16, pad_compact[0] as u16])
-                .style(move |_, st| tokens.button_style(st, ButtonVariant::Secondary, false))
-                .on_press(StudioEvent::StepLayerOpacity(-0.1)),
-            &layers.opacity_dec_tooltip,
-        ),
-        text(format!("{}%", layers.active_opacity_pct)).size(tokens.raw.font_size_sm).color(tokens.text),
-        with_tip(
-            tokens,
-            button(text("+").size(tokens.raw.font_size_sm))
-                .padding([pad_compact[1] as u16, pad_compact[0] as u16])
-                .style(move |_, st| tokens.button_style(st, ButtonVariant::Secondary, false))
-                .on_press(StudioEvent::StepLayerOpacity(0.1)),
-            &layers.opacity_inc_tooltip,
-        ),
-    ]
-    .spacing(4)
-    .align_y(Alignment::Center);
-
-    let header_controls = container(
-        column![row![blend_bar, op_bar].spacing(6).align_y(Alignment::Center), layers_action_strip(tokens, layers),]
-            .spacing(4)
-            .width(Length::Fill),
-    )
-    .padding(tokens.raw.panel_padding())
-    .width(Length::Fill);
-
-    let mut rows_col = column![].spacing(2).padding([4, 6]).width(Length::Fill);
-    for layer_row in &layers.rows {
-        rows_col = rows_col.push(layer_row_widget(tokens, layers, layer_row));
-    }
-
-    let has_active = layers.active_layer_id.is_some();
-    let add_btn = with_tip(
-        tokens,
-        icon_button_enabled(tokens, IconId::NewFile, ButtonVariant::Secondary, true, StudioEvent::AddLayer),
-        &layers.add_label,
-    );
-    let mask_btn = with_tip(
-        tokens,
-        icon_button_enabled(
-            tokens,
-            IconId::QuickMask,
-            if layers.active_has_mask { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-            has_active,
-            StudioEvent::RunCommand {
-                command_id: "painter.mask.add".to_string(),
-                params: serde_json::json!({ "mode": "reveal_all" }),
-            },
-        ),
-        &layers.add_mask_tooltip,
-    );
-    let clip_btn = with_tip(
-        tokens,
-        button(center(
-            text("↳")
-                .size(12.0)
-                .color(if has_active { tokens.text } else { tokens.text_muted })
-                .wrapping(text::Wrapping::None),
-        ))
-        .width(Length::Fixed(26.0))
-        .height(Length::Fixed(24.0))
-        .padding(0)
-        .style(move |_, st| {
-            let v = if layers.active_clipped { ButtonVariant::Primary } else { ButtonVariant::Secondary };
-            tokens.button_style(st, v, layers.active_clipped)
-        })
-        .on_press_maybe(has_active.then(|| StudioEvent::RunCommand {
-            command_id: "painter.layer.toggleClippingMask".to_string(),
-            params: serde_json::json!({}),
-        })),
-        &layers.toggle_clip_tooltip,
-    );
-    let adj_btn = with_tip(
-        tokens,
-        icon_button_enabled(
-            tokens,
-            IconId::Properties,
-            ButtonVariant::Secondary,
-            has_active,
-            StudioEvent::RunCommand {
-                command_id: "painter.layer.addAdjustment".to_string(),
-                params: serde_json::json!({ "kind": "brightness_contrast" }),
-            },
-        ),
-        &layers.add_adjustment_tooltip,
-    );
-    let fx_btn = with_tip(
-        tokens,
-        button(center(
-            text("fx")
-                .size(11.0)
-                .color(if has_active { tokens.text } else { tokens.text_muted })
-                .wrapping(text::Wrapping::None),
-        ))
-        .width(Length::Fixed(26.0))
-        .height(Length::Fixed(24.0))
-        .padding(0)
-        .style(move |_, st| tokens.button_style(st, ButtonVariant::Secondary, false))
-        .on_press_maybe(has_active.then(|| StudioEvent::RunCommand {
-            command_id: "painter.effectsDialog.open".to_string(),
-            params: serde_json::json!({}),
-        })),
-        &layers.effects_tooltip,
-    );
-
-    let del_raw = match layers.active_layer_id {
-        Some(id) if layers.can_delete => {
-            icon_button_enabled(tokens, IconId::Trash, ButtonVariant::Danger, true, StudioEvent::DeleteLayer(id))
-        }
-        _ => icon_button_enabled(tokens, IconId::Trash, ButtonVariant::Ghost, false, StudioEvent::AddLayer),
-    };
-    let del_btn = with_tip(tokens, del_raw, &layers.delete_label);
-
-    let footer = container(
-        row![add_btn, mask_btn, clip_btn, adj_btn, fx_btn, space::horizontal(), del_btn]
-            .spacing(4)
-            .align_y(Alignment::Center),
-    )
-    .padding(tokens.raw.panel_padding())
-    .width(Length::Fill)
-    .style(move |_| tokens.dialog_header_style());
-
-    column![
-        header_controls,
-        divider(tokens),
-        scrollable(rows_col).width(Length::Fill).height(Length::Fill),
-        divider(tokens),
-        footer,
-    ]
-    .spacing(0)
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
-}
-
-fn layer_row_widget<'a>(
-    tokens: ThemeTokens,
-    layers: &'a LayersPanelSpec,
-    item: &'a LayerRowSpec,
-) -> Element<'a, StudioEvent> {
-    let lid = item.id;
-    let vis_color = if item.visible { tokens.accent } else { tokens.text_muted };
-    let vis_variant = if item.visible { ButtonVariant::Secondary } else { ButtonVariant::Ghost };
-    let vis_btn = with_tip(
-        tokens,
-        button(center(vector_icon_widget(IconId::QuickMask, 11.0, vis_color)))
-            .width(Length::Fixed(22.0))
-            .height(Length::Fixed(22.0))
-            .padding(0)
-            .style(move |_, st| tokens.button_style(st, vis_variant, item.visible))
-            .on_press(StudioEvent::ToggleLayerVisibility(lid)),
-        &layers.visibility_tooltip,
-    );
-
-    let content_focused = item.active && !item.editing_mask;
-    let label_col = column![
-        text(item.name.clone()).size(tokens.raw.font_size_sm).color(tokens.text).wrapping(text::Wrapping::None),
-        text(format!("{} · {}%", item.blend_label, item.opacity_pct))
-            .size(10.0)
-            .color(tokens.text_muted)
-            .wrapping(text::Wrapping::None),
-    ]
-    .spacing(1);
-
-    let select_btn = button(container(label_col).width(Length::Fill).padding(tokens.raw.row_padding()))
-        .width(Length::Fill)
-        .padding(0)
-        .style(flat_tab_style(tokens, content_focused))
-        .on_press(StudioEvent::RunCommand {
-            command_id: "painter.layer.select".to_string(),
-            params: serde_json::json!({ "id": lid, "target": "content" }),
-        });
-
-    let mut row_items = row![vis_btn].spacing(4).align_y(Alignment::Center).width(Length::Fill);
-    if item.depth > 0 {
-        row_items = row_items.push(space::horizontal().width(Length::Fixed(f32::from(item.depth) * 10.0)));
-    }
-    if item.clip_to_below {
-        row_items = row_items.push(text("↳").size(12.0).color(tokens.accent).wrapping(text::Wrapping::None));
-    }
-    if item.is_group {
-        row_items = row_items.push(vector_icon_widget(IconId::Layers, 11.0, tokens.accent));
-    }
-    row_items = row_items.push(select_btn);
-    if item.lock_alpha {
-        let la_btn = with_tip(
-            tokens,
-            layer_mini_badge(
-                tokens,
-                "α",
-                true,
-                true,
-                StudioEvent::RunCommand {
-                    command_id: "painter.layer.toggleLockAlpha".to_string(),
-                    params: serde_json::json!({ "id": lid }),
-                },
-            ),
-            &layers.lock_alpha_tooltip,
-        );
-        row_items = row_items.push(la_btn);
-    }
-    if item.locked {
-        let lk_btn = with_tip(
-            tokens,
-            layer_mini_badge(
-                tokens,
-                "L",
-                true,
-                true,
-                StudioEvent::RunCommand {
-                    command_id: "painter.layer.toggleLock".to_string(),
-                    params: serde_json::json!({ "id": lid }),
-                },
-            ),
-            &layers.lock_tooltip,
-        );
-        row_items = row_items.push(lk_btn);
-    }
-    if item.has_mask {
-        let mask_focused = item.active && item.editing_mask;
-        let mask_col = if item.mask_enabled { tokens.text } else { tokens.text_muted };
-        let mask_btn = button(center(
-            text(if item.mask_enabled { "M" } else { "M×" }).size(10.0).color(mask_col).wrapping(text::Wrapping::None),
-        ))
-        .width(Length::Fixed(22.0))
-        .height(Length::Fixed(22.0))
-        .padding(0)
-        .style(move |_, st| {
-            let v = if mask_focused { ButtonVariant::Primary } else { ButtonVariant::Secondary };
-            tokens.button_style(st, v, mask_focused)
-        })
-        .on_press(StudioEvent::RunCommand {
-            command_id: "painter.mask.setTarget".to_string(),
-            params: serde_json::json!({ "id": lid, "target": "mask" }),
-        });
-        row_items = row_items.push(mask_btn);
-    }
-    if item.has_effects {
-        let fx_badge = button(center(text("fx").size(10.0).color(tokens.accent).wrapping(text::Wrapping::None)))
-            .width(Length::Fixed(20.0))
-            .height(Length::Fixed(22.0))
-            .padding(0)
-            .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
-            .on_press(StudioEvent::RunCommand {
-                command_id: "painter.effectsDialog.open".to_string(),
-                params: serde_json::json!({ "id": lid }),
-            });
-        row_items = row_items.push(fx_badge);
-    }
-    row_items.into()
-}
-
-fn layers_action_strip<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Element<'a, StudioEvent> {
-    let has_active = layers.active_layer_id.is_some();
-    let lock_alpha_btn = with_tip(
-        tokens,
-        layer_mini_badge(
-            tokens,
-            "α",
-            layers.active_lock_alpha,
-            has_active,
-            StudioEvent::RunCommand {
-                command_id: "painter.layer.toggleLockAlpha".to_string(),
-                params: serde_json::json!({}),
-            },
-        ),
-        &layers.lock_alpha_tooltip,
-    );
-    let lock_btn = with_tip(
-        tokens,
-        layer_mini_badge(
-            tokens,
-            "L",
-            layers.active_locked,
-            has_active,
-            StudioEvent::RunCommand {
-                command_id: "painter.layer.toggleLock".to_string(),
-                params: serde_json::json!({}),
-            },
-        ),
-        &layers.lock_tooltip,
-    );
-    let up_btn = with_tip(
-        tokens,
-        layer_mini_badge(
-            tokens,
-            "↑",
-            false,
-            has_active,
-            StudioEvent::RunCommand {
-                command_id: "painter.layer.reorder".to_string(),
-                params: serde_json::json!({ "direction": "up" }),
-            },
-        ),
-        &layers.move_up_tooltip,
-    );
-    let down_btn = with_tip(
-        tokens,
-        layer_mini_badge(
-            tokens,
-            "↓",
-            false,
-            has_active,
-            StudioEvent::RunCommand {
-                command_id: "painter.layer.reorder".to_string(),
-                params: serde_json::json!({ "direction": "down" }),
-            },
-        ),
-        &layers.move_down_tooltip,
-    );
-    let grp_btn = with_tip(
-        tokens,
-        layer_mini_badge(
-            tokens,
-            "G+",
-            false,
-            has_active,
-            StudioEvent::RunCommand { command_id: "painter.layer.group".to_string(), params: serde_json::json!({}) },
-        ),
-        &layers.group_tooltip,
-    );
-    let ungrp_btn = with_tip(
-        tokens,
-        layer_mini_badge(
-            tokens,
-            "G-",
-            false,
-            has_active && layers.active_can_ungroup,
-            StudioEvent::RunCommand { command_id: "painter.layer.ungroup".to_string(), params: serde_json::json!({}) },
-        ),
-        &layers.ungroup_tooltip,
-    );
-
-    row![lock_alpha_btn, lock_btn, space::horizontal(), up_btn, down_btn, grp_btn, ungrp_btn]
-        .spacing(4)
-        .align_y(Alignment::Center)
-        .width(Length::Fill)
-        .into()
-}
-
-fn layer_mini_badge<'a>(
-    tokens: ThemeTokens,
-    label: &'static str,
-    active: bool,
-    enabled: bool,
-    event: StudioEvent,
-) -> Element<'a, StudioEvent> {
-    let fg = if !enabled {
-        tokens.text_muted
-    } else if active {
-        tokens.accent
-    } else {
-        tokens.text
-    };
-    button(center(text(label).size(10.0).color(fg).wrapping(text::Wrapping::None)))
-        .width(Length::Fixed(24.0))
-        .height(Length::Fixed(22.0))
-        .padding(0)
-        .style(move |_, st| {
-            let v = if active { ButtonVariant::Primary } else { ButtonVariant::Secondary };
-            tokens.button_style(st, v, active)
-        })
-        .on_press_maybe(enabled.then_some(event))
         .into()
 }
 
