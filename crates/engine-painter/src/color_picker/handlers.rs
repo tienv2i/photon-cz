@@ -4,12 +4,14 @@
 //! confirms (photocraft keeps FG/BG pickers dialog-local). All state lives in `UiState.dialogs` +
 //! `PainterState`, so CLI/MCP/headless clients get the same behavior.
 
-use photon_cz_engine_core::{CommandInvocation, Result, Session};
+use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
 use photon_cz_engine_ui::UiState;
 use serde_json::{Value, json};
 
+use crate::PainterDocumentSlot;
 use crate::PainterState;
 use crate::color_picker::model::{ColorModelId, ModelValues, remember_recent, web_safe_snap};
+use crate::paint::eyedrop_document_pixel;
 use crate::paint_handlers::parse_rgba;
 
 use super::fields::{
@@ -50,6 +52,7 @@ pub fn handle_open(session: &mut Session, args: &Value) -> Result<Value> {
             "title": title,
             "title_key": title_key,
             "confirm_command": "painter.colorPicker.commit",
+            "cancel_command": "painter.colorPicker.close",
             "fields": fields.clone(),
             "reset_fields": fields,
             "buttons": picker_buttons(),
@@ -60,6 +63,8 @@ pub fn handle_open(session: &mut Session, args: &Value) -> Result<Value> {
         ws.picker_target_bg = target_bg;
         ws.picker_hue_deg = hue;
     }
+    let defer = args.get("defer_tool_switch").and_then(Value::as_bool).unwrap_or(false);
+    let tool = crate::color_picker::tool::on_open(session, defer)?;
     let dialog_id = out.data.get("id").and_then(Value::as_u64).unwrap_or(0);
     Ok(json!({
         "opened": true,
@@ -67,6 +72,7 @@ pub fn handle_open(session: &mut Session, args: &Value) -> Result<Value> {
         "target": target,
         "color": [color.r, color.g, color.b, color.a],
         "hue_deg": hue,
+        "tool": tool.id(),
     }))
 }
 
@@ -157,11 +163,76 @@ pub fn handle_commit(session: &mut Session, args: &Value) -> Result<Value> {
     if !to_bg {
         crate::inline_text_handlers::sync_active_inline_text_from_ws(session)?;
     }
+    let restored = crate::color_picker::tool::on_commit(session, to_bg)?;
     Ok(json!({
         "target": if to_bg { "bg" } else { "fg" },
         "color": [color.r, color.g, color.b, color.a],
         "hue_deg": hue_deg,
         "model": model_values.model().as_str(),
         "recent": recent,
+        "restored_tool": restored.map(|t| t.id()),
     }))
+}
+
+/// Samples the active document into the open picker without touching FG/BG. Transparent pixels,
+/// points outside the document, and non-finite coordinates leave the pending color alone.
+pub fn handle_sample(session: &mut Session, args: &Value) -> Result<Value> {
+    let x = args.get("x").and_then(Value::as_f64).ok_or_else(|| invalid("missing `x` number"))?;
+    let y = args.get("y").and_then(Value::as_f64).ok_or_else(|| invalid("missing `y` number"))?;
+    if !x.is_finite() || !y.is_finite() {
+        return Ok(json!({ "sampled": false }));
+    }
+    let dialog_id = args.get("dialog_id").and_then(Value::as_u64);
+    let source_all = args.get("source").and_then(Value::as_str) != Some("current");
+    let sampled = {
+        let docs = session.slot::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        eyedrop_document_pixel(doc, x.floor() as i32, y.floor() as i32, source_all)
+    };
+    let Some(mut color) = sampled else {
+        return Ok(json!({ "sampled": false }));
+    };
+    if color.a == 0 {
+        return Ok(json!({ "sampled": false, "transparent": true }));
+    }
+    let (want_web, model, mut hue) = {
+        let ui = session.slot::<UiState>()?;
+        let idx = find_dialog(ui, dialog_id).ok_or_else(|| invalid("no open color picker dialog"))?;
+        let fields = &ui.dialogs[idx].fields;
+        (only_web_colors(fields), field_model(fields), field_hue(fields))
+    };
+    if want_web {
+        color = web_safe_snap(color);
+    }
+    crate::handlers::sync_chromatic_hue(color, &mut hue);
+    let model_values = ModelValues::from_rgb(model, color);
+    {
+        let ui = session.slot_mut::<UiState>()?;
+        let idx = find_dialog(ui, dialog_id).ok_or_else(|| invalid("no open color picker dialog"))?;
+        let dialog = &mut ui.dialogs[idx];
+        dialog.fields.insert(FIELD_COLOR.to_string(), json!([color.r, color.g, color.b, color.a]));
+        dialog.fields.insert(FIELD_HUE.to_string(), json!(hue));
+        dialog.fields.insert(FIELD_MODEL.to_string(), json!(model_values.model().as_str()));
+        dialog.fields.insert(FIELD_MODEL_VALUES.to_string(), serde_json::to_value(model_values).unwrap_or(Value::Null));
+        dialog.error = None;
+        ui.bump_revision();
+    }
+    Ok(json!({
+        "sampled": true,
+        "color": [color.r, color.g, color.b, color.a],
+        "hue_deg": hue,
+    }))
+}
+
+/// Closes the picker and puts back the tool it replaced.
+pub fn handle_close(session: &mut Session, args: &Value) -> Result<Value> {
+    let dialog_id = args.get("dialog_id").and_then(Value::as_u64);
+    let removed = crate::color_picker::tool::close(session, dialog_id)?;
+    Ok(json!({ "closed": removed.is_some(), "dialog_id": removed }))
+}
+
+/// Finishes a switch deferred until a canvas gesture released.
+pub fn handle_sync_tool(session: &mut Session, _args: &Value) -> Result<Value> {
+    let switched = crate::color_picker::tool::sync(session)?;
+    Ok(json!({ "switched": switched }))
 }

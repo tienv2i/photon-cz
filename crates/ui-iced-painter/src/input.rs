@@ -114,7 +114,14 @@ impl PainterApp {
                 {
                     let _ = self.on_stage_move(ev);
                 }
-                self.on_stage_release(btn)
+                let task = self.on_stage_release(btn);
+                if self.snapshot.color_picker.is_some() {
+                    self.exec(
+                        "picker.sync_tool",
+                        CommandInvocation::new("painter.colorPicker.syncTool", serde_json::json!({})),
+                    );
+                }
+                task
             }
             StagePointerKind::Scrolled(delta) => self.handle_canvas_scroll(delta, ev),
         }
@@ -407,13 +414,29 @@ impl PainterApp {
             }
             PainterTool::Eyedropper => {
                 self.eyedropping = true;
-                self.exec(
-                    "canvas.eyedrop",
-                    CommandInvocation::new(
-                        "painter.tool.eyedrop",
-                        serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
-                    ),
-                );
+                if let Some(picker) = self.snapshot.color_picker.as_ref() {
+                    let dialog_id = picker.dialog_id;
+                    self.exec(
+                        "canvas.picker_sample",
+                        CommandInvocation::new(
+                            "painter.colorPicker.sample",
+                            serde_json::json!({
+                                "dialog_id": dialog_id,
+                                "x": ev.doc_pos[0],
+                                "y": ev.doc_pos[1],
+                                "source": "all",
+                            }),
+                        ),
+                    );
+                } else {
+                    self.exec(
+                        "canvas.eyedrop",
+                        CommandInvocation::new(
+                            "painter.tool.eyedrop",
+                            serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                        ),
+                    );
+                }
             }
             PainterTool::Zoom => {
                 let fit_zoom = self.compute_fit_zoom(ev.stage_size);

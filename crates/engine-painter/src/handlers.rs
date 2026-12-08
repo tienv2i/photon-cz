@@ -675,6 +675,9 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
         crate::float_selection::commit_active_float(session)?;
     }
 
+    // A tool the user picks while a Color Picker is open stands; it is not restored on close.
+    crate::color_picker::tool::on_explicit_select(session)?;
+
     {
         let ws = session.slot_mut::<PainterState>()?;
         ws.active_tool = tool;

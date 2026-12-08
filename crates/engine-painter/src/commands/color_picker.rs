@@ -20,7 +20,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "target": { "type": "string", "enum": ["fg", "bg"] },
                     "color": {},
                     "model": { "type": "string", "enum": MODEL_ENUM },
-                    "only_web_colors": { "type": "boolean" }
+                    "only_web_colors": { "type": "boolean" },
+                    "defer_tool_switch": { "type": "boolean" }
                 }
             }),
             always_enabled,
@@ -64,6 +65,42 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             }),
             always_enabled,
             handlers::handle_commit,
+        ),
+        cmd_quiet_schema(
+            "painter.colorPicker.sample",
+            "Sample Picker Color",
+            "Sample a document pixel into the open Color Picker without changing FG/BG",
+            json!({
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                    "dialog_id": { "type": "integer", "minimum": 0 },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "source": { "type": "string", "enum": ["all", "current"] }
+                }
+            }),
+            always_enabled,
+            handlers::handle_sample,
+        ),
+        cmd_quiet_schema(
+            "painter.colorPicker.close",
+            "Close Color Picker",
+            "Close the Color Picker dialog and restore the tool it replaced",
+            json!({
+                "type": "object",
+                "properties": { "dialog_id": { "type": "integer", "minimum": 0 } }
+            }),
+            always_enabled,
+            handlers::handle_close,
+        ),
+        cmd_quiet_schema(
+            "painter.colorPicker.syncTool",
+            "Sync Picker Tool",
+            "Switch to the Eyedropper once a canvas gesture that deferred the picker tool switch released",
+            json!({ "type": "object", "properties": {} }),
+            always_enabled,
+            handlers::handle_sync_tool,
         ),
     ]
 }

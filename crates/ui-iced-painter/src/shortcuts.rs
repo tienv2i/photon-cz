@@ -20,6 +20,57 @@ impl PainterApp {
         Task::none()
     }
 
+    fn handle_modal_shortcut(
+        &mut self,
+        key: &keyboard::Key,
+        modifiers: keyboard::Modifiers,
+    ) -> Option<Task<PainterMsg>> {
+        if let Some(dlg) = self.snapshot.ui_dialog.as_ref() {
+            if matches!(key, keyboard::Key::Named(keyboard::key::Named::Escape)) {
+                let id = dlg.id;
+                self.exec(
+                    "ui_dialog.esc",
+                    CommandInvocation::new("ui.dialog.cancel", serde_json::json!({ "dialog_id": id })),
+                );
+                return Some(self.follow_up_unsaved_close());
+            }
+            return Some(Task::none());
+        }
+        if self.handle_picker_shortcut(key, modifiers) {
+            return Some(Task::none());
+        }
+        None
+    }
+
+    fn handle_picker_shortcut(&mut self, key: &keyboard::Key, modifiers: keyboard::Modifiers) -> bool {
+        let Some(picker) = self.snapshot.color_picker.as_ref() else { return false };
+        let id = picker.dialog_id;
+        if let keyboard::Key::Named(named) = key {
+            match named {
+                keyboard::key::Named::Escape if modifiers.alt() => {
+                    self.exec(
+                        "picker.reset",
+                        CommandInvocation::new("ui.dialog.reset", serde_json::json!({ "dialog_id": id })),
+                    );
+                }
+                keyboard::key::Named::Escape => {
+                    self.exec(
+                        "picker.cancel",
+                        CommandInvocation::new("ui.dialog.cancel", serde_json::json!({ "dialog_id": id })),
+                    );
+                }
+                keyboard::key::Named::Enter => {
+                    self.exec(
+                        "picker.confirm",
+                        CommandInvocation::new("ui.dialog.confirm", serde_json::json!({ "dialog_id": id })),
+                    );
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
     pub(crate) fn handle_key_shortcut(
         &mut self,
         key: keyboard::Key,
@@ -31,16 +82,8 @@ impl PainterApp {
         if self.handle_refine_shortcut(&key, modifiers) {
             return Task::none();
         }
-        if let Some(dlg) = self.snapshot.ui_dialog.as_ref() {
-            if matches!(key, keyboard::Key::Named(keyboard::key::Named::Escape)) {
-                let id = dlg.id;
-                self.exec(
-                    "ui_dialog.esc",
-                    CommandInvocation::new("ui.dialog.cancel", serde_json::json!({ "dialog_id": id })),
-                );
-                return self.follow_up_unsaved_close();
-            }
-            return Task::none();
+        if let Some(task) = self.handle_modal_shortcut(&key, modifiers) {
+            return task;
         }
         if self.snapshot.new_doc_dialog.is_some() {
             if let keyboard::Key::Named(named) = key {

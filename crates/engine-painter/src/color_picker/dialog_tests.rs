@@ -139,7 +139,14 @@ fn hsva_sets_hue_and_alpha_and_rejects_bad_hex() -> Result<()> {
 #[test]
 fn picker_commands_are_registered_for_cli_and_leave_no_history_step() -> Result<()> {
     let mut session = boot();
-    for id in ["painter.colorPicker.open", "painter.colorPicker.set", "painter.colorPicker.commit"] {
+    for id in [
+        "painter.colorPicker.open",
+        "painter.colorPicker.set",
+        "painter.colorPicker.commit",
+        "painter.colorPicker.sample",
+        "painter.colorPicker.close",
+        "painter.colorPicker.syncTool",
+    ] {
         let spec = session.registry().find(id).ok_or_else(|| EngineError::Failed(format!("missing {id}")))?;
         assert_eq!(spec.params_schema.get("type").and_then(Value::as_str), Some("object"));
         assert!(!spec.journal, "{id} must not flood the journal");

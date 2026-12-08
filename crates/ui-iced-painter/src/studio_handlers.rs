@@ -231,11 +231,24 @@ impl PainterApp {
                 self.open_menu_id = None;
                 self.open_tool_flyout_id = None;
                 self.open_tool_flyout_anchor_y = None;
+                let defer = self.painting
+                    || self.retouching
+                    || self.moving_layer
+                    || self.moving_selection_float
+                    || self.moving_selection_outline
+                    || self.transform_drag.is_some()
+                    || self.drag_box.is_some()
+                    || self.resizing_brush.is_some()
+                    || self.zooming_drag.is_some()
+                    || self.snapshot.inline_text.is_some();
                 self.exec(
                     "tool_rail.color_picker",
                     CommandInvocation::new(
                         "painter.colorPicker.open",
-                        serde_json::json!({ "target": if target_bg { "bg" } else { "fg" } }),
+                        serde_json::json!({
+                            "target": if target_bg { "bg" } else { "fg" },
+                            "defer_tool_switch": defer,
+                        }),
                     ),
                 );
                 Task::none()
@@ -293,6 +306,14 @@ impl PainterApp {
                         "painter.colorPicker.set",
                         serde_json::json!({ "rgba": [color.r, color.g, color.b, color.a] }),
                     ),
+                );
+                Task::none()
+            }
+            StudioEvent::ResetPicker => {
+                let dialog_id = self.snapshot.color_picker.as_ref().map(|p| p.dialog_id);
+                self.exec(
+                    "picker.reset",
+                    CommandInvocation::new("ui.dialog.reset", serde_json::json!({ "dialog_id": dialog_id })),
                 );
                 Task::none()
             }

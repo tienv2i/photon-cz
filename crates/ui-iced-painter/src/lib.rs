@@ -959,6 +959,88 @@ mod tests {
     }
 
     #[test]
+    fn picker_clicks_sample_into_the_dialog_and_enter_restores_the_tool() -> photon_cz_engine::Result<()> {
+        use iced::{Point, Size, mouse};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        let lock_error = || photon_cz_engine::EngineError::Failed("session lock poisoned".into());
+        let fg = || -> photon_cz_engine::Result<photon_cz_engine::Rgba8> {
+            let guard = session.lock().map_err(|_| lock_error())?;
+            Ok(guard.slot::<photon_cz_engine::PainterState>()?.fg_color)
+        };
+        app.exec(
+            "test.new",
+            CommandInvocation::new("painter.doc.new", json!({ "width": 40, "height": 20, "transparent": true })),
+        );
+        {
+            let mut guard = session.lock().map_err(|_| lock_error())?;
+            let docs = guard.slot_mut::<PainterDocumentSlot>()?;
+            let doc = docs
+                .active_doc_mut()
+                .ok_or_else(|| photon_cz_engine::EngineError::Failed("no active document".into()))?;
+            let layer_id =
+                doc.active_layer_id.ok_or_else(|| photon_cz_engine::EngineError::Failed("no layer".into()))?;
+            doc.raster_surface_mut(layer_id).map_err(photon_cz_engine::EngineError::Failed)?.write_pixel(
+                10,
+                10,
+                [255, 0, 0, 255],
+            );
+        }
+        app.exec("test.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
+        let fg_before = fg()?;
+        let _ = app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::F6), keyboard::Modifiers::empty());
+        assert_eq!(app.snapshot.active_tool, PainterTool::Eyedropper);
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [10.0, 10.0],
+            stage_pos: Point::new(500.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let picker = app
+            .snapshot
+            .color_picker
+            .as_ref()
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected picker open".into()))?;
+        assert_eq!(picker.color, photon_cz_engine::Rgba8::rgb(255, 0, 0));
+        assert_eq!(fg()?, fg_before, "the click only samples into the dialog");
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [10.0, 10.0],
+            stage_pos: Point::new(500.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert_eq!(app.snapshot.active_tool, PainterTool::Eyedropper, "the picker keeps its Eyedropper");
+
+        let _ =
+            app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Enter), keyboard::Modifiers::empty());
+        assert!(app.snapshot.color_picker.is_none());
+        assert_eq!(app.snapshot.active_tool, PainterTool::Brush, "Enter commits and restores the tool");
+        assert_eq!(fg()?, photon_cz_engine::Rgba8::rgb(255, 0, 0));
+
+        let _ = app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::F6), keyboard::Modifiers::empty());
+        app.exec("test.set", CommandInvocation::new("painter.colorPicker.set", json!({ "hex": "#123456" })));
+        let _ =
+            app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Escape), keyboard::Modifiers::empty());
+        assert!(app.snapshot.color_picker.is_none());
+        assert_eq!(app.snapshot.active_tool, PainterTool::Brush);
+        assert_eq!(fg()?, photon_cz_engine::Rgba8::rgb(255, 0, 0), "Escape cancels");
+
+        let _ = app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::F6), keyboard::Modifiers::empty());
+        app.exec("test.set", CommandInvocation::new("painter.colorPicker.set", json!({ "hex": "#123456" })));
+        let _ = app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Escape), keyboard::Modifiers::ALT);
+        assert!(app.snapshot.color_picker.is_some(), "Alt+Escape resets and keeps the picker open");
+        let reset = app
+            .snapshot
+            .color_picker
+            .as_ref()
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected picker open".into()))?;
+        assert_eq!(reset.color, photon_cz_engine::Rgba8::rgb(255, 0, 0));
+        Ok(())
+    }
+
+    #[test]
     fn painter_snapshot_translations_resolve_in_en_and_vi() -> photon_cz_engine::Result<()> {
         let mut s = CoreSession::from_install(painter_install());
         // Verify EN/VI menu bar + dialog + panel translations resolve with zero fallback keys.

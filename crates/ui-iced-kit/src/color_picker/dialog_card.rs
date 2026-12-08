@@ -78,10 +78,25 @@ fn model_row<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSpec) -> Element<'a, 
     container(r).width(Length::Fill).padding(1).clip(true).style(move |_| tokens.segmented_frame_style()).into()
 }
 
+fn old_chip<'a>(tokens: ThemeTokens, color: Rgba8, size: [f32; 2]) -> Element<'a, StudioEvent> {
+    button(color_chip(tokens, color, size))
+        .padding(0)
+        .style(move |_, status| button::Style {
+            background: (status == button::Status::Hovered)
+                .then_some(Background::Color(crate::theme::to_iced_color(tokens.raw.surface_hover))),
+            text_color: Color::TRANSPARENT,
+            border: Border::default(),
+            shadow: Shadow::default(),
+            snap: true,
+        })
+        .on_press(StudioEvent::ResetPicker)
+        .into()
+}
+
 fn preview_block<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSpec) -> Element<'a, StudioEvent> {
     let old_label = text(spec.labels.old.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted);
     let new_label = text(spec.labels.new.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted);
-    let old_chip = color_chip(tokens, spec.opening_color, [56.0, 30.0]);
+    let old_chip = old_chip(tokens, spec.opening_color, [56.0, 30.0]);
     let new_chip = color_chip(tokens, spec.color, [56.0, 30.0]);
     row![
         column![old_label, old_chip].spacing(3).align_x(Alignment::Center),

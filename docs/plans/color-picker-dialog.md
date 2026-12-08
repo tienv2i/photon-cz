@@ -76,7 +76,7 @@
 - Files: `ui-kit/src/studio.rs`, `ui-iced-kit/src/color_picker/{mod,widgets,panel,swatches,dialog_card}.rs`, `kit/lib.rs` export, `ui-iced-painter/src/{snapshot.rs,color_picker_snapshot.rs,components/workspace.rs,dialog_handlers.rs,menus.rs,shortcuts.rs,studio_handlers.rs}`, update test `lib.rs`.
 - DoD: 2-col render, SV cache, alpha slider+number, all labels via `tr()`, EN/VI no clipping, drag titlebar only, resize grip, no raw widgets; menu `Window > Color (F6)` và click chip FG/BG mở dialog thay sidebar; `cargo xtask ci`.
 
-### Phase 4 — Eyedropper & picker interactions
+### Phase 4 — Eyedropper & picker interactions ✅
 - DoD: tool switch/restore (OK/Cancel/Escape/close, gesture/text edit exception), canvas sample composite/current layer, transparent/out-of-view ignored, Enter/Escape/Alt+Cancel, compare Old/New reset; UI tests.
 
 ### Phase 5 — Swatches, recent, web-safe, warnings

@@ -527,8 +527,8 @@ impl PainterSnapshot {
         };
         let splash = build_splash_spec(&docs, &ws, &tr);
         let new_doc_dialog = build_new_doc_dialog_spec(&docs, &tr);
-        let ui_dialog = DialogViewModel::from_active(&ui);
         let color_picker = crate::color_picker_snapshot::build(&ui, &ws, tr);
+        let ui_dialog = if color_picker.is_some() { None } else { DialogViewModel::from_active(&ui) };
         let refine_controls =
             ui.dialogs.last().filter(|dialog| dialog.kind == "painter.select.refineEdge").map(|dialog| {
                 let get = |key| dialog.fields.get(key);
