@@ -377,10 +377,16 @@ impl PainterApp {
                 Task::none()
             }
             StudioEvent::SelectBrushPreset(id) => {
+                self.brush_picker_anchor = None;
                 self.exec(
                     "brushes.select",
                     CommandInvocation::new("painter.brushes.select", serde_json::json!({ "id": id })),
                 );
+                Task::none()
+            }
+            StudioEvent::CloseBrushPicker => {
+                self.brush_picker_anchor = None;
+                self.snapshot.brush_picker_anchor = None;
                 Task::none()
             }
             StudioEvent::AddBrushPreset => {

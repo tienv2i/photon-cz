@@ -9,9 +9,9 @@ use photon_cz_engine::{
 };
 use photon_cz_ui_iced_kit::StageGuide;
 use photon_cz_ui_kit::{
-    BrushCursorSpec, DialogViewModel, DocumentTabBarSpec, DocumentTabSpec, InlineTextOverlaySpec, LayerContextLabels,
-    MenuBarModel, MenuNode, NewDocumentDialogSpec, OptionsBarSpec, RightSidebarSpec, SplashSpec, TabContextLabels,
-    ToolRailSpec, TransformOverlaySpec, build_layer_row_context_menu, build_tab_context_menu,
+    BrushCursorSpec, BrushesPanelSpec, DialogViewModel, DocumentTabBarSpec, DocumentTabSpec, InlineTextOverlaySpec,
+    LayerContextLabels, MenuBarModel, MenuNode, NewDocumentDialogSpec, OptionsBarSpec, RightSidebarSpec, SplashSpec,
+    TabContextLabels, ToolRailSpec, TransformOverlaySpec, build_layer_row_context_menu, build_tab_context_menu,
 };
 
 use crate::menus::{MenuEnableFlags, build_painter_menu_bar};
@@ -84,6 +84,8 @@ pub struct PainterSnapshot {
     pub layer_context_labels: LayerContextLabels,
     pub layer_context_menu: Option<(u64, Point)>,
     pub layer_context_items: Vec<MenuNode>,
+    pub brush_picker_anchor: Option<Point>,
+    pub brushes_spec: BrushesPanelSpec,
     pub splash: SplashSpec,
     pub new_doc_dialog: Option<NewDocumentDialogSpec>,
     pub ui_dialog: Option<DialogViewModel>,
@@ -147,6 +149,15 @@ impl Default for PainterSnapshot {
             layer_context_labels: LayerContextLabels::default(),
             layer_context_menu: None,
             layer_context_items: Vec::new(),
+            brush_picker_anchor: None,
+            brushes_spec: BrushesPanelSpec {
+                add_tooltip: String::new(),
+                delete_tooltip: String::new(),
+                reset_tooltip: String::new(),
+                active_summary: String::new(),
+                dynamics: Default::default(),
+                presets: Vec::new(),
+            },
             splash: SplashSpec {
                 app_title: "PhotonCZ Painter".to_string(),
                 version_label: format!("v{}", env!("CARGO_PKG_VERSION")),
@@ -586,6 +597,8 @@ impl PainterSnapshot {
             layer_context_labels,
             layer_context_menu: None,
             layer_context_items: Vec::new(),
+            brush_picker_anchor: None,
+            brushes_spec: crate::sidebar_snapshot::build_brushes_spec(&ws, &tr),
             splash,
             new_doc_dialog,
             ui_dialog,

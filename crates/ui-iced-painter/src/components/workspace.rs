@@ -114,6 +114,8 @@ pub fn view<'a>(
             window_size,
             PainterMsg::Studio,
         )
+    } else if let Some(anchor) = snap.brush_picker_anchor {
+        studio::brush_picker_overlay(tokens, root.into(), anchor, &snap.brushes_spec, window_size, PainterMsg::Studio)
     } else {
         root.into()
     };

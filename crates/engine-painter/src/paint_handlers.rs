@@ -437,8 +437,18 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
     if let Some(delta) = args.get("delta_size").and_then(Value::as_f64) {
         ws.brush_size = (ws.brush_size + delta as f32).clamp(1.0, 1000.0);
     }
+    if let Some(scale) = args.get("scale_size").and_then(Value::as_f64) {
+        let cur = ws.brush_size.max(1.0);
+        let factor = scale as f32;
+        let next =
+            if factor >= 1.0 { (cur * factor).round().max(cur + 1.0) } else { (cur * factor).round().min(cur - 1.0) };
+        ws.brush_size = next.clamp(1.0, 1000.0);
+    }
     if let Some(hardness) = args.get("hardness").and_then(Value::as_f64) {
         ws.brush_hardness = (hardness as f32).clamp(0.0, 100.0);
+    }
+    if let Some(delta_h) = args.get("delta_hardness").and_then(Value::as_f64) {
+        ws.brush_hardness = (ws.brush_hardness + delta_h as f32).clamp(0.0, 100.0);
     }
     if let Some(opacity) = args.get("opacity").and_then(Value::as_f64) {
         ws.brush_opacity = (opacity as f32).clamp(0.0, 100.0);

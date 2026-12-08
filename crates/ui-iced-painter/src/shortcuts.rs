@@ -29,6 +29,13 @@ impl PainterApp {
         if self.snapshot.new_doc_dialog.is_some() {
             if let keyboard::Key::Named(named) = key {
                 match named {
+                    keyboard::key::Named::F5 => {
+                        self.exec(
+                            "key.f5.brushes",
+                            CommandInvocation::new("painter.panel.focus", serde_json::json!({ "panel": "brushes" })),
+                        );
+                        return Task::none();
+                    }
                     keyboard::key::Named::Escape => {
                         self.exec(
                             "new_doc.esc",
@@ -49,6 +56,13 @@ impl PainterApp {
         if self.renaming_layer.is_some() {
             if let keyboard::Key::Named(named) = key {
                 match named {
+                    keyboard::key::Named::F5 => {
+                        self.exec(
+                            "key.f5.brushes",
+                            CommandInvocation::new("painter.panel.focus", serde_json::json!({ "panel": "brushes" })),
+                        );
+                        return Task::none();
+                    }
                     keyboard::key::Named::Escape => {
                         self.renaming_layer = None;
                         self.refresh_snapshot();
@@ -64,6 +78,13 @@ impl PainterApp {
         if self.snapshot.inline_text.is_some() {
             if let keyboard::Key::Named(named) = key {
                 match named {
+                    keyboard::key::Named::F5 => {
+                        self.exec(
+                            "key.f5.brushes",
+                            CommandInvocation::new("painter.panel.focus", serde_json::json!({ "panel": "brushes" })),
+                        );
+                        return Task::none();
+                    }
                     keyboard::key::Named::Escape => {
                         self.exec(
                             "inline_text.esc",
@@ -84,6 +105,13 @@ impl PainterApp {
         }
         if let keyboard::Key::Named(named) = key {
             match named {
+                keyboard::key::Named::F5 => {
+                    self.exec(
+                        "key.f5.brushes",
+                        CommandInvocation::new("painter.panel.focus", serde_json::json!({ "panel": "brushes" })),
+                    );
+                    return Task::none();
+                }
                 keyboard::key::Named::Escape => {
                     self.handle_escape_shortcut();
                     return Task::none();
@@ -196,6 +224,9 @@ impl PainterApp {
         } else if self.renaming_layer.is_some() {
             self.renaming_layer = None;
             self.refresh_snapshot();
+        } else if self.brush_picker_anchor.is_some() {
+            self.brush_picker_anchor = None;
+            self.snapshot.brush_picker_anchor = None;
         } else if self.open_menu_id.is_some() || self.tab_context_menu.is_some() || self.layer_context_menu.is_some() {
             self.open_menu_id = None;
             self.hovered_submenu_id = None;
@@ -273,9 +304,33 @@ pub(crate) fn shortcut_command_with_mode(
             _ => {}
         }
     }
+    if !krita_mode && has_doc && !mods.shift() {
+        let opacity = match ch.as_str() {
+            "1" => Some(10.0),
+            "2" => Some(20.0),
+            "3" => Some(30.0),
+            "4" => Some(40.0),
+            "5" => Some(50.0),
+            "6" => Some(60.0),
+            "7" => Some(70.0),
+            "8" => Some(80.0),
+            "9" => Some(90.0),
+            "0" => Some(100.0),
+            _ => None,
+        };
+        if let Some(op) = opacity {
+            return Some(CommandInvocation::new("painter.brush.set", serde_json::json!({ "opacity": op })));
+        }
+    }
     match ch.as_str() {
-        "[" => Some(CommandInvocation::new("painter.brush.set", serde_json::json!({ "delta_size": -4.0 }))),
-        "]" => Some(CommandInvocation::new("painter.brush.set", serde_json::json!({ "delta_size": 4.0 }))),
+        "[" | "{" if mods.shift() => {
+            Some(CommandInvocation::new("painter.brush.set", serde_json::json!({ "delta_hardness": -10.0 })))
+        }
+        "]" | "}" if mods.shift() => {
+            Some(CommandInvocation::new("painter.brush.set", serde_json::json!({ "delta_hardness": 10.0 })))
+        }
+        "[" => Some(CommandInvocation::new("painter.brush.set", serde_json::json!({ "scale_size": 0.909 }))),
+        "]" => Some(CommandInvocation::new("painter.brush.set", serde_json::json!({ "scale_size": 1.1 }))),
         "x" => Some(CommandInvocation::new("painter.colors.swap", serde_json::json!({}))),
         "d" => Some(CommandInvocation::new("painter.colors.reset", serde_json::json!({}))),
         "q" => Some(CommandInvocation::new("painter.select.quick_mask.toggle", serde_json::json!({}))),

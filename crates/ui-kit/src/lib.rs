@@ -35,13 +35,14 @@ pub use menu::{ContextMenuEntry, ContextMenuMetrics, build_canvas_context_menu};
 pub use menu_bar::{MenuBarMetrics, MenuBarModel, MenuNode, TopMenuSpec};
 pub use shortcuts::{ShortcutAction, ShortcutKey, ShortcutModifiers, resolve_viewer_shortcut};
 pub use studio::{
-    BrushPresetEntrySpec, BrushesPanelSpec, ChannelRowSpec, ChannelsPanelSpec, ColorPanelSpec, DocumentTabBarSpec,
-    DocumentTabSpec, HistoryEntrySpec, HistoryPanelSpec, LayerContextLabels, LayerRowSpec, LayersPanelSpec,
-    NavigatorPanelSpec, NewDocumentDialogSpec, OptionControlSpec, OptionsBarSpec, PathRowSpec, PathsPanelSpec,
-    PresetCardSpec, PresetCategoryChipSpec, RecentFileItem, RightSidebarSpec, SidebarGroupSpec, SidebarPanelTab,
-    SplashSpec, StudioChoiceSpec, StudioChromeMetrics, SwatchEntrySpec, SwatchesPanelSpec, TabContextLabels,
-    ToolItemSpec, ToolRailSpec, ToolSectionSpec, ToolSlotSpec, build_layer_row_context_menu, build_tab_context_menu,
-    format_hex_rgb, hsv_to_rgb, parse_hex_color, rgb_to_hsv, truncate_filename_preserving_ext, truncate_path_middle,
+    BrushDynamicsUiSpec, BrushPresetEntrySpec, BrushesPanelSpec, ChannelRowSpec, ChannelsPanelSpec, ColorPanelSpec,
+    DocumentTabBarSpec, DocumentTabSpec, HistoryEntrySpec, HistoryPanelSpec, LayerContextLabels, LayerRowSpec,
+    LayersPanelSpec, NavigatorPanelSpec, NewDocumentDialogSpec, OptionControlSpec, OptionsBarSpec, PathRowSpec,
+    PathsPanelSpec, PresetCardSpec, PresetCategoryChipSpec, RecentFileItem, RightSidebarSpec, SidebarGroupSpec,
+    SidebarPanelTab, SplashSpec, StudioChoiceSpec, StudioChromeMetrics, SwatchEntrySpec, SwatchesPanelSpec,
+    TabContextLabels, ToolItemSpec, ToolRailSpec, ToolSectionSpec, ToolSlotSpec, build_layer_row_context_menu,
+    build_tab_context_menu, format_hex_rgb, hsv_to_rgb, parse_hex_color, rgb_to_hsv, truncate_filename_preserving_ext,
+    truncate_path_middle,
 };
 pub use toolbar::{PillActionItem, PillBarLayout, PillBarMetrics, PillBarSpec, ToolbarMetrics, ViewerPillMetrics};
 pub use transform_overlay::{TransformHandle, TransformOverlaySpec, hit_test_transform_handle};

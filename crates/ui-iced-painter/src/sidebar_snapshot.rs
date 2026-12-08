@@ -5,10 +5,10 @@ use photon_cz_engine::{
     PainterDocumentSlot, PainterState, RgbHistogram256, Rgba8, ScreenMode, TOOL_SECTIONS, flatten_document,
 };
 use photon_cz_ui_kit::{
-    BrushPresetEntrySpec, BrushesPanelSpec, ChannelRowSpec, ChannelsPanelSpec, ColorPanelSpec, HistoryEntrySpec,
-    HistoryPanelSpec, LayerRowSpec, LayersPanelSpec, NavigatorPanelSpec, OptionControlSpec, PathRowSpec,
-    PathsPanelSpec, RightSidebarSpec, SidebarGroupSpec, SidebarPanelTab, SwatchEntrySpec, SwatchesPanelSpec,
-    ToolItemSpec, ToolRailSpec, ToolSectionSpec, ToolSlotSpec, format_hex_rgb, rgb_to_hsv,
+    BrushDynamicsUiSpec, BrushPresetEntrySpec, BrushesPanelSpec, ChannelRowSpec, ChannelsPanelSpec, ColorPanelSpec,
+    HistoryEntrySpec, HistoryPanelSpec, LayerRowSpec, LayersPanelSpec, NavigatorPanelSpec, OptionControlSpec,
+    PathRowSpec, PathsPanelSpec, RightSidebarSpec, SidebarGroupSpec, SidebarPanelTab, SwatchEntrySpec,
+    SwatchesPanelSpec, ToolItemSpec, ToolRailSpec, ToolSectionSpec, ToolSlotSpec, format_hex_rgb, rgb_to_hsv,
 };
 use serde_json::json;
 
@@ -494,32 +494,7 @@ pub(crate) fn build_right_sidebar(
         ..summary_tab("layers", tr("painter.panel.layers"), IconId::Layers, Vec::new())
     };
 
-    let brushes_spec = BrushesPanelSpec {
-        add_tooltip: tr("painter.brushes.add_tip"),
-        delete_tooltip: tr("painter.brushes.delete_tip"),
-        reset_tooltip: tr("painter.brushes.reset_tip"),
-        active_summary: format!(
-            "{:.0}px · {:.0}% · {:.0}% sp",
-            ws.brush_size,
-            ws.brush_hardness,
-            ws.brush_spacing * 100.0
-        ),
-        presets: ws
-            .brush_presets
-            .iter()
-            .map(|p| BrushPresetEntrySpec {
-                id: p.id.clone(),
-                name: p.name.clone(),
-                size: p.size,
-                hardness: p.hardness,
-                opacity: p.opacity,
-                flow: p.flow,
-                spacing: p.spacing,
-                selected: ws.active_brush_preset_id.as_deref() == Some(p.id.as_str()),
-                builtin: p.builtin,
-            })
-            .collect(),
-    };
+    let brushes_spec = build_brushes_spec(ws, tr);
     let brushes_tab = SidebarPanelTab {
         brushes_panel: Some(brushes_spec),
         ..summary_tab("brushes", tr("painter.panel.brushes"), IconId::Brushes, Vec::new())
@@ -693,5 +668,62 @@ pub(crate) fn build_right_sidebar(
         expanded_groups,
         collapsed_icons,
         active_flyout_id: docs.right_flyout.clone(),
+    }
+}
+
+pub(crate) fn build_brushes_spec(ws: &PainterState, tr: &dyn Fn(&str) -> String) -> BrushesPanelSpec {
+    BrushesPanelSpec {
+        add_tooltip: tr("painter.brushes.add_tip"),
+        delete_tooltip: tr("painter.brushes.delete_tip"),
+        reset_tooltip: tr("painter.brushes.reset_tip"),
+        active_summary: format!(
+            "{:.0}px · {:.0}% · {:.0}%",
+            ws.brush_size,
+            ws.brush_hardness,
+            ws.brush_spacing * 100.0
+        ),
+        dynamics: BrushDynamicsUiSpec {
+            size: ws.brush_size,
+            hardness: ws.brush_hardness,
+            spacing_pct: ws.brush_spacing * 100.0,
+            tip_shape: ws.brush_tip_shape.id().to_string(),
+            angle_deg: ws.brush_angle_deg,
+            roundness_pct: ws.brush_roundness * 100.0,
+            scatter: ws.brush_scatter,
+            size_jitter: ws.brush_size_jitter,
+            opacity_jitter: ws.brush_opacity_jitter,
+            angle_jitter: ws.brush_angle_jitter,
+            catch_up: ws.brush_catch_up,
+            size_label: tr("painter.options.size"),
+            hardness_label: tr("painter.options.hardness"),
+            tip_label: tr("painter.brush.tip_shape"),
+            spacing_label: tr("painter.brush.spacing"),
+            angle_label: tr("painter.options.angle"),
+            roundness_label: tr("painter.options.roundness"),
+            scatter_label: tr("painter.options.scatter"),
+            size_jitter_label: tr("painter.brush.size_jitter"),
+            opacity_jitter_label: tr("painter.brush.opacity_jitter"),
+            angle_jitter_label: tr("painter.brush.angle_jitter"),
+            catch_up_label: tr("painter.brush.catch_up"),
+            builtin_label: tr("painter.brushes.builtin"),
+            custom_label: tr("painter.brushes.custom"),
+        },
+        presets: ws
+            .brush_presets
+            .iter()
+            .map(|p| BrushPresetEntrySpec {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                size: p.size,
+                hardness: p.hardness,
+                opacity: p.opacity,
+                flow: p.flow,
+                spacing: p.spacing,
+                tip_shape: p.tip_shape.id().to_string(),
+                roundness: p.roundness,
+                selected: ws.active_brush_preset_id.as_deref() == Some(p.id.as_str()),
+                builtin: p.builtin,
+            })
+            .collect(),
     }
 }

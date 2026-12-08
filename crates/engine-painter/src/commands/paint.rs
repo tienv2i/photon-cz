@@ -119,7 +119,9 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                 "properties": {
                     "size": { "type": "number" },
                     "delta_size": { "type": "number" },
+                    "scale_size": { "type": "number" },
                     "hardness": { "type": "number" },
+                    "delta_hardness": { "type": "number" },
                     "opacity": { "type": "number" },
                     "delta_opacity": { "type": "number" },
                     "flow": { "type": "number" },

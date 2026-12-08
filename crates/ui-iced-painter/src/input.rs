@@ -99,6 +99,22 @@ impl PainterApp {
             );
             return Task::none();
         }
+        if btn == mouse::Button::Right
+            && matches!(
+                self.snapshot.active_tool,
+                PainterTool::Brush
+                    | PainterTool::Eraser
+                    | PainterTool::CloneStamp
+                    | PainterTool::SpotHealing
+                    | PainterTool::Blur
+                    | PainterTool::Dodge
+                    | PainterTool::QuickSelect
+            )
+        {
+            self.brush_picker_anchor = Some(self.last_pointer.unwrap_or(ev.stage_pos));
+            self.snapshot.brush_picker_anchor = self.brush_picker_anchor;
+            return Task::none();
+        }
         if btn != mouse::Button::Left {
             return Task::none();
         }
@@ -152,7 +168,30 @@ impl PainterApp {
                     );
                     return Task::none();
                 }
+                // PhotoCraft mode: Shift+Left-click connects a straight stroke from the last endpoint.
+                if !krita
+                    && self.modifiers.shift()
+                    && !self.modifiers.command()
+                    && !self.modifiers.alt()
+                    && let Some(prev) = self.last_stroke_doc_pos
+                {
+                    self.last_stroke_doc_pos = Some(ev.doc_pos);
+                    self.exec(
+                        "canvas.stroke.shift_line",
+                        CommandInvocation::new(
+                            "painter.stroke.apply",
+                            serde_json::json!({
+                                "points": [
+                                    { "x": prev[0], "y": prev[1] },
+                                    { "x": ev.doc_pos[0], "y": ev.doc_pos[1] }
+                                ]
+                            }),
+                        ),
+                    );
+                    return Task::none();
+                }
                 self.painting = true;
+                self.last_stroke_doc_pos = Some(ev.doc_pos);
                 self.exec(
                     "canvas.stroke.begin",
                     CommandInvocation::new(
@@ -357,6 +396,7 @@ impl PainterApp {
             return Task::none();
         }
         if self.painting {
+            self.last_stroke_doc_pos = Some(ev.doc_pos);
             self.exec_stroke_move(
                 "canvas.stroke.move",
                 CommandInvocation::new(

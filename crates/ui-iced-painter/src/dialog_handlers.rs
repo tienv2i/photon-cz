@@ -279,6 +279,8 @@ impl PainterApp {
         if prev_active != next_active {
             self.tab_context_menu = None;
             self.layer_context_menu = None;
+            self.brush_picker_anchor = None;
+            self.last_stroke_doc_pos = None;
             self.renaming_layer = None;
         }
         let rename_ref = self.renaming_layer.as_ref().map(|(id, s)| (*id, s.as_str()));
@@ -287,6 +289,7 @@ impl PainterApp {
         self.tab_context_menu = self.snapshot.tab_context_menu;
         self.snapshot.apply_layer_context(self.layer_context_menu);
         self.layer_context_menu = self.snapshot.layer_context_menu;
+        self.snapshot.brush_picker_anchor = self.brush_picker_anchor;
         self.snapshot.system_dialog_open = self.system_dialogs.is_open();
         self.sync_new_doc_text_buffers();
         self.sync_inline_text_buffer();

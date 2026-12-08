@@ -93,6 +93,7 @@ pub enum StudioEvent {
     AddBrushPreset,
     DeleteBrushPreset(String),
     ResetBrushPresets,
+    CloseBrushPicker,
 }
 
 fn rgba(c: Rgba8) -> Color {
@@ -1358,9 +1359,199 @@ fn properties_controls_body<'a>(
     scrollable(container(col).padding(pad).width(Length::Fill)).width(Length::Fill).height(Length::Fill).into()
 }
 
+fn brush_tip_preview<'a>(tokens: ThemeTokens, p: &photon_cz_ui_kit::BrushPresetEntrySpec) -> Element<'a, StudioEvent> {
+    let dot_w = (p.size.sqrt() * 2.0).clamp(6.0, 16.0);
+    let round = if p.roundness > 0.05 { p.roundness.clamp(0.2, 1.0) } else { 1.0 };
+    let dot_h = (dot_w * round).max(4.0);
+    let dot_alpha = (0.35 + 0.65 * (p.hardness / 100.0)).clamp(0.35, 1.0);
+    let dot_color = if p.selected {
+        Color::from_rgba(tokens.accent.r, tokens.accent.g, tokens.accent.b, dot_alpha)
+    } else {
+        Color::from_rgba(tokens.text.r, tokens.text.g, tokens.text.b, dot_alpha)
+    };
+    let radius = match p.tip_shape.as_str() {
+        "square" => 1.5,
+        "soft_star" => 3.0,
+        _ => (dot_w.min(dot_h) * 0.5).max(2.0),
+    };
+    let tip_dot =
+        container(space()).width(Length::Fixed(dot_w)).height(Length::Fixed(dot_h)).style(move |_| container::Style {
+            background: Some(Background::Color(dot_color)),
+            border: Border { color: Color::TRANSPARENT, width: 0.0, radius: radius.into() },
+            ..container::Style::default()
+        });
+    container(center(tip_dot)).width(Length::Fixed(20.0)).height(Length::Fixed(20.0)).into()
+}
+
+fn brush_preset_row<'a>(
+    tokens: ThemeTokens,
+    brushes: &'a BrushesPanelSpec,
+    p: &'a photon_cz_ui_kit::BrushPresetEntrySpec,
+    close_picker_on_pick: bool,
+) -> Element<'a, StudioEvent> {
+    let preview_box = brush_tip_preview(tokens, p);
+    let sel = p.selected;
+    let id = p.id.clone();
+    let mut row_inner = row![
+        preview_box,
+        text(p.name.clone())
+            .size(tokens.raw.font_size_sm)
+            .color(tokens.text)
+            .wrapping(text::Wrapping::None)
+            .width(Length::Fill),
+        text(format!("{:.0}px", p.size)).size(11.0).color(tokens.text_muted).wrapping(text::Wrapping::None),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if p.builtin {
+        row_inner = row_inner.push(vector_icon_widget(IconId::Lock, 10.0, Color { a: 0.5, ..tokens.text_muted }));
+    }
+    let row_btn = button(row_inner)
+        .width(Length::Fill)
+        .padding([4, 6])
+        .style(flat_tab_style(tokens, sel))
+        .on_press(StudioEvent::SelectBrushPreset(id));
+    let tip_txt = format!("{} ({:.0}px · {:.0}% · {:.0}%)", p.name, p.size, p.hardness, p.spacing * 100.0);
+    let row_with_tip = with_tip(tokens, row_btn, &tip_txt);
+
+    if p.builtin || close_picker_on_pick {
+        row_with_tip
+    } else {
+        let del_id = p.id.clone();
+        let del_btn = with_tip(
+            tokens,
+            icon_button_enabled(
+                tokens,
+                IconId::Close,
+                ButtonVariant::Ghost,
+                true,
+                StudioEvent::DeleteBrushPreset(del_id),
+            ),
+            &brushes.delete_tooltip,
+        );
+        row![row_with_tip, del_btn].spacing(2).align_y(Alignment::Center).into()
+    }
+}
+
+fn brush_dyn_scrubber<'a>(
+    tokens: ThemeTokens,
+    label: &str,
+    value_text: String,
+    value: f32,
+    range: (f32, f32, f32),
+    width: f32,
+    param: (&'static str, f32),
+) -> Element<'a, StudioEvent> {
+    let (param_key, scale_div) = param;
+    CompactScrubber::new(
+        tokens,
+        label.to_string(),
+        value_text,
+        value,
+        range.0,
+        range.1,
+        range.2,
+        width,
+        true,
+        move |v| StudioEvent::RunCommand {
+            command_id: "painter.brush.set".to_string(),
+            params: json!({ param_key: v / scale_div }),
+        },
+    )
+    .into()
+}
+
+/// Renders the canvas right-click Brush Preset Picker popover (`L5`, Pattern A/D).
+pub fn brush_picker_overlay<'a, Message: Clone + 'a>(
+    tokens: ThemeTokens,
+    base: Element<'a, Message>,
+    anchor: Point,
+    brushes: &'a BrushesPanelSpec,
+    window_size: Size,
+    map_event: fn(StudioEvent) -> Message,
+) -> Element<'a, Message> {
+    let pop_w = 248.0_f32;
+    let pop_h = 330.0_f32;
+    let pos_x = anchor.x.clamp(6.0, (window_size.width - pop_w - 6.0).max(6.0));
+    let pos_y = anchor.y.clamp(6.0, (window_size.height - pop_h - 6.0).max(6.0));
+    let d = &brushes.dynamics;
+
+    let quick_row1 = row![
+        brush_dyn_scrubber(
+            tokens,
+            &d.size_label,
+            format!("{:.0} px", d.size),
+            d.size,
+            (1.0, 1000.0, 1.0),
+            112.0,
+            ("size", 1.0),
+        ),
+        brush_dyn_scrubber(
+            tokens,
+            &d.hardness_label,
+            format!("{:.0}%", d.hardness),
+            d.hardness,
+            (0.0, 100.0, 1.0),
+            112.0,
+            ("hardness", 1.0),
+        ),
+    ]
+    .spacing(6);
+    let quick_row2 = row![
+        brush_dyn_scrubber(
+            tokens,
+            &d.angle_label,
+            format!("{:.0}°", d.angle_deg),
+            d.angle_deg,
+            (-180.0, 180.0, 1.0),
+            112.0,
+            ("angle_deg", 1.0),
+        ),
+        brush_dyn_scrubber(
+            tokens,
+            &d.roundness_label,
+            format!("{:.0}%", d.roundness_pct),
+            d.roundness_pct,
+            (10.0, 100.0, 1.0),
+            112.0,
+            ("roundness", 100.0),
+        ),
+    ]
+    .spacing(6);
+
+    let mut list = column![].spacing(2).width(Length::Fill);
+    for p in &brushes.presets {
+        list = list.push(brush_preset_row(tokens, brushes, p, true));
+    }
+
+    let card = container(
+        column![quick_row1, quick_row2, divider(tokens), scrollable(list).height(Length::Fill),]
+            .spacing(6)
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
+    .width(Length::Fixed(pop_w))
+    .height(Length::Fixed(pop_h))
+    .padding(8)
+    .style(move |_| tokens.popup_style());
+
+    let dismiss = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
+        .on_press(map_event(StudioEvent::CloseBrushPicker))
+        .on_right_press(map_event(StudioEvent::CloseBrushPicker));
+
+    stack![base, dismiss, pin(opaque(card).map(map_event)).x(pos_x).y(pos_y)]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
 fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) -> Element<'a, StudioEvent> {
     let header = row![
-        text(brushes.active_summary.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted).width(Length::Fill),
+        text(brushes.active_summary.clone())
+            .size(tokens.raw.font_size_sm)
+            .color(tokens.text_muted)
+            .wrapping(text::Wrapping::None)
+            .width(Length::Fill),
         with_tip(
             tokens,
             icon_button_enabled(
@@ -1374,83 +1565,154 @@ fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) ->
         ),
         with_tip(
             tokens,
-            icon_button_enabled(tokens, IconId::NewFile, ButtonVariant::Primary, true, StudioEvent::AddBrushPreset),
+            icon_button_enabled(tokens, IconId::NewFile, ButtonVariant::Ghost, true, StudioEvent::AddBrushPreset),
             &brushes.add_tooltip,
         ),
     ]
     .spacing(4)
     .align_y(Alignment::Center);
 
-    let mut list = column![].spacing(4).width(Length::Fill);
-    for p in &brushes.presets {
-        let dot_px = (p.size.sqrt() * 2.0).clamp(6.0, 16.0);
-        let dot_alpha = (0.35 + 0.65 * (p.hardness / 100.0)).clamp(0.35, 1.0);
-        let dot_color = if p.selected {
-            Color::from_rgba(tokens.accent.r, tokens.accent.g, tokens.accent.b, dot_alpha)
-        } else {
-            Color::from_rgba(tokens.text.r, tokens.text.g, tokens.text.b, dot_alpha)
+    let d = &brushes.dynamics;
+    let tip_opts = [("round", "Round"), ("square", "Square"), ("soft_star", "Soft Star"), ("chalk", "Chalk")];
+    let tip_labels: Vec<String> = tip_opts.iter().map(|(_, l)| (*l).to_string()).collect();
+    let cur_tip = tip_opts
+        .iter()
+        .find(|(k, _)| *k == d.tip_shape.as_str())
+        .map_or_else(|| "Round".to_string(), |(_, l)| (*l).to_string());
+    let tip_pick = pick_list(tip_labels, Some(cur_tip), move |chosen| {
+        let key = match chosen.as_str() {
+            "Square" => "square",
+            "Soft Star" => "soft_star",
+            "Chalk" => "chalk",
+            _ => "round",
         };
-        let tip_dot = container(space()).width(Length::Fixed(dot_px)).height(Length::Fixed(dot_px)).style(move |_| {
-            container::Style {
-                background: Some(Background::Color(dot_color)),
-                border: Border { color: Color::TRANSPARENT, width: 0.0, radius: (dot_px * 0.5).into() },
-                ..container::Style::default()
-            }
-        });
-        let preview_box = container(center(tip_dot)).width(Length::Fixed(20.0)).height(Length::Fixed(20.0));
-        let sel = p.selected;
-        let id = p.id.clone();
-        let row_btn = button(
-            row![
-                preview_box,
-                text(p.name.clone())
-                    .size(tokens.raw.font_size_sm)
-                    .color(tokens.text)
-                    .wrapping(text::Wrapping::None)
-                    .width(Length::Fill),
-                text(format!("{:.0}px", p.size))
-                    .size(tokens.raw.font_size_sm)
-                    .color(tokens.text_muted)
-                    .wrapping(text::Wrapping::None),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
-        )
-        .width(Length::Fill)
-        .padding([4, 6])
-        .style(flat_tab_style(tokens, sel))
-        .on_press(StudioEvent::SelectBrushPreset(id));
-        let tip_txt = format!(
-            "{} — {:.0}px · Hard {:.0}% · Op {:.0}% · Flow {:.0}% · Space {:.0}%",
-            p.name,
-            p.size,
-            p.hardness,
-            p.opacity,
-            p.flow,
-            p.spacing * 100.0
-        );
-        let row_with_tip = with_tip(tokens, row_btn, &tip_txt);
+        StudioEvent::RunCommand { command_id: "painter.brush.set".to_string(), params: json!({ "tip_shape": key }) }
+    })
+    .width(Length::Fixed(104.0))
+    .text_size(11.5)
+    .padding([3, 7])
+    .style(move |_, st| tokens.pick_list_style(st))
+    .menu_style(move |_| tokens.pick_menu_style());
 
-        if p.builtin {
-            list = list.push(row_with_tip);
-        } else {
-            let del_id = p.id.clone();
-            let del_btn = with_tip(
+    let catch_up_on = d.catch_up;
+    let catch_btn = button(
+        container(text(d.catch_up_label.clone()).size(11.0).wrapping(text::Wrapping::None))
+            .height(Length::Fill)
+            .align_y(iced::alignment::Vertical::Center),
+    )
+    .height(Length::Fixed(24.0))
+    .padding([0, 8])
+    .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, catch_up_on))
+    .on_press(StudioEvent::RunCommand {
+        command_id: "painter.brush.set".to_string(),
+        params: json!({ "catch_up": !catch_up_on }),
+    });
+
+    let dynamics_box = column![
+        row![
+            text(d.tip_label.clone()).size(11.0).color(tokens.text_muted).wrapping(text::Wrapping::None),
+            tip_pick,
+            space::horizontal(),
+            catch_btn,
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center),
+        row![
+            brush_dyn_scrubber(
                 tokens,
-                icon_button_enabled(
-                    tokens,
-                    IconId::Close,
-                    ButtonVariant::Ghost,
-                    true,
-                    StudioEvent::DeleteBrushPreset(del_id),
-                ),
-                &brushes.delete_tooltip,
-            );
-            list = list.push(row![row_with_tip, del_btn].spacing(2).align_y(Alignment::Center));
+                &d.spacing_label,
+                format!("{:.0}%", d.spacing_pct),
+                d.spacing_pct,
+                (1.0, 200.0, 1.0),
+                104.0,
+                ("spacing", 100.0),
+            ),
+            brush_dyn_scrubber(
+                tokens,
+                &d.scatter_label,
+                format!("{:.0}%", d.scatter),
+                d.scatter,
+                (0.0, 100.0, 1.0),
+                104.0,
+                ("scatter", 1.0),
+            ),
+        ]
+        .spacing(4),
+        row![
+            brush_dyn_scrubber(
+                tokens,
+                &d.angle_label,
+                format!("{:.0}°", d.angle_deg),
+                d.angle_deg,
+                (-180.0, 180.0, 1.0),
+                104.0,
+                ("angle_deg", 1.0),
+            ),
+            brush_dyn_scrubber(
+                tokens,
+                &d.roundness_label,
+                format!("{:.0}%", d.roundness_pct),
+                d.roundness_pct,
+                (10.0, 100.0, 1.0),
+                104.0,
+                ("roundness", 100.0),
+            ),
+        ]
+        .spacing(4),
+        row![
+            brush_dyn_scrubber(
+                tokens,
+                &d.size_jitter_label,
+                format!("{:.0}%", d.size_jitter),
+                d.size_jitter,
+                (0.0, 100.0, 1.0),
+                104.0,
+                ("size_jitter", 1.0),
+            ),
+            brush_dyn_scrubber(
+                tokens,
+                &d.opacity_jitter_label,
+                format!("{:.0}%", d.opacity_jitter),
+                d.opacity_jitter,
+                (0.0, 100.0, 1.0),
+                104.0,
+                ("opacity_jitter", 1.0),
+            ),
+        ]
+        .spacing(4),
+        row![brush_dyn_scrubber(
+            tokens,
+            &d.angle_jitter_label,
+            format!("{:.0}%", d.angle_jitter),
+            d.angle_jitter,
+            (0.0, 100.0, 1.0),
+            104.0,
+            ("angle_jitter", 1.0),
+        ),]
+        .spacing(4),
+    ]
+    .spacing(4)
+    .width(Length::Fill);
+
+    let mut list = column![].spacing(2).width(Length::Fill);
+    let has_custom = brushes.presets.iter().any(|p| !p.builtin);
+    if !d.builtin_label.is_empty() {
+        list = list.push(text(d.builtin_label.clone()).size(10.5).color(tokens.text_muted));
+    }
+    for p in brushes.presets.iter().filter(|p| p.builtin) {
+        list = list.push(brush_preset_row(tokens, brushes, p, false));
+    }
+    if has_custom {
+        list = list.push(divider(tokens));
+        if !d.custom_label.is_empty() {
+            list = list.push(text(d.custom_label.clone()).size(10.5).color(tokens.text_muted));
+        }
+        for p in brushes.presets.iter().filter(|p| !p.builtin) {
+            list = list.push(brush_preset_row(tokens, brushes, p, false));
         }
     }
 
-    let body = column![header, divider(tokens), scrollable(list).height(Length::Fill)]
+    let body = column![header, divider(tokens), dynamics_box, divider(tokens), scrollable(list).height(Length::Fill)]
         .spacing(6)
         .padding(tokens.raw.panel_padding())
         .width(Length::Fill)

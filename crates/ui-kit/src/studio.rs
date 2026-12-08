@@ -727,11 +727,44 @@ pub struct BrushPresetEntrySpec {
     pub opacity: f32,
     pub flow: f32,
     pub spacing: f32,
+    #[serde(default)]
+    pub tip_shape: String,
+    #[serde(default)]
+    pub roundness: f32,
     pub selected: bool,
     pub builtin: bool,
 }
 
-/// View-model for an interactive Studio Brushes preset panel (`L4`, zero GUI).
+/// Active brush tip & dynamics state + localized labels for the Brushes panel and right-click Picker (`L4`, zero GUI).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BrushDynamicsUiSpec {
+    pub size: f32,
+    pub hardness: f32,
+    pub spacing_pct: f32,
+    pub tip_shape: String,
+    pub angle_deg: f32,
+    pub roundness_pct: f32,
+    pub scatter: f32,
+    pub size_jitter: f32,
+    pub opacity_jitter: f32,
+    pub angle_jitter: f32,
+    pub catch_up: bool,
+    pub size_label: String,
+    pub hardness_label: String,
+    pub tip_label: String,
+    pub spacing_label: String,
+    pub angle_label: String,
+    pub roundness_label: String,
+    pub scatter_label: String,
+    pub size_jitter_label: String,
+    pub opacity_jitter_label: String,
+    pub angle_jitter_label: String,
+    pub catch_up_label: String,
+    pub builtin_label: String,
+    pub custom_label: String,
+}
+
+/// View-model for an interactive Studio Brushes preset panel & canvas right-click Brush Picker (`L4`, zero GUI).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BrushesPanelSpec {
     pub add_tooltip: String,
@@ -739,6 +772,8 @@ pub struct BrushesPanelSpec {
     #[serde(default)]
     pub reset_tooltip: String,
     pub active_summary: String,
+    #[serde(default)]
+    pub dynamics: BrushDynamicsUiSpec,
     pub presets: Vec<BrushPresetEntrySpec>,
 }
 
