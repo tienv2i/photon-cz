@@ -203,15 +203,105 @@ fn tab_close_commands_work_headlessly() -> Result<()> {
     let rem: Vec<u64> = session.slot::<PainterDocumentSlot>()?.documents.iter().map(|d| d.id).collect();
     assert_eq!(rem, vec![ids[0]]);
 
-    // Re-add E, F -> closeOthers(E) -> only E remains; closeAll -> returns to Home
+    // Re-add E, F -> closeOthers(E) prompts Unsaved Changes for dirty A -> Cancel keeps all, Discard leaves only E
     session.execute(CommandInvocation::new("painter.doc.new", json!({ "title": "E" })))?;
     session.execute(CommandInvocation::new("painter.doc.new", json!({ "title": "F" })))?;
     let e_id = session.slot::<PainterDocumentSlot>()?.documents[1].id;
+    let prompt_res = session.execute(CommandInvocation::new("painter.doc.closeOthers", json!({ "id": e_id })))?;
+    assert_eq!(prompt_res.data.get("prompted").and_then(|v| v.as_bool()), Some(true));
+    assert_eq!(session.slot::<PainterDocumentSlot>()?.documents.len(), 3);
+    assert!(session.slot::<PainterDocumentSlot>()?.pending_unsaved.is_some());
+
+    // Esc/Cancel via ui.dialog.cancel runs cancel_command (`painter.doc.unsavedCancel`) and clears pending_unsaved
+    session.execute(CommandInvocation::new("ui.dialog.cancel", json!({})))?;
+    assert_eq!(session.slot::<PainterDocumentSlot>()?.documents.len(), 3);
+    assert!(session.slot::<PainterDocumentSlot>()?.pending_unsaved.is_none());
+
+    // Re-trigger closeOthers(E) and click Don't Save (`discard`)
     session.execute(CommandInvocation::new("painter.doc.closeOthers", json!({ "id": e_id })))?;
+    session.execute(CommandInvocation::new("ui.dialog.pressButton", json!({ "button_id": "discard" })))?;
     assert_eq!(session.slot::<PainterDocumentSlot>()?.documents.iter().map(|d| d.id).collect::<Vec<_>>(), vec![e_id]);
+    assert!(session.slot::<PainterDocumentSlot>()?.pending_unsaved.is_none());
+
+    // Clean E closes immediately via closeAll without prompt
     session.execute(CommandInvocation::new("painter.doc.closeAll", json!({})))?;
     assert!(session.slot::<PainterDocumentSlot>()?.documents.is_empty());
     assert!(session.slot::<PainterDocumentSlot>()?.splash_open);
+    Ok(())
+}
+
+#[test]
+fn unsaved_dialog_save_existing_and_untitled_flow() -> Result<()> {
+    let mut session = boot_painter_session();
+    let dir = std::env::temp_dir().join(format!("photoncz_unsaved_test_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| EngineError::Failed(e.to_string()))?;
+    let ora_path = dir.join("saved.ora");
+
+    // Doc 1: saved to disk, then dirtied
+    session.execute(CommandInvocation::new(
+        "painter.doc.new",
+        json!({ "width": 32, "height": 32, "title": "SavedDoc" }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.doc.export",
+        json!({ "path": ora_path.to_string_lossy(), "quality": 92 }),
+    ))?;
+    session.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "DirtyLayer" })))?;
+    let saved_doc_id = session
+        .slot::<PainterDocumentSlot>()?
+        .active_id
+        .ok_or_else(|| EngineError::Failed("missing saved_doc_id".into()))?;
+
+    // Doc 2: untitled, dirtied
+    session.execute(CommandInvocation::new(
+        "painter.doc.new",
+        json!({ "width": 32, "height": 32, "title": "Untitled-2" }),
+    ))?;
+    session.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "DirtyUntitled" })))?;
+    let untitled_id = session
+        .slot::<PainterDocumentSlot>()?
+        .active_id
+        .ok_or_else(|| EngineError::Failed("missing untitled_id".into()))?;
+
+    // Doc 3: clean untitled
+    session
+        .execute(CommandInvocation::new("painter.doc.new", json!({ "width": 16, "height": 16, "title": "Clean" })))?;
+
+    // closeAll prompts Unsaved Changes for Doc 1 and Doc 2
+    let prompt_out =
+        session.execute(CommandInvocation::new("painter.doc.closeAll", json!({ "for_app_exit": true })))?;
+    assert_eq!(prompt_out.data.get("prompted").and_then(|v| v.as_bool()), Some(true));
+    assert_eq!(prompt_out.data.get("dirty_count").and_then(|v| v.as_u64()), Some(2));
+    {
+        let ui = session.slot::<photon_cz_engine_ui::UiState>()?;
+        assert_eq!(ui.dialogs.last().map(|d| d.kind.as_str()), Some("painter.unsaved"));
+    }
+
+    // Pressing Save auto-saves & closes Doc 1 (has file_path), switches to Doc 2, and asks shell for a Save As path
+    session.execute(CommandInvocation::new("ui.dialog.pressButton", json!({ "button_id": "save" })))?;
+    {
+        let docs = session.slot::<PainterDocumentSlot>()?;
+        assert!(!docs.documents.iter().any(|d| d.id == saved_doc_id));
+        assert_eq!(docs.active_id, Some(untitled_id));
+        let pending = docs.pending_unsaved.as_ref().ok_or_else(|| EngineError::Failed("expected pending".into()))?;
+        assert!(pending.needs_save_dialog);
+        assert!(pending.for_app_exit);
+    }
+
+    // Shell completes OS SaveFile dialog via export(mark_saved: true) + unsavedResolve(save)
+    let export_path = dir.join("untitled2.png");
+    session.execute(CommandInvocation::new(
+        "painter.doc.export",
+        json!({ "path": export_path.to_string_lossy(), "quality": 92, "mark_saved": true }),
+    ))?;
+    let done = session.execute(CommandInvocation::new("painter.doc.unsavedResolve", json!({ "action": "save" })))?;
+    assert_eq!(done.data.get("resolved").and_then(|v| v.as_bool()), Some(true));
+    assert!(session.slot::<PainterDocumentSlot>()?.documents.is_empty());
+    assert!(session.slot::<PainterDocumentSlot>()?.pending_unsaved.is_none());
+    assert!(ora_path.exists());
+    assert!(export_path.exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
 

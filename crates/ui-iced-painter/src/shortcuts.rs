@@ -23,6 +23,7 @@ impl PainterApp {
                     "ui_dialog.esc",
                     CommandInvocation::new("ui.dialog.cancel", serde_json::json!({ "dialog_id": id })),
                 );
+                return self.follow_up_unsaved_close();
             }
             return Task::none();
         }

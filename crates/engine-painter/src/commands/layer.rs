@@ -80,10 +80,19 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             selection_handlers::handle_layer_move_begin,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.layer.moveStep",
             "Step Layer Move",
             "Incrementally translate active raster layer",
+            json!({
+                "type": "object",
+                "properties": {
+                    "dx": { "type": "number" },
+                    "dy": { "type": "number" },
+                    "absolute": { "type": "boolean" },
+                    "preview": { "type": "boolean" }
+                }
+            }),
             has_active_doc,
             selection_handlers::handle_layer_move_step,
             false,

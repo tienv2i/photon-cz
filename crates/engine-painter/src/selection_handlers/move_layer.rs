@@ -19,7 +19,7 @@ pub(crate) fn any_descendant_locked(layer: &LayerNode) -> bool {
     }
 }
 
-pub(crate) fn layer_content_bounds(layer: &LayerNode, mask_only: bool) -> Option<PixelRect> {
+pub fn layer_content_bounds(layer: &LayerNode, mask_only: bool) -> Option<PixelRect> {
     if mask_only {
         return layer.mask.as_ref().and_then(LayerMask::content_bounds);
     }
@@ -242,6 +242,9 @@ pub fn handle_layer_move_begin(session: &mut Session, args: &Value) -> Result<Va
             total_dy: 0.0,
             last_ix: 0,
             last_iy: 0,
+            last_eff_dx: 0.0,
+            last_eff_dy: 0.0,
+            deferred: false,
         }
     };
     let layer_id = mv.layer_id;
@@ -249,10 +252,43 @@ pub fn handle_layer_move_begin(session: &mut Session, args: &Value) -> Result<Va
     Ok(json!({ "layer_id": layer_id }))
 }
 
+fn apply_move_translation(
+    doc: &mut crate::PainterDocument,
+    mv: &ActiveMoveSession,
+    eff_dx: f64,
+    eff_dy: f64,
+    bounds: PixelRect,
+    dpi: u16,
+    fonts_loaded: bool,
+) -> Result<i32> {
+    if mv.layers.iter().any(|base| doc.layer(base.id).is_none_or(any_descendant_locked)) {
+        return Err(EngineError::Failed("move layer is missing or locked".into()));
+    }
+    let mut pad = 0;
+    for base in &mv.layers {
+        if let Some(layer) = doc.layer_mut(base.id) {
+            translate_layer_from_base(
+                layer,
+                &base.kind,
+                base.mask.as_ref(),
+                base.mask_only,
+                eff_dx,
+                eff_dy,
+                bounds,
+                dpi,
+                fonts_loaded,
+            );
+            pad = pad.max(effects_inflate_px(layer));
+        }
+    }
+    Ok(pad)
+}
+
 pub fn handle_layer_move_step(session: &mut Session, args: &Value) -> Result<Value> {
     let dx = args.get("dx").and_then(Value::as_f64).unwrap_or(0.0);
     let dy = args.get("dy").and_then(Value::as_f64).unwrap_or(0.0);
     let absolute = args.get("absolute").and_then(Value::as_bool).unwrap_or(false);
+    let preview = args.get("preview").and_then(Value::as_bool).unwrap_or(false);
     let (snap_active, mut mv) = {
         let ws = session.slot_mut::<PainterState>()?;
         let snap_active = ws.snap_enabled && ws.show_guides;
@@ -290,35 +326,27 @@ pub fn handle_layer_move_step(session: &mut Session, args: &Value) -> Result<Val
         let dpi = doc.dpi;
         let ix = eff_dx.round() as i32;
         let iy = eff_dy.round() as i32;
-        if ix != mv.last_ix || iy != mv.last_iy {
-            if mv.layers.iter().any(|base| doc.layer(base.id).is_none_or(any_descendant_locked)) {
-                return Err(EngineError::Failed("move layer is missing or locked".into()));
-            }
-            let mut pad = 0;
-            for base in &mv.layers {
-                if let Some(layer) = doc.layer_mut(base.id) {
-                    translate_layer_from_base(
-                        layer,
-                        &base.kind,
-                        base.mask.as_ref(),
-                        base.mask_only,
-                        eff_dx,
-                        eff_dy,
-                        bounds,
-                        dpi,
-                        fonts_loaded,
-                    );
-                    pad = pad.max(effects_inflate_px(layer));
+        if ix != mv.last_ix || iy != mv.last_iy || (!preview && mv.deferred) {
+            let dirty = if preview {
+                if mv.layers.iter().any(|base| doc.layer(base.id).is_none_or(any_descendant_locked)) {
+                    return Err(EngineError::Failed("move layer is missing or locked".into()));
                 }
-            }
-            let next_bounds = mv.start_bbox.map(|b| b.translate(ix, iy));
-            let dirty = match (mv.last_bounds, next_bounds) {
-                (Some(prev), Some(next)) => Some(prev.union(&next).inflate(pad).intersect(&bounds)),
-                _ => None,
+                mv.deferred = true;
+                None
+            } else {
+                let pad = apply_move_translation(doc, &mv, eff_dx, eff_dy, bounds, dpi, fonts_loaded)?;
+                mv.deferred = false;
+                let next_bounds = mv.start_bbox.map(|b| b.translate(ix, iy));
+                match (mv.last_bounds, next_bounds) {
+                    (Some(prev), Some(next)) => Some(prev.union(&next).inflate(pad).intersect(&bounds)),
+                    _ => None,
+                }
             };
-            mv.last_bounds = next_bounds;
+            mv.last_bounds = mv.start_bbox.map(|b| b.translate(ix, iy));
             mv.last_ix = ix;
             mv.last_iy = iy;
+            mv.last_eff_dx = eff_dx;
+            mv.last_eff_dy = eff_dy;
             doc.touch();
             dirty_info = Some((doc.id, doc.revision, dirty));
         }
@@ -352,9 +380,33 @@ pub fn handle_layer_move_end(session: &mut Session, _args: &Value) -> Result<Val
         handle_layer_move_cancel(session, &json!({}))?;
         return Err(EngineError::Failed("no layer displacement to commit".to_string()));
     }
-    let out = json!({ "layer_id": mv.layer_id, "dx": mv.last_ix, "dy": mv.last_iy });
-    session.slot_mut::<PainterState>()?.active_move = None;
-    Ok(out)
+    let Some(mv) = session.slot_mut::<PainterState>()?.active_move.take() else {
+        return Err(EngineError::Failed("no active layer move to commit".to_string()));
+    };
+    if mv.deferred {
+        let (doc_id, rev, dirty) = {
+            let slot = session.slot_mut::<PainterDocumentSlot>()?;
+            let fonts_loaded = slot.fonts.system_loaded;
+            let doc = slot
+                .active_doc_mut()
+                .filter(|d| d.id == mv.doc_id)
+                .ok_or_else(|| EngineError::Failed("move document is not active".to_string()))?;
+            let bounds = PixelRect::from_size(doc.size);
+            let dpi = doc.dpi;
+            let pad = apply_move_translation(doc, &mv, mv.last_eff_dx, mv.last_eff_dy, bounds, dpi, fonts_loaded)?;
+            let dirty = match (mv.start_bbox, mv.last_bounds) {
+                (Some(prev), Some(next)) => Some(prev.union(&next).inflate(pad).intersect(&bounds)),
+                _ => None,
+            };
+            doc.touch();
+            (doc.id, doc.revision, dirty)
+        };
+        let ws = session.slot_mut::<PainterState>()?;
+        ws.last_dirty_doc_id = doc_id;
+        ws.last_dirty_revision = rev;
+        ws.last_dirty_rect = dirty;
+    }
+    Ok(json!({ "layer_id": mv.layer_id, "dx": mv.last_ix, "dy": mv.last_iy }))
 }
 
 pub fn handle_layer_move_cancel(session: &mut Session, _args: &Value) -> Result<Value> {

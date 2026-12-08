@@ -110,8 +110,18 @@ fn render_image_stage<'a>(tokens: ThemeTokens, snap: &'a UiSnapshot, bounds: Siz
         }
     }
 
-    let stage: Element<'a, UiMessage> =
-        ImageStage { overview: handle, draw_w, draw_h, pan: snap.viewer.pan, rad, mirror_h: false, tiles }.into();
+    let stage: Element<'a, UiMessage> = ImageStage {
+        overview: handle,
+        draw_w,
+        draw_h,
+        pan: snap.viewer.pan,
+        rad,
+        mirror_h: false,
+        tiles,
+        move_quads: Vec::new(),
+        above_quads: Vec::new(),
+    }
+    .into();
 
     container(stage).width(Length::Fill).height(Length::Fill).clip(true).style(move |_| tokens.canvas_style()).into()
 }

@@ -5,16 +5,26 @@ use std::sync::Arc;
 
 use iced::widget::image::Handle;
 use photon_cz_engine::{
-    ChannelMask, CompositeOutput, DIRTY_TILE_SIZE, LayerKind, LayerNode, MipLevel, PainterDocument,
-    PainterDocumentSlot, PainterState, PixelRect, SelectionMask, TileRect, alpha_display_signature,
-    build_document_composite, compose_channel_display_pixel, update_composite_dirty_tiles,
-    update_document_composite_incremental,
+    BlendMode, ChannelMask, ChannelTarget, CompositeOutput, DIRTY_TILE_SIZE, DecodeBudget, LayerKind, LayerNode,
+    MipLevel, PainterDocument, PainterDocumentSlot, PainterState, PixelRect, SelectionMask, TileRect,
+    alpha_display_signature, build_document_composite, compose_channel_display_pixel, flatten_slice,
+    update_composite_dirty_tiles, update_document_composite_incremental,
 };
-use photon_cz_ui_iced_kit::{LayerThumbMap, StageAnchorMarker};
+use photon_cz_ui_iced_kit::{LayerThumbMap, StageAnchorMarker, StageLayerQuad};
 
 use crate::SharedSession;
 use crate::components::workspace::TileHandleMap;
 use crate::snapshot::PainterSnapshot;
+
+pub(crate) struct MoveGpuPreview {
+    pub(crate) doc_id: u64,
+    pub(crate) layer_id: u64,
+    pub(crate) below_overview: Handle,
+    pub(crate) below_tiles: TileHandleMap,
+    pub(crate) moving_quads: Vec<(PixelRect, Handle)>,
+    pub(crate) above_quads: Vec<StageLayerQuad>,
+    pub(crate) offset_px: [i32; 2],
+}
 
 pub(crate) struct CachedGpuDocument {
     pub(crate) doc_id: u64,
@@ -37,6 +47,8 @@ pub(crate) struct CachedGpuDocument {
     pub(crate) tile_handles: TileHandleMap,
     pub(crate) layer_thumbs: LayerThumbMap,
     pub(crate) channel_thumbs: LayerThumbMap,
+    pub(crate) move_preview: Option<MoveGpuPreview>,
+    mip_dirty: bool,
     thumbs_dirty: bool,
 }
 
@@ -67,11 +79,16 @@ pub(crate) fn sync_snapshot_with_cache(
             .and_then(|ws| ws.last_dirty_rect);
 
         let alpha_sig = alpha_display_signature(doc);
+        let has_active_move = ws_state.is_some_and(|ws| ws.active_move.as_ref().is_some_and(|m| m.doc_id == doc.id));
+        if !has_active_move && let Some(c) = gpu_cache.as_mut() {
+            c.move_preview = None;
+        }
         let cache_hit = gpu_cache.as_ref().is_some_and(|c| {
             c.doc_id == doc.id
                 && c.revision == doc.revision
                 && c.channel_mask == doc.channel_mask
                 && c.alpha_display_sig == alpha_sig
+                && !c.mip_dirty
         });
         if !cache_hit {
             let expected_len = (doc.size.width as usize).saturating_mul(doc.size.height as usize).saturating_mul(4);
@@ -82,6 +99,7 @@ pub(crate) fn sync_snapshot_with_cache(
                         && c.doc_width == doc.size.width
                         && c.doc_height == doc.size.height
                         && c.flat_rgba.len() == expected_len
+                        && !c.mip_dirty
             );
             if can_patch && let (Some(c), Some(rect)) = (gpu_cache.as_mut(), ws_dirty) {
                 patch_cached_gpu_doc(c, doc, rect, quick_mask_active, true);
@@ -143,8 +161,9 @@ pub(crate) fn sync_stroke_canvas_only(
         .filter(|ws| ws.last_dirty_doc_id == doc.id && ws.last_dirty_revision == doc.revision)
         .and_then(|ws| ws.last_dirty_rect);
 
+    let active_move = ws_state.and_then(|ws| ws.active_move.as_ref().filter(|mv| mv.doc_id == doc.id));
     if let Some(ws) = ws_state
-        && let Some(mv) = ws.active_move.as_ref().filter(|mv| mv.doc_id == doc.id)
+        && let Some(mv) = active_move
     {
         if ws.move_show_transform && ws.active_tool == photon_cz_engine::PainterTool::Move {
             snap.move_show_transform_box_uv =
@@ -159,6 +178,39 @@ pub(crate) fn sync_stroke_canvas_only(
                     edges.into_iter().any(|edge| (edge - guide_pos).abs() <= 0.5)
                 });
         }
+    }
+
+    if let Some(mv) = active_move
+        && mv.deferred
+        && mv.layers.len() == 1
+        && can_gpu_move_preview(doc, mv.layer_id)
+    {
+        let c = gpu_cache.get_or_insert_with(|| build_cached_gpu_doc(doc, quick_mask_active));
+        let needs_build = c.move_preview.as_ref().is_none_or(|mp| mp.doc_id != doc.id || mp.layer_id != mv.layer_id);
+        if needs_build {
+            c.move_preview = build_move_gpu_preview(doc, mv.layer_id);
+        }
+        if let Some(mp) = c.move_preview.as_mut() {
+            mp.offset_px = [mv.last_ix, mv.last_iy];
+            snap.overview_handle = Some(mp.below_overview.clone());
+        }
+        c.revision = doc.revision;
+        return;
+    }
+
+    if let Some(c) = gpu_cache.as_mut() {
+        c.move_preview = None;
+    }
+    let alpha_sig = alpha_display_signature(doc);
+    let already_fresh = gpu_cache.as_ref().is_some_and(|c| {
+        c.doc_id == doc.id
+            && c.revision == doc.revision
+            && c.channel_mask == doc.channel_mask
+            && c.alpha_display_sig == alpha_sig
+            && c.quick_mask_active == quick_mask_active
+    });
+    if already_fresh {
+        return;
     }
 
     let expected_len = (doc.size.width as usize).saturating_mul(doc.size.height as usize).saturating_mul(4);
@@ -232,6 +284,12 @@ fn patch_cached_gpu_doc(
                 &mut c.tile_handles,
             );
         }
+    } else if !rebuild_thumbs {
+        // Hot-path stroke/move on >4K documents: patch full-res backdrop in-place and refresh
+        // the overview without cloning 64+ MiB or rebuilding the entire mip pyramid per move.
+        let _ = update_composite_dirty_tiles(doc, rect, &mut c.flat_rgba);
+        c.overview = make_sync_handle(c.doc_width, c.doc_height, &c.flat_rgba);
+        c.mip_dirty = true;
     } else {
         let prev = CompositeOutput {
             width: c.doc_width,
@@ -260,6 +318,7 @@ fn patch_cached_gpu_doc(
         c.flat_rgba = Arc::try_unwrap(updated.rgba8).unwrap_or_else(|a| (*a).clone());
         c.mip_levels = updated.pyramid;
         c.tile_handles.clear();
+        c.mip_dirty = false;
     }
     c.revision = doc.revision;
     c.channel_mask = doc.channel_mask;
@@ -417,6 +476,8 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
         tile_handles,
         layer_thumbs: build_layer_thumbs(doc),
         channel_thumbs,
+        move_preview: None,
+        mip_dirty: false,
         thumbs_dirty: false,
     }
 }
@@ -595,6 +656,159 @@ pub(crate) fn build_vector_overlay_uv(
     (lines, markers)
 }
 
+pub(crate) fn can_gpu_move_preview(doc: &PainterDocument, layer_id: u64) -> bool {
+    if doc.view_mirror_h
+        || doc.channel_mask != ChannelMask::all()
+        || doc.is_editing_mask()
+        || doc.channel_target != ChannelTarget::Composite
+        || doc.alpha_channels.iter().any(|c| c.visible && c.spot.is_some())
+    {
+        return false;
+    }
+    let budget = DecodeBudget::default();
+    let total_bytes = u64::from(doc.size.width).saturating_mul(u64::from(doc.size.height)).saturating_mul(4);
+    if doc.size.width > budget.single_tex_max_edge
+        || doc.size.height > budget.single_tex_max_edge
+        || total_bytes > budget.single_tex_max_bytes
+    {
+        return false;
+    }
+    let Some(idx) = doc.layers.iter().position(|l| l.id == layer_id) else {
+        return false;
+    };
+    let layer = &doc.layers[idx];
+    if layer.clip_to_below
+        || doc.layers.get(idx + 1).is_some_and(|n| n.clip_to_below)
+        || layer.blend != BlendMode::Normal
+        || layer.effects.has_any_enabled()
+        || matches!(layer.kind, LayerKind::SolidFill { .. } | LayerKind::Adjustment(_))
+        || doc.layers[idx + 1..].iter().any(|l| l.visible && matches!(l.kind, LayerKind::Adjustment(_)))
+    {
+        return false;
+    }
+    let bounds = photon_cz_engine::painter::selection_handlers::layer_content_bounds(layer, false);
+    bounds.is_none_or(|b| b.x0 >= 0 && b.y0 >= 0 && b.x1 <= doc.size.width as i32 && b.y1 <= doc.size.height as i32)
+}
+
+fn slice_non_empty_quads(
+    rgba: &[u8],
+    doc_w: u32,
+    doc_h: u32,
+    as_uv: bool,
+) -> (Vec<(PixelRect, Handle)>, Vec<StageLayerQuad>) {
+    let mut rects = Vec::new();
+    let mut uvs = Vec::new();
+    let nx = doc_w.div_ceil(GPU_TILE_PX);
+    let ny = doc_h.div_ceil(GPU_TILE_PX);
+    let dw = doc_w.max(1) as f32;
+    let dh = doc_h.max(1) as f32;
+    let stride = (doc_w as usize) * 4;
+    for ty in 0..ny {
+        let y0 = ty.saturating_mul(GPU_TILE_PX);
+        let ch = (doc_h - y0).min(GPU_TILE_PX);
+        for tx in 0..nx {
+            let x0 = tx.saturating_mul(GPU_TILE_PX);
+            let cw = (doc_w - x0).min(GPU_TILE_PX);
+            let row_bytes = (cw as usize) * 4;
+            let mut buf = vec![0u8; (cw as usize) * (ch as usize) * 4];
+            let mut non_empty = false;
+            for ry in 0..ch as usize {
+                let src_off = ((y0 as usize) + ry) * stride + (x0 as usize) * 4;
+                let dst_off = ry * row_bytes;
+                let src_row = &rgba[src_off..src_off + row_bytes];
+                buf[dst_off..dst_off + row_bytes].copy_from_slice(src_row);
+                if !non_empty && src_row.as_chunks::<4>().0.iter().any(|p| p[3] != 0) {
+                    non_empty = true;
+                }
+            }
+            if !non_empty {
+                continue;
+            }
+            let handle = Handle::from_rgba(cw, ch, buf);
+            let rect = PixelRect::new(x0 as i32, y0 as i32, (x0 + cw) as i32, (y0 + ch) as i32);
+            if as_uv {
+                uvs.push(StageLayerQuad {
+                    handle,
+                    rect_uv: [rect.x0 as f32 / dw, rect.y0 as f32 / dh, rect.x1 as f32 / dw, rect.y1 as f32 / dh],
+                    opacity: 1.0,
+                });
+            } else {
+                rects.push((rect, handle));
+            }
+        }
+    }
+    (rects, uvs)
+}
+
+fn build_move_gpu_preview(doc: &PainterDocument, layer_id: u64) -> Option<MoveGpuPreview> {
+    let idx = doc.layers.iter().position(|l| l.id == layer_id)?;
+    let w = doc.size.width.max(1);
+    let h = doc.size.height.max(1);
+    let below_rgba = flatten_slice(doc.size, &doc.layers[..idx]);
+    let mut below_checker = vec![0u8; below_rgba.len()];
+    blend_checker_channel_region(doc, &below_rgba, w, h, PixelRect::from_size(doc.size), &mut below_checker);
+    let below_overview = make_sync_handle(w, h, &below_checker);
+    let mut below_tiles = BTreeMap::new();
+    if w > GPU_TILE_PX || h > GPU_TILE_PX {
+        let nx = w.div_ceil(GPU_TILE_PX);
+        let ny = h.div_ceil(GPU_TILE_PX);
+        for ty in 0..ny {
+            for tx in 0..nx {
+                if let Some(entry) = slice_gpu_tile(&below_checker, w, h, tx, ty) {
+                    below_tiles.insert((0, tx, ty), entry);
+                }
+            }
+        }
+    }
+    let moving_rgba = flatten_slice(doc.size, &doc.layers[idx..=idx]);
+    let (moving_quads, _) = slice_non_empty_quads(&moving_rgba, w, h, false);
+    let above_quads = if doc.layers[idx + 1..].iter().any(|l| l.visible && l.opacity > 0.0) {
+        let above_rgba = flatten_slice(doc.size, &doc.layers[idx + 1..]);
+        slice_non_empty_quads(&above_rgba, w, h, true).1
+    } else {
+        Vec::new()
+    };
+    Some(MoveGpuPreview {
+        doc_id: doc.id,
+        layer_id,
+        below_overview,
+        below_tiles,
+        moving_quads,
+        above_quads,
+        offset_px: [0, 0],
+    })
+}
+
+impl CachedGpuDocument {
+    pub(crate) fn active_move_view(
+        &self,
+        doc_w: u32,
+        doc_h: u32,
+    ) -> (&TileHandleMap, Vec<StageLayerQuad>, Vec<StageLayerQuad>) {
+        let Some(mp) = &self.move_preview else {
+            return (&self.tile_handles, Vec::new(), Vec::new());
+        };
+        let dw = doc_w.max(1) as f32;
+        let dh = doc_h.max(1) as f32;
+        let [ox, oy] = mp.offset_px;
+        let move_quads = mp
+            .moving_quads
+            .iter()
+            .map(|(r, handle)| StageLayerQuad {
+                handle: handle.clone(),
+                rect_uv: [
+                    (r.x0 + ox) as f32 / dw,
+                    (r.y0 + oy) as f32 / dh,
+                    (r.x1 + ox) as f32 / dw,
+                    (r.y1 + oy) as f32 / dh,
+                ],
+                opacity: 1.0,
+            })
+            .collect();
+        (&mp.below_tiles, move_quads, mp.above_quads.clone())
+    }
+}
+
 /// Blends transparent alpha over a subtle neutral Studio checkerboard ONLY for GPU preview,
 /// applying non-destructive [`ChannelMask`] solo grayscale, Spot ink overprint, and Alpha rubylith overlays.
 pub(crate) fn blend_checker_channel_region(
@@ -615,14 +829,23 @@ pub(crate) fn blend_checker_channel_region(
     let doc_h = doc.size.height.max(1);
     let ov_w = width.max(1);
     let ov_h = height.max(1);
+    let identity_display = doc.channel_mask == ChannelMask::all()
+        && !doc.is_editing_mask()
+        && doc.channel_target == ChannelTarget::Composite
+        && doc.alpha_channels.iter().all(|c| !c.visible || c.spot.is_none());
+
     for wy in clipped.y0..clipped.y1 {
         let row = (wy as usize) * (width as usize);
         let cy = ((wy as u32) / 12) & 1;
         let dy = if scale_x { ((wy as u64 * u64::from(doc_h)) / u64::from(ov_h)) as i32 } else { wy };
         for wx in clipped.x0..clipped.x1 {
             let i = (row + wx as usize) * 4;
-            let dx = if scale_x { ((wx as u64 * u64::from(doc_w)) / u64::from(ov_w)) as i32 } else { wx };
-            let disp = compose_channel_display_pixel(doc, dx, dy, [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]);
+            let disp = if identity_display {
+                [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+            } else {
+                let dx = if scale_x { ((wx as u64 * u64::from(doc_w)) / u64::from(ov_w)) as i32 } else { wx };
+                compose_channel_display_pixel(doc, dx, dy, [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]])
+            };
             let a = disp[3];
             if a == 255 {
                 out[i..i + 4].copy_from_slice(&disp);

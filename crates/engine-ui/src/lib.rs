@@ -139,6 +139,18 @@ pub enum IconId {
     Burn = 89,
     Sponge = 90,
     FlyoutCorner = 91,
+    FreeTransform = 92,
+    AlignLeft = 93,
+    AlignCenterH = 94,
+    AlignRight = 95,
+    AlignTop = 96,
+    AlignCenterV = 97,
+    AlignBottom = 98,
+    DistributeH = 99,
+    DistributeV = 100,
+    FlipV = 101,
+    Plus = 102,
+    Minus = 103,
 }
 
 impl IconId {

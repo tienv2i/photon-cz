@@ -56,14 +56,15 @@ impl PainterApp {
             return false;
         };
         let to_doc = |[u, v]: [f32; 2]| [f64::from(u) * f64::from(doc.width), f64::from(v) * f64::from(doc.height)];
-        let zoom = doc.zoom_override.unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size)).max(0.1);
+        let zoom = doc.zoom_override.unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size)).max(0.05);
+        let tol = (12.0 / f64::from(zoom)).clamp(6.0, 48.0);
         let handle = hit_test_transform_handle(
             overlay.corners_uv.map(to_doc),
             overlay.handles_uv.map(to_doc),
             to_doc(overlay.rotate_handle_uv),
             to_doc(overlay.pivot_uv),
             ev.doc_pos,
-            f64::from(7.0 / zoom),
+            tol,
         );
         let Some(handle) = handle.filter(|handle| !matches!(handle, TransformHandle::Body | TransformHandle::Pivot))
         else {
@@ -139,11 +140,12 @@ impl PainterApp {
             if started {
                 self.moving_layer = true;
                 self.move_float_copy = false;
+                let preview = self.can_preview_active_move();
                 self.exec_stroke_move(
                     "canvas.move.step",
                     CommandInvocation::new(
                         "painter.layer.moveStep",
-                        serde_json::json!({ "dx": dx, "dy": dy, "absolute": true }),
+                        serde_json::json!({ "dx": dx, "dy": dy, "absolute": true, "preview": preview }),
                     ),
                 );
             } else {
@@ -158,13 +160,30 @@ impl PainterApp {
                 ),
             );
         } else {
+            let preview = self.can_preview_active_move();
             self.exec_stroke_move(
                 "canvas.move.step",
                 CommandInvocation::new(
                     "painter.layer.moveStep",
-                    serde_json::json!({ "dx": dx, "dy": dy, "absolute": true }),
+                    serde_json::json!({ "dx": dx, "dy": dy, "absolute": true, "preview": preview }),
                 ),
             );
         }
+    }
+
+    fn can_preview_active_move(&self) -> bool {
+        let Ok(guard) = self.session.lock() else {
+            return false;
+        };
+        let Ok(docs) = guard.slot::<PainterDocumentSlot>() else {
+            return false;
+        };
+        let Ok(ws) = guard.slot::<PainterState>() else {
+            return false;
+        };
+        let (Some(doc), Some(mv)) = (docs.active_doc(), ws.active_move.as_ref()) else {
+            return false;
+        };
+        mv.doc_id == doc.id && mv.layers.len() == 1 && crate::gpu_cache::can_gpu_move_preview(doc, mv.layer_id)
     }
 }

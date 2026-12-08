@@ -72,6 +72,7 @@ pub fn run_painter_gui(session: SharedSession, control_port: u16, init_dims: [f3
         min_size: Some(Size::new(960.0, 640.0)),
         maximized: true,
         decorations: !custom_titlebar,
+        exit_on_close_request: false,
         icon: app_window_icon(AppIconKind::Painter),
         #[cfg(target_os = "linux")]
         platform_specific: window::settings::PlatformSpecific {
@@ -90,6 +91,7 @@ struct PainterApp {
     snapshot: PainterSnapshot,
     gpu_cache: Option<CachedGpuDocument>,
     window_size: Size,
+    last_stage_size: Option<Size>,
     ui_scale_factor: f32,
     chrome: WindowChromeConfig,
     app_icon: Option<Handle>,
@@ -106,6 +108,7 @@ struct PainterApp {
     layer_filter_query: String,
     renaming_layer: Option<(u64, String)>,
     system_dialogs: SystemDialogManager,
+    pending_exit_window: Option<window::Id>,
     status_message: Option<String>,
     panning: bool,
     space_held: bool,
@@ -163,6 +166,7 @@ impl PainterApp {
             snapshot,
             gpu_cache: cache,
             window_size: Size::new(init_dims[0], init_dims[1]),
+            last_stage_size: None,
             ui_scale_factor: effective_ui_scale_multiplier(),
             chrome,
             app_icon: app_icon_handle(AppIconKind::Painter),
@@ -179,6 +183,7 @@ impl PainterApp {
             layer_filter_query: String::new(),
             renaming_layer: None,
             system_dialogs: SystemDialogManager::new(),
+            pending_exit_window: None,
             status_message: None,
             panning: false,
             space_held: false,
@@ -234,6 +239,7 @@ impl PainterApp {
             Subscription::run(rpc_wakeup_stream),
             system_font_scale_subscription().map(PainterMsg::SystemScaleChanged),
             window::resize_events().map(|(_, size)| PainterMsg::StageResized(size)),
+            window::close_requests().map(PainterMsg::WindowCloseRequested),
             event::listen_with(|ev, _status, id| match ev {
                 Event::Mouse(mouse::Event::CursorMoved { position }) => Some(PainterMsg::PointerMoved(position)),
                 Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
@@ -315,9 +321,20 @@ impl PainterApp {
             None
         };
 
+        let (tile_handles, move_quads, above_quads) = match (self.gpu_cache.as_ref(), self.snapshot.active_doc.as_ref())
+        {
+            (Some(c), Some(doc)) => {
+                let (tiles, mq, aq) = c.active_move_view(doc.width, doc.height);
+                (Some(tiles), mq, aq)
+            }
+            (Some(c), None) => (Some(&c.tile_handles), Vec::new(), Vec::new()),
+            (None, _) => (None, Vec::new(), Vec::new()),
+        };
         let gpu = CanvasGpuView {
             mip_levels: self.gpu_cache.as_ref().and_then(|c| c.mip_levels.as_deref()).map(Vec::as_slice),
-            tile_handles: self.gpu_cache.as_ref().map(|c| &c.tile_handles),
+            tile_handles,
+            move_quads,
+            above_quads,
             layer_thumbs: self.gpu_cache.as_ref().map(|c| &c.layer_thumbs),
             channel_thumbs: self.gpu_cache.as_ref().map(|c| &c.channel_thumbs),
             preview_rect_uv,
@@ -350,10 +367,7 @@ impl PainterApp {
         let _ = self.control_port;
         match msg {
             PainterMsg::Studio(ev) => self.handle_studio_event(ev),
-            PainterMsg::Kit(ev) => {
-                self.handle_kit_event(ev);
-                Task::none()
-            }
+            PainterMsg::Kit(ev) => self.handle_kit_event(ev),
             PainterMsg::StagePointer(ev) => self.handle_stage_pointer(ev),
             PainterMsg::InlineTextAction(action) => {
                 let is_edit = action.is_edit();
@@ -417,26 +431,59 @@ impl PainterApp {
                 if !self.system_dialogs.complete(res.id) {
                     return Task::none();
                 }
+                let pending_save = self
+                    .session
+                    .lock()
+                    .ok()
+                    .and_then(|g| {
+                        g.slot::<photon_cz_engine::PainterDocumentSlot>()
+                            .ok()
+                            .map(|s| s.pending_unsaved.as_ref().is_some_and(|p| p.needs_save_dialog))
+                    })
+                    .unwrap_or(false);
                 match (res.kind, res.path) {
                     (SystemDialogKind::OpenFile, Some(path)) => {
                         self.exec(
                             "file.open",
                             CommandInvocation::new("painter.doc.open", serde_json::json!({ "path": path })),
                         );
+                        Task::none()
                     }
                     (SystemDialogKind::SaveFile, Some(path)) => {
                         self.exec(
                             "file.export",
                             CommandInvocation::new(
                                 "painter.doc.export",
-                                serde_json::json!({ "path": path, "quality": 92 }),
+                                serde_json::json!({ "path": path, "quality": 92, "mark_saved": pending_save }),
                             ),
                         );
+                        if pending_save {
+                            self.exec(
+                                "file.unsaved_save",
+                                CommandInvocation::new(
+                                    "painter.doc.unsavedResolve",
+                                    serde_json::json!({ "action": "save" }),
+                                ),
+                            );
+                            return self.follow_up_unsaved_close();
+                        }
+                        Task::none()
                     }
-                    _ => self.refresh_snapshot(),
+                    (SystemDialogKind::SaveFile, None) if pending_save => {
+                        self.pending_exit_window = None;
+                        self.exec(
+                            "file.unsaved_cancel",
+                            CommandInvocation::new("painter.doc.unsavedCancel", serde_json::json!({})),
+                        );
+                        Task::none()
+                    }
+                    _ => {
+                        self.refresh_snapshot();
+                        Task::none()
+                    }
                 }
-                Task::none()
             }
+            PainterMsg::WindowCloseRequested(win_id) => self.request_app_close(win_id),
             PainterMsg::StageResized(size) => {
                 self.window_size = size;
                 Task::none()
@@ -472,6 +519,11 @@ impl PainterApp {
                     ev
                 };
                 last_click = None;
+                if matches!(effective_ev, photon_cz_ui_iced_kit::WindowChromeEvent::Close) {
+                    return window::oldest().then(|id_opt| {
+                        id_opt.map_or_else(Task::none, |id| Task::done(PainterMsg::WindowCloseRequested(id)))
+                    });
+                }
                 window::oldest().then(move |id_opt| match id_opt {
                     Some(id) => handle_window_chrome_event(effective_ev, &config, &mut last_click, id),
                     None => Task::none(),
@@ -1722,5 +1774,200 @@ mod tests {
         // Select -> Save Selection menu opens modal dialog
         app.exec("dlg.save", CommandInvocation::new("painter.dialog.saveSelection", json!({})));
         assert!(app.snapshot.ui_dialog.is_some());
+    }
+
+    #[test]
+    fn move_gpu_preview_defers_cpu_tiles_until_release_and_commits_exact_delta() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_engine::LayerKind;
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })));
+        app.exec("l.add", CommandInvocation::new("painter.layer.add", json!({ "name": "Dot" })));
+        app.exec(
+            "l.fill",
+            CommandInvocation::new("painter.select.rect", json!({ "x0": 8, "y0": 8, "x1": 16, "y1": 16 })),
+        );
+        app.exec(
+            "l.paint",
+            CommandInvocation::new("painter.tool.fill", json!({ "x": 10.0, "y": 10.0, "color": [220, 40, 40, 255] })),
+        );
+        app.exec("l.desel", CommandInvocation::new("painter.select.deselect", json!({})));
+        app.exec("t.move", CommandInvocation::new("painter.tool.select", json!({ "tool": "move" })));
+
+        // Drag from (12, 12) -> (26, 20): delta (+14, +8).
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [12.0, 12.0],
+            stage_pos: Point::new(400.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [26.0, 20.0],
+            stage_pos: Point::new(414.0, 308.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+
+        // During drag: GPU preview holds offset (+14, +8) while CPU tile pixels remain unshifted.
+        let preview_offset = app.gpu_cache.as_ref().and_then(|c| c.move_preview.as_ref()).map(|p| p.offset_px);
+        assert_eq!(preview_offset, Some([14, 8]));
+        let pixel_at_orig_mid_drag = session.lock().ok().and_then(|g| {
+            g.slot::<PainterDocumentSlot>().ok().and_then(|d| {
+                d.active_doc().and_then(|doc| {
+                    doc.active_layer().and_then(|l| match &l.kind {
+                        LayerKind::Raster(s) => Some(s.read_pixel(10, 10)),
+                        _ => None,
+                    })
+                })
+            })
+        });
+        assert_eq!(pixel_at_orig_mid_drag, Some([220, 40, 40, 255]));
+
+        // Release: deferred translation commits and clears GPU move_preview.
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [26.0, 20.0],
+            stage_pos: Point::new(414.0, 308.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert!(app.gpu_cache.as_ref().is_none_or(|c| c.move_preview.is_none()));
+        let pixel_at_new_after_release = session.lock().ok().and_then(|g| {
+            g.slot::<PainterDocumentSlot>().ok().and_then(|d| {
+                d.active_doc().and_then(|doc| {
+                    doc.active_layer().and_then(|l| match &l.kind {
+                        LayerKind::Raster(s) => Some(s.read_pixel(24, 18)),
+                        _ => None,
+                    })
+                })
+            })
+        });
+        assert_eq!(pixel_at_new_after_release, Some([220, 40, 40, 255]));
+    }
+
+    #[test]
+    fn move_and_transform_options_bars_comply_with_ui_guidelines_and_fit_handles_work() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_engine::IconId;
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_cz_ui_kit::OptionControlSpec;
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 4000, "height": 4000 })));
+        app.exec("t.move", CommandInvocation::new("painter.tool.select", json!({ "tool": "move" })));
+
+        // Switch to Vietnamese and verify zero raw keys & guideline-compliant icon controls in Move options bar.
+        app.exec("loc.vi", CommandInvocation::new("ui.locale.set", json!({ "locale": "vi" })));
+        let ft_cmd = app.snapshot.options_bar.controls.iter().find_map(|c| match c {
+            OptionControlSpec::IconAction {
+                id,
+                icon: IconId::FreeTransform,
+                enabled: true,
+                command_id,
+                params,
+                ..
+            } if id == "move.free_transform" => Some((command_id.clone(), params.clone())),
+            _ => None,
+        });
+        assert!(ft_cmd.is_some());
+        let align_icon_count = app
+            .snapshot
+            .options_bar
+            .controls
+            .iter()
+            .filter(|c| matches!(c, OptionControlSpec::IconAction { id, .. } if id.starts_with("move.align.") || id.starts_with("move.distribute.")))
+            .count();
+        assert_eq!(align_icon_count, 8);
+        assert!(!app.snapshot.options_bar.controls.iter().any(|c| matches!(c, OptionControlSpec::Action { id, .. } if id.starts_with("move.align") || id.starts_with("move.distribute"))));
+
+        // Enable Show Transform Controls with a small stage (Fit zoom < 0.15): corner hit near [0,0] must work.
+        app.last_stage_size = Some(Size::new(432.0, 432.0));
+        app.exec("opt.st", CommandInvocation::new("painter.move.options.set", json!({ "show_transform": true })));
+        assert!(app.snapshot.fit_zoom_hint < 0.15);
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [24.0, 24.0],
+            stage_pos: Point::new(16.0, 16.0),
+            stage_size: Size::new(432.0, 432.0),
+        });
+        assert!(app.snapshot.transform_overlay.is_some());
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [24.0, 24.0],
+            stage_pos: Point::new(16.0, 16.0),
+            stage_size: Size::new(432.0, 432.0),
+        });
+        app.exec("tx.cancel", CommandInvocation::new("painter.transform.cancel", json!({})));
+
+        // Triggering move.free_transform begins Free Transform whose options bar uses CompactScrubbers (no Slider).
+        if let Some((cmd_id, cmd_params)) = ft_cmd {
+            let _ = app.handle_studio_event(StudioEvent::RunCommand { command_id: cmd_id, params: cmd_params });
+        }
+        assert!(app.snapshot.transform_overlay.is_some());
+        let tx_controls = &app.snapshot.options_bar.controls;
+        assert_eq!(tx_controls.iter().filter(|c| matches!(c, OptionControlSpec::Scrubber { .. })).count(), 4);
+        assert!(!tx_controls.iter().any(|c| matches!(c, OptionControlSpec::Slider { .. })));
+    }
+
+    #[test]
+    fn unsaved_dialog_guards_dirty_tab_close_and_completes_save_as_flow() {
+        use photon_cz_system_dialog::{SystemDialogKind, SystemDialogResult};
+        use photon_cz_ui_iced_kit::KitEvent;
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })));
+        app.exec("l.add", CommandInvocation::new("painter.layer.add", json!({ "name": "Edit" })));
+        let doc_id = app.snapshot.active_doc.as_ref().map(|d| d.id).unwrap_or(0);
+        assert!(doc_id > 0);
+
+        // Close dirty tab -> Unsaved Changes modal opens; Cancel leaves document intact.
+        let _ = app.handle_studio_event(StudioEvent::CloseDocTab(doc_id));
+        let open_kind = session.lock().ok().and_then(|g| {
+            g.slot::<photon_cz_engine::UiState>().ok().and_then(|u| u.dialogs.last().map(|d| d.kind.clone()))
+        });
+        assert_eq!(open_kind.as_deref(), Some("painter.unsaved"));
+        let dlg_id = app.snapshot.ui_dialog.as_ref().map(|d| d.id).unwrap_or(0);
+        let _ = app.handle_kit_event(KitEvent::DialogButtonPressed {
+            window_id: 1,
+            dialog_id: dlg_id,
+            button_id: "cancel".to_string(),
+        });
+        assert!(app.snapshot.ui_dialog.is_none());
+        assert_eq!(app.snapshot.doc_tabs.tabs.len(), 1);
+
+        // Close dirty tab again -> Save sets needs_save_dialog on pending_unsaved and opens system SaveFile dialog.
+        let _ = app.handle_studio_event(StudioEvent::CloseDocTab(doc_id));
+        let dlg_id2 = app.snapshot.ui_dialog.as_ref().map(|d| d.id).unwrap_or(0);
+        let _ = app.handle_kit_event(KitEvent::DialogButtonPressed {
+            window_id: 1,
+            dialog_id: dlg_id2,
+            button_id: "save".to_string(),
+        });
+        assert!(app.system_dialogs.is_open());
+
+        let active_sys_id = session.lock().ok().and_then(|g| {
+            g.slot::<PainterDocumentSlot>().ok().and_then(|s| s.pending_unsaved.as_ref().map(|p| p.needs_save_dialog))
+        });
+        assert_eq!(active_sys_id, Some(true));
+
+        // Simulate Save As completion -> exports with mark_saved and closes the dirty tab cleanly.
+        let dir = std::env::temp_dir().join(format!("photoncz_ui_unsaved_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let out_path = dir.join("saved_from_dialog.ora");
+        let sys_id = app.system_dialogs.active().map(|a| a.id).unwrap_or(1);
+        let _ = app.update(crate::components::workspace::PainterMsg::SystemDialogFinished(SystemDialogResult {
+            id: sys_id,
+            kind: SystemDialogKind::SaveFile,
+            path: Some(out_path.clone()),
+        }));
+        assert!(!app.system_dialogs.is_open());
+        assert!(app.snapshot.doc_tabs.tabs.is_empty());
+        assert!(app.snapshot.splash_open);
+        assert!(out_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

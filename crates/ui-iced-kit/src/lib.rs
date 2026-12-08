@@ -29,7 +29,7 @@ use serde_json::Value;
 
 pub use image_stage::{
     ImageStage, InteractiveImageStage, RULER_THICKNESS_PX, StageAnchorMarker, StageCoordSpace, StageGuide,
-    StageOverlay, StagePointerEvent, StagePointerKind, TileQuad,
+    StageLayerQuad, StageOverlay, StagePointerEvent, StagePointerKind, TileQuad,
 };
 pub use inline_text::inline_text_editor_card;
 pub use layers_panel::LayerThumbMap;

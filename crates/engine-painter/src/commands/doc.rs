@@ -118,10 +118,19 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_doc_open,
             true,
         ),
-        cmd(
+        cmd_schema(
             "painter.doc.export",
             "Export Image/ORA",
             "Export active document to .ora or PNG/JPEG/WebP/BMP/TIFF",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "quality": { "type": "integer", "minimum": 1, "maximum": 100 },
+                    "mark_saved": { "type": "boolean" }
+                },
+                "required": ["path"]
+            }),
             has_active_doc,
             handlers::handle_doc_export,
             false,
@@ -134,26 +143,48 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_doc_composite,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.doc.close",
             "Close Document",
-            "Close the active or specified document tab",
+            "Close the active or specified document tab (prompts if unsaved unless `force: true`)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "force": { "type": "boolean" },
+                    "for_app_exit": { "type": "boolean" }
+                }
+            }),
             always_enabled,
             handlers::handle_doc_close,
             true,
         ),
-        cmd(
+        cmd_schema(
             "painter.doc.closeOthers",
             "Close Other Documents",
             "Close every open document tab except the active or specified one",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "force": { "type": "boolean" }
+                }
+            }),
             always_enabled,
             handlers::handle_doc_close_others,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.doc.closeRight",
             "Close Documents to Right",
             "Close all document tabs to the right of the active or specified tab",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "force": { "type": "boolean" }
+                }
+            }),
             always_enabled,
             handlers::handle_doc_close_right,
             false,
@@ -166,12 +197,40 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_doc_close_saved,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.doc.closeAll",
             "Close All Documents",
             "Close every open document tab and return to Home",
+            json!({
+                "type": "object",
+                "properties": {
+                    "force": { "type": "boolean" },
+                    "for_app_exit": { "type": "boolean" }
+                }
+            }),
             always_enabled,
             handlers::handle_doc_close_all,
+            false,
+        ),
+        cmd_schema(
+            "painter.doc.unsavedResolve",
+            "Resolve Unsaved Close",
+            "Confirm Save or Don't Save for the pending unsaved-changes close operation",
+            json!({
+                "type": "object",
+                "properties": { "action": { "type": "string", "enum": ["save", "discard"] } },
+                "required": ["action"]
+            }),
+            always_enabled,
+            handlers::handle_doc_unsaved_resolve,
+            false,
+        ),
+        cmd(
+            "painter.doc.unsavedCancel",
+            "Cancel Unsaved Close",
+            "Abort the pending unsaved-changes close operation",
+            always_enabled,
+            handlers::handle_doc_unsaved_cancel,
             false,
         ),
         cmd(

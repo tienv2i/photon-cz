@@ -13,9 +13,10 @@ use crate::surface::TiledSurface;
 use crate::tools::{ClipboardBuffer, PainterState};
 
 mod move_layer;
-pub(crate) use move_layer::{any_descendant_locked, layer_content_bounds, translate_layer_from_base};
+pub(crate) use move_layer::{any_descendant_locked, translate_layer_from_base};
 pub use move_layer::{
-    handle_layer_move, handle_layer_move_begin, handle_layer_move_cancel, handle_layer_move_end, handle_layer_move_step,
+    handle_layer_move, handle_layer_move_begin, handle_layer_move_cancel, handle_layer_move_end,
+    handle_layer_move_step, layer_content_bounds,
 };
 
 fn invalid(command: &str, msg: impl Into<String>) -> EngineError {

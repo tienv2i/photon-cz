@@ -25,9 +25,9 @@ pub use photon_cz_engine_painter::{
     WorkspacePreset, alpha_display_signature, apply_channel_view_pixel, attach_painter_history_storage,
     build_document_composite, built_in_presets, collect_memory_stats, compose_channel_display_pixel,
     count_document_tiles, dirty_tiles_for_rect, flatten_display_rgba, flatten_document, flatten_document_region,
-    format_bytes_human, format_size_label, format_unit_dim, preset_matches_search, px_to_unit, sample_display_pixel,
-    snap_coord_to_guides, snap_point_to_guides, symmetry_axis_segments_uv, unit_to_px, update_composite_dirty_tiles,
-    update_document_composite_incremental,
+    flatten_slice, format_bytes_human, format_size_label, format_unit_dim, preset_matches_search, px_to_unit,
+    sample_display_pixel, snap_coord_to_guides, snap_point_to_guides, symmetry_axis_segments_uv, unit_to_px,
+    update_composite_dirty_tiles, update_document_composite_incremental,
 };
 pub use photon_cz_engine_ui::{
     AppSettings, ButtonVariant, ControlSpec, ControlStatus, DIALOG_TAB_FIELD_KEY, DebugScreenshotReport,

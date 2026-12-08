@@ -447,6 +447,9 @@ pub struct ActiveMoveSession {
     pub total_dy: f64,
     pub last_ix: i32,
     pub last_iy: i32,
+    pub last_eff_dx: f64,
+    pub last_eff_dy: f64,
+    pub deferred: bool,
 }
 
 /// Live in-progress Pen anchor points (`Pen` tool) before committing to `LayerKind::Vector`.

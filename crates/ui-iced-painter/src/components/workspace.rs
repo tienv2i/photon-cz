@@ -8,8 +8,9 @@ use photon_cz_engine::{MipLevel, PainterTool, TILE_CONTENT_PX, choose_lod};
 use photon_cz_system_dialog::SystemDialogResult;
 use photon_cz_ui_iced_kit::{
     DebugScreenshotOutcome, ImageStage, InteractiveImageStage, KitEvent, LayerThumbMap, NewDocDraftInputs,
-    StageAnchorMarker, StageOverlay, StagePointerEvent, StudioEvent, ThemeTokens, TileQuad, inline_text_editor_card,
-    kit::dialog_model_overlay, kit::divider, new_document_dialog_overlay, studio, tool_flyout_overlay,
+    StageAnchorMarker, StageLayerQuad, StageOverlay, StagePointerEvent, StudioEvent, ThemeTokens, TileQuad,
+    inline_text_editor_card, kit::dialog_model_overlay, kit::divider, new_document_dialog_overlay, studio,
+    tool_flyout_overlay,
 };
 
 use crate::snapshot::{ActiveDocSummary, PainterSnapshot};
@@ -29,6 +30,7 @@ pub enum PainterMsg {
     ModifiersChanged(keyboard::Modifiers),
     StageResized(Size),
     WindowRescaled(iced::window::Id),
+    WindowCloseRequested(iced::window::Id),
     SystemScaleChanged(f32),
     WindowChrome(photon_cz_ui_iced_kit::WindowChromeEvent),
     SystemDialogFinished(SystemDialogResult),
@@ -44,6 +46,8 @@ pub type TileHandleMap = BTreeMap<(u8, u32, u32), (u32, u32, iced::widget::image
 pub struct CanvasGpuView<'a> {
     pub mip_levels: Option<&'a [MipLevel]>,
     pub tile_handles: Option<&'a TileHandleMap>,
+    pub move_quads: Vec<StageLayerQuad>,
+    pub above_quads: Vec<StageLayerQuad>,
     pub layer_thumbs: Option<&'a LayerThumbMap>,
     pub channel_thumbs: Option<&'a LayerThumbMap>,
     pub preview_rect_uv: Option<[f32; 4]>,
@@ -196,6 +200,8 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let vector_markers_uv = gpu.vector_markers_uv;
             let mips = gpu.mip_levels;
             let tiles_map = gpu.tile_handles;
+            let move_quads = gpu.move_quads;
+            let above_quads = gpu.above_quads;
             let inline_spec = snap.inline_text.clone();
             let inline_content = gpu.inline_text_content;
             let cursor_override = gpu.cursor_override;
@@ -223,8 +229,17 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     doc_height: doc_owned.height,
                 };
                 let interaction = cursor_override.unwrap_or_else(|| cursor_interaction(active_tool));
-                let stage_el =
-                    render_pixel_stage(&doc_owned, interaction, &handle_clone, Some(ov), mips, tiles_map, bounds);
+                let stage_el = render_pixel_stage(
+                    &doc_owned,
+                    interaction,
+                    &handle_clone,
+                    Some(ov),
+                    mips,
+                    tiles_map,
+                    move_quads.clone(),
+                    above_quads.clone(),
+                    bounds,
+                );
                 if let Some(spec) = inline_spec.as_ref() {
                     let [px, py] = project_doc_to_stage_clamped(&doc_owned, spec.origin_doc, bounds);
                     let card = inline_text_editor_card(
@@ -293,6 +308,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
     column![canvas_box, divider(tokens), info_bar].width(Length::Fill).height(Length::Fill).into()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_pixel_stage<'a>(
     doc: &ActiveDocSummary,
     interaction: mouse::Interaction,
@@ -300,6 +316,8 @@ fn render_pixel_stage<'a>(
     overlay: Option<StageOverlay>,
     mip_levels: Option<&[MipLevel]>,
     tile_handles: Option<&TileHandleMap>,
+    move_quads: Vec<StageLayerQuad>,
+    above_quads: Vec<StageLayerQuad>,
     bounds: Size,
 ) -> Element<'a, PainterMsg> {
     let w = doc.width.max(1) as f32;
@@ -389,6 +407,8 @@ fn render_pixel_stage<'a>(
         rad,
         mirror_h: doc.view_mirror_h,
         tiles,
+        move_quads,
+        above_quads,
     };
     InteractiveImageStage {
         stage,

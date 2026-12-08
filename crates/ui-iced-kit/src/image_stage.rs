@@ -70,6 +70,14 @@ pub struct TileQuad {
     pub height: f32,
 }
 
+/// GPU-composited sub-rect quad in normalized document UV coordinates (`[u0, v0, u1, v1]`).
+#[derive(Clone, Debug)]
+pub struct StageLayerQuad {
+    pub handle: Handle,
+    pub rect_uv: [f32; 4],
+    pub opacity: f32,
+}
+
 pub struct ImageStage {
     pub overview: Handle,
     pub draw_w: f32,
@@ -78,6 +86,8 @@ pub struct ImageStage {
     pub rad: f32,
     pub mirror_h: bool,
     pub tiles: Vec<TileQuad>,
+    pub move_quads: Vec<StageLayerQuad>,
+    pub above_quads: Vec<StageLayerQuad>,
 }
 
 impl<Message, Renderer> Widget<Message, Theme, Renderer> for ImageStage
@@ -149,6 +159,18 @@ where
                     clip,
                 );
             }
+
+            if !self.move_quads.is_empty() {
+                let mv_clip = if self.rad.abs() <= 1e-6 { ov_bounds.intersection(&clip) } else { Some(clip) };
+                if let Some(mv_clip) = mv_clip {
+                    let m = UvMap::new(self, bounds);
+                    draw_layer_quads(renderer, self, &m, &self.move_quads, mv_clip);
+                }
+            }
+            if !self.above_quads.is_empty() {
+                let m = UvMap::new(self, bounds);
+                draw_layer_quads(renderer, self, &m, &self.above_quads, clip);
+            }
         });
     }
 
@@ -169,6 +191,46 @@ where
 impl<'a, Message: 'a> From<ImageStage> for Element<'a, Message> {
     fn from(stage: ImageStage) -> Self {
         Element::new(stage)
+    }
+}
+
+fn draw_layer_quads<Renderer>(
+    renderer: &mut Renderer,
+    stage: &ImageStage,
+    m: &UvMap,
+    quads: &[StageLayerQuad],
+    clip: Rectangle,
+) where
+    Renderer: ImageRenderer<Handle = Handle> + CoreRenderer,
+{
+    for q in quads {
+        let [u0, v0, u1, v1] = q.rect_uv;
+        let qw = (u1 - u0).abs() * stage.draw_w;
+        let qh = (v1 - v0).abs() * stage.draw_h;
+        if qw <= 0.5 || qh <= 0.5 {
+            continue;
+        }
+        let (cx, cy) = m.map([(u0 + u1) * 0.5, (v0 + v1) * 0.5]);
+        let qb = Rectangle::new(Point::new(cx - qw * 0.5, cy - qh * 0.5), Size::new(qw, qh));
+        if qb.x + qb.width < clip.x - 64.0
+            || qb.y + qb.height < clip.y - 64.0
+            || qb.x > clip.x + clip.width + 64.0
+            || qb.y > clip.y + clip.height + 64.0
+        {
+            continue;
+        }
+        renderer.draw_image(
+            RenderImage {
+                handle: q.handle.clone(),
+                border_radius: Default::default(),
+                filter_method: image::FilterMethod::Linear,
+                rotation: Radians(stage.rad),
+                opacity: q.opacity,
+                snap: true,
+            },
+            qb,
+            clip,
+        );
     }
 }
 
@@ -1103,6 +1165,8 @@ mod tests {
                     rad,
                     mirror_h,
                     tiles: Vec::new(),
+                    move_quads: Vec::new(),
+                    above_quads: Vec::new(),
                 };
                 let m = UvMap::new(&stage, bounds);
                 let space = StageCoordSpace {

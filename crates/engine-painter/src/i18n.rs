@@ -528,9 +528,20 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.menu.view.reset_view", "Reset View", "Đặt lại toàn bộ khung nhìn"),
     // Move Tool Options & Layer Align
     ("painter.move.auto_select", "Auto-Select", "Tự chọn lớp"),
+    (
+        "painter.move.auto_select_tip",
+        "Automatically select clicked layer or group",
+        "Tự động chọn lớp hoặc nhóm khi nhấp",
+    ),
     ("painter.move.target.layer", "Layer", "Lớp"),
     ("painter.move.target.group", "Group", "Nhóm"),
     ("painter.move.show_transform", "Show Transform", "Hiện khung biến đổi"),
+    (
+        "painter.move.show_transform_tip",
+        "Show bounding box and transform handles",
+        "Hiện khung giới hạn và tay nắm biến đổi",
+    ),
+    ("painter.move.free_transform_tip", "Free Transform (Ctrl+T)", "Biến đổi tự do (Ctrl+T)"),
     ("painter.move.align", "Align", "Căn lề"),
     ("painter.move.align.left", "Align Left", "Căn trái"),
     ("painter.move.align.center_x", "Align Center H", "Căn giữa ngang"),
@@ -542,6 +553,18 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.select.float.cancel", "Cancel Floating Selection", "Hủy vùng chọn nổi"),
     ("painter.move.distribute_x", "Distribute Horizontally", "Dàn đều theo chiều ngang"),
     ("painter.move.distribute_y", "Distribute Vertically", "Dàn đều theo chiều dọc"),
+    // Unsaved Changes Dialog
+    ("painter.unsaved.title", "Unsaved Changes", "Thay đổi chưa lưu"),
+    ("painter.unsaved.doc_label", "Document", "Tài liệu"),
+    ("painter.unsaved.count_label", "Unsaved Documents", "Tài liệu chưa lưu"),
+    ("painter.unsaved.single_msg", "Save changes before closing?", "Lưu thay đổi trước khi đóng?"),
+    (
+        "painter.unsaved.multi_msg",
+        "Save changes to unsaved documents before closing?",
+        "Lưu thay đổi của các tài liệu chưa lưu trước khi đóng?",
+    ),
+    ("painter.unsaved.save", "Save", "Lưu"),
+    ("painter.unsaved.discard", "Don't Save", "Không lưu"),
     // Channels Panel & Save/Load Selection
     ("painter.channels.composite_rgb", "RGB", "RGB"),
     ("painter.channels.composite_gray", "Gray", "Độ xám"),

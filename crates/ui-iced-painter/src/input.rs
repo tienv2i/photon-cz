@@ -38,6 +38,7 @@ pub(crate) struct BrushResizeState {
 
 impl PainterApp {
     pub(crate) fn handle_stage_pointer(&mut self, ev: StagePointerEvent) -> Task<PainterMsg> {
+        self.last_stage_size = Some(ev.stage_size);
         if self.system_dialogs.is_open() {
             return Task::none();
         }
@@ -149,7 +150,13 @@ impl PainterApp {
             }
         }
         if let Some(ov) = self.snapshot.transform_overlay {
-            let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+            let zoom = self
+                .snapshot
+                .active_doc
+                .as_ref()
+                .and_then(|d| d.zoom_override)
+                .unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size))
+                .max(0.05);
             let tol = (12.0 / f64::from(zoom)).clamp(6.0, 48.0);
             if let Some(handle) =
                 hit_test_transform_handle(ov.corners_doc, ov.handles_doc, ov.rotate_doc, ov.pivot_doc, ev.doc_pos, tol)

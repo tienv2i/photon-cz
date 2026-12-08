@@ -206,7 +206,7 @@ impl PainterApp {
         }
     }
 
-    pub(crate) fn handle_kit_event(&mut self, ev: KitEvent) {
+    pub(crate) fn handle_kit_event(&mut self, ev: KitEvent) -> Task<PainterMsg> {
         match ev {
             KitEvent::DialogFieldChanged { dialog_id, field, value, .. } => {
                 self.exec(
@@ -234,9 +234,58 @@ impl PainterApp {
                         serde_json::json!({ "dialog_id": dialog_id, "button_id": button_id }),
                     ),
                 );
+                return self.follow_up_unsaved_close();
             }
             _ => {}
         }
+        Task::none()
+    }
+
+    pub(crate) fn request_app_close(&mut self, win_id: iced::window::Id) -> Task<PainterMsg> {
+        let has_dirty = self
+            .session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterDocumentSlot>().ok().map(|d| d.documents.iter().any(|doc| doc.dirty)))
+            .unwrap_or(false);
+        if has_dirty {
+            self.pending_exit_window = Some(win_id);
+            self.exec(
+                "app.close",
+                CommandInvocation::new("painter.doc.closeAll", serde_json::json!({ "for_app_exit": true })),
+            );
+            Task::none()
+        } else {
+            self.pending_exit_window = None;
+            iced::window::close(win_id)
+        }
+    }
+
+    pub(crate) fn follow_up_unsaved_close(&mut self) -> Task<PainterMsg> {
+        let (needs_save_dialog, has_pending, any_dirty) = self
+            .session
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.slot::<PainterDocumentSlot>().ok().map(|s| {
+                    (
+                        s.pending_unsaved.as_ref().is_some_and(|p| p.needs_save_dialog),
+                        s.pending_unsaved.is_some(),
+                        s.documents.iter().any(|d| d.dirty),
+                    )
+                })
+            })
+            .unwrap_or((false, false, false));
+        if needs_save_dialog {
+            return self.open_system_file_dialog(SystemDialogKind::SaveFile);
+        }
+        if !has_pending
+            && let Some(win_id) = self.pending_exit_window.take()
+            && !any_dirty
+        {
+            return iced::window::close(win_id);
+        }
+        Task::none()
     }
 
     pub(crate) fn exec(&mut self, control_id: &str, cmd: CommandInvocation) {
@@ -266,15 +315,23 @@ impl PainterApp {
     /// Hot-path command execution for interactive stroke/retouch moves: updates only dirty GPU tiles
     /// without rebuilding menus, sidebar, layer thumbnails, or histogram on every pointer event.
     pub(crate) fn exec_stroke_move(&mut self, control_id: &str, cmd: CommandInvocation) {
+        let mut rev_changed = false;
         if let Ok(mut guard) = self.session.lock() {
+            let rev_before =
+                guard.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc().map(|doc| doc.revision));
             let src = CommandSource::Gui { window_id: "win:1".to_string(), control_id: control_id.to_string() };
             if let Err(err) = guard.execute_from(src, cmd) {
                 self.status_message = Some(err.to_string());
             } else {
                 self.status_message = None;
             }
+            let rev_after =
+                guard.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc().map(|doc| doc.revision));
+            rev_changed = rev_before != rev_after || rev_after.is_none();
         }
-        crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
+        if rev_changed {
+            crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
+        }
     }
 
     pub(crate) fn refresh_snapshot(&mut self) {
@@ -312,6 +369,12 @@ impl PainterApp {
         self.snapshot.brush_picker_anchor = self.brush_picker_anchor;
         self.snapshot.open_tool_flyout_anchor_y = self.open_tool_flyout_anchor_y;
         self.snapshot.system_dialog_open = self.system_dialogs.is_open();
+        let stage_sz = self.last_stage_size.unwrap_or_else(|| {
+            iced::Size::new((self.window_size.width - 390.0).max(200.0), (self.window_size.height - 120.0).max(200.0))
+        });
+        if let Ok(guard) = self.session.lock() {
+            self.snapshot.apply_fit_zoom(stage_sz, &guard);
+        }
         self.sync_new_doc_text_buffers();
         self.sync_inline_text_buffer();
     }
@@ -346,10 +409,16 @@ impl PainterApp {
                 run_open_file_async(id, SystemDialogSpec::painter_open()),
                 PainterMsg::SystemDialogFinished,
             ),
-            SystemDialogKind::SaveFile => Task::perform(
-                run_save_file_async(id, SystemDialogSpec::painter_export()),
-                PainterMsg::SystemDialogFinished,
-            ),
+            SystemDialogKind::SaveFile => {
+                let mut spec = SystemDialogSpec::painter_export();
+                if let Some(title) = self.snapshot.active_doc.as_ref().map(|d| d.title.as_str()) {
+                    let stem = std::path::Path::new(title).file_stem().and_then(|s| s.to_str()).unwrap_or(title);
+                    if !stem.trim().is_empty() {
+                        spec.default_file_name = Some(format!("{stem}.ora"));
+                    }
+                }
+                Task::perform(run_save_file_async(id, spec), PainterMsg::SystemDialogFinished)
+            }
             SystemDialogKind::PickFolder => Task::none(),
         }
     }

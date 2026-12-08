@@ -91,7 +91,9 @@ pub use channels::{
     apply_channel_view_to_rgba, compose_channel_display_pixel, flatten_display_rgba, sample_display_pixel,
 };
 pub use color::BlendMode;
-pub use compose::{CompositeOutput, build_document_composite, flatten_document, flatten_document_region};
+pub use compose::{
+    CompositeOutput, build_document_composite, flatten_document, flatten_document_region, flatten_slice,
+};
 pub use dirty_tiles::{
     DIRTY_TILE_SIZE, TileRect, dirty_tiles_for_rect, update_composite_dirty_tiles,
     update_document_composite_incremental,

@@ -109,6 +109,18 @@ pub const ALL_ICONS: &[IconId] = &[
     IconId::Burn,
     IconId::Sponge,
     IconId::FlyoutCorner,
+    IconId::FreeTransform,
+    IconId::AlignLeft,
+    IconId::AlignCenterH,
+    IconId::AlignRight,
+    IconId::AlignTop,
+    IconId::AlignCenterV,
+    IconId::AlignBottom,
+    IconId::DistributeH,
+    IconId::DistributeV,
+    IconId::FlipV,
+    IconId::Plus,
+    IconId::Minus,
 ];
 
 /// Returns normalized `[0.0..1.0]` vector primitives describing `icon`.
@@ -668,6 +680,68 @@ fn studio_primitives(icon: IconId, w: f32) -> Vec<IconPrimitive> {
             IconPrimitive::CircleFill { center: [0.64, 0.44], radius: 0.055 },
         ],
         IconId::FlyoutCorner => vec![IconPrimitive::TriangleFill { a: [0.92, 0.25], b: [0.92, 0.92], c: [0.25, 0.92] }],
+        IconId::FreeTransform => vec![
+            IconPrimitive::Segment { a: [0.20, 0.20], b: [0.80, 0.20], width: 0.08 },
+            IconPrimitive::Segment { a: [0.80, 0.20], b: [0.80, 0.80], width: 0.08 },
+            IconPrimitive::Segment { a: [0.80, 0.80], b: [0.20, 0.80], width: 0.08 },
+            IconPrimitive::Segment { a: [0.20, 0.80], b: [0.20, 0.20], width: 0.08 },
+            IconPrimitive::CircleFill { center: [0.20, 0.20], radius: 0.09 },
+            IconPrimitive::CircleFill { center: [0.80, 0.20], radius: 0.09 },
+            IconPrimitive::CircleFill { center: [0.80, 0.80], radius: 0.09 },
+            IconPrimitive::CircleFill { center: [0.20, 0.80], radius: 0.09 },
+        ],
+        IconId::AlignLeft => vec![
+            IconPrimitive::Segment { a: [0.18, 0.16], b: [0.18, 0.84], width: 0.10 },
+            IconPrimitive::Segment { a: [0.32, 0.34], b: [0.82, 0.34], width: 0.16 },
+            IconPrimitive::Segment { a: [0.32, 0.66], b: [0.64, 0.66], width: 0.16 },
+        ],
+        IconId::AlignCenterH => vec![
+            IconPrimitive::Segment { a: [0.50, 0.14], b: [0.50, 0.86], width: 0.09 },
+            IconPrimitive::Segment { a: [0.20, 0.34], b: [0.80, 0.34], width: 0.16 },
+            IconPrimitive::Segment { a: [0.30, 0.66], b: [0.70, 0.66], width: 0.16 },
+        ],
+        IconId::AlignRight => vec![
+            IconPrimitive::Segment { a: [0.82, 0.16], b: [0.82, 0.84], width: 0.10 },
+            IconPrimitive::Segment { a: [0.18, 0.34], b: [0.68, 0.34], width: 0.16 },
+            IconPrimitive::Segment { a: [0.36, 0.66], b: [0.68, 0.66], width: 0.16 },
+        ],
+        IconId::AlignTop => vec![
+            IconPrimitive::Segment { a: [0.16, 0.18], b: [0.84, 0.18], width: 0.10 },
+            IconPrimitive::Segment { a: [0.34, 0.32], b: [0.34, 0.82], width: 0.16 },
+            IconPrimitive::Segment { a: [0.66, 0.32], b: [0.66, 0.64], width: 0.16 },
+        ],
+        IconId::AlignCenterV => vec![
+            IconPrimitive::Segment { a: [0.14, 0.50], b: [0.86, 0.50], width: 0.09 },
+            IconPrimitive::Segment { a: [0.34, 0.20], b: [0.34, 0.80], width: 0.16 },
+            IconPrimitive::Segment { a: [0.66, 0.30], b: [0.66, 0.70], width: 0.16 },
+        ],
+        IconId::AlignBottom => vec![
+            IconPrimitive::Segment { a: [0.16, 0.82], b: [0.84, 0.82], width: 0.10 },
+            IconPrimitive::Segment { a: [0.34, 0.18], b: [0.34, 0.68], width: 0.16 },
+            IconPrimitive::Segment { a: [0.66, 0.36], b: [0.66, 0.68], width: 0.16 },
+        ],
+        IconId::DistributeH => vec![
+            IconPrimitive::Segment { a: [0.22, 0.18], b: [0.22, 0.82], width: 0.09 },
+            IconPrimitive::Segment { a: [0.78, 0.18], b: [0.78, 0.82], width: 0.09 },
+            IconPrimitive::Segment { a: [0.50, 0.30], b: [0.50, 0.70], width: 0.18 },
+        ],
+        IconId::DistributeV => vec![
+            IconPrimitive::Segment { a: [0.18, 0.22], b: [0.82, 0.22], width: 0.09 },
+            IconPrimitive::Segment { a: [0.18, 0.78], b: [0.82, 0.78], width: 0.09 },
+            IconPrimitive::Segment { a: [0.30, 0.50], b: [0.70, 0.50], width: 0.18 },
+        ],
+        IconId::FlipV => vec![
+            IconPrimitive::Segment { a: [0.16, 0.50], b: [0.84, 0.50], width: 0.08 },
+            IconPrimitive::TriangleFill { a: [0.50, 0.18], b: [0.26, 0.40], c: [0.74, 0.40] },
+            IconPrimitive::Segment { a: [0.26, 0.60], b: [0.50, 0.82], width: 0.08 },
+            IconPrimitive::Segment { a: [0.50, 0.82], b: [0.74, 0.60], width: 0.08 },
+            IconPrimitive::Segment { a: [0.26, 0.60], b: [0.74, 0.60], width: 0.08 },
+        ],
+        IconId::Plus => vec![
+            IconPrimitive::Segment { a: [0.22, 0.50], b: [0.78, 0.50], width: 0.11 },
+            IconPrimitive::Segment { a: [0.50, 0.22], b: [0.50, 0.78], width: 0.11 },
+        ],
+        IconId::Minus => vec![IconPrimitive::Segment { a: [0.22, 0.50], b: [0.78, 0.50], width: 0.11 }],
         _ => vec![IconPrimitive::CircleStroke { center: [0.50, 0.50], radius: 0.26, width: w }],
     }
 }

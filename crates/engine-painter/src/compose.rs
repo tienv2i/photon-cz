@@ -51,7 +51,7 @@ impl<'a> RegionCtx<'a> {
 }
 
 /// Flattens an arbitrary slice of layers bottom-to-top into straight-alpha `size` RGBA8 bytes.
-pub(crate) fn flatten_slice(size: crate::geom::PixelSize, layers: &[LayerNode]) -> Vec<u8> {
+pub fn flatten_slice(size: crate::geom::PixelSize, layers: &[LayerNode]) -> Vec<u8> {
     let w = size.width;
     let h = size.height;
     let mut canvas = vec![0u8; (w as usize).saturating_mul(h as usize).saturating_mul(4)];
@@ -572,6 +572,40 @@ fn composite_local_rgba(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn composite_tile_normal_opaque(
+    tile: &[u8],
+    tile_left: i32,
+    tile_top: i32,
+    ix0: i32,
+    iy0: i32,
+    ix1: i32,
+    iy1: i32,
+    doc_width: usize,
+    backdrop: &mut [u8],
+) {
+    for wy in iy0..iy1 {
+        let row_tile = (wy - tile_top) as usize * TILE_SIZE;
+        let row_doc = (wy as usize) * doc_width;
+        for wx in ix0..ix1 {
+            let si = (row_tile + (wx - tile_left) as usize) * 4;
+            let sa = tile[si + 3];
+            if sa == 0 {
+                continue;
+            }
+            let di = (row_doc + wx as usize) * 4;
+            if sa == 255 {
+                backdrop[di..di + 4].copy_from_slice(&tile[si..si + 4]);
+            } else {
+                let src = [tile[si], tile[si + 1], tile[si + 2], sa];
+                let dst = [backdrop[di], backdrop[di + 1], backdrop[di + 2], backdrop[di + 3]];
+                let blended = composite_u8(BlendMode::Normal, dst, src, 1.0, wx as u32, wy as u32);
+                backdrop[di..di + 4].copy_from_slice(&blended);
+            }
+        }
+    }
+}
+
 fn composite_surface_region(
     surface: &TiledSurface,
     mode: BlendMode,
@@ -581,38 +615,63 @@ fn composite_surface_region(
     backdrop: &mut [u8],
 ) {
     let tile_side = TILE_SIZE as i32;
-    for (&(tx, ty), tile) in surface.tiles() {
-        let tile_left = tx * tile_side;
+    let fast_normal = mode == BlendMode::Normal && opacity >= 1.0 - 1e-6 && mask.is_none() && ctx.clip_alpha.is_none();
+    let tx0 = ctx.region.x0.div_euclid(tile_side);
+    let ty0 = ctx.region.y0.div_euclid(tile_side);
+    let tx1 = (ctx.region.x1 - 1).div_euclid(tile_side);
+    let ty1 = (ctx.region.y1 - 1).div_euclid(tile_side);
+    if tx0 > tx1 || ty0 > ty1 {
+        return;
+    }
+    for ty in ty0..=ty1 {
         let tile_top = ty * tile_side;
-        let ix0 = tile_left.max(ctx.region.x0);
         let iy0 = tile_top.max(ctx.region.y0);
-        let ix1 = (tile_left + tile_side).min(ctx.region.x1);
         let iy1 = (tile_top + tile_side).min(ctx.region.y1);
-        if ix0 >= ix1 || iy0 >= iy1 {
-            continue;
-        }
-        for wy in iy0..iy1 {
-            let ly = (wy - tile_top) as usize;
-            let row_tile = ly * TILE_SIZE;
-            let row_doc = (wy as usize) * (ctx.doc_width as usize);
-            for wx in ix0..ix1 {
-                let lx = (wx - tile_left) as usize;
-                let si = (row_tile + lx) * 4;
-                let sa = tile[si + 3];
-                if sa == 0 {
-                    continue;
+        for tx in tx0..=tx1 {
+            let Some(tile) = surface.tile(tx, ty) else {
+                continue;
+            };
+            let tile_left = tx * tile_side;
+            let ix0 = tile_left.max(ctx.region.x0);
+            let ix1 = (tile_left + tile_side).min(ctx.region.x1);
+            if ix0 >= ix1 || iy0 >= iy1 {
+                continue;
+            }
+            if fast_normal {
+                composite_tile_normal_opaque(
+                    tile,
+                    tile_left,
+                    tile_top,
+                    ix0,
+                    iy0,
+                    ix1,
+                    iy1,
+                    ctx.doc_width as usize,
+                    backdrop,
+                );
+                continue;
+            }
+            for wy in iy0..iy1 {
+                let row_tile = (wy - tile_top) as usize * TILE_SIZE;
+                let row_doc = (wy as usize) * (ctx.doc_width as usize);
+                for wx in ix0..ix1 {
+                    let si = (row_tile + (wx - tile_left) as usize) * 4;
+                    let sa = tile[si + 3];
+                    if sa == 0 {
+                        continue;
+                    }
+                    let ma = mask.map_or(255u8, |m| m.effective_alpha(wx, wy));
+                    let ca = ctx.clip_at(wx, wy);
+                    let eff_a = scale_u8_u8(scale_u8_u8(sa, ma), ca);
+                    if eff_a == 0 {
+                        continue;
+                    }
+                    let src = [tile[si], tile[si + 1], tile[si + 2], eff_a];
+                    let di = (row_doc + wx as usize) * 4;
+                    let dst = [backdrop[di], backdrop[di + 1], backdrop[di + 2], backdrop[di + 3]];
+                    let blended = composite_u8(mode, dst, src, opacity, wx as u32, wy as u32);
+                    backdrop[di..di + 4].copy_from_slice(&blended);
                 }
-                let ma = mask.map_or(255u8, |m| m.effective_alpha(wx, wy));
-                let ca = ctx.clip_at(wx, wy);
-                let eff_a = scale_u8_u8(scale_u8_u8(sa, ma), ca);
-                if eff_a == 0 {
-                    continue;
-                }
-                let src = [tile[si], tile[si + 1], tile[si + 2], eff_a];
-                let di = (row_doc + wx as usize) * 4;
-                let dst = [backdrop[di], backdrop[di + 1], backdrop[di + 2], backdrop[di + 3]];
-                let blended = composite_u8(mode, dst, src, opacity, wx as u32, wy as u32);
-                backdrop[di..di + 4].copy_from_slice(&blended);
             }
         }
     }

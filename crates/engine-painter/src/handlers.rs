@@ -2,13 +2,15 @@
 
 use std::path::Path;
 
-use photon_cz_engine_core::{EngineError, Result, Session};
-use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, Rgba8};
+use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_cz_engine_ui::{
+    ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, Rgba8, UiState,
+};
 use serde_json::{Value, json};
 
 use crate::color::BlendMode;
 use crate::compose::flatten_document;
-use crate::doc::{CanvasAnchor, ColorMode, PainterDocumentSlot};
+use crate::doc::{CanvasAnchor, CloseScope, ColorMode, PainterDocumentSlot, PendingUnsavedClose};
 use crate::io::{open_document_from_path, save_document_to_path};
 use crate::new_doc::{DocBgMode, DocBgPreset, NewDocumentDraft};
 use crate::retouch::{BlurBrushMode, RetouchState, ToneMode};
@@ -117,6 +119,7 @@ pub fn handle_doc_export(session: &mut Session, args: &Value) -> Result<Value> {
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| invalid("painter.doc.export", "missing `path` string"))?;
     let quality = args.get("quality").and_then(Value::as_u64).unwrap_or(92).clamp(1, 100) as u8;
+    let mark_saved = args.get("mark_saved").and_then(Value::as_bool).unwrap_or(false);
 
     let report = {
         let slot = session.slot::<PainterDocumentSlot>()?;
@@ -126,13 +129,15 @@ pub fn handle_doc_export(session: &mut Session, args: &Value) -> Result<Value> {
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     slot.record_recent(Path::new(&report.path));
     if let Some(doc) = slot.active_doc_mut()
-        && report.format == "ora"
+        && (report.format == "ora" || mark_saved)
     {
-        doc.file_path = Some(report.path.clone());
-        if doc.title.starts_with("Untitled")
-            && let Some(stem) = Path::new(&report.path).file_name().and_then(|n| n.to_str())
-        {
-            doc.title = stem.to_string();
+        if report.format == "ora" || doc.file_path.is_none() {
+            doc.file_path = Some(report.path.clone());
+            if doc.title.starts_with("Untitled")
+                && let Some(stem) = Path::new(&report.path).file_name().and_then(|n| n.to_str())
+            {
+                doc.title = stem.to_string();
+            }
         }
         doc.dirty = false;
     }
@@ -167,29 +172,164 @@ fn clear_path_selection_state(session: &mut Session) {
     }
 }
 
-pub fn handle_doc_close(session: &mut Session, args: &Value) -> Result<Value> {
-    let id = args.get("id").and_then(Value::as_u64);
+fn ui_tr(session: &Session, key: &str, fallback: &str) -> String {
+    session.slot::<UiState>().map_or_else(|_| fallback.to_string(), |ui| ui.tr(key))
+}
+
+fn open_unsaved_dialog(session: &mut Session, dirty: &[(u64, String)]) -> Result<()> {
+    if let Ok(ui) = session.slot_mut::<UiState>() {
+        ui.dialogs.retain(|d| d.kind != "painter.unsaved");
+    }
+    let (field_specs, fields) = if dirty.len() == 1 {
+        let doc_title = dirty[0].1.clone();
+        let msg = ui_tr(session, "painter.unsaved.single_msg", "Save changes before closing?");
+        let specs = vec![
+            DialogFieldSpec {
+                key: "doc".to_string(),
+                label: "Document".to_string(),
+                label_key: Some("painter.unsaved.doc_label".to_string()),
+                kind: DialogFieldKind::Info,
+                disabled: false,
+            },
+            DialogFieldSpec {
+                key: "message".to_string(),
+                label: String::new(),
+                label_key: None,
+                kind: DialogFieldKind::Info,
+                disabled: false,
+            },
+        ];
+        (specs, json!({ "doc": doc_title, "message": msg }))
+    } else {
+        let names = dirty.iter().take(4).map(|(_, t)| t.as_str()).collect::<Vec<_>>().join(", ");
+        let suffix = if dirty.len() > 4 { ", …" } else { "" };
+        let summary = format!("{} ({names}{suffix})", dirty.len());
+        let msg = ui_tr(session, "painter.unsaved.multi_msg", "Save changes to unsaved documents before closing?");
+        let specs = vec![
+            DialogFieldSpec {
+                key: "docs".to_string(),
+                label: "Unsaved Documents".to_string(),
+                label_key: Some("painter.unsaved.count_label".to_string()),
+                kind: DialogFieldKind::Info,
+                disabled: false,
+            },
+            DialogFieldSpec {
+                key: "message".to_string(),
+                label: String::new(),
+                label_key: None,
+                kind: DialogFieldKind::Info,
+                disabled: false,
+            },
+        ];
+        (specs, json!({ "docs": summary, "message": msg }))
+    };
+    let buttons = vec![
+        DialogButton {
+            id: "discard".to_string(),
+            label: "Don't Save".to_string(),
+            label_key: Some("painter.unsaved.discard".to_string()),
+            command_id: "painter.doc.unsavedResolve".to_string(),
+            params: json!({ "action": "discard" }),
+            use_dialog_fields: false,
+            close_on_success: true,
+            variant: ButtonVariant::Danger,
+            slot: DialogButtonSlot::Left,
+        },
+        DialogButton {
+            id: "cancel".to_string(),
+            label: "Cancel".to_string(),
+            label_key: Some("ui.button.cancel".to_string()),
+            command_id: "painter.doc.unsavedCancel".to_string(),
+            params: json!({}),
+            use_dialog_fields: false,
+            close_on_success: true,
+            variant: ButtonVariant::Secondary,
+            slot: DialogButtonSlot::Right,
+        },
+        DialogButton {
+            id: "save".to_string(),
+            label: "Save".to_string(),
+            label_key: Some("painter.unsaved.save".to_string()),
+            command_id: "painter.doc.unsavedResolve".to_string(),
+            params: json!({ "action": "save" }),
+            use_dialog_fields: false,
+            close_on_success: true,
+            variant: ButtonVariant::Primary,
+            slot: DialogButtonSlot::Right,
+        },
+    ];
+    session.execute(CommandInvocation::new(
+        "ui.dialog.open",
+        json!({
+            "kind": "painter.unsaved",
+            "title": "Unsaved Changes",
+            "title_key": "painter.unsaved.title",
+            "confirm_command": "painter.doc.unsavedResolve",
+            "cancel_command": "painter.doc.unsavedCancel",
+            "fields": fields,
+            "field_specs": field_specs,
+            "buttons": buttons,
+        }),
+    ))?;
+    Ok(())
+}
+
+fn maybe_close_or_prompt(
+    session: &mut Session,
+    scope: CloseScope,
+    args: &Value,
+    bool_closed_result: bool,
+) -> Result<Value> {
+    let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+    let for_app_exit = args.get("for_app_exit").and_then(Value::as_bool).unwrap_or(false);
+    let clear_paths = matches!(scope, CloseScope::Single(_) | CloseScope::All);
+    let (dirty, splash_open, active_id) = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        (slot.dirty_targets_for_scope(&scope), slot.splash_open, slot.active_id)
+    };
+    if !force && !dirty.is_empty() {
+        let queue = dirty.iter().map(|(id, _)| *id).collect();
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        slot.pending_unsaved =
+            Some(PendingUnsavedClose { scope, queue, closed_count: 0, needs_save_dialog: false, for_app_exit });
+        open_unsaved_dialog(session, &dirty)?;
+        return Ok(json!({
+            "closed": if bool_closed_result { json!(false) } else { json!(0) },
+            "prompted": true,
+            "dirty_count": dirty.len(),
+            "splash_open": splash_open,
+            "active_id": active_id,
+        }));
+    }
     let res = {
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
-        let closed = slot.close_by_id(id);
-        json!({ "closed": closed, "splash_open": slot.splash_open, "active_id": slot.active_id })
+        slot.pending_unsaved = None;
+        let closed = slot.close_by_scope(&scope);
+        json!({
+            "closed": if bool_closed_result { json!(closed > 0) } else { json!(closed) },
+            "splash_open": slot.splash_open,
+            "active_id": slot.active_id,
+        })
     };
-    clear_path_selection_state(session);
+    if clear_paths {
+        clear_path_selection_state(session);
+    }
     Ok(res)
+}
+
+pub fn handle_doc_close(session: &mut Session, args: &Value) -> Result<Value> {
+    let id = args.get("id").and_then(Value::as_u64);
+    maybe_close_or_prompt(session, CloseScope::Single(id), args, true)
 }
 
 pub fn handle_doc_close_others(session: &mut Session, args: &Value) -> Result<Value> {
     let id = args.get("id").and_then(Value::as_u64);
-    let slot = session.slot_mut::<PainterDocumentSlot>()?;
-    let closed = slot.close_others(id);
-    Ok(json!({ "closed": closed, "splash_open": slot.splash_open, "active_id": slot.active_id }))
+    maybe_close_or_prompt(session, CloseScope::Others(id), args, false)
 }
 
 pub fn handle_doc_close_right(session: &mut Session, args: &Value) -> Result<Value> {
     let id = args.get("id").and_then(Value::as_u64);
-    let slot = session.slot_mut::<PainterDocumentSlot>()?;
-    let closed = slot.close_to_right(id);
-    Ok(json!({ "closed": closed, "splash_open": slot.splash_open, "active_id": slot.active_id }))
+    maybe_close_or_prompt(session, CloseScope::Right(id), args, false)
 }
 
 pub fn handle_doc_close_saved(session: &mut Session, _args: &Value) -> Result<Value> {
@@ -198,14 +338,135 @@ pub fn handle_doc_close_saved(session: &mut Session, _args: &Value) -> Result<Va
     Ok(json!({ "closed": closed, "splash_open": slot.splash_open, "active_id": slot.active_id }))
 }
 
-pub fn handle_doc_close_all(session: &mut Session, _args: &Value) -> Result<Value> {
-    let res = {
-        let slot = session.slot_mut::<PainterDocumentSlot>()?;
-        let closed = slot.close_all();
-        json!({ "closed": closed, "splash_open": slot.splash_open, "active_id": slot.active_id })
+pub fn handle_doc_close_all(session: &mut Session, args: &Value) -> Result<Value> {
+    maybe_close_or_prompt(session, CloseScope::All, args, false)
+}
+
+fn process_unsaved_save_item(slot: &mut PainterDocumentSlot, doc_id: u64) -> Result<Option<u64>> {
+    let Some((is_dirty, existing_path)) =
+        slot.documents.iter().find(|d| d.id == doc_id).map(|d| (d.dirty, d.file_path.clone()))
+    else {
+        return Ok(None);
     };
-    clear_path_selection_state(session);
-    Ok(res)
+    if !is_dirty {
+        if slot.close_by_id(Some(doc_id))
+            && let Some(p) = slot.pending_unsaved.as_mut()
+        {
+            p.closed_count += 1;
+        }
+        return Ok(None);
+    }
+    if let Some(path_str) = existing_path {
+        let doc = slot
+            .documents
+            .iter_mut()
+            .find(|d| d.id == doc_id)
+            .ok_or_else(|| EngineError::Failed("pending document disappeared".to_string()))?;
+        let report = save_document_to_path(doc, Path::new(&path_str), 92)?;
+        doc.dirty = false;
+        slot.record_recent(Path::new(&report.path));
+        if slot.close_by_id(Some(doc_id))
+            && let Some(p) = slot.pending_unsaved.as_mut()
+        {
+            p.closed_count += 1;
+        }
+        return Ok(None);
+    }
+    slot.select_document(doc_id);
+    if let Some(p) = slot.pending_unsaved.as_mut() {
+        p.needs_save_dialog = true;
+    }
+    Ok(Some(doc_id))
+}
+
+fn resolve_unsaved_save_queue(session: &mut Session) -> Result<Value> {
+    let (pending, splash_open, active_id) = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let Some(p) = slot.pending_unsaved.as_mut() else {
+            return Err(EngineError::Failed("no pending unsaved-changes close operation".to_string()));
+        };
+        p.needs_save_dialog = false;
+        while let Some(doc_id) = slot.pending_unsaved.as_ref().and_then(|p| p.queue.first().copied()) {
+            if let Some(needs_path_id) = process_unsaved_save_item(slot, doc_id)? {
+                return Ok(json!({
+                    "resolved": false,
+                    "action": "save",
+                    "needs_save_path": true,
+                    "doc_id": needs_path_id,
+                    "active_id": slot.active_id,
+                }));
+            }
+            if let Some(p) = slot.pending_unsaved.as_mut() {
+                p.queue.remove(0);
+            }
+        }
+        let pending = slot
+            .pending_unsaved
+            .take()
+            .ok_or_else(|| EngineError::Failed("pending unsaved state missing".to_string()))?;
+        let extra = slot.close_by_scope(&pending.scope);
+        let mut completed = pending;
+        completed.closed_count += extra;
+        (completed, slot.splash_open, slot.active_id)
+    };
+    if matches!(pending.scope, CloseScope::Single(_) | CloseScope::All) {
+        clear_path_selection_state(session);
+    }
+    Ok(json!({
+        "resolved": true,
+        "action": "save",
+        "closed": pending.closed_count,
+        "splash_open": splash_open,
+        "active_id": active_id,
+    }))
+}
+
+pub fn handle_doc_unsaved_resolve(session: &mut Session, args: &Value) -> Result<Value> {
+    let action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("painter.doc.unsavedResolve", "missing `action`"))?;
+    match action {
+        "discard" => {
+            let (closed, splash_open, active_id, should_clear) = {
+                let slot = session.slot_mut::<PainterDocumentSlot>()?;
+                let pending = slot
+                    .pending_unsaved
+                    .take()
+                    .ok_or_else(|| EngineError::Failed("no pending unsaved-changes close operation".to_string()))?;
+                let clear = matches!(pending.scope, CloseScope::Single(_) | CloseScope::All);
+                let closed = slot.close_by_scope(&pending.scope);
+                (closed, slot.splash_open, slot.active_id, clear)
+            };
+            if should_clear {
+                clear_path_selection_state(session);
+            }
+            Ok(json!({
+                "resolved": true,
+                "action": "discard",
+                "closed": closed,
+                "splash_open": splash_open,
+                "active_id": active_id,
+            }))
+        }
+        "save" => resolve_unsaved_save_queue(session),
+        other => Err(invalid("painter.doc.unsavedResolve", format!("unsupported action `{other}`"))),
+    }
+}
+
+pub fn handle_doc_unsaved_cancel(session: &mut Session, _args: &Value) -> Result<Value> {
+    let had_pending = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        slot.pending_unsaved.take().is_some()
+    };
+    if let Ok(ui) = session.slot_mut::<UiState>() {
+        let before = ui.dialogs.len();
+        ui.dialogs.retain(|d| d.kind != "painter.unsaved");
+        if ui.dialogs.len() != before {
+            ui.bump_revision();
+        }
+    }
+    Ok(json!({ "cancelled": true, "had_pending": had_pending }))
 }
 
 pub fn handle_doc_select(session: &mut Session, args: &Value) -> Result<Value> {

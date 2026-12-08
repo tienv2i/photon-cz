@@ -122,6 +122,7 @@ pub struct PainterSnapshot {
     pub has_floating_selection: bool,
     pub move_auto_select: bool,
     pub move_show_transform_box_uv: Option<[f32; 4]>,
+    pub fit_zoom_hint: f32,
     pub guides: Vec<StageGuide>,
 }
 
@@ -242,6 +243,7 @@ impl Default for PainterSnapshot {
             has_floating_selection: false,
             move_auto_select: true,
             move_show_transform_box_uv: None,
+            fit_zoom_hint: 1.0,
             guides: Vec::new(),
         }
     }
@@ -273,8 +275,7 @@ impl PainterSnapshot {
                 move_transformable: doc.move_layer_ids().len() == 1
                     && doc.edit_target != photon_cz_engine::LayerEditTarget::Mask
                     && doc.active_layer().is_some_and(|layer| layer.visible && !layer.locked)
-                    && matches!(active_kind, Some(LayerKind::Raster(_) | LayerKind::Vector(_) | LayerKind::Text(_)))
-                    && (doc.selection.is_none() || !matches!(active_kind, Some(LayerKind::Raster(_)))),
+                    && matches!(active_kind, Some(LayerKind::Raster(_) | LayerKind::Vector(_) | LayerKind::Text(_))),
                 move_layer_count: doc.move_layer_ids().iter().filter(|&&id| doc.layer(id).is_some()).count(),
                 layer_count: doc.layers.len(),
                 active_layer_name: doc.active_layer().map_or_else(|| "-".to_string(), |l| l.name.clone()),
@@ -596,7 +597,14 @@ impl PainterSnapshot {
             && ws.active_tool == PainterTool::Move
             && ws.active_transform.is_none()
         {
-            docs.active_doc().and_then(photon_cz_engine::painter::move_ops::active_layer_bounds_uv)
+            docs.active_doc().and_then(|d| {
+                let is_raster = d.active_layer().is_some_and(|l| matches!(l.kind, LayerKind::Raster(_)));
+                if is_raster && let Some(sel_bounds) = d.selection.as_ref().and_then(|s| s.bounds()) {
+                    Some(photon_cz_engine::painter::move_ops::layer_bounds_uv(d, sel_bounds))
+                } else {
+                    photon_cz_engine::painter::move_ops::active_layer_bounds_uv(d)
+                }
+            })
         } else {
             None
         };
@@ -682,12 +690,36 @@ impl PainterSnapshot {
                 && ws.active_float.as_ref().is_some_and(|f| Some(f.doc_id) == docs.active_id),
             move_auto_select: ws.move_auto_select,
             move_show_transform_box_uv,
+            fit_zoom_hint: 1.0,
             guides,
         }
     }
 
     pub fn window_title(&self) -> String {
         self.window_title.clone()
+    }
+
+    pub fn apply_fit_zoom(&mut self, stage_size: iced::Size, guard: &photon_cz_engine::Session) {
+        let Some(doc) = self.active_doc.as_ref() else {
+            return;
+        };
+        let w = doc.width.max(1) as f32;
+        let h = doc.height.max(1) as f32;
+        let pad_w = (stage_size.width - 32.0).max(64.0);
+        let pad_h = (stage_size.height - 32.0).max(64.0);
+        self.fit_zoom_hint = (pad_w / w).min(pad_h / h).clamp(0.05, 4.0);
+        if doc.zoom_override.is_none()
+            && let Some(overlay) = self.transform_overlay.as_mut()
+            && let Ok(ws) = guard.slot::<PainterState>()
+            && let Some(sess) = ws.active_transform.as_ref()
+            && sess.doc_id == doc.id
+        {
+            let zoom = f64::from(self.fit_zoom_hint).max(0.1);
+            let rot_offset = (24.0 / zoom).clamp(12.0, 96.0);
+            let rotate_doc = sess.rotation_handle_pos(rot_offset);
+            overlay.overlay_uv.rotate_handle_uv =
+                [(rotate_doc[0] / f64::from(w)) as f32, (rotate_doc[1] / f64::from(h)) as f32];
+        }
     }
 
     pub fn apply_tab_context(&mut self, menu: Option<(u64, Point)>) {
@@ -813,7 +845,7 @@ impl PainterSnapshot {
     pub(crate) fn move_transform_controls(&self) -> Option<TransformOverlaySpec> {
         let doc = self.active_doc.as_ref().filter(|doc| doc.move_transformable)?;
         let bounds = self.move_show_transform_box_uv?;
-        let zoom = doc.zoom_override.unwrap_or(1.0).max(0.1);
+        let zoom = doc.zoom_override.unwrap_or(self.fit_zoom_hint).max(0.05);
         let rotation_offset = (24.0 / zoom).clamp(12.0, 96.0) / doc.height.max(1) as f32;
         Some(TransformOverlaySpec::from_rect(bounds, rotation_offset))
     }

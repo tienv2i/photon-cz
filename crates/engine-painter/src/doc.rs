@@ -864,6 +864,23 @@ impl LazyFontCatalog {
 }
 
 /// Engine state slot owning open documents, Splash state, New Document modal state, and lazy font catalog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CloseScope {
+    Single(Option<u64>),
+    Others(Option<u64>),
+    Right(Option<u64>),
+    All,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingUnsavedClose {
+    pub scope: CloseScope,
+    pub queue: Vec<u64>,
+    pub closed_count: usize,
+    pub needs_save_dialog: bool,
+    pub for_app_exit: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PainterDocumentSlot {
     pub documents: Vec<PainterDocument>,
@@ -889,6 +906,8 @@ pub struct PainterDocumentSlot {
     pub next_user_preset_id: u64,
     #[serde(skip)]
     pub history_storage_path: Option<PathBuf>,
+    #[serde(skip)]
+    pub pending_unsaved: Option<PendingUnsavedClose>,
 }
 
 const fn default_next_preset_id() -> u64 {
@@ -914,6 +933,7 @@ impl Default for PainterDocumentSlot {
             user_presets: Vec::new(),
             next_user_preset_id: 1,
             history_storage_path: None,
+            pending_unsaved: None,
         }
     }
 }
@@ -1188,6 +1208,45 @@ impl PainterDocumentSlot {
         self.active_id = None;
         self.splash_open = true;
         closed
+    }
+
+    pub fn dirty_targets_for_scope(&self, scope: &CloseScope) -> Vec<(u64, String)> {
+        match *scope {
+            CloseScope::Single(target_id) => {
+                let Some(id) = target_id.or(self.active_id) else {
+                    return Vec::new();
+                };
+                self.documents.iter().filter(|d| d.id == id && d.dirty).map(|d| (d.id, d.title.clone())).collect()
+            }
+            CloseScope::Others(keep_id) => {
+                let Some(keep) = keep_id.or(self.active_id) else {
+                    return Vec::new();
+                };
+                if !self.documents.iter().any(|d| d.id == keep) {
+                    return Vec::new();
+                }
+                self.documents.iter().filter(|d| d.id != keep && d.dirty).map(|d| (d.id, d.title.clone())).collect()
+            }
+            CloseScope::Right(target_id) => {
+                let Some(anchor) = target_id.or(self.active_id) else {
+                    return Vec::new();
+                };
+                let Some(pos) = self.documents.iter().position(|d| d.id == anchor) else {
+                    return Vec::new();
+                };
+                self.documents.iter().skip(pos + 1).filter(|d| d.dirty).map(|d| (d.id, d.title.clone())).collect()
+            }
+            CloseScope::All => self.documents.iter().filter(|d| d.dirty).map(|d| (d.id, d.title.clone())).collect(),
+        }
+    }
+
+    pub fn close_by_scope(&mut self, scope: &CloseScope) -> usize {
+        match *scope {
+            CloseScope::Single(target_id) => usize::from(self.close_by_id(target_id)),
+            CloseScope::Others(keep_id) => self.close_others(keep_id),
+            CloseScope::Right(target_id) => self.close_to_right(target_id),
+            CloseScope::All => self.close_all(),
+        }
     }
 }
 
