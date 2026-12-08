@@ -102,7 +102,7 @@ pub use new_doc::{
     SavedDocumentPreset, built_in_presets, format_bytes_human, format_size_label, format_unit_dim,
     preset_matches_search, px_to_unit, unit_to_px,
 };
-pub use paint::{BrushParams, DEFAULT_BRUSH_SEED, StrokePoint};
+pub use paint::{BrushBlendMode, BrushParams, BrushTipShape, DEFAULT_BRUSH_SEED, StrokePoint};
 pub use quick_mask::ActiveMaskStroke;
 pub use retouch::{
     ActiveRetouchSession, BlurBrushMode, HealMode, RetouchState, RetouchStrokeConfig, RetouchToolKind, ToneMode,

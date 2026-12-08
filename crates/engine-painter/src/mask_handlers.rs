@@ -226,7 +226,7 @@ pub fn handle_layer_toggle_clipping_mask(session: &mut Session, args: &Value) ->
 // ── Layer Mask interactive stroke helpers (invoked by paint_handlers when editing a LayerMask) ──
 
 pub(crate) fn begin_layer_mask_stroke(session: &mut Session, pt: StrokePoint, params: &BrushParams) -> Result<Value> {
-    let (doc_id, layer_id, pre_mask, size) = {
+    let (doc_id, layer_id, pre_mask, size, sym, sym_c) = {
         let docs = session.slot::<PainterDocumentSlot>()?;
         let doc = docs.active_doc().ok_or_else(no_doc)?;
         let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer selected".to_string()))?;
@@ -238,9 +238,9 @@ pub(crate) fn begin_layer_mask_stroke(session: &mut Session, pt: StrokePoint, pa
             .mask
             .clone()
             .ok_or_else(|| EngineError::Failed(format!("layer `{}` has no layer mask", layer.name)))?;
-        (doc.id, lid, mask, doc.size)
+        (doc.id, lid, mask, doc.size, doc.symmetry_mode, doc.symmetry_center_px())
     };
-    let mut stroke = ActiveLayerMaskStroke::new(doc_id, layer_id, pre_mask, params);
+    let mut stroke = ActiveLayerMaskStroke::new(doc_id, layer_id, pre_mask, params, size, sym, sym_c);
     let (dirty, revision) = apply_layer_mask_points(session, &mut stroke, &[pt])?;
     let dabs = stroke.dab_count;
     let ws = session.slot_mut::<PainterState>()?;
@@ -286,7 +286,29 @@ pub(crate) fn move_layer_mask_stroke(session: &mut Session, pts: &[StrokePoint])
     }
 }
 
-pub(crate) fn end_layer_mask_stroke(stroke: ActiveLayerMaskStroke) -> Value {
+pub(crate) fn end_layer_mask_stroke(session: &mut Session, mut stroke: ActiveLayerMaskStroke) -> Value {
+    if let Ok(docs) = session.slot_mut::<PainterDocumentSlot>()
+        && let Some(doc) = docs.active_doc_mut().filter(|d| d.id == stroke.doc_id)
+    {
+        let size = doc.size;
+        let selection = doc.selection.clone();
+        let tail = if let Some(layer) = doc.layer_mut(stroke.layer_id)
+            && let Some(mask) = layer.mask.as_mut()
+        {
+            stroke.finish(mask, size, selection.as_ref())
+        } else {
+            PixelRect::EMPTY
+        };
+        if !tail.is_empty() {
+            doc.touch();
+            let rev = doc.revision;
+            if let Ok(ws) = session.slot_mut::<PainterState>() {
+                ws.last_dirty_doc_id = stroke.doc_id;
+                ws.last_dirty_revision = rev;
+                ws.last_dirty_rect = Some(tail);
+            }
+        }
+    }
     json!({
         "doc_id": stroke.doc_id,
         "layer_id": stroke.layer_id,
@@ -300,7 +322,7 @@ pub(crate) fn apply_layer_mask_stroke_oneshot(
     pts: &[StrokePoint],
     params: &BrushParams,
 ) -> Result<Value> {
-    let (doc_id, layer_id, pre_mask) = {
+    let (doc_id, layer_id, pre_mask, size, sym, sym_c) = {
         let docs = session.slot::<PainterDocumentSlot>()?;
         let doc = docs.active_doc().ok_or_else(no_doc)?;
         let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer selected".to_string()))?;
@@ -312,10 +334,25 @@ pub(crate) fn apply_layer_mask_stroke_oneshot(
             .mask
             .clone()
             .ok_or_else(|| EngineError::Failed(format!("layer `{}` has no layer mask", layer.name)))?;
-        (doc.id, lid, mask)
+        (doc.id, lid, mask, doc.size, doc.symmetry_mode, doc.symmetry_center_px())
     };
-    let mut stroke = ActiveLayerMaskStroke::new(doc_id, layer_id, pre_mask, params);
-    let (dirty, revision) = apply_layer_mask_points(session, &mut stroke, pts)?;
+    let mut stroke = ActiveLayerMaskStroke::new(doc_id, layer_id, pre_mask, params, size, sym, sym_c);
+    let (mut dirty, mut revision) = apply_layer_mask_points(session, &mut stroke, pts)?;
+    {
+        let docs = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc_mut().filter(|d| d.id == doc_id).ok_or_else(no_doc)?;
+        let selection = doc.selection.clone();
+        if let Some(layer) = doc.layer_mut(layer_id)
+            && let Some(mask) = layer.mask.as_mut()
+        {
+            let tail = stroke.finish(mask, size, selection.as_ref());
+            if !tail.is_empty() {
+                doc.touch();
+                dirty = dirty.union(&tail);
+                revision = doc.revision;
+            }
+        }
+    }
     let ws = session.slot_mut::<PainterState>()?;
     ws.last_dirty_doc_id = doc_id;
     ws.last_dirty_revision = revision;

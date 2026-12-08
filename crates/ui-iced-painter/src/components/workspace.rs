@@ -165,7 +165,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let quick_mask_overlay = snap.quick_mask_overlay.clone();
             let clone_source_uv = snap.clone_source_uv;
             let transform_box = snap.transform_overlay.map(|t| t.overlay_uv);
-            let brush_cursor = snap.brush_cursor;
+            let brush_cursor = if gpu.cursor_override.is_some() { None } else { snap.brush_cursor };
             let symmetry_lines_uv = snap.symmetry_lines_uv.clone();
             let symmetry_center_uv = snap.symmetry_center_uv;
             let show_rulers = snap.show_rulers;

@@ -251,6 +251,20 @@ impl PainterApp {
         self.refresh_snapshot();
     }
 
+    /// Hot-path command execution for interactive stroke/retouch moves: updates only dirty GPU tiles
+    /// without rebuilding menus, sidebar, layer thumbnails, or histogram on every pointer event.
+    pub(crate) fn exec_stroke_move(&mut self, control_id: &str, cmd: CommandInvocation) {
+        if let Ok(mut guard) = self.session.lock() {
+            let src = CommandSource::Gui { window_id: "win:1".to_string(), control_id: control_id.to_string() };
+            if let Err(err) = guard.execute_from(src, cmd) {
+                self.status_message = Some(err.to_string());
+            } else {
+                self.status_message = None;
+            }
+        }
+        crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
+    }
+
     pub(crate) fn refresh_snapshot(&mut self) {
         let prev_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
         self.snapshot = sync_snapshot_with_cache(

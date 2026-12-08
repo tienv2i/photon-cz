@@ -42,6 +42,111 @@ impl StrokePoint {
     }
 }
 
+/// Procedural brush tip geometry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrushTipShape {
+    #[default]
+    Round,
+    Square,
+    SoftStar,
+    Chalk,
+}
+
+impl BrushTipShape {
+    pub const ALL: [Self; 4] = [Self::Round, Self::Square, Self::SoftStar, Self::Chalk];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Round => "round",
+            Self::Square => "square",
+            Self::SoftStar => "soft_star",
+            Self::Chalk => "chalk",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "round" => Some(Self::Round),
+            "square" => Some(Self::Square),
+            "soft_star" | "star" => Some(Self::SoftStar),
+            "chalk" => Some(Self::Chalk),
+            _ => None,
+        }
+    }
+}
+
+/// Brush stroke blend mode (includes `Behind` and `Clear` painting modes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrushBlendMode {
+    #[default]
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    Darken,
+    Lighten,
+    SoftLight,
+    Behind,
+    Clear,
+}
+
+impl BrushBlendMode {
+    pub const ALL: [Self; 9] = [
+        Self::Normal,
+        Self::Multiply,
+        Self::Screen,
+        Self::Overlay,
+        Self::Darken,
+        Self::Lighten,
+        Self::SoftLight,
+        Self::Behind,
+        Self::Clear,
+    ];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Multiply => "multiply",
+            Self::Screen => "screen",
+            Self::Overlay => "overlay",
+            Self::Darken => "darken",
+            Self::Lighten => "lighten",
+            Self::SoftLight => "soft_light",
+            Self::Behind => "behind",
+            Self::Clear => "clear",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "normal" => Some(Self::Normal),
+            "multiply" => Some(Self::Multiply),
+            "screen" => Some(Self::Screen),
+            "overlay" => Some(Self::Overlay),
+            "darken" => Some(Self::Darken),
+            "lighten" => Some(Self::Lighten),
+            "soft_light" | "softlight" => Some(Self::SoftLight),
+            "behind" => Some(Self::Behind),
+            "clear" => Some(Self::Clear),
+            _ => None,
+        }
+    }
+
+    const fn to_layer_blend(self) -> BlendMode {
+        match self {
+            Self::Normal | Self::Behind | Self::Clear => BlendMode::Normal,
+            Self::Multiply => BlendMode::Multiply,
+            Self::Screen => BlendMode::Screen,
+            Self::Overlay => BlendMode::Overlay,
+            Self::Darken => BlendMode::Darken,
+            Self::Lighten => BlendMode::Lighten,
+            Self::SoftLight => BlendMode::SoftLight,
+        }
+    }
+}
+
 /// Normalized brush/eraser configuration (`opacity`/`flow`/`hardness` in `0.0..=1.0`).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BrushParams {
@@ -52,6 +157,10 @@ pub struct BrushParams {
     pub spacing: f32,
     pub color: Rgba8,
     pub erase: bool,
+    #[serde(default)]
+    pub tip_shape: BrushTipShape,
+    #[serde(default)]
+    pub blend_mode: BrushBlendMode,
     #[serde(default)]
     pub angle_deg: f32,
     #[serde(default = "default_roundness")]
@@ -91,9 +200,11 @@ impl Default for BrushParams {
             hardness: 0.8,
             opacity: 1.0,
             flow: 1.0,
-            spacing: 0.25,
+            spacing: 0.05,
             color: Rgba8::rgb(0, 0, 0),
             erase: false,
+            tip_shape: BrushTipShape::Round,
+            blend_mode: BrushBlendMode::Normal,
             angle_deg: 0.0,
             roundness: 1.0,
             scatter: 0.0,
@@ -114,9 +225,11 @@ impl BrushParams {
             hardness: if self.hardness.is_finite() { self.hardness.clamp(0.0, 1.0) } else { 0.8 },
             opacity: if self.opacity.is_finite() { self.opacity.clamp(0.0, 1.0) } else { 1.0 },
             flow: if self.flow.is_finite() { self.flow.clamp(0.01, 1.0) } else { 1.0 },
-            spacing: if self.spacing.is_finite() { self.spacing.clamp(0.05, 5.0) } else { 0.25 },
+            spacing: if self.spacing.is_finite() { self.spacing.clamp(0.01, 5.0) } else { 0.05 },
             color: self.color,
             erase: self.erase,
+            tip_shape: self.tip_shape,
+            blend_mode: self.blend_mode,
             angle_deg: if self.angle_deg.is_finite() { crate::doc::normalize_deg(self.angle_deg) } else { 0.0 },
             roundness: if self.roundness.is_finite() { self.roundness.clamp(0.1, 1.0) } else { 1.0 },
             scatter: if self.scatter.is_finite() { self.scatter.clamp(0.0, 100.0) } else { 0.0 },
@@ -165,6 +278,7 @@ struct DabStamp {
     angle_rad: f32,
     hardness: f32,
     flow: f32,
+    tip_shape: BrushTipShape,
 }
 
 /// Incremental distance walker emitting evenly spaced dabs along input segments.
@@ -255,30 +369,44 @@ impl CoverageBuffer {
         let (cx, cy) = (stamp.x as f32, stamp.y as f32);
         let (sin_a, cos_a) = stamp.angle_rad.sin_cos();
         let inv_roundness = 1.0 / roundness;
-        let shape = EllipticalDab { radius, inv_roundness, cos_a, sin_a, hardness: stamp.hardness, small };
+        let shape = EllipticalDab {
+            radius,
+            inv_roundness,
+            cos_a,
+            sin_a,
+            hardness: stamp.hardness,
+            small,
+            tip_shape: stamp.tip_shape,
+        };
 
-        for wy in y0..y1 {
-            let py = wy as f32 + 0.5;
-            let ty = wy.div_euclid(COV_TILE);
-            let ly = wy.rem_euclid(COV_TILE) as usize;
-            let mut cur_tx = i32::MIN;
-            let mut cur_row_off = 0usize;
-            for wx in x0..x1 {
-                let tx = wx.div_euclid(COV_TILE);
-                if tx != cur_tx {
-                    cur_tx = tx;
-                    cur_row_off = ly * COV_TILE as usize;
-                }
-                let px = wx as f32 + 0.5;
-                let alpha = shape.alpha_at(px - cx, py - cy);
-                if alpha <= 1e-4 {
-                    continue;
-                }
-                let lx = wx.rem_euclid(COV_TILE) as usize;
+        // Hoist BTreeMap tile lookup outside inner pixel loop (`O(tiles)` instead of `O(pixels)`).
+        let tx0 = x0.div_euclid(COV_TILE);
+        let ty0 = y0.div_euclid(COV_TILE);
+        let tx1 = (x1 - 1).div_euclid(COV_TILE);
+        let ty1 = (y1 - 1).div_euclid(COV_TILE);
+        for ty in ty0..=ty1 {
+            let tile_y0 = (ty * COV_TILE).max(y0);
+            let tile_y1 = ((ty + 1) * COV_TILE).min(y1);
+            for tx in tx0..=tx1 {
+                let tile_x0 = (tx * COV_TILE).max(x0);
+                let tile_x1 = ((tx + 1) * COV_TILE).min(x1);
                 let tile = self.tiles.entry((tx, ty)).or_insert_with(|| vec![0.0; COV_LEN]);
-                let cell = &mut tile[cur_row_off + lx];
-                let dab_val = alpha * flow;
-                *cell = (*cell + dab_val * (1.0 - *cell)).min(1.0);
+                for wy in tile_y0..tile_y1 {
+                    let py = wy as f32 + 0.5;
+                    let dy = py - cy;
+                    let row_off = (wy - ty * COV_TILE) as usize * COV_TILE as usize;
+                    for wx in tile_x0..tile_x1 {
+                        let px = wx as f32 + 0.5;
+                        let alpha = shape.alpha_at(px - cx, dy, wx, wy);
+                        if alpha <= 1e-4 {
+                            continue;
+                        }
+                        let lx = (wx - tx * COV_TILE) as usize;
+                        let cell = &mut tile[row_off + lx];
+                        let dab_val = alpha * flow;
+                        *cell = (*cell + dab_val * (1.0 - *cell)).min(1.0);
+                    }
+                }
             }
         }
         PixelRect { x0, y0, x1, y1 }
@@ -293,47 +421,82 @@ struct EllipticalDab {
     sin_a: f32,
     hardness: f32,
     small: bool,
+    tip_shape: BrushTipShape,
 }
 
 impl EllipticalDab {
-    fn dist(self, dx: f32, dy: f32) -> f32 {
+    fn sample_one(self, dx: f32, dy: f32) -> f32 {
         let rx = dx * self.cos_a + dy * self.sin_a;
-        let ry = (-dx * self.sin_a + dy * self.cos_a) * self.inv_roundness;
-        (rx * rx + ry * ry).sqrt()
-    }
-
-    fn alpha_at(self, dx: f32, dy: f32) -> f32 {
-        if !self.small {
-            return radial_profile(self.dist(dx, dy), self.radius, self.hardness);
-        }
-        let mut sum = 0.0f32;
-        for oy in SUBPIXEL {
-            let sdy = dy + oy;
-            for ox in SUBPIXEL {
-                let sdx = dx + ox;
-                sum += radial_profile(self.dist(sdx, sdy), self.radius, self.hardness);
+        let ry = -dx * self.sin_a + dy * self.cos_a;
+        let ry_scaled = ry * self.inv_roundness;
+        match self.tip_shape {
+            BrushTipShape::Round | BrushTipShape::Chalk => {
+                let dist = (rx * rx + ry_scaled * ry_scaled).sqrt();
+                let aa_scale = if dist > 1e-4 {
+                    let nx = rx / dist;
+                    let ny = (ry_scaled / dist) * self.inv_roundness;
+                    (nx * nx + ny * ny).sqrt().max(1.0)
+                } else {
+                    1.0
+                };
+                radial_profile_aa(dist, self.radius, self.hardness, aa_scale)
+            }
+            BrushTipShape::Square => {
+                let ax = rx.abs();
+                let ay = ry_scaled.abs();
+                let (dist, aa_scale) = if ax >= ay { (ax, 1.0) } else { (ay, self.inv_roundness) };
+                radial_profile_aa(dist, self.radius, self.hardness, aa_scale)
+            }
+            BrushTipShape::SoftStar => {
+                let dist = (rx * rx + ry_scaled * ry_scaled).sqrt();
+                let angle = ry_scaled.atan2(rx);
+                let star_r = self.radius * (0.58 + 0.42 * (5.0 * angle).cos());
+                radial_profile_aa(dist, star_r.max(0.5), self.hardness, 1.0)
             }
         }
-        sum * (1.0 / 16.0)
+    }
+
+    fn alpha_at(self, dx: f32, dy: f32, wx: i32, wy: i32) -> f32 {
+        let base = if !self.small {
+            self.sample_one(dx, dy)
+        } else {
+            let mut sum = 0.0f32;
+            for oy in SUBPIXEL {
+                let sdy = dy + oy;
+                for ox in SUBPIXEL {
+                    sum += self.sample_one(dx + ox, sdy);
+                }
+            }
+            sum * (1.0 / 16.0)
+        };
+        if self.tip_shape == BrushTipShape::Chalk && base > 1e-4 { base * chalk_grain(wx, wy) } else { base }
     }
 }
 
-fn radial_profile(dist: f32, radius: f32, hardness: f32) -> f32 {
-    if dist >= radius + 0.5 {
+/// Deterministic organic chalk grain in `[0.35, 1.0]` keyed by pixel coordinate.
+fn chalk_grain(wx: i32, wy: i32) -> f32 {
+    let mut h = (wx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (wy as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h = (h ^ (h >> 30)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    let u = ((h >> 40) as u32 as f32) / ((1u32 << 24) as f32);
+    0.35 + 0.65 * u
+}
+
+/// Continuous radial falloff with centered 1px pixel-space AA across all hardness values `[0.0, 1.0]`.
+fn radial_profile_aa(dist: f32, radius: f32, hardness: f32, aa_scale: f32) -> f32 {
+    let r = radius.max(0.5);
+    let h = hardness.clamp(0.0, 1.0);
+    let aa_width = aa_scale.max(1.0);
+    let half_aa = 0.5 * aa_width;
+    let edge_out = r + half_aa;
+    if dist >= edge_out {
         return 0.0;
     }
-    if hardness >= 0.99 {
-        return (radius + 0.5 - dist).clamp(0.0, 1.0);
-    }
-    let norm = (dist / radius.max(0.5)).clamp(0.0, 1.0);
-    if norm >= 1.0 {
-        return 0.0;
-    }
-    let core = hardness.clamp(0.0, 0.99);
-    if norm <= core {
+    let inner = (r * h).min((r - half_aa).max(0.0));
+    if dist <= inner {
         return 1.0;
     }
-    let t = (norm - core) / (1.0 - core);
+    let span = (edge_out - inner).max(aa_width);
+    let t = ((dist - inner) / span).clamp(0.0, 1.0);
     0.5 * (1.0 + (t * std::f32::consts::PI).cos())
 }
 
@@ -396,8 +559,8 @@ impl ActiveStrokeSession {
         self
     }
 
-    /// Stamps `points` (filtered by [`StrokeStabilizer`]) into coverage buffer and composites only touched tiles onto `target`.
-    pub fn push_points(&mut self, points: &[StrokePoint], target: &mut TiledSurface) -> PixelRect {
+    /// Stamps `points` into coverage buffer without compositing onto a raster surface (used by masks).
+    pub fn push_points_to_coverage(&mut self, points: &[StrokePoint]) -> PixelRect {
         let mut step_dirty = PixelRect::EMPTY;
         for &raw in points {
             let smoothed = self.stabilizer.push(raw);
@@ -405,13 +568,12 @@ impl ActiveStrokeSession {
         }
         if !step_dirty.is_empty() {
             self.dirty_bounds = self.dirty_bounds.union(&step_dirty);
-            self.composite_rect(target, step_dirty);
         }
         step_dirty
     }
 
-    /// Flushes any remaining stabilizer catch-up segment at stroke end and composites touched tiles.
-    pub fn finish(&mut self, target: &mut TiledSurface) -> PixelRect {
+    /// Flushes remaining stabilizer catch-up segment into coverage buffer (used by masks).
+    pub fn finish_coverage(&mut self) -> PixelRect {
         let tail = self.stabilizer.finish();
         if tail.is_empty() {
             return PixelRect::EMPTY;
@@ -419,6 +581,28 @@ impl ActiveStrokeSession {
         let step_dirty = self.push_stabilized(&tail);
         if !step_dirty.is_empty() {
             self.dirty_bounds = self.dirty_bounds.union(&step_dirty);
+        }
+        step_dirty
+    }
+
+    /// Reads accumulated stroke coverage `[0.0, 1.0]` at document pixel `(x, y)`.
+    pub fn coverage_at(&self, x: i32, y: i32) -> f32 {
+        self.coverage.get(x, y)
+    }
+
+    /// Stamps `points` (filtered by [`StrokeStabilizer`]) into coverage buffer and composites only touched tiles onto `target`.
+    pub fn push_points(&mut self, points: &[StrokePoint], target: &mut TiledSurface) -> PixelRect {
+        let step_dirty = self.push_points_to_coverage(points);
+        if !step_dirty.is_empty() {
+            self.composite_rect(target, step_dirty);
+        }
+        step_dirty
+    }
+
+    /// Flushes any remaining stabilizer catch-up segment at stroke end and composites touched tiles.
+    pub fn finish(&mut self, target: &mut TiledSurface) -> PixelRect {
+        let step_dirty = self.finish_coverage();
+        if !step_dirty.is_empty() {
             self.composite_rect(target, step_dirty);
         }
         step_dirty
@@ -474,6 +658,7 @@ impl ActiveStrokeSession {
                 angle_rad: inst.angle_deg.to_radians(),
                 hardness: self.params.hardness,
                 flow,
+                tip_shape: self.params.tip_shape,
             };
             rect = rect.union(&self.coverage.accumulate_stamp(stamp, self.doc_size));
         }
@@ -537,7 +722,8 @@ fn composite_single_tile(
         return;
     }
 
-    if params.erase && pre_tile.is_none() {
+    let is_clear = params.erase || params.blend_mode == BrushBlendMode::Clear;
+    if is_clear && pre_tile.is_none() {
         return;
     }
 
@@ -546,10 +732,16 @@ fn composite_single_tile(
         return;
     }
 
-    // Clone base bytes once for this tile and re-composite touched pixels from `pre_tile`.
-    let mut tile_buf = pre_tile.map_or_else(|| vec![0u8; TILE_BYTES], |s| s.as_ref().clone());
+    // Tile-safe snapshot compositor: preserve earlier dabs in `(tx, ty)` outside `dirty` by cloning
+    // `target.tile(tx, ty)`, while reading base pixels inside `dirty` strictly from `pre_tile`.
+    let mut tile_buf = target
+        .tile(tx, ty)
+        .map(|s| s.as_ref().clone())
+        .unwrap_or_else(|| pre_tile.map_or_else(|| vec![0u8; TILE_BYTES], |s| s.as_ref().clone()));
     let mut any_written = false;
     let src_rgb = [params.color.r, params.color.g, params.color.b, 255];
+    let src_alpha = f32::from(params.color.a) / 255.0;
+    let layer_blend = params.blend_mode.to_layer_blend();
 
     for wy in iy0..iy1 {
         let ly = (wy - tile_top) as usize;
@@ -564,30 +756,33 @@ fn composite_single_tile(
             }
             let lx = (wx - tile_left) as usize;
             let off = (ly * TILE_SIZE + lx) * 4;
-            if params.erase {
-                if src.lock_alpha {
-                    continue;
-                }
-                let a = tile_buf[off + 3];
-                if a == 0 {
+            let dst = pre_tile.map_or([0, 0, 0, 0], |p| [p[off], p[off + 1], p[off + 2], p[off + 3]]);
+            if is_clear {
+                if src.lock_alpha || dst[3] == 0 {
                     continue;
                 }
                 let keep = (1.0 - cov * opacity).clamp(0.0, 1.0);
-                let next_a = (f32::from(a) * keep).round().clamp(0.0, 255.0) as u8;
-                tile_buf[off + 3] = next_a;
-                if next_a == 0 {
-                    tile_buf[off] = 0;
-                    tile_buf[off + 1] = 0;
-                    tile_buf[off + 2] = 0;
+                let next_a = (f32::from(dst[3]) * keep).round().clamp(0.0, 255.0) as u8;
+                tile_buf[off..off + 4].copy_from_slice(&if next_a == 0 {
+                    [0, 0, 0, 0]
+                } else {
+                    [dst[0], dst[1], dst[2], next_a]
+                });
+                any_written = true;
+            } else if params.blend_mode == BrushBlendMode::Behind {
+                if src.lock_alpha || dst[3] == 255 {
+                    continue;
                 }
+                let k = (cov * opacity * src_alpha).clamp(0.0, 1.0);
+                let blended = composite_behind_u8(dst, src_rgb, k);
+                tile_buf[off..off + 4].copy_from_slice(&blended);
                 any_written = true;
             } else {
-                let dst = [tile_buf[off], tile_buf[off + 1], tile_buf[off + 2], tile_buf[off + 3]];
                 if src.lock_alpha && dst[3] == 0 {
                     continue;
                 }
-                let k = (cov * opacity * (f32::from(params.color.a) / 255.0)).clamp(0.0, 1.0);
-                let mut blended = composite_u8(BlendMode::Normal, dst, src_rgb, k, wx as u32, wy as u32);
+                let k = (cov * opacity * src_alpha).clamp(0.0, 1.0);
+                let mut blended = composite_u8(layer_blend, dst, src_rgb, k, wx as u32, wy as u32);
                 if src.lock_alpha {
                     blended[3] = dst[3];
                 }
@@ -601,6 +796,27 @@ fn composite_single_tile(
         target.set_tile(tx, ty, Some(Arc::new(tile_buf)));
         target.prune_if_empty(tx, ty);
     }
+}
+
+/// Porter-Duff Destination-Over (`Behind` brush mode): paints source strictly behind existing alpha.
+fn composite_behind_u8(dst: [u8; 4], src: [u8; 4], src_k: f32) -> [u8; 4] {
+    let da = f32::from(dst[3]) / 255.0;
+    let sa = src_k.clamp(0.0, 1.0);
+    let out_a = da + sa * (1.0 - da);
+    if out_a <= 1e-5 {
+        return [0, 0, 0, 0];
+    }
+    let w_src = sa * (1.0 - da);
+    let blend_ch = |d: u8, s: u8| -> u8 {
+        let v = (f32::from(d) * da + f32::from(s) * w_src) / out_a;
+        v.round().clamp(0.0, 255.0) as u8
+    };
+    [
+        blend_ch(dst[0], src[0]),
+        blend_ch(dst[1], src[1]),
+        blend_ch(dst[2], src[2]),
+        (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
+    ]
 }
 
 struct BitSet {

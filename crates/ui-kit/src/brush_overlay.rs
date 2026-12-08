@@ -9,6 +9,8 @@ pub struct BrushCursorSpec {
     pub angle_deg: f32,
     /// Elliptical roundness (`0.1..=1.0`, where `1.0` is circular).
     pub roundness: f32,
+    /// `true` when the active tip is a rotated rectangle (`BrushTipShape::Square`).
+    pub is_square: bool,
 }
 
 impl BrushCursorSpec {
@@ -29,7 +31,7 @@ mod tests {
 
     #[test]
     fn screen_radii_scale_with_zoom_and_roundness() {
-        let spec = BrushCursorSpec { diameter_px: 40.0, angle_deg: 30.0, roundness: 0.5 };
+        let spec = BrushCursorSpec { diameter_px: 40.0, angle_deg: 30.0, roundness: 0.5, is_square: false };
         let (rx, ry) = spec.screen_radii(2.0);
         assert!((rx - 40.0).abs() < 1e-4);
         assert!((ry - 20.0).abs() < 1e-4);

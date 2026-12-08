@@ -439,18 +439,7 @@ impl PainterSnapshot {
         } else {
             None
         };
-        let brush_cursor = if doc_visible
-            && transform_overlay.is_none()
-            && matches!(ws.active_tool, PainterTool::Brush | PainterTool::Eraser)
-        {
-            Some(BrushCursorSpec {
-                diameter_px: ws.brush_size,
-                angle_deg: ws.brush_angle_deg,
-                roundness: ws.brush_roundness,
-            })
-        } else {
-            None
-        };
+        let brush_cursor = build_brush_cursor_spec(&ws, doc_visible, transform_overlay.is_some());
         let (symmetry_lines_uv, symmetry_center_uv) = if doc_visible
             && let Some(d) = docs.active_doc()
             && d.symmetry_mode.is_active()
@@ -724,4 +713,29 @@ fn build_doc_tabs(docs: &PainterDocumentSlot, splash_open: bool, tr: &dyn Fn(&st
         new_doc_tooltip: tr("painter.tabs.new_doc"),
         tabs,
     }
+}
+
+fn build_brush_cursor_spec(ws: &PainterState, doc_visible: bool, has_transform: bool) -> Option<BrushCursorSpec> {
+    if !doc_visible || has_transform {
+        return None;
+    }
+    let is_paint = matches!(ws.active_tool, PainterTool::Brush | PainterTool::Eraser);
+    let is_brush_like = is_paint
+        || matches!(
+            ws.active_tool,
+            PainterTool::CloneStamp
+                | PainterTool::SpotHealing
+                | PainterTool::Blur
+                | PainterTool::Dodge
+                | PainterTool::QuickSelect
+        );
+    if !is_brush_like {
+        return None;
+    }
+    Some(BrushCursorSpec {
+        diameter_px: ws.brush_size,
+        angle_deg: if is_paint { ws.brush_angle_deg } else { 0.0 },
+        roundness: if is_paint { ws.brush_roundness } else { 1.0 },
+        is_square: is_paint && ws.brush_tip_shape == photon_cz_engine::painter::BrushTipShape::Square,
+    })
 }

@@ -279,3 +279,122 @@ fn engine_commands_configure_brush_dynamics_and_symmetry_end_to_end() {
         assert_eq!(surf.read_pixel(108, 64), [250, 30, 90, 255]);
     }
 }
+
+#[test]
+fn multi_step_stroke_in_same_tile_preserves_earlier_dabs() {
+    let mut session = new_painter_session();
+    assert!(session.execute(CommandInvocation::new("painter.layer.add", json!({}))).is_ok());
+    let params = json!({ "size": 12.0, "hardness": 1.0, "opacity": 1.0, "flow": 1.0, "color": [220, 40, 40, 255] });
+    let mut begin = params.clone();
+    begin["x"] = json!(20.0);
+    begin["y"] = json!(20.0);
+    assert!(session.execute(CommandInvocation::new("painter.stroke.begin", begin)).is_ok());
+    assert!(session.execute(CommandInvocation::new("painter.stroke.move", json!({ "x": 60.0, "y": 20.0 }))).is_ok());
+    assert!(session.execute(CommandInvocation::new("painter.stroke.move", json!({ "x": 100.0, "y": 20.0 }))).is_ok());
+    assert!(session.execute(CommandInvocation::new("painter.stroke.end", json!({}))).is_ok());
+
+    let docs = session.slot::<PainterDocumentSlot>();
+    assert!(docs.is_ok());
+    if let Ok(slot) = docs
+        && let Some(doc) = slot.active_doc()
+        && let Some(layer) = doc.active_layer()
+        && let LayerKind::Raster(surf) = &layer.kind
+    {
+        // All three segments inside the same 256x256 tile must remain intact.
+        assert_eq!(surf.read_pixel(20, 20), [220, 40, 40, 255]);
+        assert_eq!(surf.read_pixel(60, 20), [220, 40, 40, 255]);
+        assert_eq!(surf.read_pixel(100, 20), [220, 40, 40, 255]);
+    }
+}
+
+#[test]
+fn brush_blend_modes_behind_and_clear_work_headlessly() {
+    let mut session = new_painter_session();
+    assert!(session.execute(CommandInvocation::new("painter.layer.add", json!({}))).is_ok());
+    // Paint opaque red circle at (24, 32).
+    assert!(
+        session
+            .execute(CommandInvocation::new(
+                "painter.stroke.apply",
+                json!({
+                    "points": [{ "x": 24.0, "y": 32.0 }],
+                    "size": 16.0, "hardness": 1.0, "opacity": 1.0,
+                    "color": [220, 20, 20, 255]
+                }),
+            ))
+            .is_ok()
+    );
+    // Paint green Behind across (24, 32) -> (40, 32): red stays untouched, transparent (40, 32) becomes green.
+    assert!(
+        session
+            .execute(CommandInvocation::new(
+                "painter.stroke.apply",
+                json!({
+                    "points": [{ "x": 24.0, "y": 32.0 }, { "x": 40.0, "y": 32.0 }],
+                    "size": 16.0, "hardness": 1.0, "opacity": 1.0,
+                    "blend_mode": "behind",
+                    "color": [20, 220, 20, 255]
+                }),
+            ))
+            .is_ok()
+    );
+    if let Ok(slot) = session.slot::<PainterDocumentSlot>()
+        && let Some(doc) = slot.active_doc()
+        && let Some(layer) = doc.active_layer()
+        && let LayerKind::Raster(surf) = &layer.kind
+    {
+        assert_eq!(surf.read_pixel(24, 32), [220, 20, 20, 255]);
+        assert_eq!(surf.read_pixel(40, 32), [20, 220, 20, 255]);
+    }
+    // Paint Clear at (40, 32): erases green pixel back to transparent.
+    assert!(
+        session
+            .execute(CommandInvocation::new(
+                "painter.stroke.apply",
+                json!({
+                    "points": [{ "x": 40.0, "y": 32.0 }],
+                    "size": 16.0, "hardness": 1.0, "opacity": 1.0,
+                    "blend_mode": "clear"
+                }),
+            ))
+            .is_ok()
+    );
+    if let Ok(slot) = session.slot::<PainterDocumentSlot>()
+        && let Some(doc) = slot.active_doc()
+        && let Some(layer) = doc.active_layer()
+        && let LayerKind::Raster(surf) = &layer.kind
+    {
+        assert_eq!(surf.read_pixel(40, 32)[3], 0);
+    }
+}
+
+#[test]
+fn layer_mask_stroke_has_zero_per_dab_opacity_stacking() {
+    let mut session = new_painter_session();
+    assert!(session.execute(CommandInvocation::new("painter.mask.add", json!({ "mode": "reveal_all" }))).is_ok());
+    // Paint 50% opacity black back and forth over (32, 32): coverage buffer must cap reduction at 50% (~128).
+    assert!(
+        session
+            .execute(CommandInvocation::new(
+                "painter.stroke.apply",
+                json!({
+                    "points": [
+                        { "x": 20.0, "y": 32.0 },
+                        { "x": 44.0, "y": 32.0 },
+                        { "x": 20.0, "y": 32.0 }
+                    ],
+                    "size": 14.0, "hardness": 1.0, "opacity": 0.5, "flow": 1.0,
+                    "color": [0, 0, 0, 255]
+                }),
+            ))
+            .is_ok()
+    );
+    if let Ok(slot) = session.slot::<PainterDocumentSlot>()
+        && let Some(doc) = slot.active_doc()
+        && let Some(layer) = doc.active_layer()
+        && let Some(mask) = layer.mask.as_ref()
+    {
+        let v = mask.raw_byte_at(32, 32);
+        assert!((120..=136).contains(&v), "expected ~128 without opacity stacking, got {v}");
+    }
+}

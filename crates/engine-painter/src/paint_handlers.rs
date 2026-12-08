@@ -8,8 +8,8 @@ use crate::doc::PainterDocumentSlot;
 use crate::geom::PixelRect;
 use crate::gradient::{GradientKind, GradientParams, GradientPreset, apply_gradient_surface};
 use crate::paint::{
-    ActiveStrokeSession, BrushParams, DEFAULT_BRUSH_SEED, FillConfig, StrokePoint, eyedrop_document_pixel,
-    flood_fill_surface,
+    ActiveStrokeSession, BrushBlendMode, BrushParams, BrushTipShape, DEFAULT_BRUSH_SEED, FillConfig, StrokePoint,
+    eyedrop_document_pixel, flood_fill_surface,
 };
 use crate::symmetry::SymmetryMode;
 use crate::tools::{BrushPreset, PainterState, PainterTool, default_brush_presets};
@@ -73,10 +73,20 @@ pub(crate) fn parse_rgba(val: &Value) -> Option<Rgba8> {
     Some(Rgba8::rgba(r, g, b, a))
 }
 
-fn resolve_brush_params(ws: &PainterState, args: &Value) -> BrushParams {
+fn resolve_brush_params(ws: &mut PainterState, args: &Value) -> BrushParams {
     let erase_override = args.get("erase").and_then(Value::as_bool).or_else(|| {
         args.get("tool").and_then(Value::as_str).and_then(PainterTool::from_id).map(|t| t == PainterTool::Eraser)
     });
+    let seed = if let Some(explicit) = args.get("seed").and_then(Value::as_u64) {
+        explicit
+    } else {
+        ws.stroke_seed_counter = ws.stroke_seed_counter.wrapping_add(1);
+        DEFAULT_BRUSH_SEED.wrapping_add(ws.stroke_seed_counter.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+    };
+    let tip_shape =
+        args.get("tip_shape").and_then(Value::as_str).and_then(BrushTipShape::from_id).unwrap_or(ws.brush_tip_shape);
+    let blend_mode =
+        args.get("blend_mode").and_then(Value::as_str).and_then(BrushBlendMode::from_id).unwrap_or(ws.brush_blend_mode);
     BrushParams {
         size: args.get("size").and_then(Value::as_f64).map_or(ws.brush_size, |v| v as f32),
         hardness: args.get("hardness").and_then(Value::as_f64).map_or(ws.brush_hardness / 100.0, |v| v as f32),
@@ -85,6 +95,8 @@ fn resolve_brush_params(ws: &PainterState, args: &Value) -> BrushParams {
         spacing: args.get("spacing").and_then(Value::as_f64).map_or(ws.brush_spacing, |v| v as f32),
         color: args.get("color").and_then(parse_rgba).unwrap_or(ws.fg_color),
         erase: erase_override.unwrap_or(ws.active_tool == PainterTool::Eraser),
+        tip_shape,
+        blend_mode,
         angle_deg: args
             .get("angle_deg")
             .or_else(|| args.get("angle"))
@@ -100,7 +112,7 @@ fn resolve_brush_params(ws: &PainterState, args: &Value) -> BrushParams {
         angle_jitter: args.get("angle_jitter").and_then(Value::as_f64).map_or(ws.brush_angle_jitter, |v| v as f32),
         smoothing: args.get("smoothing").and_then(Value::as_f64).map_or(ws.brush_smoothing, |v| v as f32),
         catch_up: args.get("catch_up").and_then(Value::as_bool).unwrap_or(ws.brush_catch_up),
-        seed: args.get("seed").and_then(Value::as_u64).unwrap_or(DEFAULT_BRUSH_SEED),
+        seed,
     }
     .clamped()
 }
@@ -126,7 +138,7 @@ pub fn handle_stroke_begin(session: &mut Session, args: &Value) -> Result<Value>
     cancel_orphaned_stroke(session);
 
     let (params, tool, quick_mask) = {
-        let ws = session.slot::<PainterState>()?;
+        let ws = session.slot_mut::<PainterState>()?;
         let p = resolve_brush_params(ws, args);
         let t = if p.erase { PainterTool::Eraser } else { PainterTool::Brush };
         (p, t, is_quick_mask_brush(ws, args))
@@ -216,10 +228,10 @@ pub fn handle_stroke_move(session: &mut Session, args: &Value) -> Result<Value> 
 
 pub fn handle_stroke_end(session: &mut Session, _args: &Value) -> Result<Value> {
     if let Some(mask_stroke) = session.slot_mut::<PainterState>()?.active_mask_stroke.take() {
-        return Ok(crate::quick_mask::end(mask_stroke));
+        return Ok(crate::quick_mask::end(session, mask_stroke));
     }
     if let Some(lm_stroke) = session.slot_mut::<PainterState>()?.active_layer_mask_stroke.take() {
-        return Ok(crate::mask_handlers::end_layer_mask_stroke(lm_stroke));
+        return Ok(crate::mask_handlers::end_layer_mask_stroke(session, lm_stroke));
     }
     let mut active = session
         .slot_mut::<PainterState>()?
@@ -295,7 +307,7 @@ pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value>
         return Err(invalid("painter.stroke.apply", "`points` must contain at least one point"));
     }
     let (params, tool, quick_mask) = {
-        let ws = session.slot::<PainterState>()?;
+        let ws = session.slot_mut::<PainterState>()?;
         let p = resolve_brush_params(ws, args);
         let t = if p.erase { PainterTool::Eraser } else { PainterTool::Brush };
         (p, t, is_quick_mask_brush(ws, args))
@@ -438,7 +450,15 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
         ws.brush_flow = (flow as f32).clamp(1.0, 100.0);
     }
     if let Some(spacing) = args.get("spacing").and_then(Value::as_f64) {
-        ws.brush_spacing = (spacing as f32).clamp(0.05, 5.0);
+        ws.brush_spacing = (spacing as f32).clamp(0.01, 5.0);
+    }
+    if let Some(raw_tip) = args.get("tip_shape").and_then(Value::as_str) {
+        ws.brush_tip_shape = BrushTipShape::from_id(raw_tip)
+            .ok_or_else(|| invalid("painter.brush.set", format!("unknown tip_shape `{raw_tip}`")))?;
+    }
+    if let Some(raw_mode) = args.get("blend_mode").and_then(Value::as_str) {
+        ws.brush_blend_mode = BrushBlendMode::from_id(raw_mode)
+            .ok_or_else(|| invalid("painter.brush.set", format!("unknown blend_mode `{raw_mode}`")))?;
     }
     if let Some(smoothing) = args.get("smoothing").and_then(Value::as_f64) {
         ws.brush_smoothing = (smoothing as f32).clamp(0.0, 100.0);
@@ -467,13 +487,27 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
     if let Some(fg) = args.get("color").and_then(parse_rgba) {
         ws.fg_color = fg;
     }
-    if args.get("size").is_some()
-        || args.get("delta_size").is_some()
-        || args.get("hardness").is_some()
-        || args.get("opacity").is_some()
-        || args.get("flow").is_some()
-        || args.get("spacing").is_some()
-    {
+    let brush_param_keys = [
+        "size",
+        "delta_size",
+        "hardness",
+        "opacity",
+        "delta_opacity",
+        "flow",
+        "spacing",
+        "tip_shape",
+        "blend_mode",
+        "smoothing",
+        "catch_up",
+        "angle_deg",
+        "angle",
+        "roundness",
+        "scatter",
+        "size_jitter",
+        "opacity_jitter",
+        "angle_jitter",
+    ];
+    if brush_param_keys.iter().any(|k| args.get(*k).is_some()) {
         ws.active_brush_preset_id = None;
     }
     Ok(json!({
@@ -482,6 +516,8 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
         "opacity": ws.brush_opacity,
         "flow": ws.brush_flow,
         "spacing": ws.brush_spacing,
+        "tip_shape": ws.brush_tip_shape.id(),
+        "blend_mode": ws.brush_blend_mode.id(),
         "smoothing": ws.brush_smoothing,
         "catch_up": ws.brush_catch_up,
         "angle_deg": ws.brush_angle_deg,
@@ -610,6 +646,7 @@ pub fn handle_tool_gradient(session: &mut Session, args: &Value) -> Result<Value
 
 pub fn handle_brushes_select(session: &mut Session, args: &Value) -> Result<Value> {
     let id = args.get("id").and_then(Value::as_str).ok_or_else(|| invalid("painter.brushes.select", "missing `id`"))?;
+    let keep_size = args.get("keep_size").and_then(Value::as_bool).unwrap_or(false);
     let ws = session.slot_mut::<PainterState>()?;
     let preset = ws
         .brush_presets
@@ -617,12 +654,7 @@ pub fn handle_brushes_select(session: &mut Session, args: &Value) -> Result<Valu
         .find(|p| p.id == id)
         .cloned()
         .ok_or_else(|| EngineError::Failed(format!("unknown brush preset `{id}`")))?;
-    ws.brush_size = preset.size;
-    ws.brush_hardness = preset.hardness;
-    ws.brush_opacity = preset.opacity;
-    ws.brush_flow = preset.flow;
-    ws.brush_spacing = preset.spacing;
-    ws.active_brush_preset_id = Some(preset.id.clone());
+    preset.apply_to_state(ws, keep_size);
     if !matches!(ws.active_tool, PainterTool::Brush | PainterTool::Eraser) {
         ws.active_tool = PainterTool::Brush;
     }
@@ -631,6 +663,8 @@ pub fn handle_brushes_select(session: &mut Session, args: &Value) -> Result<Valu
         "name": preset.name,
         "size": ws.brush_size,
         "hardness": ws.brush_hardness,
+        "tip_shape": ws.brush_tip_shape.id(),
+        "blend_mode": ws.brush_blend_mode.id(),
     }))
 }
 
@@ -659,6 +693,16 @@ pub fn handle_brushes_add(session: &mut Session, args: &Value) -> Result<Value> 
         opacity: ws.brush_opacity,
         flow: ws.brush_flow,
         spacing: ws.brush_spacing,
+        tip_shape: ws.brush_tip_shape,
+        blend_mode: ws.brush_blend_mode,
+        angle_deg: ws.brush_angle_deg,
+        roundness: ws.brush_roundness,
+        smoothing: ws.brush_smoothing,
+        catch_up: ws.brush_catch_up,
+        scatter: ws.brush_scatter,
+        size_jitter: ws.brush_size_jitter,
+        opacity_jitter: ws.brush_opacity_jitter,
+        angle_jitter: ws.brush_angle_jitter,
         builtin: false,
     };
     ws.brush_presets.push(preset);
@@ -677,7 +721,11 @@ pub fn handle_brushes_delete(session: &mut Session, args: &Value) -> Result<Valu
     }
     ws.brush_presets.remove(idx);
     if ws.active_brush_preset_id.as_deref() == Some(id) {
-        ws.active_brush_preset_id = ws.brush_presets.first().map(|p| p.id.clone());
+        if let Some(first) = ws.brush_presets.first().cloned() {
+            first.apply_to_state(ws, false);
+        } else {
+            ws.active_brush_preset_id = None;
+        }
     }
     Ok(json!({ "deleted": id }))
 }
@@ -685,13 +733,8 @@ pub fn handle_brushes_delete(session: &mut Session, args: &Value) -> Result<Valu
 pub fn handle_brushes_reset(session: &mut Session, _args: &Value) -> Result<Value> {
     let ws = session.slot_mut::<PainterState>()?;
     ws.brush_presets = default_brush_presets();
-    if let Some(first) = ws.brush_presets.first() {
-        ws.brush_size = first.size;
-        ws.brush_hardness = first.hardness;
-        ws.brush_opacity = first.opacity;
-        ws.brush_flow = first.flow;
-        ws.brush_spacing = first.spacing;
-        ws.active_brush_preset_id = Some(first.id.clone());
+    if let Some(first) = ws.brush_presets.first().cloned() {
+        first.apply_to_state(ws, false);
     }
     Ok(json!({ "count": ws.brush_presets.len() }))
 }

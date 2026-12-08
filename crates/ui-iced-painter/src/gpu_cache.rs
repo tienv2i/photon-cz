@@ -73,7 +73,7 @@ pub(crate) fn sync_snapshot_with_cache(
                         && c.flat_rgba.len() == expected_len
             );
             if can_patch && let (Some(c), Some(rect)) = (gpu_cache.as_mut(), ws_dirty) {
-                patch_cached_gpu_doc(c, doc, rect, quick_mask_active);
+                patch_cached_gpu_doc(c, doc, rect, quick_mask_active, true);
             } else {
                 *gpu_cache = Some(build_cached_gpu_doc(doc, quick_mask_active));
             }
@@ -107,10 +107,71 @@ pub(crate) fn sync_snapshot_with_cache(
     snap
 }
 
+/// Fast-path GPU canvas patch during an active brush/retouch stroke: skips rebuilding menus,
+/// sidebar panels, layer thumbnails, and histogram until `stroke.end`.
+pub(crate) fn sync_stroke_canvas_only(
+    session: &SharedSession,
+    gpu_cache: &mut Option<CachedGpuDocument>,
+    snap: &mut PainterSnapshot,
+) {
+    let Ok(guard) = session.lock() else {
+        return;
+    };
+    let Ok(docs) = guard.slot::<PainterDocumentSlot>() else {
+        return;
+    };
+    let Some(doc) = docs.active_doc() else {
+        return;
+    };
+    let ws_state = guard.slot::<PainterState>().ok();
+    let quick_mask_active = ws_state.is_some_and(|ws| ws.quick_mask);
+    let ws_dirty = ws_state
+        .filter(|ws| ws.last_dirty_doc_id == doc.id && ws.last_dirty_revision == doc.revision)
+        .and_then(|ws| ws.last_dirty_rect);
+
+    let expected_len = (doc.size.width as usize).saturating_mul(doc.size.height as usize).saturating_mul(4);
+    let can_patch = matches!(
+        (gpu_cache.as_ref(), ws_dirty),
+        (Some(c), Some(_))
+            if c.doc_id == doc.id
+                && c.doc_width == doc.size.width
+                && c.doc_height == doc.size.height
+                && c.flat_rgba.len() == expected_len
+    );
+    if can_patch && let (Some(c), Some(rect)) = (gpu_cache.as_mut(), ws_dirty) {
+        patch_cached_gpu_doc(c, doc, rect, quick_mask_active, false);
+        if quick_mask_active {
+            c.quick_mask_overlay = Some(build_quick_mask_handle(doc));
+        }
+    } else if gpu_cache.as_ref().is_none_or(|c| c.doc_id != doc.id || c.revision != doc.revision) {
+        *gpu_cache = Some(build_cached_gpu_doc(doc, quick_mask_active));
+    }
+    if let Some(c) = gpu_cache.as_mut() {
+        let overview_handle = if doc.view_mirror_h {
+            if !c.mirrored_overview.as_ref().is_some_and(|(rev, _)| *rev == c.revision) {
+                let flipped = flip_rgba_horizontal(c.overview_width, c.overview_height, &c.checker_rgba);
+                let handle = make_sync_handle(c.overview_width, c.overview_height, &flipped);
+                c.mirrored_overview = Some((c.revision, handle));
+            }
+            c.mirrored_overview.as_ref().map_or_else(|| c.overview.clone(), |(_, h)| h.clone())
+        } else {
+            c.overview.clone()
+        };
+        snap.overview_handle = Some(overview_handle);
+        snap.quick_mask_overlay = c.quick_mask_overlay.clone();
+    }
+}
+
 pub(crate) const GPU_TILE_PX: u32 = DIRTY_TILE_SIZE;
 pub(crate) const MAX_SYNC_HANDLE_BYTES: usize = 1_500_000;
 
-fn patch_cached_gpu_doc(c: &mut CachedGpuDocument, doc: &PainterDocument, rect: PixelRect, quick_mask_active: bool) {
+fn patch_cached_gpu_doc(
+    c: &mut CachedGpuDocument,
+    doc: &PainterDocument,
+    rect: PixelRect,
+    quick_mask_active: bool,
+    rebuild_thumbs: bool,
+) {
     if c.mip_levels.is_none() && c.overview_width == doc.size.width && c.overview_height == doc.size.height {
         let dirty_tiles = update_composite_dirty_tiles(doc, rect, &mut c.flat_rgba);
         for tile in &dirty_tiles {
@@ -157,7 +218,9 @@ fn patch_cached_gpu_doc(c: &mut CachedGpuDocument, doc: &PainterDocument, rect: 
     }
     c.revision = doc.revision;
     c.mirrored_overview = None;
-    c.layer_thumbs = build_layer_thumbs(doc);
+    if rebuild_thumbs {
+        c.layer_thumbs = build_layer_thumbs(doc);
+    }
     if c.quick_mask_active != quick_mask_active {
         c.quick_mask_active = quick_mask_active;
         c.quick_mask_overlay = quick_mask_active.then(|| build_quick_mask_handle(doc));

@@ -124,6 +124,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "delta_opacity": { "type": "number" },
                     "flow": { "type": "number" },
                     "spacing": { "type": "number" },
+                    "tip_shape": { "type": "string", "enum": ["round", "square", "soft_star", "chalk"] },
+                    "blend_mode": { "type": "string", "enum": ["normal", "multiply", "screen", "overlay", "darken", "lighten", "soft_light", "behind", "clear"] },
                     "smoothing": { "type": "number" },
                     "catch_up": { "type": "boolean" },
                     "angle_deg": { "type": "number" },

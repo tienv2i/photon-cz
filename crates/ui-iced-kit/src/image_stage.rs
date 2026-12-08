@@ -372,7 +372,7 @@ where
                 }
             }
             mouse::Event::ButtonReleased(btn) => {
-                if state.pressed.is_some() {
+                if state.pressed == Some(*btn) {
                     state.pressed = None;
                     let local = cursor
                         .position()
@@ -545,7 +545,7 @@ fn draw_stage_overlay<Renderer>(
         {
             let px_per_doc = stage.draw_w / (overlay.doc_width.max(1) as f32);
             let center = Point::new(bounds.x + local_pos.x, bounds.y + local_pos.y);
-            draw_brush_cursor(renderer, center, brush_spec, px_per_doc, stage.rad);
+            draw_brush_cursor(renderer, center, brush_spec, px_per_doc, stage.rad, stage.mirror_h);
         }
         if overlay.show_rulers {
             draw_rulers(renderer, stage, overlay, bounds);
@@ -969,23 +969,68 @@ fn draw_brush_cursor<Renderer: CoreRenderer>(
     spec: photon_cz_ui_kit::BrushCursorSpec,
     px_per_doc: f32,
     stage_rad: f32,
+    mirror_h: bool,
 ) {
     let (rx, ry) = spec.screen_radii(px_per_doc);
-    let rot = spec.angle_deg.to_radians() + stage_rad;
-    let (sin_r, cos_r) = rot.sin_cos();
-    let approx_perim = std::f32::consts::PI * (3.0 * (rx + ry) - ((3.0 * rx + ry) * (rx + 3.0 * ry)).sqrt());
-    let steps = (approx_perim / 3.5).ceil().clamp(24.0, 128.0) as usize;
+    let tip_angle = if mirror_h { -spec.angle_deg.to_radians() } else { spec.angle_deg.to_radians() };
+    let rot = tip_angle + stage_rad;
     let dark = Color::from_rgba8(16, 18, 24, 0.85);
     let light = Color::from_rgba8(255, 255, 255, 0.92);
 
-    for i in 0..steps {
-        let theta = std::f32::consts::TAU * (i as f32) / (steps as f32);
-        let lx = rx * theta.cos();
-        let ly = ry * theta.sin();
-        let px = center.x + lx * cos_r - ly * sin_r;
-        let py = center.y + lx * sin_r + ly * cos_r;
-        dot(renderer, px, py, 2.4, dark);
-        dot(renderer, px, py, 1.2, light);
+    if !spec.is_square && (rx - ry).abs() < 0.75 {
+        // Crisp continuous GPU circle using 2 concentric hollow border quads (zero dotted beads).
+        let outer_r = rx + 0.75;
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle::new(
+                    Point::new(center.x - outer_r, center.y - outer_r),
+                    Size::new(outer_r * 2.0, outer_r * 2.0),
+                ),
+                border: Border { color: dark, width: 2.0, radius: outer_r.into() },
+                shadow: Shadow::default(),
+                snap: false,
+            },
+            Color::TRANSPARENT,
+        );
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle::new(Point::new(center.x - rx, center.y - rx), Size::new(rx * 2.0, rx * 2.0)),
+                border: Border { color: light, width: 1.0, radius: rx.into() },
+                shadow: Shadow::default(),
+                snap: false,
+            },
+            Color::TRANSPARENT,
+        );
+    } else if spec.is_square {
+        let (sin_r, cos_r) = rot.sin_cos();
+        let corners = [(-rx, -ry), (rx, -ry), (rx, ry), (-rx, ry)]
+            .map(|(lx, ly)| (center.x + lx * cos_r - ly * sin_r, center.y + lx * sin_r + ly * cos_r));
+        for i in 0..4 {
+            let (x0, y0) = corners[i];
+            let (x1, y1) = corners[(i + 1) % 4];
+            let dist = (x1 - x0).hypot(y1 - y0);
+            let steps = (dist / 1.5).ceil().clamp(4.0, 128.0) as usize;
+            for s in 0..=steps {
+                let t = s as f32 / steps as f32;
+                let px = x0 + (x1 - x0) * t;
+                let py = y0 + (y1 - y0) * t;
+                dot(renderer, px, py, 2.2, dark);
+                dot(renderer, px, py, 1.1, light);
+            }
+        }
+    } else {
+        let (sin_r, cos_r) = rot.sin_cos();
+        let approx_perim = std::f32::consts::PI * (3.0 * (rx + ry) - ((3.0 * rx + ry) * (rx + 3.0 * ry)).sqrt());
+        let steps = (approx_perim / 1.5).ceil().clamp(36.0, 256.0) as usize;
+        for i in 0..steps {
+            let theta = std::f32::consts::TAU * (i as f32) / (steps as f32);
+            let lx = rx * theta.cos();
+            let ly = ry * theta.sin();
+            let px = center.x + lx * cos_r - ly * sin_r;
+            let py = center.y + lx * sin_r + ly * cos_r;
+            dot(renderer, px, py, 2.2, dark);
+            dot(renderer, px, py, 1.1, light);
+        }
     }
     if rx >= 8.0 {
         dot(renderer, center.x, center.y, 2.2, dark);

@@ -357,7 +357,7 @@ impl PainterApp {
             return Task::none();
         }
         if self.painting {
-            self.exec(
+            self.exec_stroke_move(
                 "canvas.stroke.move",
                 CommandInvocation::new(
                     "painter.stroke.move",
@@ -365,7 +365,7 @@ impl PainterApp {
                 ),
             );
         } else if self.retouching {
-            self.exec(
+            self.exec_stroke_move(
                 "canvas.retouch.move",
                 CommandInvocation::new(
                     "painter.retouch.move",
@@ -436,18 +436,18 @@ impl PainterApp {
         Task::none()
     }
 
-    pub(crate) fn on_stage_release(&mut self, _btn: mouse::Button) -> Task<PainterMsg> {
+    pub(crate) fn on_stage_release(&mut self, btn: mouse::Button) -> Task<PainterMsg> {
         self.panning = false;
         self.zooming_drag = None;
         self.resizing_brush = None;
         self.rotating_view = false;
         self.eyedropping = false;
         self.transform_drag = None;
-        if self.painting {
+        if btn == mouse::Button::Left && self.painting {
             self.painting = false;
             self.exec("canvas.stroke.end", CommandInvocation::new("painter.stroke.end", serde_json::json!({})));
         }
-        if self.retouching {
+        if btn == mouse::Button::Left && self.retouching {
             self.retouching = false;
             self.exec("canvas.retouch.end", CommandInvocation::new("painter.retouch.end", serde_json::json!({})));
         }

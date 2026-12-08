@@ -12,10 +12,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::geom::{PixelRect, PixelSize};
 use crate::gradient::{GradientKind, GradientParams};
-use crate::paint::{BrushParams, StrokePoint};
+use crate::paint::{ActiveStrokeSession, BrushParams, StrokePoint};
 use crate::quick_mask::luma01;
 use crate::selection::SelectionMask;
 use crate::surface::{TILE_SIZE, TiledSurface};
+use crate::symmetry::SymmetryMode;
+use crate::tools::PainterTool;
 
 const MASK_TILE_LEN: usize = TILE_SIZE * TILE_SIZE;
 
@@ -364,38 +366,65 @@ pub struct MaskDab {
     pub target_gray: u8,
 }
 
-/// In-flight brush/eraser stroke targeting a layer's [`LayerMask`].
+/// In-flight brush/eraser stroke targeting a layer's [`LayerMask`] via [`ActiveStrokeSession`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActiveLayerMaskStroke {
     pub doc_id: u64,
     pub layer_id: u64,
     pub pre_mask: LayerMask,
     pub target_gray: u8,
-    pub radius: f32,
-    pub hardness: f32,
-    pub strength: f32,
-    pub step: f32,
     pub dab_count: u32,
-    last: Option<[f32; 2]>,
-    since_dab: f32,
+    stroke: ActiveStrokeSession,
 }
 
 impl ActiveLayerMaskStroke {
-    pub fn new(doc_id: u64, layer_id: u64, pre_mask: LayerMask, params: &BrushParams) -> Self {
+    pub fn new(
+        doc_id: u64,
+        layer_id: u64,
+        pre_mask: LayerMask,
+        params: &BrushParams,
+        size: PixelSize,
+        symmetry: SymmetryMode,
+        sym_center: [f64; 2],
+    ) -> Self {
         let target_gray = if params.erase { 0 } else { (luma01(params.color) * 255.0).round().clamp(0.0, 255.0) as u8 };
-        let radius = (params.size * 0.5).max(0.5);
-        Self {
-            doc_id,
-            layer_id,
-            pre_mask,
-            target_gray,
-            radius,
-            hardness: params.hardness,
-            strength: (params.opacity * params.flow).clamp(0.0, 1.0),
-            step: (params.size * params.spacing).max(1.0),
-            dab_count: 0,
-            last: None,
-            since_dab: 0.0,
+        let tool = if params.erase { PainterTool::Eraser } else { PainterTool::Brush };
+        let stroke =
+            ActiveStrokeSession::begin(doc_id, layer_id, tool, *params, size, None).with_symmetry(symmetry, sym_center);
+        Self { doc_id, layer_id, pre_mask, target_gray, dab_count: 0, stroke }
+    }
+
+    fn composite_dirty(
+        &self,
+        mask: &mut LayerMask,
+        dirty: PixelRect,
+        size: PixelSize,
+        selection: Option<&SelectionMask>,
+    ) {
+        let clipped = dirty.intersect(&PixelRect::from_size(size));
+        if clipped.is_empty() {
+            return;
+        }
+        let opacity = self.stroke.params.opacity.clamp(0.0, 1.0);
+        if opacity <= 0.0 {
+            return;
+        }
+        let target_f = f32::from(self.target_gray);
+        for wy in clipped.y0..clipped.y1 {
+            for wx in clipped.x0..clipped.x1 {
+                let sel_f = selection.map_or(1.0, |m| m.coverage_at(wx, wy));
+                if sel_f <= 1e-4 {
+                    continue;
+                }
+                let cov = self.stroke.coverage_at(wx, wy);
+                if cov <= 1e-4 {
+                    continue;
+                }
+                let alpha = (cov * opacity * sel_f).clamp(0.0, 1.0);
+                let base = f32::from(self.pre_mask.raw_byte_at(wx, wy));
+                let next = (base + (target_f - base) * alpha).round().clamp(0.0, 255.0) as u8;
+                mask.write_raw_byte(wx, wy, next);
+            }
         }
     }
 
@@ -406,45 +435,19 @@ impl ActiveLayerMaskStroke {
         size: PixelSize,
         selection: Option<&SelectionMask>,
     ) -> PixelRect {
-        let mut dirty = PixelRect::EMPTY;
-        for p in pts {
-            let cur = [p.x as f32, p.y as f32];
-            let Some(prev) = self.last else {
-                let dab = MaskDab {
-                    center: cur,
-                    radius: self.radius,
-                    hardness: self.hardness,
-                    strength: self.strength,
-                    target_gray: self.target_gray,
-                };
-                let d = mask.paint_dab(dab, size, selection);
-                dirty = dirty.union(&d);
-                self.dab_count += 1;
-                self.last = Some(cur);
-                self.since_dab = 0.0;
-                continue;
-            };
-            let len = ((cur[0] - prev[0]).powi(2) + (cur[1] - prev[1]).powi(2)).sqrt();
-            let mut t = self.step - self.since_dab;
-            let mut last_dab = None;
-            while t <= len {
-                let f = t / len.max(1e-6);
-                let at = [prev[0] + (cur[0] - prev[0]) * f, prev[1] + (cur[1] - prev[1]) * f];
-                let dab = MaskDab {
-                    center: at,
-                    radius: self.radius,
-                    hardness: self.hardness,
-                    strength: self.strength,
-                    target_gray: self.target_gray,
-                };
-                let d = mask.paint_dab(dab, size, selection);
-                dirty = dirty.union(&d);
-                self.dab_count += 1;
-                last_dab = Some(t);
-                t += self.step;
-            }
-            self.since_dab = last_dab.map_or(self.since_dab + len, |d| len - d);
-            self.last = Some(cur);
+        let dirty = self.stroke.push_points_to_coverage(pts);
+        self.dab_count = self.stroke.dab_count as u32;
+        if !dirty.is_empty() {
+            self.composite_dirty(mask, dirty, size, selection);
+        }
+        dirty
+    }
+
+    pub fn finish(&mut self, mask: &mut LayerMask, size: PixelSize, selection: Option<&SelectionMask>) -> PixelRect {
+        let dirty = self.stroke.finish_coverage();
+        self.dab_count = self.stroke.dab_count as u32;
+        if !dirty.is_empty() {
+            self.composite_dirty(mask, dirty, size, selection);
         }
         dirty
     }

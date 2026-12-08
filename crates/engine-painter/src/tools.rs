@@ -11,7 +11,7 @@ use crate::geom::PixelRect;
 use crate::gradient::{GradientKind, GradientPreset};
 use crate::inline_text::ActiveInlineTextSession;
 use crate::mask::ActiveLayerMaskStroke;
-use crate::paint::ActiveStrokeSession;
+use crate::paint::{ActiveStrokeSession, BrushBlendMode, BrushTipShape};
 use crate::quick_mask::ActiveMaskStroke;
 use crate::shapes::{ShapeKind, VectorLayerData};
 use crate::surface::TiledSurface;
@@ -352,35 +352,120 @@ pub struct BrushPreset {
     pub flow: f32,
     pub spacing: f32,
     #[serde(default)]
+    pub tip_shape: BrushTipShape,
+    #[serde(default)]
+    pub blend_mode: BrushBlendMode,
+    #[serde(default)]
+    pub angle_deg: f32,
+    #[serde(default = "default_brush_roundness")]
+    pub roundness: f32,
+    #[serde(default)]
+    pub smoothing: f32,
+    #[serde(default = "default_true")]
+    pub catch_up: bool,
+    #[serde(default)]
+    pub scatter: f32,
+    #[serde(default)]
+    pub size_jitter: f32,
+    #[serde(default)]
+    pub opacity_jitter: f32,
+    #[serde(default)]
+    pub angle_jitter: f32,
+    #[serde(default)]
     pub builtin: bool,
 }
 
-/// Curated 10-brush starter presets matching Studio `Brushes` panel.
+impl BrushPreset {
+    /// Applies this preset's parameters onto `ws` (optionally preserving `ws.brush_size`).
+    pub fn apply_to_state(&self, ws: &mut PainterState, keep_size: bool) {
+        if !keep_size {
+            ws.brush_size = self.size;
+        }
+        ws.brush_hardness = self.hardness;
+        ws.brush_opacity = self.opacity;
+        ws.brush_flow = self.flow;
+        ws.brush_spacing = self.spacing;
+        ws.brush_tip_shape = self.tip_shape;
+        ws.brush_blend_mode = self.blend_mode;
+        ws.brush_angle_deg = self.angle_deg;
+        ws.brush_roundness = self.roundness;
+        ws.brush_smoothing = self.smoothing;
+        ws.brush_catch_up = self.catch_up;
+        ws.brush_scatter = self.scatter;
+        ws.brush_size_jitter = self.size_jitter;
+        ws.brush_opacity_jitter = self.opacity_jitter;
+        ws.brush_angle_jitter = self.angle_jitter;
+        ws.active_brush_preset_id = Some(self.id.clone());
+    }
+}
+
+/// Curated 10-brush starter presets matching Studio `Brushes` panel (`5%` spacing for hard-round presets).
 pub fn default_brush_presets() -> Vec<BrushPreset> {
-    [
-        ("hard_round", "Hard Round", 24.0, 95.0, 100.0, 100.0, 0.15),
-        ("soft_round", "Soft Round", 40.0, 20.0, 100.0, 85.0, 0.15),
-        ("hard_pressure", "Hard Pressure", 16.0, 100.0, 100.0, 100.0, 0.10),
-        ("soft_airbrush", "Soft Airbrush", 72.0, 0.0, 60.0, 35.0, 0.10),
-        ("fine_ink", "Fine Ink Pen", 4.0, 100.0, 100.0, 100.0, 0.08),
-        ("marker_chisel", "Marker Chisel", 30.0, 88.0, 85.0, 95.0, 0.12),
-        ("sketch_pencil", "Sketch Pencil", 6.0, 75.0, 80.0, 75.0, 0.18),
-        ("charcoal", "Charcoal", 28.0, 45.0, 75.0, 65.0, 0.30),
-        ("wash_blend", "Wash Blend", 56.0, 10.0, 45.0, 40.0, 0.12),
-        ("detail_stipple", "Detail Stipple", 10.0, 90.0, 90.0, 80.0, 0.75),
-    ]
-    .into_iter()
-    .map(|(id, name, size, hardness, opacity, flow, spacing)| BrushPreset {
-        id: id.to_string(),
-        name: name.to_string(),
-        size,
-        hardness,
-        opacity,
-        flow,
-        spacing,
-        builtin: true,
-    })
-    .collect()
+    let specs = [
+        ("hard_round", "Hard Round", 24.0, 95.0, 100.0, 100.0, 0.05, BrushTipShape::Round, 0.0, 1.0, 15.0, 0.0),
+        ("soft_round", "Soft Round", 40.0, 20.0, 100.0, 85.0, 0.08, BrushTipShape::Round, 0.0, 1.0, 15.0, 0.0),
+        ("hard_pressure", "Hard Pressure", 16.0, 100.0, 100.0, 100.0, 0.05, BrushTipShape::Round, 0.0, 1.0, 10.0, 0.0),
+        ("soft_airbrush", "Soft Airbrush", 72.0, 0.0, 60.0, 35.0, 0.08, BrushTipShape::Round, 0.0, 1.0, 20.0, 0.0),
+        ("fine_ink", "Fine Ink Pen", 4.0, 100.0, 100.0, 100.0, 0.05, BrushTipShape::Round, 0.0, 1.0, 45.0, 0.0),
+        ("marker_chisel", "Marker Chisel", 30.0, 90.0, 85.0, 95.0, 0.06, BrushTipShape::Square, -35.0, 0.4, 30.0, 0.0),
+        ("sketch_pencil", "Sketch Pencil", 6.0, 75.0, 80.0, 75.0, 0.10, BrushTipShape::Chalk, -20.0, 0.85, 10.0, 0.0),
+        ("charcoal", "Charcoal", 28.0, 50.0, 80.0, 70.0, 0.14, BrushTipShape::Chalk, -15.0, 0.75, 10.0, 8.0),
+        ("wash_blend", "Wash Blend", 56.0, 10.0, 45.0, 40.0, 0.10, BrushTipShape::Round, 0.0, 1.0, 20.0, 0.0),
+        (
+            "detail_stipple",
+            "Detail Stipple",
+            10.0,
+            85.0,
+            90.0,
+            80.0,
+            0.45,
+            BrushTipShape::SoftStar,
+            0.0,
+            1.0,
+            0.0,
+            35.0,
+        ),
+    ];
+    specs
+        .into_iter()
+        .map(
+            |(
+                id,
+                name,
+                size,
+                hardness,
+                opacity,
+                flow,
+                spacing,
+                tip_shape,
+                angle_deg,
+                roundness,
+                smoothing,
+                scatter,
+            )| {
+                BrushPreset {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    size,
+                    hardness,
+                    opacity,
+                    flow,
+                    spacing,
+                    tip_shape,
+                    blend_mode: BrushBlendMode::Normal,
+                    angle_deg,
+                    roundness,
+                    smoothing,
+                    catch_up: true,
+                    scatter,
+                    size_jitter: 0.0,
+                    opacity_jitter: 0.0,
+                    angle_jitter: 0.0,
+                    builtin: true,
+                }
+            },
+        )
+        .collect()
 }
 
 /// Which control handle of a [`crate::shapes::VectorKnot`] is currently targeted by Direct Selection.
@@ -436,6 +521,10 @@ pub struct PainterState {
     pub brush_flow: f32,
     pub brush_hardness: f32,
     pub brush_spacing: f32,
+    #[serde(default)]
+    pub brush_tip_shape: BrushTipShape,
+    #[serde(default)]
+    pub brush_blend_mode: BrushBlendMode,
     #[serde(default)]
     pub brush_smoothing: f32,
     #[serde(default = "default_true")]
@@ -541,6 +630,8 @@ pub struct PainterState {
     pub last_dirty_revision: u64,
     #[serde(skip)]
     pub last_dirty_rect: Option<PixelRect>,
+    #[serde(skip)]
+    pub stroke_seed_counter: u64,
 }
 
 const fn default_shape_corner_radius() -> f32 {
@@ -596,7 +687,9 @@ impl Default for PainterState {
             brush_opacity: 100.0,
             brush_flow: 100.0,
             brush_hardness: 80.0,
-            brush_spacing: 0.25,
+            brush_spacing: 0.05,
+            brush_tip_shape: BrushTipShape::Round,
+            brush_blend_mode: BrushBlendMode::Normal,
             brush_smoothing: 0.0,
             brush_catch_up: true,
             brush_angle_deg: 0.0,
@@ -658,6 +751,7 @@ impl Default for PainterState {
             last_dirty_doc_id: 0,
             last_dirty_revision: 0,
             last_dirty_rect: None,
+            stroke_seed_counter: 0,
         }
     }
 }

@@ -93,6 +93,25 @@ impl SelectionMask {
         self.bounds = (!tight.is_empty()).then_some(tight);
     }
 
+    /// Writes a single coverage byte at `(x, y)` (Copy-on-Write per tile).
+    pub fn write_byte(&mut self, x: i32, y: i32, value: u8) {
+        let side = TILE_SIZE as i32;
+        let tx = x.div_euclid(side);
+        let ty = y.div_euclid(side);
+        let idx = y.rem_euclid(side) as usize * TILE_SIZE + x.rem_euclid(side) as usize;
+        let entry = self.tiles.entry((tx, ty)).or_insert_with(|| Arc::new(vec![0u8; MASK_TILE_LEN]));
+        Arc::make_mut(entry)[idx] = value;
+    }
+
+    /// Expands tracked mask bounds to include `area` clipped to `size`.
+    pub fn expand_bounds(&mut self, area: PixelRect, size: PixelSize) {
+        let clipped = area.intersect(&PixelRect::from_size(size));
+        if clipped.is_empty() {
+            return;
+        }
+        self.bounds = Some(self.bounds.map_or(clipped, |b| b.union(&clipped)));
+    }
+
     /// Paints one soft round dab into the mask. `select == true` raises coverage toward `255`,
     /// otherwise lowers it toward `0`. `strength` is `0..=1`; `hardness` is `0..=1`.
     pub fn paint_dab(
