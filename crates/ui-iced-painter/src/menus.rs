@@ -1098,6 +1098,14 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                     ),
                     act("select.all", "painter.cmd.select_all", "Ctrl+A", "painter.select.all", json!({}), has_doc),
                     act(
+                        "select.refine_edge",
+                        "painter.menu.select.refine_edge",
+                        "Ctrl+Alt+R",
+                        "painter.dialog.select.refineEdge",
+                        json!({}),
+                        has_doc,
+                    ),
+                    act(
                         "select.deselect",
                         "painter.cmd.deselect",
                         "Ctrl+D",

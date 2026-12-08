@@ -54,6 +54,8 @@ mod selection_color_range;
 pub mod selection_extra_handlers;
 pub mod selection_handlers;
 mod selection_magnetic;
+mod selection_matting;
+pub use selection_matting::{RefinePreview, poll_refine_preview};
 mod selection_segment;
 pub use selection_color_range::{ColorRangePreview, poll_color_range_preview};
 pub use selection_segment::{ObjectFinderPreview, poll_object_finder};
@@ -170,6 +172,7 @@ pub fn register(install: &mut Install) {
     install.add_slot::<PainterState>();
     install.add_slot::<selection_segment::ObjectFinderCache>();
     install.add_slot::<selection_color_range::PreviewWorker>();
+    install.add_slot::<selection_matting::PreviewWorker>();
     install.add_slot::<RetouchState>();
     install.add_slot::<TileSpillStore>();
     install.add_table(("painter", commands::build_painter_commands));

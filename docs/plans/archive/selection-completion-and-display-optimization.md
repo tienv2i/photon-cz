@@ -1,6 +1,6 @@
 # Plan: Selection System Completion & Display/GPU Optimization (`photon-cz`)
 
-- **Status:** Active
+- **Status:** Completed
 - **References:**
   - `photocraft` (`v0.24.3`, `bb1eebce58` — `algo/src/selection*.rs`, `algo/src/magnetic.rs`, `algo/src/matting*.rs`, `algo/src/segment/*`, `engine-core/src/cmd/{selection_cmds,smartselect_cmds,select_extra_cmds,magnetic_cmds}.rs`, `engine-core/src/{doc_state,damage}.rs`, `engine-paint/src/cmd/selection_brush_cmds.rs`, `ui-egui/src/{canvas/tools/selection,tools/object_finder,tools/selection_brush_preview,dialogs/select_mask_ui,dialogs/color_range_ui}.rs`)
   - `photon-painter` (`9b2d8ce` — `core/src/engine/{selection,smart_select,stroke_selection,preview_worker,layer_effects}.rs`, `gui/src/app/{compositor,canvas_view,history_ops,edit_ops}.rs`, `ui-components/src/{brush_ui,selection_modify_ui,stroke_selection_ui,color_range_ui}.rs`)

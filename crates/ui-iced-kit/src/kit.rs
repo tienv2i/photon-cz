@@ -687,7 +687,7 @@ pub fn dialog_model_overlay<'a, Message: 'a>(
     window_id: u64,
     map_event: fn(KitEvent) -> Message,
 ) -> Element<'a, Message> {
-    let card = dialog_model_card(tokens, model, window_id, map_event, None);
+    let card = dialog_model_card(tokens, model, window_id, map_event, None, &[]);
     modal_overlay(tokens, base, card, [0.0, 0.0], None)
 }
 
@@ -699,11 +699,12 @@ pub fn dialog_model_panel<'a, Message: 'a>(
     window_id: u64,
     map_event: fn(KitEvent) -> Message,
     preview: Option<Handle>,
+    tools: &[(&str, IconId)],
 ) -> Element<'a, Message> {
-    let card = dialog_model_card(tokens, model, window_id, map_event, preview);
+    let card = dialog_model_card(tokens, model, window_id, map_event, preview, tools);
     stack![
         base,
-        container(opaque(container(card).width(320.0)))
+        container(opaque(container(card).width(352.0)))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(Alignment::End)
@@ -719,6 +720,7 @@ fn dialog_model_card<'a, Message: 'a>(
     window_id: u64,
     map_event: fn(KitEvent) -> Message,
     preview: Option<Handle>,
+    tools: &[(&str, IconId)],
 ) -> Element<'a, Message> {
     let metrics = DialogMetrics::from_tokens(&tokens.raw);
     let header = dialog_header_strip(
@@ -733,6 +735,13 @@ fn dialog_model_card<'a, Message: 'a>(
         body = body.push(image(preview).width(Length::Fill).height(104.0));
     }
     for field in model.fields {
+        if field.key == "tool"
+            && !tools.is_empty()
+            && let DialogFieldKind::LocalizedSelect { options } = &field.kind
+        {
+            body = body.push(dialog_tools(tokens, options, tools, &field.text_value, [window_id, model.id]));
+            continue;
+        }
         let label = field.label.clone();
         let inline = field.is_inline_row();
         let is_toggle = matches!(field.kind, DialogFieldKind::Toggle);
@@ -797,4 +806,31 @@ fn dialog_model_card<'a, Message: 'a>(
 
     Element::from(container(card_col).width(Length::Fill).padding(1).clip(true).style(move |_| tokens.dialog_style()))
         .map(map_event)
+}
+
+fn dialog_tools<'a>(
+    tokens: ThemeTokens,
+    options: &[photon_cz_engine_ui::DialogChoice],
+    tools: &[(&str, IconId)],
+    selected: &str,
+    [window_id, dialog_id]: [u64; 2],
+) -> Element<'a, KitEvent> {
+    let mut buttons = row![].spacing(4);
+    for &(value, icon) in tools {
+        let Some(choice) = options.iter().find(|choice| choice.value == value) else { continue };
+        let active = selected == value;
+        let control = button(center(vector_icon_widget(icon, 14.0, tokens.text)))
+            .width(28.0)
+            .height(28.0)
+            .padding(0)
+            .style(move |_, status| tokens.button_style(status, ButtonVariant::Ghost, active))
+            .on_press(KitEvent::DialogFieldChanged {
+                window_id,
+                dialog_id,
+                field: "tool".to_string(),
+                value: json!(choice.value),
+            });
+        buttons = buttons.push(tooltip(control, text(choice.label.clone()), tooltip::Position::Bottom));
+    }
+    buttons.into()
 }

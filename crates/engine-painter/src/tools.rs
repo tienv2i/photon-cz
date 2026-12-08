@@ -758,6 +758,8 @@ pub struct PainterState {
     #[serde(skip)]
     pub color_range_preview: Option<crate::ColorRangePreview>,
     #[serde(skip)]
+    pub refine_preview: Option<crate::RefinePreview>,
+    #[serde(skip)]
     pub(crate) magnetic_cache: Option<crate::selection_magnetic::Cache>,
     #[serde(default = "default_brush_slot_tool")]
     pub last_brush_slot_tool: PainterTool,
@@ -965,6 +967,7 @@ impl Default for PainterState {
             magnetic_frequency: 57,
             magnetic_cache: None,
             color_range_preview: None,
+            refine_preview: None,
             last_brush_slot_tool: PainterTool::Brush,
             swatches: default_studio_swatches(),
             quick_mask: false,

@@ -16,6 +16,9 @@ impl PainterApp {
         if self.system_dialogs.is_open() {
             return Task::none();
         }
+        if self.handle_refine_shortcut(&key, modifiers) {
+            return Task::none();
+        }
         if let Some(dlg) = self.snapshot.ui_dialog.as_ref() {
             if matches!(key, keyboard::Key::Named(keyboard::key::Named::Escape)) {
                 let id = dlg.id;
@@ -473,7 +476,7 @@ pub(crate) fn command_modifier_shortcut(
         "n" if !has_doc || !shift => Some(("painter.newDocDialog.open", serde_json::json!({}))),
         "o" => Some(("painter.dialog.open", serde_json::json!({}))),
         "k" => Some(("settings.open", serde_json::json!({}))),
-        "r" => Some(("painter.view.toggleRulers", serde_json::json!({}))),
+        "r" if !alt => Some(("painter.view.toggleRulers", serde_json::json!({}))),
         "z" if shift => Some(("engine.history.redo", serde_json::json!({}))),
         "z" => Some(("engine.history.undo", serde_json::json!({}))),
         "y" => Some(("engine.history.redo", serde_json::json!({}))),
@@ -520,6 +523,7 @@ fn doc_modifier_shortcut(ch: &str, shift: bool, alt: bool) -> Option<(&'static s
         ("g", _, true) => ("painter.layer.toggleClippingMask", serde_json::json!({})),
         ("g", true, _) => ("painter.layer.ungroup", serde_json::json!({})),
         ("g", _, _) => ("painter.layer.group", serde_json::json!({})),
+        ("r", false, true) => ("painter.dialog.select.refineEdge", serde_json::json!({})),
         ("i", _, true) => ("painter.dialog.imageSize", serde_json::json!({})),
         ("i", true, _) => ("painter.select.invert", serde_json::json!({})),
         ("i", _, _) => ("painter.adjust.invert", serde_json::json!({})),

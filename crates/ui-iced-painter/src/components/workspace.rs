@@ -165,8 +165,36 @@ pub fn view<'a>(
     }
 
     if let Some(model) = snap.ui_dialog.clone() {
+        if snap.refine_controls.is_some() {
+            use photon_cz_engine::IconId;
+            let tools = [
+                ("quick_select", IconId::Wand),
+                ("edge_brush", IconId::LassoMagnetic),
+                ("brush", IconId::Brush),
+                ("lasso", IconId::Lasso),
+                ("pan", IconId::Hand),
+                ("zoom", IconId::ZoomIn),
+            ];
+            return dialog_model_panel(
+                tokens,
+                base,
+                model,
+                1,
+                PainterMsg::Kit,
+                snap.refine_image.as_ref().map(|image| image.thumbnail.clone()),
+                &tools,
+            );
+        }
         if snap.color_range_active {
-            return dialog_model_panel(tokens, base, model, 1, PainterMsg::Kit, snap.color_range_thumbnail.clone());
+            return dialog_model_panel(
+                tokens,
+                base,
+                model,
+                1,
+                PainterMsg::Kit,
+                snap.color_range_thumbnail.clone(),
+                &[],
+            );
         }
         return dialog_model_overlay(tokens, base, model, 1, PainterMsg::Kit);
     }
@@ -192,15 +220,22 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let handle_clone = handle.clone();
             let doc_owned = doc.clone();
             let sel_outline = snap.show_selection_edges.then(|| snap.selection_outline.clone()).flatten();
-            let sel_edges_uv = if snap.show_selection_edges
+            let sel_edges_uv = if let Some(image) = snap.refine_image.as_ref() {
+                image.edges.clone()
+            } else if snap.show_selection_edges
                 && snap.quick_mask_tiles.is_none()
                 && snap.active_tool != PainterTool::SelectionBrush
+                && snap.refine_controls.is_none()
             {
                 snap.selection_edges_uv.clone()
             } else {
                 Default::default()
             };
-            let quick_mask_overlay = snap.color_range_overlay.clone();
+            let quick_mask_overlay = snap
+                .refine_image
+                .as_ref()
+                .and_then(|image| image.overlay.clone())
+                .or_else(|| snap.color_range_overlay.clone());
             let quick_mask_tiles = snap
                 .selection_tint
                 .clone()
@@ -211,7 +246,16 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let warp_overlay = snap.warp_overlay.clone();
             let brush_resize_anchor_stage = gpu.brush_resize_anchor_stage;
             let brush_resize_label = gpu.brush_resize_label;
-            let brush_cursor = if gpu.cursor_override.is_some() && brush_resize_anchor_stage.is_none() {
+            let brush_cursor = if let Some(refine) = snap.refine_controls.as_ref() {
+                matches!(refine.tool.as_str(), "brush" | "edge_brush" | "quick_select").then_some(
+                    photon_cz_ui_kit::BrushCursorSpec {
+                        diameter_px: refine.brush_size,
+                        angle_deg: 0.0,
+                        roundness: 1.0,
+                        is_square: false,
+                    },
+                )
+            } else if gpu.cursor_override.is_some() && brush_resize_anchor_stage.is_none() {
                 None
             } else {
                 snap.brush_cursor

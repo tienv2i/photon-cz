@@ -23,7 +23,8 @@ use crate::selection::SelectionMask;
 
 use components::{clean_mask, components, fill_holes_by_model, keep_seeded};
 use grid::{FREE, HARD_BG, HARD_FG, contrast_beta, d2, data_costs, grid_cut_bk_cancellable};
-use image::{RgbImage, Sampler};
+pub(crate) use image::RgbImage;
+use image::Sampler;
 use refine::{Labels, finish_region, finish_region_with};
 use sampling::{Rng, scale_for, subsample};
 

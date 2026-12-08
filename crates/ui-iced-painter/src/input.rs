@@ -13,6 +13,7 @@ use crate::components::workspace::PainterMsg;
 pub(crate) mod magnetic;
 mod move_input;
 mod object;
+pub(crate) mod refine;
 mod transform_input;
 
 pub(crate) use transform_input::TransformDragState;
@@ -72,6 +73,10 @@ impl PainterApp {
                 self.hovered_submenu_id = None;
                 self.refresh_snapshot();
             }
+            return Task::none();
+        }
+        if self.snapshot.refine_controls.is_some() {
+            self.handle_refine_pointer(ev);
             return Task::none();
         }
         if self.snapshot.color_range_active {

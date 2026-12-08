@@ -107,6 +107,8 @@ pub struct PainterSnapshot {
     pub splash: SplashSpec,
     pub new_doc_dialog: Option<NewDocumentDialogSpec>,
     pub ui_dialog: Option<DialogViewModel>,
+    pub(crate) refine_controls: Option<crate::input::refine::RefineControls>,
+    pub(crate) refine_image: Option<RefineImage>,
     pub color_range_active: bool,
     pub color_range_overlay: Option<Handle>,
     pub color_range_thumbnail: Option<Handle>,
@@ -220,6 +222,8 @@ impl Default for PainterSnapshot {
             },
             new_doc_dialog: None,
             ui_dialog: None,
+            refine_controls: None,
+            refine_image: None,
             color_range_active: false,
             color_range_overlay: None,
             color_range_thumbnail: None,
@@ -283,6 +287,32 @@ impl Default for PainterSnapshot {
             fit_zoom_hint: 1.0,
             guides: Vec::new(),
         }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RefineImage {
+    pub overlay: Option<Handle>,
+    pub thumbnail: Handle,
+    pub edges: std::sync::Arc<photon_cz_engine::painter::selection::OutlineRuns>,
+}
+
+impl RefineImage {
+    pub(crate) fn from_preview(preview: &photon_cz_engine::painter::RefinePreview, mirrored: bool) -> Option<Self> {
+        let (w, h) = (preview.size.width, preview.size.height);
+        let overlay = preview.rgba.as_ref().map(|pixels| {
+            let bytes = if mirrored {
+                pixels
+                    .chunks_exact(w as usize * 4)
+                    .flat_map(|row| row.as_chunks::<4>().0.iter().rev().flatten().copied())
+                    .collect()
+            } else {
+                pixels.as_ref().clone()
+            };
+            Handle::from_rgba(w, h, bytes)
+        });
+        let thumbnail = Handle::from_rgba(w, h, preview.thumbnail.as_ref().clone());
+        Some(Self { overlay, thumbnail, edges: preview.edges.clone() })
     }
 }
 
@@ -470,6 +500,21 @@ impl PainterSnapshot {
         let splash = build_splash_spec(&docs, &ws, &tr);
         let new_doc_dialog = build_new_doc_dialog_spec(&docs, &tr);
         let ui_dialog = DialogViewModel::from_active(&ui);
+        let refine_controls =
+            ui.dialogs.last().filter(|dialog| dialog.kind == "painter.select.refineEdge").map(|dialog| {
+                let get = |key| dialog.fields.get(key);
+                let text =
+                    |key, default: &str| get(key).and_then(serde_json::Value::as_str).unwrap_or(default).to_string();
+                crate::input::refine::RefineControls {
+                    dialog_id: dialog.id,
+                    tool: text("tool", "edge_brush"),
+                    view: text("view", "overlay"),
+                    show_edge: get("show_edge").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                    show_original: get("show_original").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                    brush_size: get("brush_size").and_then(serde_json::Value::as_f64).unwrap_or(24.0).clamp(1.0, 500.0)
+                        as f32,
+                }
+            });
         let color_range_active = ui.dialogs.last().is_some_and(|d| d.kind == "painter.select.colorRange");
         let (color_range_overlay, color_range_thumbnail) = if color_range_active {
             crate::gpu_cache::color_range_handles(ws.color_range_preview.as_ref(), active_doc.as_ref().map(|d| d.id))
@@ -692,6 +737,8 @@ impl PainterSnapshot {
             splash,
             new_doc_dialog,
             ui_dialog,
+            refine_controls,
+            refine_image: None,
             color_range_active,
             color_range_overlay,
             color_range_thumbnail,

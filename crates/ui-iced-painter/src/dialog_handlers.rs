@@ -341,6 +341,8 @@ impl PainterApp {
         let prev_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
         let was_object_finder = self.object_tool_active() && self.snapshot.object_finder;
         let was_showing_all = self.snapshot.object_show_all;
+        let previous_refine = self.snapshot.refine_image.take();
+        let had_refine = self.snapshot.refine_controls.is_some();
         self.snapshot = sync_snapshot_with_cache(
             &self.session,
             &mut self.gpu_cache,
@@ -349,6 +351,11 @@ impl PainterApp {
             self.open_tool_flyout_id.clone(),
             self.status_message.clone(),
         );
+        if self.snapshot.refine_controls.is_none() {
+            self.refine_gesture = Default::default();
+        } else if had_refine && prev_active == self.snapshot.active_doc.as_ref().map(|doc| doc.id) {
+            self.snapshot.refine_image = previous_refine;
+        }
         let next_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
         self.sync_object_finder(was_object_finder && prev_active == next_active, was_showing_all);
         if self.snapshot.active_tool != photon_cz_engine::PainterTool::Lasso

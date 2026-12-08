@@ -135,6 +135,7 @@ struct PainterApp {
     window_focused: bool,
     selection_phase: f32,
     object_hover: Option<([f64; 2], std::time::Instant)>,
+    refine_gesture: input::refine::RefineGesture,
     quick_select_pts: Vec<[f64; 2]>,
     crop_draft: Option<[f64; 4]>,
     pointer_bits: Arc<AtomicU64>,
@@ -216,6 +217,7 @@ impl PainterApp {
             window_focused: true,
             selection_phase: 0.0,
             object_hover: None,
+            refine_gesture: Default::default(),
             quick_select_pts: Vec::new(),
             crop_draft: None,
             pointer_bits: Arc::new(AtomicU64::new(UNSET_POINTER_BITS)),
@@ -252,6 +254,7 @@ impl PainterApp {
             window::resize_events().map(|(_, size)| PainterMsg::StageResized(size)),
             window::close_requests().map(PainterMsg::WindowCloseRequested),
             if self.snapshot.color_range_active
+                || self.snapshot.refine_controls.is_some()
                 || (self.object_tool_active() && self.snapshot.object_finder)
                 || (self.window_focused
                     && self.snapshot.show_selection_edges
@@ -468,6 +471,9 @@ impl PainterApp {
                 if self.snapshot.color_range_active {
                     self.poll_color_range_preview();
                 }
+                if self.snapshot.refine_controls.is_some() {
+                    self.poll_refine_preview();
+                }
                 self.tick_object_finder();
                 Task::none()
             }
@@ -614,6 +620,20 @@ impl PainterApp {
                     Some(&preview),
                     self.snapshot.active_doc.as_ref().map(|doc| doc.id),
                 );
+        }
+    }
+
+    fn poll_refine_preview(&mut self) {
+        let preview = self
+            .session
+            .lock()
+            .ok()
+            .and_then(|mut session| photon_cz_engine::painter::poll_refine_preview(&mut session));
+        if let Some(preview) = preview {
+            self.snapshot.refine_image = crate::snapshot::RefineImage::from_preview(
+                &preview,
+                self.snapshot.active_doc.as_ref().is_some_and(|doc| doc.view_mirror_h),
+            );
         }
     }
 

@@ -7,6 +7,7 @@ mod paint;
 mod selection;
 mod selection_edit;
 mod selection_object;
+mod selection_refine;
 mod selection_smart;
 mod vector;
 
@@ -60,6 +61,7 @@ pub(crate) fn build_painter_commands() -> Vec<CommandSpec> {
     cmds.extend(selection::commands());
     cmds.extend(selection_edit::commands());
     cmds.extend(selection_object::commands());
+    cmds.extend(selection_refine::commands());
     cmds.extend(selection_smart::commands());
     cmds.extend(filter::commands());
     cmds.extend(vector::commands());

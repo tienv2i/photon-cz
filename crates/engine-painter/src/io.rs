@@ -17,6 +17,8 @@ use crate::geom::PixelSize;
 use crate::mask::LayerMask;
 use crate::surface::TiledSurface;
 
+mod ora_channels;
+
 const ORA_MIMETYPE: &[u8] = b"image/openraster";
 const MAX_STACK_XML_BYTES: usize = 16 * 1024 * 1024;
 const MAX_LAYER_PNG_BYTES: usize = 256 * 1024 * 1024;
@@ -353,13 +355,14 @@ fn open_ora_file(path: &Path, doc_id: u64) -> Result<ImportDocumentReport> {
     let layer_count = layers.len();
     let title =
         path.file_name().map_or_else(|| "OpenRaster Document".to_string(), |n| n.to_string_lossy().into_owned());
-    let doc = PainterDocument::from_layers(
+    let mut doc = PainterDocument::from_layers(
         doc_id,
         title,
         Some(path.to_string_lossy().into_owned()),
         PixelSize { width, height },
         layers,
     );
+    ora_channels::read(&mut reader, &mut doc)?;
     Ok(ImportDocumentReport { document: doc, format: "image/openraster".to_string(), layer_count, warnings })
 }
 
@@ -395,6 +398,8 @@ fn write_ora_file(doc: &PainterDocument, path: &Path) -> Result<ExportDocumentRe
             .map_err(|e| EngineError::Failed(format!("failed writing `stack.xml`: {e}")))?;
         zip.write_all(stack_xml.as_bytes())
             .map_err(|e| EngineError::Failed(format!("failed writing `stack.xml`: {e}")))?;
+
+        ora_channels::write(doc, &mut zip, deflated)?;
 
         let merged = flatten_document(doc);
         let merged_img = RgbaImage::from_raw(doc.size.width, doc.size.height, merged)
