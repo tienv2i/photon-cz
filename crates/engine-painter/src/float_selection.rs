@@ -49,6 +49,9 @@ pub struct ActiveSelectionMove {
     pub total_dy: f64,
     pub last_ix: i32,
     pub last_iy: i32,
+    /// When `true`, `outlineMoveStep` only records the delta and `outlineMoveEnd` applies
+    /// `SelectionMask::translated` once, keeping GPU marching ants offset-only during drags.
+    pub deferred: bool,
 }
 
 fn invalid(cmd: &str, msg: impl Into<String>) -> EngineError {
@@ -409,7 +412,8 @@ pub fn handle_select_translate(session: &mut Session, args: &Value) -> Result<Va
     Ok(json!({ "dx": dx, "dy": dy, "active": doc.selection.is_some() }))
 }
 
-pub fn handle_select_outline_move_begin(session: &mut Session, _args: &Value) -> Result<Value> {
+pub fn handle_select_outline_move_begin(session: &mut Session, args: &Value) -> Result<Value> {
+    let preview = args.get("preview").and_then(Value::as_bool).unwrap_or(false);
     let _ = handle_select_outline_move_cancel(session, &json!({}));
     let mv = {
         let slot = session.slot::<PainterDocumentSlot>()?;
@@ -429,10 +433,14 @@ pub fn handle_select_outline_move_begin(session: &mut Session, _args: &Value) ->
             total_dy: 0.0,
             last_ix: 0,
             last_iy: 0,
+            deferred: false,
         }
     };
-    session.slot_mut::<PainterState>()?.active_selection_move = Some(mv);
-    Ok(json!({ "started": true }))
+    let ws = session.slot_mut::<PainterState>()?;
+    // Quick Mask renders its own rubylith overlay, so keep the CPU path live there.
+    let deferred = preview && !ws.quick_mask;
+    ws.active_selection_move = Some(ActiveSelectionMove { deferred, ..mv });
+    Ok(json!({ "started": true, "deferred": deferred }))
 }
 
 pub fn handle_select_outline_move_step(session: &mut Session, args: &Value) -> Result<Value> {
@@ -472,11 +480,13 @@ pub fn handle_select_outline_move_step(session: &mut Session, args: &Value) -> R
         let ix = eff_dx.round() as i32;
         let iy = eff_dy.round() as i32;
         if ix != mv.last_ix || iy != mv.last_iy {
-            let next = mv.start_selection.translated(ix, iy, doc.size);
-            doc.selection = (!next.is_empty()).then_some(next);
+            if !mv.deferred {
+                let next = mv.start_selection.translated(ix, iy, doc.size);
+                doc.selection = (!next.is_empty()).then_some(next);
+                doc.touch_selection();
+            }
             mv.last_ix = ix;
             mv.last_iy = iy;
-            doc.touch_selection();
         }
         Ok(())
     };
@@ -493,6 +503,16 @@ pub fn handle_select_outline_move_end(session: &mut Session, _args: &Value) -> R
         .active_selection_move
         .take()
         .ok_or_else(|| EngineError::Failed("no active selection outline drag".to_string()))?;
+    if mv.deferred && (mv.last_ix != 0 || mv.last_iy != 0) {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot
+            .active_doc_mut()
+            .filter(|d| d.id == mv.doc_id)
+            .ok_or_else(|| EngineError::Failed("selection move document closed".to_string()))?;
+        let next = mv.start_selection.translated(mv.last_ix, mv.last_iy, doc.size);
+        doc.selection = (!next.is_empty()).then_some(next);
+        doc.touch_selection();
+    }
     Ok(json!({ "dx": mv.last_ix, "dy": mv.last_iy }))
 }
 

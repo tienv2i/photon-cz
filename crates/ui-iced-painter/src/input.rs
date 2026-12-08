@@ -932,13 +932,15 @@ impl PainterApp {
     fn handle_selection_outline_drag(&mut self, start: [f64; 2], doc_pos: [f64; 2]) {
         let dx = doc_pos[0] - start[0];
         let dy = doc_pos[1] - start[1];
+        // Quick Mask shows a rubylith overlay instead of marching ants, so keep it on the CPU path.
+        let preview = self.snapshot.quick_mask_tiles.is_none();
         if !self.moving_selection_outline {
             if dx.hypot(dy) < 1.0 {
                 return;
             }
-            self.exec(
+            self.exec_stroke_move(
                 "canvas.select.outline_begin",
-                CommandInvocation::new("painter.select.outlineMoveBegin", serde_json::json!({})),
+                CommandInvocation::new("painter.select.outlineMoveBegin", serde_json::json!({ "preview": preview })),
             );
             let started = self
                 .session
@@ -948,24 +950,24 @@ impl PainterApp {
                 .unwrap_or(false);
             if started {
                 self.moving_selection_outline = true;
-                self.exec(
-                    "canvas.select.outline_step",
-                    CommandInvocation::new(
-                        "painter.select.outlineMoveStep",
-                        serde_json::json!({ "dx": dx, "dy": dy, "absolute": true }),
-                    ),
-                );
+                self.step_selection_outline_drag(dx, dy, preview);
             } else {
                 self.selection_outline_start_doc_pos = None;
             }
         } else {
-            self.exec(
-                "canvas.select.outline_step",
-                CommandInvocation::new(
-                    "painter.select.outlineMoveStep",
-                    serde_json::json!({ "dx": dx, "dy": dy, "absolute": true }),
-                ),
-            );
+            self.step_selection_outline_drag(dx, dy, preview);
+        }
+    }
+
+    fn step_selection_outline_drag(&mut self, dx: f64, dy: f64, preview: bool) {
+        let cmd = CommandInvocation::new(
+            "painter.select.outlineMoveStep",
+            serde_json::json!({ "dx": dx, "dy": dy, "absolute": true }),
+        );
+        if preview {
+            self.exec_selection_outline_step("canvas.select.outline_step", cmd);
+        } else {
+            self.exec("canvas.select.outline_step", cmd);
         }
     }
 

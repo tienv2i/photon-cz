@@ -676,6 +676,16 @@ impl PainterSnapshot {
         } else {
             None
         };
+        // Deferred outline drags only record the integer delta, so expose it as a document-UV
+        // offset for the GPU marching ants (and keep guide snap flags live across full refreshes).
+        let deferred_outline = doc_visible
+            .then(|| ws.active_selection_move.as_ref().filter(|m| m.deferred && Some(m.doc_id) == docs.active_id))
+            .flatten();
+        let selection_offset_uv = deferred_outline.zip(docs.active_doc()).map_or([0.0, 0.0], |(mv, d)| {
+            [mv.last_ix as f32 / d.size.width.max(1) as f32, mv.last_iy as f32 / d.size.height.max(1) as f32]
+        });
+        let snapped_bounds = deferred_outline.and_then(|mv| mv.start_bbox.map(|b| b.translate(mv.last_ix, mv.last_iy)));
+        let snap_active = deferred_outline.is_some() && ws.snap_enabled && ws.show_guides;
         let guides: Vec<StageGuide> = if doc_visible {
             docs.active_doc()
                 .map(|d| {
@@ -685,7 +695,15 @@ impl PainterSnapshot {
                             horizontal: g.horizontal,
                             pos_px: g.pos_px,
                             locked: d.guides_locked,
-                            snapped: false,
+                            snapped: snap_active
+                                && snapped_bounds.is_some_and(|bounds| {
+                                    let (start, end) =
+                                        if g.horizontal { (bounds.y0, bounds.y1) } else { (bounds.x0, bounds.x1) };
+                                    let guide_pos = f64::from(g.pos_px);
+                                    let edges =
+                                        [f64::from(start), (f64::from(start) + f64::from(end)) * 0.5, f64::from(end)];
+                                    edges.into_iter().any(|edge| (edge - guide_pos).abs() <= 0.5)
+                                }),
                         })
                         .collect()
                 })
@@ -761,7 +779,7 @@ impl PainterSnapshot {
             overview_height: 0,
             selection_outline: None,
             selection_edges_uv: Default::default(),
-            selection_offset_uv: [0.0, 0.0],
+            selection_offset_uv,
             quick_mask_tiles: None,
             clone_source_uv,
             transform_overlay,

@@ -337,6 +337,44 @@ impl PainterApp {
         }
     }
 
+    /// Hot-path selection-outline step: executes the deferred drag command and updates only the
+    /// GPU marching-ants offset + guide snap flags, skipping a full `PainterSnapshot` rebuild.
+    pub(crate) fn exec_selection_outline_step(&mut self, control_id: &str, cmd: CommandInvocation) {
+        let mut info = None;
+        if let Ok(mut guard) = self.session.lock() {
+            let src = CommandSource::Gui { window_id: "win:1".to_string(), control_id: control_id.to_string() };
+            match guard.execute_from(src, cmd) {
+                Ok(_) => self.status_message = None,
+                Err(err) => self.status_message = Some(err.to_string()),
+            }
+            if let (Ok(ws), Ok(docs)) =
+                (guard.slot::<photon_cz_engine::PainterState>(), guard.slot::<PainterDocumentSlot>())
+                && let (Some(mv), Some(doc)) = (ws.active_selection_move.as_ref(), docs.active_doc())
+            {
+                info = Some((mv.last_ix, mv.last_iy, mv.start_bbox, doc.size, ws.snap_enabled && ws.show_guides));
+            }
+        }
+        let Some((ix, iy, start_bbox, size, snap_active)) = info else {
+            return;
+        };
+        let width = size.width.max(1) as f32;
+        let height = size.height.max(1) as f32;
+        let offset = [ix as f32 / width, iy as f32 / height];
+        if self.snapshot.selection_offset_uv != offset {
+            self.snapshot.selection_offset_uv = offset;
+        }
+        for guide in &mut self.snapshot.guides {
+            guide.snapped = snap_active
+                && start_bbox.is_some_and(|bounds| {
+                    let bounds = bounds.translate(ix, iy);
+                    let (start, end) = if guide.horizontal { (bounds.y0, bounds.y1) } else { (bounds.x0, bounds.x1) };
+                    let guide_pos = f64::from(guide.pos_px);
+                    let edges = [f64::from(start), (f64::from(start) + f64::from(end)) * 0.5, f64::from(end)];
+                    edges.into_iter().any(|edge| (edge - guide_pos).abs() <= 0.5)
+                });
+        }
+    }
+
     pub(crate) fn refresh_snapshot(&mut self) {
         let prev_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
         let was_object_finder = self.object_tool_active() && self.snapshot.object_finder;

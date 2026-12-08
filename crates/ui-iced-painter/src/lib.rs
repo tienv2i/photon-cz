@@ -1759,6 +1759,68 @@ mod tests {
     }
 
     #[test]
+    fn deferred_outline_drag_offsets_ants_without_rebuilding_contours() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec(
+            "test.new",
+            CommandInvocation::new("painter.doc.new", serde_json::json!({ "width": 128, "height": 128 })),
+        );
+        app.exec(
+            "test.sel",
+            CommandInvocation::new("painter.select.rect", serde_json::json!({ "x0": 8, "y0": 8, "x1": 40, "y1": 40 })),
+        );
+        app.exec(
+            "test.marquee",
+            CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "marquee_rect" })),
+        );
+        let edges = Arc::clone(&app.snapshot.selection_edges_uv);
+        let history = session.lock().ok().map_or(0, |s| s.history_entries().len());
+
+        for (kind, x) in [
+            (StagePointerKind::Pressed(mouse::Button::Left), 12.0),
+            (StagePointerKind::Moved, 22.0),
+            (StagePointerKind::Moved, 32.0),
+        ] {
+            let _ = app.handle_stage_pointer(StagePointerEvent {
+                kind,
+                doc_pos: [x, 12.0],
+                stage_pos: Point::new(x as f32, 200.0),
+                stage_size: Size::new(1000.0, 800.0),
+            });
+        }
+        assert!(app.moving_selection_outline);
+        assert!(Arc::ptr_eq(&edges, &app.snapshot.selection_edges_uv));
+        assert!((app.snapshot.selection_offset_uv[0] - 20.0 / 128.0).abs() < 1e-6);
+        assert_eq!(app.snapshot.selection_offset_uv[1], 0.0);
+        let mid_bounds = session.lock().ok().and_then(|g| {
+            g.slot::<photon_cz_engine::PainterDocumentSlot>()
+                .ok()
+                .and_then(|d| d.active_doc().and_then(|doc| doc.selection.as_ref().and_then(|s| s.bounds())))
+        });
+        assert_eq!(mid_bounds, Some(photon_cz_engine::PixelRect::new(8, 8, 40, 40)));
+
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [32.0, 12.0],
+            stage_pos: Point::new(432.0, 200.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert!(!app.moving_selection_outline);
+        assert_eq!(app.snapshot.selection_offset_uv, [0.0, 0.0]);
+        assert_eq!(session.lock().ok().map_or(0, |s| s.history_entries().len()), history + 1);
+        let final_bounds = session.lock().ok().and_then(|g| {
+            g.slot::<photon_cz_engine::PainterDocumentSlot>()
+                .ok()
+                .and_then(|d| d.active_doc().and_then(|doc| doc.selection.as_ref().and_then(|s| s.bounds())))
+        });
+        assert_eq!(final_bounds, Some(photon_cz_engine::PixelRect::new(28, 8, 60, 40)));
+    }
+
+    #[test]
     fn move_float_remains_live_across_releases_until_enter() {
         use iced::{Point, Size, keyboard, mouse};
         use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};

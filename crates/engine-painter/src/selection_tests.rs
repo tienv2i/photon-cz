@@ -403,6 +403,49 @@ fn move_phase2_float_drop_copy_undo_and_selection_translate() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn deferred_outline_move_keeps_mask_until_end_and_undoes_cleanly() -> Result<()> {
+    let mut s = boot();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })))?;
+    s.execute(CommandInvocation::new("painter.select.rect", json!({ "x0": 8, "y0": 8, "x1": 24, "y1": 24 })))?;
+    let hist_before = s.history_entries().len();
+
+    s.execute(CommandInvocation::new("painter.select.outlineMoveBegin", json!({ "preview": true })))?;
+    s.execute(CommandInvocation::new("painter.select.outlineMoveStep", json!({ "dx": 5, "dy": 3, "absolute": true })))?;
+    // Deferred steps never rebuild the mask mid-drag.
+    assert_eq!(mask_byte(&s, 10, 10), 255);
+    assert_eq!(mask_byte(&s, 26, 20), 0);
+    s.execute(CommandInvocation::new(
+        "painter.select.outlineMoveStep",
+        json!({ "dx": 10, "dy": 6, "absolute": true }),
+    ))?;
+    assert_eq!(mask_byte(&s, 10, 10), 255);
+
+    s.execute(CommandInvocation::new("painter.select.outlineMoveEnd", json!({})))?;
+    assert_eq!(s.history_entries().len(), hist_before + 1);
+    assert_eq!(mask_byte(&s, 18, 14), 255);
+    assert_eq!(mask_byte(&s, 10, 10), 0);
+
+    s.undo()?;
+    assert_eq!(mask_byte(&s, 10, 10), 255);
+    assert_eq!(mask_byte(&s, 26, 20), 0);
+
+    // Cancel restores the pre-drag selection without adding history.
+    let hist_cancel = s.history_entries().len();
+    s.execute(CommandInvocation::new("painter.select.outlineMoveBegin", json!({ "preview": true })))?;
+    s.execute(CommandInvocation::new("painter.select.outlineMoveStep", json!({ "dx": 4, "dy": 4, "absolute": true })))?;
+    s.execute(CommandInvocation::new("painter.select.outlineMoveCancel", json!({})))?;
+    assert_eq!(s.history_entries().len(), hist_cancel);
+    assert_eq!(mask_byte(&s, 10, 10), 255);
+
+    // Scripted/non-preview steps still translate live for headless callers.
+    s.execute(CommandInvocation::new("painter.select.outlineMoveBegin", json!({})))?;
+    s.execute(CommandInvocation::new("painter.select.outlineMoveStep", json!({ "dx": 2, "dy": 0, "absolute": true })))?;
+    assert_eq!(mask_byte(&s, 12, 10), 255);
+    s.execute(CommandInvocation::new("painter.select.outlineMoveEnd", json!({})))?;
+    Ok(())
+}
+
 fn mask_byte(session: &Session, x: i32, y: i32) -> u8 {
     session
         .slot::<PainterDocumentSlot>()

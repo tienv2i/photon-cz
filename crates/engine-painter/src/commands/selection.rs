@@ -411,18 +411,30 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             float_selection::handle_select_translate,
             true,
         ),
-        cmd(
+        cmd_schema(
             "painter.select.outlineMoveBegin",
             "Begin Selection Outline Drag",
             "Start dragging selection outline without touching layer pixels",
+            json!({
+                "type": "object",
+                "properties": { "preview": { "type": "boolean" } }
+            }),
             has_active_doc,
             float_selection::handle_select_outline_move_begin,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.select.outlineMoveStep",
             "Step Selection Outline Drag",
             "Translate selection outline live during drag",
+            json!({
+                "type": "object",
+                "properties": {
+                    "dx": { "type": "number" },
+                    "dy": { "type": "number" },
+                    "absolute": { "type": "boolean" }
+                }
+            }),
             has_active_doc,
             float_selection::handle_select_outline_move_step,
             false,
