@@ -12,18 +12,18 @@ use super::math::{Homography, TransformMatrix, TransformResample, is_valid_conve
 const MAX_FLAT_TILE_SLOTS: u64 = 65_536;
 
 /// Fast flat tile pointer cache over a sparse `256x256` tile map (with sparse fallback for huge gaps).
-struct TileLookup<'a> {
+pub(super) struct TileLookup<'a> {
     min_tx: i32,
     min_ty: i32,
     cols: i32,
     rows: i32,
-    bounds_px: PixelRect,
+    pub(super) bounds_px: PixelRect,
     flat: Vec<Option<&'a [u8]>>,
     tiles: &'a BTreeMap<(i32, i32), Arc<Vec<u8>>>,
 }
 
 impl<'a> TileLookup<'a> {
-    fn new(tiles: &'a BTreeMap<(i32, i32), Arc<Vec<u8>>>) -> Self {
+    pub(super) fn new(tiles: &'a BTreeMap<(i32, i32), Arc<Vec<u8>>>) -> Self {
         let mut min_tx = i32::MAX;
         let mut min_ty = i32::MAX;
         let mut max_tx = i32::MIN;
@@ -226,7 +226,7 @@ fn prepare_dest_and_inverse(
 }
 
 #[inline]
-const fn resample_pad(resample: TransformResample) -> i32 {
+pub(super) const fn resample_pad(resample: TransformResample) -> i32 {
     match resample {
         TransformResample::Nearest => 1,
         TransformResample::Bilinear => 1,
@@ -292,11 +292,7 @@ pub fn transform_surface_matrix(
                     if spx < sx_min || spx > sx_max || spy < sy_min || spy > sy_max {
                         continue;
                     }
-                    let px = match resample {
-                        TransformResample::Nearest => sample_rgba_nearest(&grid, spx, spy),
-                        TransformResample::Bilinear => sample_rgba_bilinear(&grid, spx - 0.5, spy - 0.5),
-                        TransformResample::Bicubic => sample_rgba_bicubic(&grid, spx - 0.5, spy - 0.5),
-                    };
+                    let px = sample_rgba(&grid, spx, spy, resample);
                     if px[3] != 0 {
                         let off = row_base + lx_off * 4;
                         scratch[off..off + 4].copy_from_slice(&px);
@@ -376,11 +372,7 @@ pub fn transform_selection_mask_matrix(
                     if spx < sx_min || spx > sx_max || spy < sy_min || spy > sy_max {
                         continue;
                     }
-                    let val = match resample {
-                        TransformResample::Nearest => grid.mask_at(spx.floor() as i32, spy.floor() as i32),
-                        TransformResample::Bilinear => sample_mask_bilinear(&grid, spx - 0.5, spy - 0.5),
-                        TransformResample::Bicubic => sample_mask_bicubic(&grid, spx - 0.5, spy - 0.5),
-                    };
+                    let val = sample_mask(&grid, spx, spy, resample);
                     if val != 0 {
                         scratch[row_base + lx_off] = val;
                         let wx = wx0 + lx_off as i32;
@@ -507,6 +499,24 @@ fn clip_and_measure_mask_tile(buf: &mut [u8], tile_left: i32, tile_top: i32, cli
             tile_top + max_ly as i32,
         )
     })
+}
+
+#[inline]
+pub(super) fn sample_rgba(grid: &TileLookup<'_>, spx: f64, spy: f64, resample: TransformResample) -> [u8; 4] {
+    match resample {
+        TransformResample::Nearest => sample_rgba_nearest(grid, spx, spy),
+        TransformResample::Bilinear => sample_rgba_bilinear(grid, spx - 0.5, spy - 0.5),
+        TransformResample::Bicubic => sample_rgba_bicubic(grid, spx - 0.5, spy - 0.5),
+    }
+}
+
+#[inline]
+pub(super) fn sample_mask(grid: &TileLookup<'_>, spx: f64, spy: f64, resample: TransformResample) -> u8 {
+    match resample {
+        TransformResample::Nearest => grid.mask_at(spx.floor() as i32, spy.floor() as i32),
+        TransformResample::Bilinear => sample_mask_bilinear(grid, spx - 0.5, spy - 0.5),
+        TransformResample::Bicubic => sample_mask_bicubic(grid, spx - 0.5, spy - 0.5),
+    }
 }
 
 #[inline]

@@ -233,7 +233,9 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "mode": { "type": "string", "enum": ["free_transform", "scale", "rotate", "skew", "distort", "perspective", "warp"] },
                     "anchor": { "type": "string", "enum": ["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right"] },
                     "link_scale": { "type": "boolean" },
-                    "resample": { "type": "string", "enum": ["nearest", "bilinear", "bicubic"] }
+                    "resample": { "type": "string", "enum": ["nearest", "bilinear", "bicubic"] },
+                    "warp_style": { "type": "string", "enum": ["custom", "arc", "arc_lower", "arc_upper", "arch", "bulge", "shell_lower", "shell_upper", "flag", "wave", "fish", "rise", "fisheye", "inflate", "squeeze", "twist", "cylinder"] },
+                    "warp_bend": { "type": "number", "minimum": -100.0, "maximum": 100.0 }
                 }
             }),
             has_active_doc,
@@ -243,7 +245,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.transform.update",
             "Update Free Transform",
-            "Update live Free Transform parameters (scale, rotate, skew, distort, perspective, translate, anchor, pivot, resample, preview)",
+            "Update live Free Transform parameters (scale, rotate, skew, distort, perspective, warp, translate, anchor, pivot, resample, preview)",
             json!({
                 "type": "object",
                 "properties": {
@@ -265,6 +267,13 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "pivot_x": { "type": "number" },
                     "pivot_y": { "type": "number" },
                     "corner_offsets": { "type": "array" },
+                    "warp_style": { "type": "string", "enum": ["custom", "arc", "arc_lower", "arc_upper", "arch", "bulge", "shell_lower", "shell_upper", "flag", "wave", "fish", "rise", "fisheye", "inflate", "squeeze", "twist", "cylinder"] },
+                    "warp_bend": { "type": "number", "minimum": -100.0, "maximum": 100.0 },
+                    "warp_points": { "type": "array" },
+                    "warp_points_doc": { "type": "array" },
+                    "warp_point_idx": { "type": "integer", "minimum": 0, "maximum": 15 },
+                    "warp_point_doc": { "type": "array" },
+                    "warp_point_uv": { "type": "array" },
                     "resample": { "type": "string", "enum": ["nearest", "bilinear", "bicubic"] },
                     "preview": { "type": "boolean" },
                     "reset": { "type": "boolean" }

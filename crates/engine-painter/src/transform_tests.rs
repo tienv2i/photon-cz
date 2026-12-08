@@ -10,8 +10,8 @@ use crate::geom::PixelRect;
 use crate::surface::TiledSurface;
 use crate::tools::PainterState;
 use crate::transform::{
-    Homography, TransformAnchor, TransformMatrix, TransformMode, TransformParams, TransformResample,
-    is_valid_convex_quad, transform_surface, transform_surface_matrix,
+    Homography, TransformAnchor, TransformMatrix, TransformMode, TransformParams, TransformResample, WarpMesh,
+    WarpStyle, is_valid_convex_quad, transform_surface, transform_surface_matrix, transform_surface_warped,
 };
 
 fn painter_session() -> Session {
@@ -496,4 +496,200 @@ fn large_surface_bicubic_resample_perf_completes_quickly() {
 
     assert_eq!(out.read_pixel(448, 448), [90, 150, 210, 255]);
     assert!(elapsed.as_secs_f64() < 2.0, "bicubic resample took too long: {elapsed:?}");
+}
+
+#[test]
+fn warp_mesh_identity_eval_and_presets() {
+    let id = WarpMesh::identity();
+    assert!(id.is_identity());
+    for v in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        for u in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let p = id.eval_uv(u, v);
+            assert!((p[0] - u).abs() < 1e-12);
+            assert!((p[1] - v).abs() < 1e-12);
+        }
+    }
+
+    assert!(WarpMesh::preset(WarpStyle::Arc, 0.0).is_identity());
+
+    let arc = WarpMesh::preset(WarpStyle::Arc, 50.0);
+    assert!(!arc.is_identity());
+    assert!(arc.eval_uv(0.5, 0.0)[1] < 0.0);
+    assert!(arc.eval_uv(0.5, 1.0)[1] < 1.0);
+
+    let bulge = WarpMesh::preset(WarpStyle::Bulge, 60.0);
+    assert!(!bulge.is_identity());
+    assert!(bulge.eval_uv(0.5, 0.0)[1] < 0.0);
+    assert!(bulge.eval_uv(0.5, 1.0)[1] > 1.0);
+    assert!((bulge.eval_uv(0.0, 0.0)[0]).abs() < 1e-12);
+    assert!((bulge.eval_uv(1.0, 1.0)[1] - 1.0).abs() < 1e-12);
+
+    let wave = WarpMesh::preset(WarpStyle::Wave, 40.0);
+    assert!(!wave.is_identity());
+    assert!((wave.eval_uv(0.5, 0.0)[1]).abs() < 1e-12);
+    assert!(wave.eval_uv(0.25, 0.5)[1] > 0.5);
+    assert!(wave.eval_uv(0.75, 0.5)[1] < 0.5);
+
+    for style in [WarpStyle::Flag, WarpStyle::Inflate, WarpStyle::Twist, WarpStyle::Cylinder] {
+        let m = WarpMesh::preset(style, 45.0);
+        assert!(!m.is_identity());
+        for [u, v] in m.points_uv {
+            assert!(u.is_finite() && v.is_finite());
+        }
+    }
+}
+
+#[test]
+fn warp_control_point_drag_composes_with_affine_and_resets() {
+    let mut s = painter_session();
+    fill_active_raster_rect(&mut s, PixelRect::new(10, 10, 30, 30), Rgba8::rgb(80, 140, 220));
+    assert!(s.execute(CommandInvocation::new("painter.transform.begin", json!({ "mode": "warp" }))).is_ok());
+
+    let (is_id, grid_len) = s
+        .slot::<PainterState>()
+        .ok()
+        .and_then(|ws| {
+            ws.active_transform.as_ref().map(|t| (t.params.is_identity(), t.warp_display_mesh_grid(8).len()))
+        })
+        .unwrap_or((false, 0));
+    assert!(is_id);
+    assert_eq!(grid_len, 8);
+
+    // Combine affine translate+scale with dragging interior control point #5 in document space
+    assert!(
+        s.execute(CommandInvocation::new(
+            "painter.transform.update",
+            json!({
+                "tx": 10.0,
+                "ty": 5.0,
+                "scale_x": 1.5,
+                "scale_y": 1.5,
+                "warp_point_idx": 5,
+                "warp_point_doc": [45.0, 32.0],
+                "preview": true
+            })
+        ))
+        .is_ok()
+    );
+    let pt5 =
+        s.slot::<PainterState>().ok().and_then(|ws| ws.active_transform.as_ref().map(|t| t.warp_world_points()[5]));
+    assert!(pt5.is_some_and(|p| (p[0] - 45.0).abs() < 1e-6 && (p[1] - 32.0).abs() < 1e-6));
+    assert!(
+        s.slot::<PainterState>()
+            .ok()
+            .and_then(|ws| ws.active_transform.as_ref().map(|t| t.params.has_warp()))
+            .unwrap_or(false)
+    );
+
+    // Reset clears affine + warp mesh back to identity
+    assert!(s.execute(CommandInvocation::new("painter.transform.update", json!({ "reset": true }))).is_ok());
+    let reset_ok = s
+        .slot::<PainterState>()
+        .ok()
+        .and_then(|ws| ws.active_transform.as_ref().map(|t| t.params.is_identity() && !t.params.has_warp()))
+        .unwrap_or(false);
+    assert!(reset_ok);
+}
+
+#[test]
+fn warp_preview_commit_cancel_and_raster_pixels() {
+    let mut s = painter_session();
+    let _ = s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "WarpRect" })));
+    fill_active_raster_rect(&mut s, PixelRect::new(16, 16, 48, 48), Rgba8::rgb(210, 70, 50));
+    let _ = s.execute(CommandInvocation::new("painter.layer.setOpacity", json!({ "opacity": 1.0 })));
+
+    assert_eq!(read_active_pixel(&s, 32, 12)[3], 0);
+    assert_eq!(read_active_pixel(&s, 32, 32), [210, 70, 50, 255]);
+
+    assert!(s.execute(CommandInvocation::new("painter.transform.begin", json!({ "mode": "warp" }))).is_ok());
+    assert!(
+        s.execute(CommandInvocation::new(
+            "painter.transform.update",
+            json!({ "warp_style": "bulge", "warp_bend": 60.0, "preview": true })
+        ))
+        .is_ok()
+    );
+    // Deferred preview does not touch raster pixels until commit
+    assert_eq!(read_active_pixel(&s, 32, 12)[3], 0);
+
+    assert!(s.execute(CommandInvocation::new("painter.transform.commit", json!({}))).is_ok());
+    // Positive Bulge inflates top edge upward past y=12 while keeping center solid
+    assert!(read_active_pixel(&s, 32, 12)[3] > 200);
+    assert_eq!(read_active_pixel(&s, 32, 32), [210, 70, 50, 255]);
+
+    // Single Undo restores original flat rectangle
+    assert!(s.undo().is_ok());
+    assert_eq!(read_active_pixel(&s, 32, 12)[3], 0);
+
+    // Preview + cancel leaves pixels untouched
+    assert!(
+        s.execute(CommandInvocation::new(
+            "painter.transform.begin",
+            json!({ "mode": "warp", "warp_style": "arc", "warp_bend": 50.0 })
+        ))
+        .is_ok()
+    );
+    assert!(
+        s.execute(CommandInvocation::new("painter.transform.update", json!({ "warp_bend": 75.0, "preview": true })))
+            .is_ok()
+    );
+    assert!(s.execute(CommandInvocation::new("painter.transform.cancel", json!({}))).is_ok());
+    assert_eq!(read_active_pixel(&s, 32, 12)[3], 0);
+    assert_eq!(read_active_pixel(&s, 32, 32), [210, 70, 50, 255]);
+}
+
+#[test]
+fn warp_vector_selection_and_resamplers_produce_clean_output() {
+    // 1. Vector rectangle warped with Bulge curves its top edge upward
+    let mut s = painter_session();
+    assert!(
+        s.execute(CommandInvocation::new(
+            "painter.shape.create",
+            json!({ "kind": "rectangle", "x0": 16.0, "y0": 16.0, "x1": 48.0, "y1": 48.0 })
+        ))
+        .is_ok()
+    );
+    assert_eq!(read_active_pixel(&s, 32, 11)[3], 0);
+    assert!(s.execute(CommandInvocation::new("painter.transform.begin", json!({ "mode": "warp" }))).is_ok());
+    assert!(
+        s.execute(CommandInvocation::new(
+            "painter.transform.update",
+            json!({ "warp_style": "bulge", "warp_bend": 60.0 })
+        ))
+        .is_ok()
+    );
+    assert!(s.execute(CommandInvocation::new("painter.transform.commit", json!({}))).is_ok());
+    assert!(read_active_pixel(&s, 32, 11)[3] > 200);
+    assert!(read_active_pixel(&s, 32, 32)[3] > 200);
+
+    // 2. Selection mask warped with Bulge expands into top region
+    assert!(
+        s.execute(CommandInvocation::new("painter.select.rect", json!({ "x0": 16, "y0": 16, "x1": 48, "y1": 48 })))
+            .is_ok()
+    );
+    assert!(
+        s.execute(CommandInvocation::new("painter.transform.begin", json!({ "target": "selection", "mode": "warp" })))
+            .is_ok()
+    );
+    assert!(
+        s.execute(CommandInvocation::new(
+            "painter.transform.update",
+            json!({ "warp_style": "bulge", "warp_bend": 60.0 })
+        ))
+        .is_ok()
+    );
+    assert!(s.execute(CommandInvocation::new("painter.transform.commit", json!({}))).is_ok());
+    let sel = s.slot::<PainterDocumentSlot>().ok().and_then(|slot| slot.active_doc()).and_then(|d| d.selection.clone());
+    assert!(sel.is_some_and(|m| m.byte_at(32, 12) > 200 && m.byte_at(32, 32) == 255));
+
+    // 3. Direct raster warp resamplers (Nearest, Bilinear, Bicubic) are crack-free and fast
+    let surf = TiledSurface::solid_rect(PixelRect::new(32, 32, 288, 288), Rgba8::rgb(40, 190, 130));
+    let src_bounds = [32.0, 32.0, 288.0, 288.0];
+    let clip = PixelRect::new(0, 0, 320, 320);
+    let warp = WarpMesh::preset(WarpStyle::Wave, 35.0);
+    let mat = TransformMatrix::Affine(TransformParams::identity([160.0, 160.0]).to_affine());
+    for resample in [TransformResample::Nearest, TransformResample::Bilinear, TransformResample::Bicubic] {
+        let out = transform_surface_warped(&surf, src_bounds, mat, Some(&warp), clip, resample);
+        assert_eq!(out.read_pixel(160, 160), [40, 190, 130, 255]);
+    }
 }

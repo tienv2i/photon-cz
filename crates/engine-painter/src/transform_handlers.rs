@@ -9,9 +9,9 @@ use crate::surface::TiledSurface;
 use crate::tools::PainterState;
 use crate::transform::{
     ActiveTransformSession, TransformAnchor, TransformMode, TransformParams, TransformResample, TransformTarget,
-    apply_affine, composite_over_surface, compute_surface_bounds, compute_text_bounds, compute_vector_bounds,
-    is_valid_convex_quad, transform_selection_mask_matrix, transform_surface_matrix, transform_text_data,
-    transform_vector_data_matrix,
+    WarpMesh, WarpStyle, apply_affine, composite_over_surface, compute_surface_bounds, compute_text_bounds,
+    compute_vector_bounds, is_valid_convex_quad, src_to_uv, transform_selection_mask_warped, transform_surface_warped,
+    transform_text_data, transform_vector_data_warped,
 };
 
 fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
@@ -36,6 +36,8 @@ fn transform_summary(sess: &ActiveTransformSession) -> Value {
         "anchor": sess.params.anchor.id(),
         "deferred": sess.deferred,
         "is_projective": sess.params.is_projective(sess.src_bounds),
+        "has_warp": sess.params.has_warp(),
+        "warp_world_points": sess.warp_world_points(),
         "params": sess.params,
     })
 }
@@ -68,7 +70,14 @@ fn apply_transform_to_doc(session: &mut Session, sess: &ActiveTransformSession) 
             let next = if sess.params.is_identity() {
                 base.clone()
             } else {
-                transform_surface_matrix(base, sess.src_bounds, matrix, doc_bounds, sess.params.resample)
+                transform_surface_warped(
+                    base,
+                    sess.src_bounds,
+                    matrix,
+                    sess.params.warp_mesh.as_ref(),
+                    doc_bounds,
+                    sess.params.resample,
+                )
             };
             let layer = doc.layer_mut(*layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
             layer.kind = LayerKind::Raster(next);
@@ -77,13 +86,15 @@ fn apply_transform_to_doc(session: &mut Session, sess: &ActiveTransformSession) 
             let (next_surf, next_sel) = if sess.params.is_identity() {
                 (start_surface.clone(), start_selection.clone())
             } else {
+                let warp = sess.params.warp_mesh.as_ref();
                 let warped =
-                    transform_surface_matrix(floating, sess.src_bounds, matrix, doc_bounds, sess.params.resample);
+                    transform_surface_warped(floating, sess.src_bounds, matrix, warp, doc_bounds, sess.params.resample);
                 let composed = composite_over_surface(cleared_base, &warped);
-                let sel = transform_selection_mask_matrix(
+                let sel = transform_selection_mask_warped(
                     start_selection,
                     sess.src_bounds,
                     matrix,
+                    warp,
                     doc_size,
                     sess.params.resample,
                 );
@@ -97,7 +108,7 @@ fn apply_transform_to_doc(session: &mut Session, sess: &ActiveTransformSession) 
             let next = if sess.params.is_identity() {
                 base.clone()
             } else {
-                transform_vector_data_matrix(base, matrix, doc_bounds)
+                transform_vector_data_warped(base, sess.src_bounds, matrix, sess.params.warp_mesh.as_ref(), doc_bounds)
             };
             let layer = doc.layer_mut(*layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
             layer.kind = LayerKind::Vector(next);
@@ -115,7 +126,14 @@ fn apply_transform_to_doc(session: &mut Session, sess: &ActiveTransformSession) 
             let next_sel = if sess.params.is_identity() {
                 base.clone()
             } else {
-                transform_selection_mask_matrix(base, sess.src_bounds, matrix, doc_size, sess.params.resample)
+                transform_selection_mask_warped(
+                    base,
+                    sess.src_bounds,
+                    matrix,
+                    sess.params.warp_mesh.as_ref(),
+                    doc_size,
+                    sess.params.resample,
+                )
             };
             doc.selection = (!next_sel.is_empty()).then_some(next_sel);
         }
@@ -256,7 +274,12 @@ fn build_transform_session(session: &Session, args: &Value) -> Result<ActiveTran
     params.mode = mode;
     params.anchor = anchor;
     params.link_scale = link_scale;
-    Ok(ActiveTransformSession { doc_id: doc.id, target, src_bounds, params, deferred: false })
+    if mode == TransformMode::Warp {
+        params.warp_mesh = Some(WarpMesh::identity());
+    }
+    let mut sess = ActiveTransformSession { doc_id: doc.id, target, src_bounds, params, deferred: false };
+    apply_warp_style_args(&mut sess, args, "painter.transform.begin")?;
+    Ok(sess)
 }
 
 /// Begins a live Free Transform (`Ctrl+T`) session on the active layer or selection.
@@ -369,6 +392,120 @@ fn apply_scale_updates(sess: &mut ActiveTransformSession, args: &Value) {
     }
 }
 
+fn parse_point_pair(val: &Value, command: &str, label: &str) -> Result<[f64; 2]> {
+    let pair =
+        val.as_array().filter(|p| p.len() == 2).ok_or_else(|| invalid(command, format!("{label} must be `[x, y]`")))?;
+    let x = pair[0].as_f64().filter(|v| v.is_finite());
+    let y = pair[1].as_f64().filter(|v| v.is_finite());
+    match (x, y) {
+        (Some(px), Some(py)) => Ok([px, py]),
+        _ => Err(invalid(command, format!("{label} coordinates must be finite numbers"))),
+    }
+}
+
+fn parse_warp_points(val: &Value, command: &str) -> Result<[[f64; 2]; 16]> {
+    let arr = val.as_array().ok_or_else(|| invalid(command, "`warp_points` must be an array"))?;
+    let mut out = [[0.0; 2]; 16];
+    if arr.len() == 16 && arr[0].is_array() {
+        for (i, item) in arr.iter().enumerate() {
+            out[i] = parse_point_pair(item, command, "each warp point")?;
+        }
+        return Ok(out);
+    }
+    if arr.len() == 32 {
+        for i in 0..16 {
+            let x = arr[i * 2].as_f64().filter(|v| v.is_finite());
+            let y = arr[i * 2 + 1].as_f64().filter(|v| v.is_finite());
+            let (Some(px), Some(py)) = (x, y) else {
+                return Err(invalid(command, "warp point coordinates must be finite numbers"));
+            };
+            out[i] = [px, py];
+        }
+        return Ok(out);
+    }
+    Err(invalid(command, "`warp_points` must have 16 `[u, v]` pairs or 32 numbers"))
+}
+
+fn doc_to_warp_uv(sess: &ActiveTransformSession, doc_pt: [f64; 2], command: &str) -> Result<[f64; 2]> {
+    let inv = sess
+        .effective_matrix()
+        .and_then(|m| m.invert())
+        .ok_or_else(|| invalid(command, "degenerate transform matrix for warp point mapping"))?;
+    let src_pt =
+        inv.apply_point(doc_pt).ok_or_else(|| invalid(command, "warp point mapped behind projective horizon"))?;
+    src_to_uv(sess.src_bounds, src_pt).ok_or_else(|| invalid(command, "degenerate source bounds for warp UV mapping"))
+}
+
+fn apply_warp_style_args(sess: &mut ActiveTransformSession, args: &Value, command: &str) -> Result<()> {
+    if let Some(style_raw) = args.get("warp_style").and_then(Value::as_str) {
+        let style = WarpStyle::from_id(style_raw)
+            .ok_or_else(|| invalid(command, format!("unknown warp style `{style_raw}`")))?;
+        let bend = num_arg(args, "warp_bend").unwrap_or_else(|| sess.params.warp_mesh.map_or(0.0, |m| m.bend));
+        if style == WarpStyle::Custom {
+            let mut m = sess.params.warp_mesh.unwrap_or_else(WarpMesh::identity);
+            m.style = WarpStyle::Custom;
+            m.bend = bend.clamp(-100.0, 100.0);
+            sess.params.warp_mesh = Some(m);
+        } else {
+            sess.params.warp_mesh = Some(WarpMesh::preset(style, bend));
+        }
+    } else if let Some(bend_raw) = num_arg(args, "warp_bend") {
+        let bend = bend_raw.clamp(-100.0, 100.0);
+        let mut m = sess.params.warp_mesh.unwrap_or_else(WarpMesh::identity);
+        if m.style != WarpStyle::Custom {
+            m = WarpMesh::preset(m.style, bend);
+        } else {
+            m.bend = bend;
+        }
+        sess.params.warp_mesh = Some(m);
+    }
+    Ok(())
+}
+
+fn apply_warp_updates(sess: &mut ActiveTransformSession, args: &Value) -> Result<()> {
+    const CMD: &str = "painter.transform.update";
+    apply_warp_style_args(sess, args, CMD)?;
+
+    if let Some(pts_val) = args.get("warp_points") {
+        let pts = parse_warp_points(pts_val, CMD)?;
+        let mut m = sess.params.warp_mesh.unwrap_or_else(WarpMesh::identity);
+        m.points_uv = pts;
+        m.style = WarpStyle::Custom;
+        sess.params.warp_mesh = Some(m);
+    }
+    if let Some(pts_doc_val) = args.get("warp_points_doc") {
+        let doc_pts = parse_warp_points(pts_doc_val, CMD)?;
+        let mut uv_pts = [[0.0; 2]; 16];
+        for (dst, &doc_pt) in uv_pts.iter_mut().zip(doc_pts.iter()) {
+            *dst = doc_to_warp_uv(sess, doc_pt, CMD)?;
+        }
+        let mut m = sess.params.warp_mesh.unwrap_or_else(WarpMesh::identity);
+        m.points_uv = uv_pts;
+        m.style = WarpStyle::Custom;
+        sess.params.warp_mesh = Some(m);
+    }
+    if let Some(idx_val) = args.get("warp_point_idx") {
+        let idx = idx_val
+            .as_u64()
+            .and_then(|v| usize::try_from(v).ok())
+            .filter(|&i| i < 16)
+            .ok_or_else(|| invalid(CMD, "`warp_point_idx` must be an integer in 0..16"))?;
+        let uv = if let Some(doc_val) = args.get("warp_point_doc") {
+            let doc_pt = parse_point_pair(doc_val, CMD, "`warp_point_doc`")?;
+            doc_to_warp_uv(sess, doc_pt, CMD)?
+        } else if let Some(uv_val) = args.get("warp_point_uv") {
+            parse_point_pair(uv_val, CMD, "`warp_point_uv`")?
+        } else {
+            return Err(invalid(CMD, "`warp_point_idx` requires `warp_point_doc` or `warp_point_uv`"));
+        };
+        let mut m = sess.params.warp_mesh.unwrap_or_else(WarpMesh::identity);
+        m.points_uv[idx] = uv;
+        m.style = WarpStyle::Custom;
+        sess.params.warp_mesh = Some(m);
+    }
+    Ok(())
+}
+
 fn apply_param_updates(sess: &mut ActiveTransformSession, args: &Value) -> Result<()> {
     if args.get("reset").and_then(Value::as_bool).unwrap_or(false) {
         let center = TransformAnchor::Center.point_in_bounds(sess.src_bounds);
@@ -379,11 +516,18 @@ fn apply_param_updates(sess: &mut ActiveTransformSession, args: &Value) -> Resul
         sess.params.resample = resample;
         sess.params.mode = mode;
         sess.params.link_scale = link_scale;
+        if mode == TransformMode::Warp {
+            sess.params.warp_mesh = Some(WarpMesh::identity());
+        }
         return Ok(());
     }
     if let Some(m) = args.get("mode").and_then(Value::as_str) {
-        sess.params.mode = TransformMode::from_id(m)
+        let mode = TransformMode::from_id(m)
             .ok_or_else(|| invalid("painter.transform.update", format!("unknown transform mode `{m}`")))?;
+        sess.params.mode = mode;
+        if mode == TransformMode::Warp && sess.params.warp_mesh.is_none() {
+            sess.params.warp_mesh = Some(WarpMesh::identity());
+        }
     }
     if let Some(b) = args.get("link_scale").and_then(Value::as_bool) {
         sess.params.link_scale = b;
@@ -445,6 +589,7 @@ fn apply_param_updates(sess: &mut ActiveTransformSession, args: &Value) -> Resul
     if !is_valid_convex_quad(sess.transformed_corners()) || sess.effective_matrix().is_none() {
         return Err(invalid("painter.transform.update", "degenerate or concave transform quad"));
     }
+    apply_warp_updates(sess, args)?;
     Ok(())
 }
 

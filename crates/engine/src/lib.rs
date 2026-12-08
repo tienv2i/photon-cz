@@ -11,6 +11,7 @@ pub use photon_cz_engine_core::{
     CommandInvocation, CommandOutput, CommandSource, DebugLogEntry, EngineError, EngineEvent, HistoryEntryInfo,
     JournalEntry, Result, Session as CoreSession,
 };
+pub use photon_cz_engine_painter::transform::{WarpMesh, WarpStyle, to_world_mesh_points};
 pub use photon_cz_engine_painter::{
     self as painter, ActiveInlineTextSession, ActiveTransformSession, AdjustmentData, AlphaChannel, BlendMode,
     BrushPreset, ChannelIndicates, ChannelMask, ChannelTarget, ChannelWriteMask, ColorMode, CompositeOutput,

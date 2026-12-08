@@ -6,12 +6,17 @@
 
 mod math;
 mod resample;
+mod warp;
 
 pub use math::{
     Homography, TransformAnchor, TransformMatrix, TransformMode, TransformParams, TransformResample, apply_affine,
     is_valid_convex_quad, midpoint, quad_winding,
 };
 pub use resample::{transform_selection_mask_matrix, transform_surface_matrix};
+pub use warp::{
+    WarpMesh, WarpStyle, forward_warp_uv, src_to_uv, to_world_mesh_points, transform_selection_mask_warped,
+    transform_surface_warped, transform_vector_data_warped, uv_to_src, warp_src_point,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -143,6 +148,49 @@ impl ActiveTransformSession {
     /// if `corner_offsets` creates a folded/concave/degenerate quad.
     pub fn effective_matrix(&self) -> Option<TransformMatrix> {
         self.params.effective_matrix(self.src_bounds)
+    }
+
+    /// Evaluates the 16 control points of the active warp mesh (or uniform identity grid) in document space.
+    pub fn warp_world_points(&self) -> [[f64; 2]; 16] {
+        let mesh = self.params.warp_mesh.unwrap_or_else(WarpMesh::identity);
+        let matrix = self.effective_matrix().unwrap_or_else(|| TransformMatrix::Affine(self.params.to_affine()));
+        let mut out = [[0.0; 2]; 16];
+        for (dst, &uv) in out.iter_mut().zip(mesh.points_uv.iter()) {
+            let src = uv_to_src(self.src_bounds, uv);
+            *dst = matrix.apply_point(src).unwrap_or(src);
+        }
+        out
+    }
+
+    /// Samples the 4 horizontal and 4 vertical Bézier grid curves (`v = 0, 1/3, 2/3, 1` and
+    /// `u = 0, 1/3, 2/3, 1`) in document space for overlay rendering (`subdiv` segments per curve).
+    pub fn warp_display_mesh_grid(&self, subdiv: usize) -> Vec<Vec<[f64; 2]>> {
+        let steps = subdiv.max(1);
+        let mesh = self.params.warp_mesh.unwrap_or_else(WarpMesh::identity);
+        let matrix = self.effective_matrix().unwrap_or_else(|| TransformMatrix::Affine(self.params.to_affine()));
+        let mut lines = Vec::with_capacity(8);
+
+        for row in 0..4 {
+            let v = (row as f64) / 3.0;
+            let mut curve = Vec::with_capacity(steps + 1);
+            for i in 0..=steps {
+                let u = (i as f64) / (steps as f64);
+                let src = uv_to_src(self.src_bounds, mesh.eval_uv(u, v));
+                curve.push(matrix.apply_point(src).unwrap_or(src));
+            }
+            lines.push(curve);
+        }
+        for col in 0..4 {
+            let u = (col as f64) / 3.0;
+            let mut curve = Vec::with_capacity(steps + 1);
+            for i in 0..=steps {
+                let v = (i as f64) / (steps as f64);
+                let src = uv_to_src(self.src_bounds, mesh.eval_uv(u, v));
+                curve.push(matrix.apply_point(src).unwrap_or(src));
+            }
+            lines.push(curve);
+        }
+        lines
     }
 }
 
@@ -276,10 +324,11 @@ pub fn transform_text_data(
 ) -> TextLayerData {
     let matrix = params.effective_matrix(src_bounds).unwrap_or_else(|| TransformMatrix::Affine(params.to_affine()));
     let mut next = base.clone();
-    next.origin = matrix.apply_point(base.origin).unwrap_or(base.origin);
+    next.origin = warp_src_point(src_bounds, matrix, params.warp_mesh.as_ref(), base.origin).unwrap_or(base.origin);
     next.size_pt = (f64::from(base.size_pt) * params.scale_y.abs().max(0.05)).clamp(4.0, 600.0) as f32;
 
     let axis_aligned_uniform = !params.has_corner_offsets()
+        && !params.has_warp()
         && params.rotation_deg.abs() < 1e-4
         && params.skew_x_deg.abs() < 1e-4
         && params.skew_y_deg.abs() < 1e-4
@@ -290,7 +339,14 @@ pub fn transform_text_data(
     if axis_aligned_uniform {
         next.rebuild_cache(doc_bounds, dpi, system_fonts_loaded);
     } else {
-        next.cache = transform_surface_matrix(&base.cache, src_bounds, matrix, doc_bounds, params.resample);
+        next.cache = transform_surface_warped(
+            &base.cache,
+            src_bounds,
+            matrix,
+            params.warp_mesh.as_ref(),
+            doc_bounds,
+            params.resample,
+        );
     }
     next
 }

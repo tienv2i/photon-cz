@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::geom::{Affine, Point};
 
+use super::warp::WarpMesh;
+
 /// Resampling filter used when rasterizing transformed pixels or selection masks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -197,6 +199,8 @@ pub struct TransformParams {
     pub link_scale: bool,
     /// Per-corner offsets `[TL, TR, BR, BL]` in source-bounds space (applied before the affine matrix).
     pub corner_offsets: [[f64; 2]; 4],
+    /// Optional 4x4 bicubic Bézier warp mesh in normalized `[0, 1]^2` source-quad UV space.
+    pub warp_mesh: Option<WarpMesh>,
 }
 
 impl TransformParams {
@@ -218,12 +222,18 @@ impl TransformParams {
             anchor: TransformAnchor::Center,
             link_scale: false,
             corner_offsets: [[0.0; 2]; 4],
+            warp_mesh: None,
         }
     }
 
     /// Returns `true` when any corner has a non-zero distort/perspective/skew offset.
     pub fn has_corner_offsets(&self) -> bool {
         self.corner_offsets.iter().any(|[dx, dy]| dx.abs() >= 1e-6 || dy.abs() >= 1e-6)
+    }
+
+    /// Returns `true` when a non-identity bicubic warp mesh is active.
+    pub fn has_warp(&self) -> bool {
+        self.warp_mesh.is_some_and(|w| !w.is_identity())
     }
 
     /// Returns `true` when the geometric transform is effectively a no-op.
@@ -238,6 +248,7 @@ impl TransformParams {
             && !self.flip_h
             && !self.flip_v
             && !self.has_corner_offsets()
+            && !self.has_warp()
     }
 
     /// Builds the forward document-space affine matrix:
@@ -444,6 +455,19 @@ impl TransformMatrix {
         match self {
             Self::Affine(a) => Some(apply_affine(a, p)),
             Self::Projective(h) => h.apply(p),
+        }
+    }
+
+    /// Computes the inverse transform matrix, returning `None` when singular.
+    pub fn invert(self) -> Option<Self> {
+        match self {
+            Self::Affine(a) => {
+                if a.determinant().abs() < 1e-9 || !a.determinant().is_finite() {
+                    return None;
+                }
+                Some(Self::Affine(a.inverse()))
+            }
+            Self::Projective(h) => h.invert().map(Self::Projective),
         }
     }
 
