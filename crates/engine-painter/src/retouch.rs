@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::channels::ChannelWriteMask;
 use crate::compose::sample_document_pixel;
 use crate::doc::PainterDocument;
 use crate::geom::{PixelRect, PixelSize};
@@ -602,6 +603,7 @@ pub struct ActiveRetouchSession {
     pub dab_count: u64,
     pub dirty_bounds: PixelRect,
     pub dirty: bool,
+    pub channel_mask: ChannelWriteMask,
     selection: Option<SelectionMask>,
     walker: RetouchDabWalker,
     coverage: RetouchCoverage,
@@ -642,6 +644,7 @@ impl ActiveRetouchSession {
             dab_count: 0,
             dirty_bounds: PixelRect::EMPTY,
             dirty: false,
+            channel_mask: doc.channel_write_mask(),
             selection: doc.selection.clone(),
             walker: RetouchDabWalker::new(step),
             coverage: RetouchCoverage::default(),
@@ -736,8 +739,9 @@ impl ActiveRetouchSession {
                 let src = self.pre_source.sample_bilinear_premul(wx as f32 + dx, wy as f32 + dy, self.doc_size);
                 let lx = (wx - tx * side) as usize;
                 let off = (ly * TILE_SIZE + lx) * 4;
-                let dst = u8_to_f32([tile_buf[off], tile_buf[off + 1], tile_buf[off + 2], tile_buf[off + 3]]);
-                let out = f32_to_u8(over_premultiplied(dst, src, cov));
+                let before = [tile_buf[off], tile_buf[off + 1], tile_buf[off + 2], tile_buf[off + 3]];
+                let dst = u8_to_f32(before);
+                let out = self.channel_mask.mask_pixel(before, f32_to_u8(over_premultiplied(dst, src, cov)));
                 tile_buf[off..off + 4].copy_from_slice(&out);
                 any_written = true;
             }
@@ -803,7 +807,14 @@ impl ActiveRetouchSession {
         if opacity <= 0.0 {
             return;
         }
-        let patch = HealedPatch { region_rect, hole_bounds, stroke_cov, healed_premul, opacity };
+        let patch = HealedPatch {
+            region_rect,
+            hole_bounds,
+            stroke_cov,
+            healed_premul,
+            opacity,
+            channel_mask: self.channel_mask,
+        };
         let (tx0, ty0, tx1, ty1) = tile_range(hole_bounds);
         for ty in ty0..=ty1 {
             for tx in tx0..=tx1 {
@@ -974,11 +985,12 @@ impl ActiveRetouchSession {
                 let lx = (wx - tx * side) as usize;
                 let off = (ly * TILE_SIZE + lx) * 4;
                 let orig_u8 = [tile_buf[off], tile_buf[off + 1], tile_buf[off + 2], tile_buf[off + 3]];
-                let out = f32_to_u8(mix_premultiplied(
+                let mixed = f32_to_u8(mix_premultiplied(
                     u8_to_f32(orig_u8),
                     u8_to_f32(self.work_surface.read_pixel(wx, wy)),
                     k,
                 ));
+                let out = self.channel_mask.mask_pixel(orig_u8, mixed);
                 if out != orig_u8 {
                     tile_buf[off..off + 4].copy_from_slice(&out);
                     any_written = true;
@@ -1039,7 +1051,8 @@ impl ActiveRetouchSession {
                 }
                 let lx = (wx - tx * side) as usize;
                 let off = (ly * TILE_SIZE + lx) * 4;
-                let orig = u8_to_f32([tile_buf[off], tile_buf[off + 1], tile_buf[off + 2], tile_buf[off + 3]]);
+                let before = [tile_buf[off], tile_buf[off + 1], tile_buf[off + 2], tile_buf[off + 3]];
+                let orig = u8_to_f32(before);
                 if orig[3] <= 1e-6 {
                     continue;
                 }
@@ -1054,7 +1067,8 @@ impl ActiveRetouchSession {
                     orig[2] + (toned[2] - orig[2]) * cov,
                     orig[3],
                 ];
-                tile_buf[off..off + 4].copy_from_slice(&f32_to_u8(out));
+                let masked = self.channel_mask.mask_pixel(before, f32_to_u8(out));
+                tile_buf[off..off + 4].copy_from_slice(&masked);
                 any_written = true;
             }
         }
@@ -1070,6 +1084,7 @@ struct HealedPatch<'a> {
     stroke_cov: &'a [f32],
     healed_premul: &'a [f32],
     opacity: f32,
+    channel_mask: ChannelWriteMask,
 }
 
 fn composite_healed_tile(
@@ -1103,8 +1118,9 @@ fn composite_healed_tile(
             ]);
             let lx = (wx - tx * side) as usize;
             let off = (ly * TILE_SIZE + lx) * 4;
-            let dst = u8_to_f32([tile_buf[off], tile_buf[off + 1], tile_buf[off + 2], tile_buf[off + 3]]);
-            let out = f32_to_u8(mix_premultiplied(dst, healed, k));
+            let before = [tile_buf[off], tile_buf[off + 1], tile_buf[off + 2], tile_buf[off + 3]];
+            let dst = u8_to_f32(before);
+            let out = patch.channel_mask.mask_pixel(before, f32_to_u8(mix_premultiplied(dst, healed, k)));
             tile_buf[off..off + 4].copy_from_slice(&out);
             any_written = true;
         }

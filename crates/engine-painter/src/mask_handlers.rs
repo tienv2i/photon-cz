@@ -41,7 +41,7 @@ pub fn handle_mask_add(session: &mut Session, args: &Value) -> Result<Value> {
         layer.mask = Some(mask);
     }
     doc.active_layer_id = Some(lid);
-    doc.edit_target = LayerEditTarget::Mask;
+    doc.set_edit_target(LayerEditTarget::Mask);
     doc.touch();
     Ok(json!({ "layer_id": lid, "mode": mode, "edit_target": doc.edit_target.key() }))
 }
@@ -57,7 +57,7 @@ pub fn handle_mask_from_selection(session: &mut Session, args: &Value) -> Result
         layer.mask = Some(mask);
     }
     doc.active_layer_id = Some(lid);
-    doc.edit_target = LayerEditTarget::Mask;
+    doc.set_edit_target(LayerEditTarget::Mask);
     doc.touch();
     Ok(json!({ "layer_id": lid, "had_selection": had_selection, "edit_target": doc.edit_target.key() }))
 }
@@ -71,7 +71,7 @@ pub fn handle_mask_remove(session: &mut Session, args: &Value) -> Result<Value> 
         layer.mask.take().is_some()
     };
     if doc.active_layer_id == Some(lid) {
-        doc.edit_target = LayerEditTarget::Content;
+        doc.set_edit_target(LayerEditTarget::Content);
     }
     if removed {
         doc.touch();
@@ -115,7 +115,7 @@ pub fn handle_mask_apply(session: &mut Session, args: &Value) -> Result<Value> {
         }
     }
     if doc.active_layer_id == Some(lid) {
-        doc.edit_target = LayerEditTarget::Content;
+        doc.set_edit_target(LayerEditTarget::Content);
     }
     doc.touch();
     Ok(json!({ "layer_id": lid, "applied": true }))
@@ -205,7 +205,7 @@ pub fn handle_mask_set_target(session: &mut Session, args: &Value) -> Result<Val
         return Err(EngineError::Failed(format!("layer {lid} has no layer mask to edit")));
     }
     doc.active_layer_id = Some(lid);
-    doc.edit_target = target;
+    doc.set_edit_target(target);
     Ok(json!({ "layer_id": lid, "edit_target": doc.edit_target.key() }))
 }
 

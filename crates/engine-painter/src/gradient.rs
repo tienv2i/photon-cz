@@ -3,6 +3,7 @@
 use photon_cz_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
+use crate::channels::ChannelWriteMask;
 use crate::color::{BlendMode, composite_pixel};
 use crate::geom::{PixelRect, PixelSize};
 use crate::selection::SelectionMask;
@@ -115,6 +116,7 @@ pub struct GradientParams {
     pub reverse: bool,
     pub opacity: f32,
     pub lock_alpha: bool,
+    pub channel_mask: ChannelWriteMask,
 }
 
 /// Composites a gradient across `doc_size` (clipped to `mask` if present) and returns the dirty rectangle.
@@ -191,9 +193,8 @@ pub fn apply_gradient_surface(
             ];
             let blended = composite_pixel(BlendMode::Normal, dst_f, src_f, 1.0, px as u32, py as u32);
             let out_alpha = if params.lock_alpha { dst[3] } else { (blended[3] * 255.0).round() as u8 };
-            surface.write_pixel(
-                px,
-                py,
+            let next_px = params.channel_mask.mask_pixel(
+                dst,
                 [
                     (blended[0] * 255.0).round() as u8,
                     (blended[1] * 255.0).round() as u8,
@@ -201,6 +202,7 @@ pub fn apply_gradient_surface(
                     out_alpha,
                 ],
             );
+            surface.write_pixel(px, py, next_px);
         }
     }
     domain
@@ -248,6 +250,7 @@ mod tests {
                 reverse: false,
                 opacity: 1.0,
                 lock_alpha: false,
+                channel_mask: ChannelWriteMask::ALL,
             },
         );
         assert_eq!(dirty, PixelRect::new(4, 4, 12, 12));

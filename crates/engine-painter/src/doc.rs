@@ -9,6 +9,7 @@ use photon_cz_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
 use crate::adjustment_layer::AdjustmentData;
+use crate::channels::{ChannelTarget, ChannelWriteMask};
 use crate::color::BlendMode;
 use crate::effects::LayerEffects;
 use crate::geom::{PixelRect, PixelSize};
@@ -240,6 +241,8 @@ pub struct PainterDocument {
     #[serde(default)]
     pub channel_mask: ChannelMask,
     #[serde(default)]
+    pub channel_target: ChannelTarget,
+    #[serde(default)]
     pub saved_paths: Vec<SavedPath>,
     #[serde(default)]
     pub active_path_id: Option<u64>,
@@ -289,6 +292,7 @@ impl PainterDocument {
             view_rotation_deg: 0.0,
             view_mirror_h: false,
             channel_mask: ChannelMask::all(),
+            channel_target: ChannelTarget::Composite,
             saved_paths: Vec::new(),
             active_path_id: None,
             guides: Vec::new(),
@@ -352,6 +356,7 @@ impl PainterDocument {
             view_rotation_deg: 0.0,
             view_mirror_h: false,
             channel_mask: ChannelMask::all(),
+            channel_target: ChannelTarget::Composite,
             saved_paths: Vec::new(),
             active_path_id: None,
             guides: Vec::new(),
@@ -414,6 +419,24 @@ impl PainterDocument {
     /// Returns `true` when the active layer has a `LayerMask` and `edit_target == Mask`.
     pub fn is_editing_mask(&self) -> bool {
         self.edit_target == LayerEditTarget::Mask && self.active_layer().is_some_and(|l| l.mask.is_some())
+    }
+
+    /// Updates layer edit target (`Content` / `Mask`) and keeps `channel_target` synchronized.
+    pub fn set_edit_target(&mut self, target: LayerEditTarget) {
+        self.edit_target = target;
+        match target {
+            LayerEditTarget::Mask => self.channel_target = ChannelTarget::LayerMask,
+            LayerEditTarget::Content => {
+                if self.channel_target == ChannelTarget::LayerMask {
+                    self.channel_target = ChannelTarget::Composite;
+                }
+            }
+        }
+    }
+
+    /// Active RGB channel write mask derived from [`Self::channel_target`].
+    pub const fn channel_write_mask(&self) -> ChannelWriteMask {
+        self.channel_target.write_mask()
     }
 
     pub fn active_layer(&self) -> Option<&LayerNode> {

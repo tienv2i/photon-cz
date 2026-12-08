@@ -5,6 +5,7 @@ use photon_cz_engine_core::registry::Install;
 use photon_cz_engine_core::{CommandInvocation, Result, Session};
 use serde_json::json;
 
+use crate::channels::{ChannelTarget, flatten_display_rgba, sample_display_pixel};
 use crate::compose::{flatten_document, sample_document_pixel};
 use crate::doc::PainterDocumentSlot;
 use crate::sidebar_ops::{ChannelMask, Guide, snap_coord_to_guides};
@@ -71,9 +72,9 @@ fn history_jump_navigates_backward_and_forward_directly() -> Result<()> {
 }
 
 #[test]
-fn channels_toggle_and_reset_affect_compositor_output() -> Result<()> {
+fn channels_toggle_keeps_export_intact_and_drives_display_preview_and_targeting() -> Result<()> {
     let mut s = make_session();
-    new_doc(&mut s, 8, 8, [200, 120, 60, 255])?;
+    new_doc(&mut s, 16, 16, [200, 120, 60, 255])?;
 
     {
         let doc = s
@@ -81,10 +82,12 @@ fn channels_toggle_and_reset_affect_compositor_output() -> Result<()> {
             .active_doc()
             .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert_eq!(doc.channel_mask, ChannelMask::all());
+        assert_eq!(doc.channel_target, ChannelTarget::Composite);
         assert_eq!(sample_document_pixel(doc, 4, 4), [200, 120, 60, 255]);
     }
 
-    // Disable Green and Blue -> only Red + Alpha remain
+    // Disable Green and Blue -> export & sample_document_pixel remain true RGBA,
+    // while display preview renders solo Red as grayscale [200, 200, 200, 255].
     s.execute(CommandInvocation::new("painter.channels.toggle", json!({ "channel": "g" })))?;
     s.execute(CommandInvocation::new("painter.channels.toggle", json!({ "channel": "b" })))?;
     {
@@ -92,22 +95,82 @@ fn channels_toggle_and_reset_affect_compositor_output() -> Result<()> {
             .slot::<PainterDocumentSlot>()?
             .active_doc()
             .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
-        assert_eq!(sample_document_pixel(doc, 4, 4), [200, 0, 0, 255]);
-        let flat = flatten_document(doc);
-        assert_eq!(&flat[0..4], &[200, 0, 0, 255]);
+        assert_eq!(sample_document_pixel(doc, 4, 4), [200, 120, 60, 255]);
+        assert_eq!(&flatten_document(doc)[0..4], &[200, 120, 60, 255]);
+        assert_eq!(sample_display_pixel(doc, 4, 4), [200, 200, 200, 255]);
+        assert_eq!(&flatten_display_rgba(doc)[0..4], &[200, 200, 200, 255]);
     }
 
-    // Disable Alpha -> alpha becomes 0
+    // Disable all RGB while Alpha visible -> display shows Alpha channel grayscale;
+    // toggling Alpha off while R+G+B enabled keeps proper RGB display.
+    s.execute(CommandInvocation::new("painter.channels.toggle", json!({ "channel": "r", "enabled": false })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert_eq!(sample_display_pixel(doc, 4, 4), [255, 255, 255, 255]);
+    }
+    s.execute(CommandInvocation::new("painter.channels.toggle", json!({ "channel": "rgb", "enabled": true })))?;
     s.execute(CommandInvocation::new("painter.channels.toggle", json!({ "channel": "a", "enabled": false })))?;
     {
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
             .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
-        assert_eq!(sample_document_pixel(doc, 4, 4), [200, 0, 0, 0]);
+        assert_eq!(sample_display_pixel(doc, 4, 4), [200, 120, 60, 255]);
     }
 
-    // Reset restores all 4 channels
+    // Target Red channel ONLY -> painting & inverting only modifies Red; Green & Blue stay untouched!
+    s.execute(CommandInvocation::new("painter.channels.target", json!({ "target": "r" })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert_eq!(doc.channel_target, ChannelTarget::ColorBits(0b001));
+    }
+    s.execute(CommandInvocation::new(
+        "painter.stroke.apply",
+        json!({ "points": [{ "x": 8.0, "y": 8.0 }], "size": 6.0, "color": [10, 250, 250, 255] }),
+    ))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        let px = sample_document_pixel(doc, 8, 8);
+        assert_eq!(px[0], 10);
+        assert_eq!(px[1], 120);
+        assert_eq!(px[2], 60);
+    }
+
+    // Inverting while Red is targeted inverts ONLY Red channel (10 -> 245; G=120, B=60 untouched)
+    s.execute(CommandInvocation::new("painter.adjust.invert", json!({})))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        let px = sample_document_pixel(doc, 8, 8);
+        assert_eq!(px[0], 245);
+        assert_eq!(px[1], 120);
+        assert_eq!(px[2], 60);
+    }
+
+    // Extend target to Green (`extend: true`) -> R+G targeted (`rg`), B still excluded
+    s.execute(CommandInvocation::new("painter.channels.target", json!({ "target": "g", "extend": true })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert_eq!(doc.channel_target, ChannelTarget::ColorBits(0b011));
+        // Red at (4,4) was inverted from 200 -> 55; Green stayed 120; Blue hidden in display preview -> 0
+        assert_eq!(sample_display_pixel(doc, 4, 4), [55, 120, 0, 255]);
+    }
+
+    // Reset restores composite + all 4 channels
     s.execute(CommandInvocation::new("painter.channels.reset", json!({})))?;
     {
         let doc = s
@@ -115,7 +178,8 @@ fn channels_toggle_and_reset_affect_compositor_output() -> Result<()> {
             .active_doc()
             .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert_eq!(doc.channel_mask, ChannelMask::all());
-        assert_eq!(sample_document_pixel(doc, 4, 4), [200, 120, 60, 255]);
+        assert_eq!(doc.channel_target, ChannelTarget::Composite);
+        assert_eq!(sample_display_pixel(doc, 4, 4), [55, 120, 60, 255]);
     }
     Ok(())
 }

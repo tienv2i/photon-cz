@@ -390,6 +390,22 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             true,
         ),
         cmd_schema(
+            "painter.channels.target",
+            "Target Channel",
+            "Select the active color channel(s), composite, layer mask, or quick mask target",
+            json!({
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "enum": ["composite", "rgb", "gray", "r", "g", "b", "mask", "quick_mask"] },
+                    "extend": { "type": "boolean" }
+                },
+                "required": ["target"]
+            }),
+            has_active_doc,
+            crate::channels::handle_channels_target,
+            true,
+        ),
+        cmd_schema(
             "painter.guides.add",
             "Add Guide",
             "Add a horizontal or vertical alignment guide to the active document",

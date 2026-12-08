@@ -6,6 +6,7 @@ use std::sync::Arc;
 use photon_cz_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
+use crate::channels::ChannelWriteMask;
 use crate::color::BlendMode;
 use crate::compose::{composite_u8, sample_document_pixel};
 use crate::doc::PainterDocument;
@@ -545,6 +546,7 @@ pub struct ActiveStrokeSession {
     pub params: BrushParams,
     pub doc_size: PixelSize,
     pub lock_alpha: bool,
+    pub channel_mask: ChannelWriteMask,
     pub symmetry_mode: SymmetryMode,
     pub symmetry_center: [f64; 2],
     selection: Option<SelectionMask>,
@@ -586,6 +588,7 @@ impl ActiveStrokeSession {
             params,
             doc_size,
             lock_alpha: false,
+            channel_mask: ChannelWriteMask::ALL,
             symmetry_mode: SymmetryMode::Off,
             symmetry_center: [f64::from(doc_size.width) * 0.5, f64::from(doc_size.height) * 0.5],
             selection,
@@ -604,6 +607,12 @@ impl ActiveStrokeSession {
     pub fn with_symmetry(mut self, mode: SymmetryMode, center: [f64; 2]) -> Self {
         self.symmetry_mode = mode.normalized();
         self.symmetry_center = center;
+        self
+    }
+
+    /// Restricts raster writes to targeted color channels (`ChannelTarget::write_mask()`).
+    pub const fn with_channel_mask(mut self, mask: ChannelWriteMask) -> Self {
+        self.channel_mask = mask;
         self
     }
 
@@ -754,6 +763,7 @@ impl ActiveStrokeSession {
             params: self.params,
             selection: self.selection.as_ref(),
             lock_alpha: self.lock_alpha,
+            channel_mask: self.channel_mask,
         };
         for ty in ty0..=ty1 {
             for tx in tx0..=tx1 {
@@ -770,6 +780,7 @@ struct StrokeCompositeRef<'a> {
     params: BrushParams,
     selection: Option<&'a SelectionMask>,
     lock_alpha: bool,
+    channel_mask: ChannelWriteMask,
 }
 
 fn composite_single_tile(
@@ -832,19 +843,14 @@ fn composite_single_tile(
                     continue;
                 }
                 let keep = (1.0 - cov * opacity).clamp(0.0, 1.0);
-                let next_a = (f32::from(dst[3]) * keep).round().clamp(0.0, 255.0) as u8;
-                tile_buf[off..off + 4].copy_from_slice(&if next_a == 0 {
-                    [0, 0, 0, 0]
-                } else {
-                    [dst[0], dst[1], dst[2], next_a]
-                });
+                tile_buf[off..off + 4].copy_from_slice(&src.channel_mask.erase_pixel(dst, keep));
                 any_written = true;
             } else if params.blend_mode == BrushBlendMode::Behind {
                 if src.lock_alpha || dst[3] == 255 {
                     continue;
                 }
                 let k = (cov * opacity * src_alpha).clamp(0.0, 1.0);
-                let blended = composite_behind_u8(dst, src_rgb, k);
+                let blended = src.channel_mask.mask_pixel(dst, composite_behind_u8(dst, src_rgb, k));
                 tile_buf[off..off + 4].copy_from_slice(&blended);
                 any_written = true;
             } else {
@@ -856,6 +862,7 @@ fn composite_single_tile(
                 if src.lock_alpha {
                     blended[3] = dst[3];
                 }
+                blended = src.channel_mask.mask_pixel(dst, blended);
                 tile_buf[off..off + 4].copy_from_slice(&blended);
                 any_written = true;
             }
@@ -981,6 +988,7 @@ pub struct FillConfig {
     pub opacity: f32,
     pub tolerance: u8,
     pub lock_alpha: bool,
+    pub channel_mask: ChannelWriteMask,
 }
 
 /// Iterative flood fill on `surface` bounded to `size` (and optional `selection`), returning `(filled_px, dirty_rect)`.
@@ -1004,7 +1012,7 @@ pub fn flood_fill_surface(
         return (0, PixelRect::EMPTY);
     }
     let target_px = surface.read_pixel(seed_x, seed_y);
-    let fill_px = [cfg.color.r, cfg.color.g, cfg.color.b, cfg.color.a];
+    let fill_px = cfg.channel_mask.mask_pixel(target_px, [cfg.color.r, cfg.color.g, cfg.color.b, cfg.color.a]);
     if cfg.tolerance == 0 && (cfg.opacity - 1.0).abs() < 1e-4 && target_px == fill_px {
         return (0, PixelRect::EMPTY);
     }
@@ -1055,6 +1063,7 @@ pub fn flood_fill_surface(
                 if cfg.lock_alpha {
                     out[3] = cur[3];
                 }
+                out = cfg.channel_mask.mask_pixel(cur, out);
                 surface.write_pixel(px, sy, out);
                 filled = filled.saturating_add(1);
             }
@@ -1194,7 +1203,13 @@ mod tests {
             for x in 0..64 {
                 surf.write_pixel(x, 32, [0, 0, 0, 255]);
             }
-            let cfg = FillConfig { color: Rgba8::rgb(25, 140, 240), opacity: 1.0, tolerance: 0, lock_alpha: false };
+            let cfg = FillConfig {
+                color: Rgba8::rgb(25, 140, 240),
+                opacity: 1.0,
+                tolerance: 0,
+                lock_alpha: false,
+                channel_mask: crate::channels::ChannelWriteMask::ALL,
+            };
             let (filled, dirty) = flood_fill_surface(surf, doc.size, (10, 10), cfg, None);
             assert_eq!(filled, 64 * 32);
             assert_eq!(dirty.y1, 32);

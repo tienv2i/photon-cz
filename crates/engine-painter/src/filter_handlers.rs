@@ -6,6 +6,7 @@ use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogF
 use serde_json::{Value, json};
 
 use crate::adjustments::{brightness_contrast, desaturate, hue_saturation, invert, levels};
+use crate::channels::ChannelWriteMask;
 use crate::compose::flatten_document;
 use crate::doc::PainterDocumentSlot;
 use crate::filters::{RgbHistogram256, gaussian_blur_surface, sharpen_surface};
@@ -66,9 +67,11 @@ fn apply_direct_raster(
     let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer selected".to_string()))?;
     let size = doc.size;
     let mask = doc.selection.clone();
+    let ch_mask = doc.channel_write_mask();
     let next = {
         let surf = doc.raster_surface_mut(lid).map_err(EngineError::Failed)?;
-        op(surf, size, mask.as_ref())
+        let raw = op(surf, size, mask.as_ref());
+        ChannelWriteMask::apply_surface_mask(surf, size, raw, ch_mask)
     };
     let surf_mut = doc.raster_surface_mut(lid).map_err(EngineError::Failed)?;
     *surf_mut = next;
@@ -197,7 +200,9 @@ pub fn handle_filter_preview(session: &mut Session, args: &Value) -> Result<Valu
         .active_doc_mut()
         .filter(|d| d.id == sess.doc_id)
         .ok_or_else(|| EngineError::Failed("target document no longer active".to_string()))?;
-    let next = eval_filter_surface(sess.op, &sess.base_surface, doc.size, doc.selection.as_ref(), args);
+    let ch_mask = doc.channel_write_mask();
+    let raw = eval_filter_surface(sess.op, &sess.base_surface, doc.size, doc.selection.as_ref(), args);
+    let next = ChannelWriteMask::apply_surface_mask(&sess.base_surface, doc.size, raw, ch_mask);
     let surf = doc.raster_surface_mut(sess.layer_id).map_err(EngineError::Failed)?;
     *surf = next;
     doc.touch();

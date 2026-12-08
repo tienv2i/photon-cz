@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use iced::widget::image::Handle;
 use photon_cz_engine::{
-    CompositeOutput, DIRTY_TILE_SIZE, LayerKind, LayerNode, MipLevel, PainterDocument, PainterDocumentSlot,
-    PainterState, PixelRect, SelectionMask, TileRect, build_document_composite, update_composite_dirty_tiles,
-    update_document_composite_incremental,
+    ChannelMask, CompositeOutput, DIRTY_TILE_SIZE, LayerKind, LayerNode, MipLevel, PainterDocument,
+    PainterDocumentSlot, PainterState, PixelRect, SelectionMask, TileRect, apply_channel_view_pixel,
+    build_document_composite, update_composite_dirty_tiles, update_document_composite_incremental,
 };
 use photon_cz_ui_iced_kit::{LayerThumbMap, StageAnchorMarker};
 
@@ -30,6 +30,7 @@ pub(crate) struct CachedGpuDocument {
     pub(crate) selection_edges_uv: Vec<([f32; 2], [f32; 2])>,
     pub(crate) quick_mask_active: bool,
     pub(crate) quick_mask_overlay: Option<Handle>,
+    pub(crate) channel_mask: ChannelMask,
     pub(crate) mip_levels: Option<Arc<Vec<MipLevel>>>,
     pub(crate) tile_handles: TileHandleMap,
     pub(crate) layer_thumbs: LayerThumbMap,
@@ -61,7 +62,9 @@ pub(crate) fn sync_snapshot_with_cache(
             .filter(|ws| ws.last_dirty_doc_id == doc.id && ws.last_dirty_revision == doc.revision)
             .and_then(|ws| ws.last_dirty_rect);
 
-        let cache_hit = gpu_cache.as_ref().is_some_and(|c| c.doc_id == doc.id && c.revision == doc.revision);
+        let cache_hit = gpu_cache
+            .as_ref()
+            .is_some_and(|c| c.doc_id == doc.id && c.revision == doc.revision && c.channel_mask == doc.channel_mask);
         if !cache_hit {
             let expected_len = (doc.size.width as usize).saturating_mul(doc.size.height as usize).saturating_mul(4);
             let can_patch = matches!(
@@ -175,7 +178,14 @@ fn patch_cached_gpu_doc(
     if c.mip_levels.is_none() && c.overview_width == doc.size.width && c.overview_height == doc.size.height {
         let dirty_tiles = update_composite_dirty_tiles(doc, rect, &mut c.flat_rgba);
         for tile in &dirty_tiles {
-            blend_checker_region(&c.flat_rgba, c.overview_width, c.overview_height, tile.bounds, &mut c.checker_rgba);
+            blend_checker_channel_region(
+                &c.flat_rgba,
+                doc.channel_mask,
+                c.overview_width,
+                c.overview_height,
+                tile.bounds,
+                &mut c.checker_rgba,
+            );
         }
         if c.tile_handles.is_empty() {
             c.overview = make_sync_handle(c.overview_width, c.overview_height, &c.checker_rgba);
@@ -201,8 +211,9 @@ fn patch_cached_gpu_doc(
         let updated = update_document_composite_incremental(doc, rect, &prev);
         let mut checker = vec![0u8; updated.overview_rgba8.len()];
         let full = PixelRect { x0: 0, y0: 0, x1: updated.overview_width as i32, y1: updated.overview_height as i32 };
-        blend_checker_region(
+        blend_checker_channel_region(
             &updated.overview_rgba8,
+            doc.channel_mask,
             updated.overview_width,
             updated.overview_height,
             full,
@@ -217,6 +228,7 @@ fn patch_cached_gpu_doc(
         c.tile_handles.clear();
     }
     c.revision = doc.revision;
+    c.channel_mask = doc.channel_mask;
     c.mirrored_overview = None;
     if rebuild_thumbs {
         c.layer_thumbs = build_layer_thumbs(doc);
@@ -315,8 +327,9 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
     let composed = build_document_composite(doc);
     let mut checker = vec![0u8; composed.overview_rgba8.len()];
     let full = PixelRect { x0: 0, y0: 0, x1: composed.overview_width as i32, y1: composed.overview_height as i32 };
-    blend_checker_region(
+    blend_checker_channel_region(
         &composed.overview_rgba8,
+        doc.channel_mask,
         composed.overview_width,
         composed.overview_height,
         full,
@@ -370,6 +383,7 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
         selection_edges_uv,
         quick_mask_active,
         quick_mask_overlay,
+        channel_mask: doc.channel_mask,
         mip_levels: composed.pyramid,
         tile_handles,
         layer_thumbs: build_layer_thumbs(doc),
@@ -451,8 +465,16 @@ pub(crate) fn build_vector_overlay_uv(
     (lines, markers)
 }
 
-/// Blends transparent alpha over a subtle neutral Studio checkerboard ONLY for GPU preview.
-pub(crate) fn blend_checker_region(rgba: &[u8], width: u32, height: u32, region: PixelRect, out: &mut [u8]) {
+/// Blends transparent alpha over a subtle neutral Studio checkerboard ONLY for GPU preview,
+/// applying non-destructive [`ChannelMask`] solo grayscale / hidden channel visibility on the display buffer.
+pub(crate) fn blend_checker_channel_region(
+    rgba: &[u8],
+    channel_mask: ChannelMask,
+    width: u32,
+    height: u32,
+    region: PixelRect,
+    out: &mut [u8],
+) {
     let clipped = region.intersect(&PixelRect { x0: 0, y0: 0, x1: width as i32, y1: height as i32 });
     let expected = (width as usize).saturating_mul(height as usize).saturating_mul(4);
     if clipped.is_empty() || rgba.len() < expected || out.len() < expected {
@@ -463,17 +485,18 @@ pub(crate) fn blend_checker_region(rgba: &[u8], width: u32, height: u32, region:
         let cy = ((wy as u32) / 12) & 1;
         for wx in clipped.x0..clipped.x1 {
             let i = (row + wx as usize) * 4;
-            let a = rgba[i + 3];
+            let disp = apply_channel_view_pixel(channel_mask, [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]);
+            let a = disp[3];
             if a == 255 {
-                out[i..i + 4].copy_from_slice(&rgba[i..i + 4]);
+                out[i..i + 4].copy_from_slice(&disp);
                 continue;
             }
             let bg: u16 = if (((wx as u32) / 12) & 1) == cy { 46 } else { 58 };
             let alpha = u16::from(a);
             let inv = 255 - alpha;
-            out[i] = ((u16::from(rgba[i]) * alpha + bg * inv + 127) / 255) as u8;
-            out[i + 1] = ((u16::from(rgba[i + 1]) * alpha + bg * inv + 127) / 255) as u8;
-            out[i + 2] = ((u16::from(rgba[i + 2]) * alpha + bg * inv + 127) / 255) as u8;
+            out[i] = ((u16::from(disp[0]) * alpha + bg * inv + 127) / 255) as u8;
+            out[i + 1] = ((u16::from(disp[1]) * alpha + bg * inv + 127) / 255) as u8;
+            out[i + 2] = ((u16::from(disp[2]) * alpha + bg * inv + 127) / 255) as u8;
             out[i + 3] = 255;
         }
     }

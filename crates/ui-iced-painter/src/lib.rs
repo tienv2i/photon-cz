@@ -1541,4 +1541,23 @@ mod tests {
             .unwrap_or(0);
         assert_eq!(layers_after, layers_before + 1);
     }
+
+    #[test]
+    fn channels_phase1_display_decouples_from_export_and_renders_solo_grayscale() {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(session.clone(), 0, [1400.0, 900.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 16, "height": 16 })));
+        app.exec(
+            "d.fill",
+            CommandInvocation::new("painter.tool.fill", json!({ "x": 8.0, "y": 8.0, "color": [210, 90, 40, 255] })),
+        );
+        // Solo Red channel -> flat_rgba stays true RGBA for export while checker_rgba renders grayscale [210, 210, 210, 255].
+        app.exec("ch.red", CommandInvocation::new("painter.channels.target", json!({ "target": "r" })));
+        assert_eq!(app.gpu_cache.as_ref().map(|c| &c.flat_rgba[0..4]), Some(&[210u8, 90, 40, 255][..]));
+        assert_eq!(app.gpu_cache.as_ref().map(|c| &c.checker_rgba[0..4]), Some(&[210u8, 210, 210, 255][..]));
+
+        // Reset back to Composite restores full color in display checker buffer.
+        app.exec("ch.reset", CommandInvocation::new("painter.channels.reset", json!({})));
+        assert_eq!(app.gpu_cache.as_ref().map(|c| &c.checker_rgba[0..4]), Some(&[210u8, 90, 40, 255][..]));
+    }
 }

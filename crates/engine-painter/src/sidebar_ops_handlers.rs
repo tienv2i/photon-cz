@@ -9,8 +9,10 @@ use photon_cz_engine_core::{EngineError, Result, Session};
 use photon_cz_engine_ui::Rgba8;
 use serde_json::{Value, json};
 
+use crate::channels::ChannelTarget;
 use crate::doc::{LayerKind, PainterDocument, PainterDocumentSlot};
 use crate::geom::PixelRect;
+use crate::mask::LayerEditTarget;
 use crate::selection::SelectionMask;
 use crate::shapes::{DEFAULT_FLATTEN_TOL, VectorKnot, VectorPath, VectorSubpath};
 use crate::sidebar_ops::{ChannelMask, Guide, SavedPath};
@@ -98,11 +100,18 @@ pub fn handle_channels_toggle(session: &mut Session, args: &Value) -> Result<Val
 }
 
 pub fn handle_channels_reset(session: &mut Session, _args: &Value) -> Result<Value> {
-    let slot = session.slot_mut::<PainterDocumentSlot>()?;
-    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    doc.channel_mask = ChannelMask::all();
-    doc.touch();
-    Ok(json!({ "r": true, "g": true, "b": true, "a": true }))
+    {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        doc.channel_mask = ChannelMask::all();
+        doc.channel_target = ChannelTarget::Composite;
+        doc.edit_target = LayerEditTarget::Content;
+        doc.touch();
+    }
+    if let Ok(ws) = session.slot_mut::<crate::tools::PainterState>() {
+        ws.quick_mask = false;
+    }
+    Ok(json!({ "r": true, "g": true, "b": true, "a": true, "target": "composite" }))
 }
 
 // ---------------------------------------------------------------------------

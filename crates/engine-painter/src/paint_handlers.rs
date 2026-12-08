@@ -168,8 +168,10 @@ pub fn handle_stroke_begin(session: &mut Session, args: &Value) -> Result<Value>
         let docs = session.slot::<PainterDocumentSlot>()?;
         let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let lock_alpha = doc.layer(layer_id).is_some_and(|l| l.lock_alpha);
+        let ch_mask = doc.channel_write_mask();
         let mut s = ActiveStrokeSession::begin(doc_id, layer_id, tool, params, doc.size, doc.selection.clone())
-            .with_symmetry(doc.symmetry_mode, doc.symmetry_center_px());
+            .with_symmetry(doc.symmetry_mode, doc.symmetry_center_px())
+            .with_channel_mask(ch_mask);
         s.lock_alpha = lock_alpha;
         (s, doc.size)
     };
@@ -340,9 +342,11 @@ pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value>
         let sym_mode = doc.symmetry_mode;
         let sym_center = doc.symmetry_center_px();
         let lock_alpha = doc.layer(layer_id).is_some_and(|l| l.lock_alpha);
+        let ch_mask = doc.channel_write_mask();
         let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
         let mut stroke = ActiveStrokeSession::begin(doc_id, layer_id, tool, params, doc_size, sel)
-            .with_symmetry(sym_mode, sym_center);
+            .with_symmetry(sym_mode, sym_center)
+            .with_channel_mask(ch_mask);
         stroke.lock_alpha = lock_alpha;
         let dirty = stroke.push_points(&pts, surf).union(&stroke.finish(surf));
         doc.touch();
@@ -398,8 +402,9 @@ pub fn handle_tool_fill(session: &mut Session, args: &Value) -> Result<Value> {
             (count, rect, doc.revision)
         } else {
             let lock_alpha = doc.layer(layer_id).is_some_and(|l| l.lock_alpha);
+            let channel_mask = doc.channel_write_mask();
             let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
-            let cfg = FillConfig { color, opacity, tolerance, lock_alpha };
+            let cfg = FillConfig { color, opacity, tolerance, lock_alpha, channel_mask };
             let (count, rect) =
                 flood_fill_surface(surf, doc_size, (pt.x.floor() as i32, pt.y.floor() as i32), cfg, sel.as_ref());
             if count > 0 {
@@ -658,7 +663,9 @@ pub fn handle_tool_gradient(session: &mut Session, args: &Value) -> Result<Value
         let doc_size = doc.size;
         let mask = doc.selection.clone();
         let lock_alpha = doc.layer(layer_id).is_some_and(|l| l.lock_alpha);
-        let grad_params = GradientParams { x0, y0, x1, y1, kind, start, end, reverse, opacity, lock_alpha };
+        let channel_mask = doc.channel_write_mask();
+        let grad_params =
+            GradientParams { x0, y0, x1, y1, kind, start, end, reverse, opacity, lock_alpha, channel_mask };
         let rect = if doc.is_editing_mask() {
             let layer =
                 doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed(format!("layer {layer_id} not found")))?;

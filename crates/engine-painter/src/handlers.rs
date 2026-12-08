@@ -249,13 +249,14 @@ pub fn handle_layer_select(session: &mut Session, args: &Value) -> Result<Value>
     let has_mask = layer.mask.is_some();
     doc.active_layer_id = Some(id);
     if let Some(t) = args.get("target").and_then(Value::as_str).and_then(crate::mask::LayerEditTarget::parse) {
-        doc.edit_target = if t == crate::mask::LayerEditTarget::Mask && has_mask {
+        let next = if t == crate::mask::LayerEditTarget::Mask && has_mask {
             crate::mask::LayerEditTarget::Mask
         } else {
             crate::mask::LayerEditTarget::Content
         };
+        doc.set_edit_target(next);
     } else if !has_mask {
-        doc.edit_target = crate::mask::LayerEditTarget::Content;
+        doc.set_edit_target(crate::mask::LayerEditTarget::Content);
     }
     Ok(json!({ "active_layer_id": id, "edit_target": doc.edit_target.key() }))
 }
@@ -494,9 +495,21 @@ fn sync_chromatic_hue(c: Rgba8, hue_out: &mut f32) {
 }
 
 pub fn handle_toggle_quick_mask(session: &mut Session, _args: &Value) -> Result<Value> {
-    let ws = session.slot_mut::<PainterState>()?;
-    ws.quick_mask = !ws.quick_mask;
-    Ok(json!({ "quick_mask": ws.quick_mask }))
+    let quick_mask = {
+        let ws = session.slot_mut::<PainterState>()?;
+        ws.quick_mask = !ws.quick_mask;
+        ws.quick_mask
+    };
+    if let Ok(docs) = session.slot_mut::<PainterDocumentSlot>()
+        && let Some(doc) = docs.active_doc_mut()
+    {
+        if quick_mask {
+            doc.channel_target = crate::channels::ChannelTarget::QuickMask;
+        } else if doc.channel_target == crate::channels::ChannelTarget::QuickMask {
+            doc.channel_target = crate::channels::ChannelTarget::Composite;
+        }
+    }
+    Ok(json!({ "quick_mask": quick_mask }))
 }
 
 pub fn handle_cycle_screen_mode(session: &mut Session, _args: &Value) -> Result<Value> {

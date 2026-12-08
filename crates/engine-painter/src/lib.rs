@@ -4,6 +4,7 @@ pub mod adjustment_layer;
 pub mod adjustments;
 #[cfg(test)]
 mod brush_step4_tests;
+pub mod channels;
 pub mod color;
 mod commands;
 pub mod compose;
@@ -81,6 +82,10 @@ use photon_cz_engine_ui::{ButtonVariant, ControlSpec, IconId, UiState};
 use serde_json::json;
 
 pub use adjustment_layer::{AdjustmentData, CompiledAdjustment};
+pub use channels::{
+    ChannelTarget, ChannelWriteMask, apply_channel_view_pixel, apply_channel_view_region, apply_channel_view_to_rgba,
+    flatten_display_rgba, sample_display_pixel,
+};
 pub use color::BlendMode;
 pub use compose::{CompositeOutput, build_document_composite, flatten_document, flatten_document_region};
 pub use dirty_tiles::{

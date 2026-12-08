@@ -63,9 +63,7 @@ pub(crate) fn flatten_slice(size: crate::geom::PixelSize, layers: &[LayerNode]) 
 
 /// Flattens `doc` layers bottom-to-top into straight-alpha `width x height` RGBA8 bytes.
 pub fn flatten_document(doc: &PainterDocument) -> Vec<u8> {
-    let mut canvas = flatten_slice(doc.size, &doc.layers);
-    doc.channel_mask.apply_to_rgba(&mut canvas);
-    canvas
+    flatten_slice(doc.size, &doc.layers)
 }
 
 /// Re-composites ONLY `region` into an existing full-canvas `backdrop` (`width x height` RGBA8).
@@ -83,13 +81,6 @@ pub fn flatten_document_region(doc: &PainterDocument, region: PixelRect, backdro
     }
     let ctx = RegionCtx { doc_width: w, doc_height: h, region: clipped, clip_alpha: None };
     composite_stack_region(&doc.layers, ctx, backdrop);
-    if !doc.channel_mask.is_all() {
-        for wy in clipped.y0..clipped.y1 {
-            let row_start = (wy as usize * w as usize + clipped.x0 as usize) * 4;
-            let row_end = (wy as usize * w as usize + clipped.x1 as usize) * 4;
-            doc.channel_mask.apply_to_rgba(&mut backdrop[row_start..row_end]);
-        }
-    }
 }
 
 /// Evaluates a single composited pixel `(x, y)` bottom-to-top without allocating a full buffer.
@@ -99,7 +90,7 @@ pub fn sample_document_pixel(doc: &PainterDocument, x: i32, y: i32) -> [u8; 4] {
     }
     let mut dst = [0u8; 4];
     sample_stack_pixel(&doc.layers, x, y, &mut dst);
-    doc.channel_mask.apply_pixel(dst)
+    dst
 }
 
 fn sample_stack_pixel(layers: &[LayerNode], x: i32, y: i32, dst: &mut [u8; 4]) {
