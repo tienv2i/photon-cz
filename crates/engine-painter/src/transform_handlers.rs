@@ -52,103 +52,140 @@ fn touch_transform_doc(session: &mut Session, doc_id: u64) -> Result<()> {
     Ok(())
 }
 
-fn apply_transform_to_doc(session: &mut Session, sess: &ActiveTransformSession) -> Result<()> {
+const TRANSFORM_DIRTY_PAD: i32 = 4;
+
+fn transform_dirty_pad(sess: &ActiveTransformSession) -> i32 {
+    let vector_extra = match &sess.target {
+        TransformTarget::VectorLayer { base, .. } => {
+            base.stroke.as_ref().map_or(0, |s| (s.width * 0.6).ceil() as i32 + 2)
+        }
+        _ => 0,
+    };
+    TRANSFORM_DIRTY_PAD + vector_extra
+}
+
+fn apply_transform_to_doc(session: &mut Session, sess: &mut ActiveTransformSession, interactive: bool) -> Result<()> {
     let matrix =
         sess.effective_matrix().ok_or_else(|| invalid("painter.transform", "degenerate or concave transform quad"))?;
-    let docs = session.slot_mut::<PainterDocumentSlot>()?;
-    let fonts_loaded = docs.fonts.system_loaded;
-    let doc = docs
-        .active_doc_mut()
-        .filter(|d| d.id == sess.doc_id)
-        .ok_or_else(|| EngineError::Failed("transform document closed".to_string()))?;
-    let doc_size = doc.size;
-    let doc_bounds = PixelRect::from_size(doc_size);
-    let dpi = doc.dpi;
+    let resample = if interactive && sess.params.resample == TransformResample::Bicubic {
+        TransformResample::Bilinear
+    } else {
+        sess.params.resample
+    };
+    let (doc_id, rev, doc_bounds) = {
+        let docs = session.slot_mut::<PainterDocumentSlot>()?;
+        let fonts_loaded = docs.fonts.system_loaded;
+        let doc = docs
+            .active_doc_mut()
+            .filter(|d| d.id == sess.doc_id)
+            .ok_or_else(|| EngineError::Failed("transform document closed".to_string()))?;
+        let doc_size = doc.size;
+        let doc_bounds = PixelRect::from_size(doc_size);
+        let dpi = doc.dpi;
 
-    match &sess.target {
-        TransformTarget::RasterLayer { layer_id, base } => {
-            let next = if sess.params.is_identity() {
-                base.clone()
-            } else {
-                transform_surface_warped(
-                    base,
-                    sess.src_bounds,
-                    matrix,
-                    sess.params.warp_mesh.as_ref(),
-                    doc_bounds,
-                    sess.params.resample,
-                )
-            };
-            let layer = doc.layer_mut(*layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
-            layer.kind = LayerKind::Raster(next);
+        match &sess.target {
+            TransformTarget::RasterLayer { layer_id, base } => {
+                let next = if sess.params.is_identity() {
+                    base.clone()
+                } else {
+                    transform_surface_warped(
+                        base,
+                        sess.src_bounds,
+                        matrix,
+                        sess.params.warp_mesh.as_ref(),
+                        doc_bounds,
+                        resample,
+                    )
+                };
+                let layer = doc.layer_mut(*layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
+                layer.kind = LayerKind::Raster(next);
+            }
+            TransformTarget::RasterSelection { layer_id, start_surface, cleared_base, floating, start_selection } => {
+                let (next_surf, next_sel) = if sess.params.is_identity() {
+                    (start_surface.clone(), start_selection.clone())
+                } else {
+                    let warp = sess.params.warp_mesh.as_ref();
+                    let warped =
+                        transform_surface_warped(floating, sess.src_bounds, matrix, warp, doc_bounds, resample);
+                    let composed = composite_over_surface(cleared_base, &warped);
+                    let sel = transform_selection_mask_warped(
+                        start_selection,
+                        sess.src_bounds,
+                        matrix,
+                        warp,
+                        doc_size,
+                        resample,
+                    );
+                    (composed, sel)
+                };
+                let layer = doc.layer_mut(*layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
+                layer.kind = LayerKind::Raster(next_surf);
+                doc.selection = (!next_sel.is_empty()).then_some(next_sel);
+            }
+            TransformTarget::VectorLayer { layer_id, base } => {
+                let next = if sess.params.is_identity() {
+                    base.clone()
+                } else {
+                    transform_vector_data_warped(
+                        base,
+                        sess.src_bounds,
+                        matrix,
+                        sess.params.warp_mesh.as_ref(),
+                        doc_bounds,
+                    )
+                };
+                let layer = doc.layer_mut(*layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
+                layer.kind = LayerKind::Vector(next);
+            }
+            TransformTarget::TextLayer { layer_id, base } => {
+                let next = if sess.params.is_identity() {
+                    base.clone()
+                } else {
+                    let mut text_params = sess.params;
+                    text_params.resample = resample;
+                    transform_text_data(base, &text_params, sess.src_bounds, doc_bounds, dpi, fonts_loaded)
+                };
+                let layer = doc.layer_mut(*layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
+                layer.kind = LayerKind::Text(next);
+            }
+            TransformTarget::SelectionOnly { base } => {
+                let next_sel = if sess.params.is_identity() {
+                    base.clone()
+                } else {
+                    transform_selection_mask_warped(
+                        base,
+                        sess.src_bounds,
+                        matrix,
+                        sess.params.warp_mesh.as_ref(),
+                        doc_size,
+                        resample,
+                    )
+                };
+                doc.selection = (!next_sel.is_empty()).then_some(next_sel);
+            }
         }
-        TransformTarget::RasterSelection { layer_id, start_surface, cleared_base, floating, start_selection } => {
-            let (next_surf, next_sel) = if sess.params.is_identity() {
-                (start_surface.clone(), start_selection.clone())
-            } else {
-                let warp = sess.params.warp_mesh.as_ref();
-                let warped =
-                    transform_surface_warped(floating, sess.src_bounds, matrix, warp, doc_bounds, sess.params.resample);
-                let composed = composite_over_surface(cleared_base, &warped);
-                let sel = transform_selection_mask_warped(
-                    start_selection,
-                    sess.src_bounds,
-                    matrix,
-                    warp,
-                    doc_size,
-                    sess.params.resample,
-                );
-                (composed, sel)
-            };
-            let layer = doc.layer_mut(*layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
-            layer.kind = LayerKind::Raster(next_surf);
-            doc.selection = (!next_sel.is_empty()).then_some(next_sel);
-        }
-        TransformTarget::VectorLayer { layer_id, base } => {
-            let next = if sess.params.is_identity() {
-                base.clone()
-            } else {
-                transform_vector_data_warped(base, sess.src_bounds, matrix, sess.params.warp_mesh.as_ref(), doc_bounds)
-            };
-            let layer = doc.layer_mut(*layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
-            layer.kind = LayerKind::Vector(next);
-        }
-        TransformTarget::TextLayer { layer_id, base } => {
-            let next = if sess.params.is_identity() {
-                base.clone()
-            } else {
-                transform_text_data(base, &sess.params, sess.src_bounds, doc_bounds, dpi, fonts_loaded)
-            };
-            let layer = doc.layer_mut(*layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
-            layer.kind = LayerKind::Text(next);
-        }
-        TransformTarget::SelectionOnly { base } => {
-            let next_sel = if sess.params.is_identity() {
-                base.clone()
-            } else {
-                transform_selection_mask_warped(
-                    base,
-                    sess.src_bounds,
-                    matrix,
-                    sess.params.warp_mesh.as_ref(),
-                    doc_size,
-                    sess.params.resample,
-                )
-            };
-            doc.selection = (!next_sel.is_empty()).then_some(next_sel);
-        }
+        doc.touch();
+        (doc.id, doc.revision, doc_bounds)
+    };
+
+    let pad = transform_dirty_pad(sess);
+    let src_rect = sess.src_bounds_rect().inflate(pad).intersect(&doc_bounds);
+    let current_rect = sess.transformed_bounds_rect().inflate(pad).intersect(&doc_bounds);
+    let prev_rect = sess.last_applied_bounds.unwrap_or(src_rect);
+    let dirty = prev_rect.union(&current_rect).intersect(&doc_bounds);
+    sess.last_applied_bounds = Some(current_rect);
+    if let Ok(ws) = session.slot_mut::<PainterState>() {
+        ws.record_dirty(doc_id, rev, Some(dirty));
     }
-    doc.touch();
     Ok(())
 }
 
-fn restore_transform_target(session: &mut Session, sess: ActiveTransformSession) -> bool {
+fn restore_transform_target(session: &mut Session, sess: ActiveTransformSession) -> Option<(u64, PixelRect)> {
     let Ok(docs) = session.slot_mut::<PainterDocumentSlot>() else {
-        return false;
+        return None;
     };
-    let Some(doc) = docs.active_doc_mut().filter(|d| d.id == sess.doc_id) else {
-        return false;
-    };
+    let doc = docs.active_doc_mut().filter(|d| d.id == sess.doc_id)?;
+    let doc_bounds = PixelRect::from_size(doc.size);
     match sess.target {
         TransformTarget::RasterLayer { layer_id, base } => {
             if let Some(layer) = doc.layer_mut(layer_id) {
@@ -176,7 +213,7 @@ fn restore_transform_target(session: &mut Session, sess: ActiveTransformSession)
         }
     }
     doc.touch();
-    true
+    Some((doc.revision, doc_bounds))
 }
 
 fn build_transform_session(session: &Session, args: &Value) -> Result<ActiveTransformSession> {
@@ -277,7 +314,14 @@ fn build_transform_session(session: &Session, args: &Value) -> Result<ActiveTran
     if mode == TransformMode::Warp {
         params.warp_mesh = Some(WarpMesh::identity());
     }
-    let mut sess = ActiveTransformSession { doc_id: doc.id, target, src_bounds, params, deferred: false };
+    let mut sess = ActiveTransformSession {
+        doc_id: doc.id,
+        target,
+        src_bounds,
+        params,
+        deferred: false,
+        last_applied_bounds: None,
+    };
     apply_warp_style_args(&mut sess, args, "painter.transform.begin")?;
     Ok(sess)
 }
@@ -301,6 +345,7 @@ pub fn handle_transform_update(session: &mut Session, args: &Value) -> Result<Va
         .ok_or_else(|| EngineError::Failed("no active transform session".to_string()))?;
 
     let preview = args.get("preview").and_then(Value::as_bool).unwrap_or(false);
+    let interactive = args.get("interactive").and_then(Value::as_bool).unwrap_or(false);
     let mut candidate = sess.clone();
     if let Err(err) = apply_param_updates(&mut candidate, args) {
         session.slot_mut::<PainterState>()?.active_transform = Some(sess);
@@ -311,7 +356,7 @@ pub fn handle_transform_update(session: &mut Session, args: &Value) -> Result<Va
         candidate.deferred = true;
         touch_transform_doc(session, candidate.doc_id)
     } else {
-        let r = apply_transform_to_doc(session, &candidate);
+        let r = apply_transform_to_doc(session, &mut candidate, interactive);
         if r.is_ok() {
             candidate.deferred = false;
         }
@@ -622,7 +667,7 @@ pub fn handle_transform_flip(session: &mut Session, args: &Value) -> Result<Valu
         sess.deferred = true;
         touch_transform_doc(session, sess.doc_id)
     } else {
-        let r = apply_transform_to_doc(session, &sess);
+        let r = apply_transform_to_doc(session, &mut sess, false);
         if r.is_ok() {
             sess.deferred = false;
         }
@@ -648,7 +693,7 @@ pub fn handle_transform_commit(session: &mut Session, args: &Value) -> Result<Va
         sess.params.resample = r;
     }
     if sess.deferred || resample_changed {
-        apply_transform_to_doc(session, &sess)?;
+        apply_transform_to_doc(session, &mut sess, false)?;
         sess.deferred = false;
     }
     let mut summary = transform_summary(&sess);
@@ -663,6 +708,29 @@ pub fn handle_transform_cancel(session: &mut Session, _args: &Value) -> Result<V
     let Some(sess) = session.slot_mut::<PainterState>()?.active_transform.take() else {
         return Ok(json!({ "cancelled": false }));
     };
+    let doc_id = sess.doc_id;
+    let src_rect = sess.src_bounds_rect();
+    let pad = transform_dirty_pad(&sess);
+    let last_applied = sess.last_applied_bounds;
     let restored = restore_transform_target(session, sess);
-    Ok(json!({ "cancelled": restored }))
+    if let Some((rev, doc_bounds)) = restored
+        && let Some(applied) = last_applied
+    {
+        let dirty = applied.union(&src_rect.inflate(pad)).intersect(&doc_bounds);
+        if let Ok(ws) = session.slot_mut::<PainterState>() {
+            ws.record_dirty(doc_id, rev, Some(dirty));
+        }
+    }
+    Ok(json!({ "cancelled": restored.is_some() }))
+}
+
+/// Enables, disables, or toggles Live Transform canvas preview (`painter.transform.setLive`).
+pub fn handle_transform_set_live(session: &mut Session, args: &Value) -> Result<Value> {
+    let explicit = args.get("enabled").and_then(Value::as_bool);
+    let ws = session.slot_mut::<PainterState>()?;
+    ws.transform_live_preview = explicit.unwrap_or(!ws.transform_live_preview);
+    Ok(json!({
+        "enabled": ws.transform_live_preview,
+        "transform_live_preview": ws.transform_live_preview,
+    }))
 }

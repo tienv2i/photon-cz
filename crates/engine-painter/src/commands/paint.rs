@@ -276,6 +276,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "warp_point_uv": { "type": "array" },
                     "resample": { "type": "string", "enum": ["nearest", "bilinear", "bicubic"] },
                     "preview": { "type": "boolean" },
+                    "interactive": { "type": "boolean" },
                     "reset": { "type": "boolean" }
                 }
             }),
@@ -319,6 +320,20 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             "Cancel the active Free Transform session and restore the original content",
             has_active_doc,
             transform_handlers::handle_transform_cancel,
+            false,
+        ),
+        cmd_schema(
+            "painter.transform.setLive",
+            "Toggle Live Transform Preview",
+            "Enable, disable, or toggle live canvas preview during Free Transform",
+            json!({
+                "type": "object",
+                "properties": {
+                    "enabled": { "type": "boolean" }
+                }
+            }),
+            always_enabled,
+            transform_handlers::handle_transform_set_live,
             false,
         ),
     ]

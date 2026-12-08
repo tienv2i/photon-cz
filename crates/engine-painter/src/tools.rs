@@ -774,6 +774,8 @@ pub struct PainterState {
     pub move_auto_target: MoveAutoTarget,
     #[serde(default)]
     pub move_show_transform: bool,
+    #[serde(default = "default_true")]
+    pub transform_live_preview: bool,
     #[serde(skip)]
     pub selected_path_node: Option<SelectedPathNode>,
     #[serde(skip)]
@@ -933,6 +935,7 @@ impl Default for PainterState {
             move_auto_select: true,
             move_auto_target: MoveAutoTarget::Layer,
             move_show_transform: false,
+            transform_live_preview: true,
             selected_path_node: None,
             active_path_edit: None,
             active_stroke: None,
@@ -951,5 +954,14 @@ impl Default for PainterState {
             last_dirty_rect: None,
             stroke_seed_counter: 0,
         }
+    }
+}
+
+impl PainterState {
+    /// Records the latest document revision and optional dirty pixel rectangle for incremental GPU tile patching.
+    pub fn record_dirty(&mut self, doc_id: u64, revision: u64, dirty: Option<PixelRect>) {
+        self.last_dirty_doc_id = doc_id;
+        self.last_dirty_revision = revision;
+        self.last_dirty_rect = dirty.filter(|r| !r.is_empty());
     }
 }

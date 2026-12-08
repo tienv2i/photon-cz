@@ -693,3 +693,224 @@ fn warp_vector_selection_and_resamplers_produce_clean_output() {
         assert_eq!(out.read_pixel(160, 160), [40, 190, 130, 255]);
     }
 }
+
+#[test]
+fn transform_set_live_toggles_and_sets_explicit_state() {
+    let mut s = painter_session();
+    assert!(s.slot::<PainterState>().ok().is_some_and(|ws| ws.transform_live_preview));
+
+    // Toggle without explicit arg flips true -> false
+    let toggled = s.execute(CommandInvocation::new("painter.transform.setLive", json!({}))).ok();
+    assert_eq!(toggled.as_ref().and_then(|o| o.data["enabled"].as_bool()), Some(false));
+    assert_eq!(s.slot::<PainterState>().ok().map(|ws| ws.transform_live_preview), Some(false));
+
+    // Explicit true sets true
+    let enabled = s.execute(CommandInvocation::new("painter.transform.setLive", json!({ "enabled": true }))).ok();
+    assert_eq!(enabled.as_ref().and_then(|o| o.data["enabled"].as_bool()), Some(true));
+    assert_eq!(s.slot::<PainterState>().ok().map(|ws| ws.transform_live_preview), Some(true));
+
+    // Explicit false sets false
+    let disabled = s.execute(CommandInvocation::new("painter.transform.setLive", json!({ "enabled": false }))).ok();
+    assert_eq!(disabled.as_ref().and_then(|o| o.data["transform_live_preview"].as_bool()), Some(false));
+    assert_eq!(s.slot::<PainterState>().ok().map(|ws| ws.transform_live_preview), Some(false));
+}
+
+#[test]
+fn transform_last_applied_bounds_and_dirty_rect_on_flush_and_cancel() {
+    let mut s = painter_session();
+    fill_active_raster_rect(&mut s, PixelRect::new(10, 10, 20, 20), Rgba8::rgb(220, 40, 40));
+
+    assert!(s.execute(CommandInvocation::new("painter.transform.begin", json!({ "resample": "bicubic" }))).is_ok());
+    assert!(
+        s.slot::<PainterState>()
+            .ok()
+            .and_then(|ws| ws.active_transform.as_ref().map(|t| t.last_applied_bounds))
+            .flatten()
+            .is_none()
+    );
+
+    // Deferred preview keeps last_applied_bounds as None
+    assert!(
+        s.execute(CommandInvocation::new(
+            "painter.transform.update",
+            json!({ "tx": 20.0, "ty": 10.0, "preview": true })
+        ))
+        .is_ok()
+    );
+    assert!(
+        s.slot::<PainterState>()
+            .ok()
+            .and_then(|ws| ws.active_transform.as_ref().map(|t| t.last_applied_bounds))
+            .flatten()
+            .is_none()
+    );
+
+    // Flush (preview: false) records dirty rect covering old [10..20] U new [30..40, 20..30]
+    assert!(
+        s.execute(CommandInvocation::new(
+            "painter.transform.update",
+            json!({ "tx": 20.0, "ty": 10.0, "preview": false })
+        ))
+        .is_ok()
+    );
+    let (doc_id, rev1) = s
+        .slot::<PainterDocumentSlot>()
+        .ok()
+        .and_then(|d| d.active_doc().map(|doc| (doc.id, doc.revision)))
+        .unwrap_or((0, 0));
+    let (dirty_doc1, dirty_rev1, dirty_rect1, applied1) = s
+        .slot::<PainterState>()
+        .ok()
+        .map(|ws| {
+            (
+                ws.last_dirty_doc_id,
+                ws.last_dirty_revision,
+                ws.last_dirty_rect,
+                ws.active_transform.as_ref().and_then(|t| t.last_applied_bounds),
+            )
+        })
+        .unwrap_or((0, 0, None, None));
+    assert_eq!(dirty_doc1, doc_id);
+    assert_eq!(dirty_rev1, rev1);
+    assert!(applied1.is_some_and(|r| r.contains_point(35, 25) && !r.contains_point(12, 12)));
+    assert!(dirty_rect1.is_some_and(|r| r.contains_point(12, 12) && r.contains_point(35, 25)));
+
+    // Second update uses previous last_applied_bounds ([30..40, 20..30]) union new ([40..50, 30..40]),
+    // without re-dirtying original [10..20, 10..20].
+    assert!(
+        s.execute(CommandInvocation::new(
+            "painter.transform.update",
+            json!({ "tx": 30.0, "ty": 20.0, "preview": false, "interactive": true })
+        ))
+        .is_ok()
+    );
+    let rev2 = s.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc().map(|doc| doc.revision)).unwrap_or(0);
+    let (dirty_rev2, dirty_rect2, applied2, resample_after) = s
+        .slot::<PainterState>()
+        .ok()
+        .map(|ws| {
+            (
+                ws.last_dirty_revision,
+                ws.last_dirty_rect,
+                ws.active_transform.as_ref().and_then(|t| t.last_applied_bounds),
+                ws.active_transform.as_ref().map(|t| t.params.resample),
+            )
+        })
+        .unwrap_or((0, None, None, None));
+    assert_eq!(dirty_rev2, rev2);
+    assert_eq!(resample_after, Some(TransformResample::Bicubic));
+    assert!(applied2.is_some_and(|r| r.contains_point(45, 35)));
+    assert!(
+        dirty_rect2.is_some_and(|r| r.contains_point(35, 25) && r.contains_point(45, 35) && !r.contains_point(10, 10))
+    );
+
+    // Cancel after applied flush records incremental dirty rect covering applied U pristine src_bounds
+    assert!(s.execute(CommandInvocation::new("painter.transform.cancel", json!({}))).is_ok());
+    let rev3 = s.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc().map(|doc| doc.revision)).unwrap_or(0);
+    let (dirty_doc3, dirty_rev3, dirty_rect3) = s
+        .slot::<PainterState>()
+        .ok()
+        .map(|ws| (ws.last_dirty_doc_id, ws.last_dirty_revision, ws.last_dirty_rect))
+        .unwrap_or((0, 0, None));
+    assert_eq!(dirty_doc3, doc_id);
+    assert_eq!(dirty_rev3, rev3);
+    assert!(dirty_rect3.is_some_and(|r| r.contains_point(15, 15) && r.contains_point(45, 35)));
+    assert_eq!(read_active_pixel(&s, 15, 15), [220, 40, 40, 255]);
+    assert_eq!(read_active_pixel(&s, 45, 35), [0, 0, 0, 0]);
+
+    // Cancel after preview-only (nothing applied) does not record dirty for cancel revision
+    assert!(s.execute(CommandInvocation::new("painter.transform.begin", json!({}))).is_ok());
+    assert!(
+        s.execute(CommandInvocation::new("painter.transform.update", json!({ "tx": 15.0, "preview": true }))).is_ok()
+    );
+    assert!(s.execute(CommandInvocation::new("painter.transform.cancel", json!({}))).is_ok());
+    let rev4 = s.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc().map(|doc| doc.revision)).unwrap_or(0);
+    assert_ne!(s.slot::<PainterState>().ok().map(|ws| ws.last_dirty_revision).unwrap_or(0), rev4);
+}
+
+#[test]
+fn interactive_fallback_keeps_nearest_and_preserves_bicubic_for_release() {
+    let mut s = painter_session();
+    fill_active_raster_rect(&mut s, PixelRect::new(10, 10, 20, 20), Rgba8::rgb(200, 50, 90));
+
+    // Nearest stays Nearest during interactive drag (crisp unblended edge)
+    assert!(s.execute(CommandInvocation::new("painter.transform.begin", json!({ "resample": "nearest" }))).is_ok());
+    assert!(
+        s.execute(CommandInvocation::new(
+            "painter.transform.update",
+            json!({ "scale_x": 2.0, "scale_y": 2.0, "preview": false, "interactive": true })
+        ))
+        .is_ok()
+    );
+    assert_eq!(read_active_pixel(&s, 5, 5), [200, 50, 90, 255]);
+    assert_eq!(read_active_pixel(&s, 4, 5), [0, 0, 0, 0]);
+    assert!(s.execute(CommandInvocation::new("painter.transform.cancel", json!({}))).is_ok());
+
+    // Bicubic downgrades to Bilinear during interactive tick without overwriting params.resample,
+    // then release (interactive unset) applies Bicubic cleanly.
+    assert!(s.execute(CommandInvocation::new("painter.transform.begin", json!({ "resample": "bicubic" }))).is_ok());
+    assert!(
+        s.execute(CommandInvocation::new(
+            "painter.transform.update",
+            json!({ "rotation_deg": 20.0, "scale_x": 1.5, "scale_y": 1.5, "preview": false, "interactive": true })
+        ))
+        .is_ok()
+    );
+    assert_eq!(
+        s.slot::<PainterState>().ok().and_then(|ws| ws.active_transform.as_ref().map(|t| t.params.resample)),
+        Some(TransformResample::Bicubic)
+    );
+    assert_eq!(read_active_pixel(&s, 15, 15), [200, 50, 90, 255]);
+
+    assert!(
+        s.execute(CommandInvocation::new(
+            "painter.transform.update",
+            json!({ "rotation_deg": 20.0, "scale_x": 1.5, "scale_y": 1.5, "preview": false })
+        ))
+        .is_ok()
+    );
+    assert!(s.execute(CommandInvocation::new("painter.transform.commit", json!({}))).is_ok());
+    assert_eq!(read_active_pixel(&s, 15, 15), [200, 50, 90, 255]);
+}
+
+#[test]
+fn raster_selection_accessors_return_cleared_base_and_floating() {
+    let mut s = painter_session();
+    fill_active_raster_rect(&mut s, PixelRect::new(0, 0, 64, 64), Rgba8::rgb(100, 120, 140));
+
+    // RasterLayer returns None for both accessors
+    assert!(s.execute(CommandInvocation::new("painter.transform.begin", json!({}))).is_ok());
+    let layer_accessors = s.slot::<PainterState>().ok().and_then(|ws| {
+        ws.active_transform.as_ref().map(|t| (t.target.cleared_base().is_some(), t.target.floating().is_some()))
+    });
+    assert_eq!(layer_accessors, Some((false, false)));
+    assert!(s.execute(CommandInvocation::new("painter.transform.cancel", json!({}))).is_ok());
+
+    // SelectionOnly returns None for both accessors
+    assert!(
+        s.execute(CommandInvocation::new("painter.select.rect", json!({ "x0": 8, "y0": 8, "x1": 18, "y1": 18 })))
+            .is_ok()
+    );
+    assert!(s.execute(CommandInvocation::new("painter.transform.begin", json!({ "target": "selection" }))).is_ok());
+    let sel_accessors = s.slot::<PainterState>().ok().and_then(|ws| {
+        ws.active_transform.as_ref().map(|t| (t.target.cleared_base().is_some(), t.target.floating().is_some()))
+    });
+    assert_eq!(sel_accessors, Some((false, false)));
+    assert!(s.execute(CommandInvocation::new("painter.transform.cancel", json!({}))).is_ok());
+
+    // RasterSelection returns populated cleared_base and floating surfaces
+    assert!(s.execute(CommandInvocation::new("painter.transform.begin", json!({}))).is_ok());
+    let pixels = s.slot::<PainterState>().ok().and_then(|ws| {
+        let sess = ws.active_transform.as_ref()?;
+        let cleared = sess.target.cleared_base()?;
+        let floating = sess.target.floating()?;
+        Some((
+            cleared.read_pixel(12, 12),
+            cleared.read_pixel(2, 2),
+            floating.read_pixel(12, 12),
+            floating.read_pixel(2, 2),
+        ))
+    });
+    assert_eq!(pixels, Some(([0, 0, 0, 0], [100, 120, 140, 255], [100, 120, 140, 255], [0, 0, 0, 0])));
+    assert!(s.execute(CommandInvocation::new("painter.transform.cancel", json!({}))).is_ok());
+}

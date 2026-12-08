@@ -96,6 +96,22 @@ impl TransformTarget {
             Self::SelectionOnly { .. } => None,
         }
     }
+
+    /// Returns the background layer surface with the selected region cleared (`RasterSelection` only).
+    pub const fn cleared_base(&self) -> Option<&TiledSurface> {
+        match self {
+            Self::RasterSelection { cleared_base, .. } => Some(cleared_base),
+            _ => None,
+        }
+    }
+
+    /// Returns the lifted floating pixel surface (`RasterSelection` only).
+    pub const fn floating(&self) -> Option<&TiledSurface> {
+        match self {
+            Self::RasterSelection { floating, .. } => Some(floating),
+            _ => None,
+        }
+    }
 }
 
 /// Live in-progress Free Transform session stored on [`crate::tools::PainterState`].
@@ -108,9 +124,52 @@ pub struct ActiveTransformSession {
     pub params: TransformParams,
     /// `true` when updated with `"preview": true` and full CPU pixel resampling has not yet flushed to `doc`.
     pub deferred: bool,
+    /// Clipped integer pixel bounds written to the document by the most recent `apply_transform_to_doc` call.
+    pub last_applied_bounds: Option<PixelRect>,
+}
+
+fn rect_from_f64_bounds(b: [f64; 4]) -> PixelRect {
+    let limit = f64::from(i32::MAX / 2);
+    PixelRect::new(
+        b[0].floor().clamp(-limit, limit) as i32,
+        b[1].floor().clamp(-limit, limit) as i32,
+        b[2].ceil().clamp(-limit, limit) as i32,
+        b[3].ceil().clamp(-limit, limit) as i32,
+    )
 }
 
 impl ActiveTransformSession {
+    /// Returns the axis-aligned integer pixel bounds enclosing [`Self::src_bounds`].
+    pub fn src_bounds_rect(&self) -> PixelRect {
+        rect_from_f64_bounds(self.src_bounds)
+    }
+
+    /// Returns the integer pixel bounding box enclosing the transformed corners (and warp mesh if active).
+    pub fn transformed_bounds_rect(&self) -> PixelRect {
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        for [x, y] in self.transformed_corners() {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+        if self.params.has_warp() {
+            for [x, y] in self.warp_world_points() {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+        if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
+            return PixelRect::EMPTY;
+        }
+        rect_from_f64_bounds([min_x, min_y, max_x, max_y])
+    }
+
     /// Returns the 4 source bounding-box corners `[TL, TR, BR, BL]` in document pixels.
     pub fn src_corners(&self) -> [[f64; 2]; 4] {
         let [x0, y0, x1, y1] = self.src_bounds;
