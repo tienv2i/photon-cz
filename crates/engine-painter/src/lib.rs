@@ -40,6 +40,7 @@ pub mod paint;
 pub mod paint_handlers;
 pub mod path_edit_handlers;
 pub mod pdf;
+pub mod preview_worker;
 pub mod psd;
 pub mod quick_mask;
 pub mod retouch;
@@ -51,7 +52,7 @@ mod selection_color_range;
 pub mod selection_extra_handlers;
 pub mod selection_handlers;
 mod selection_magnetic;
-pub use selection_color_range::ColorRangePreview;
+pub use selection_color_range::{ColorRangePreview, poll_color_range_preview};
 pub mod selection_modify;
 pub mod selection_ops;
 mod selection_stroke_fill;
@@ -163,6 +164,7 @@ pub fn attach_painter_history_storage(session: &mut Session, path: Option<std::p
 pub fn register(install: &mut Install) {
     install.push_slot(photon_cz_engine_core::registry::SlotInit::undoable_with(PainterDocumentSlot::restore_history));
     install.add_slot::<PainterState>();
+    install.add_slot::<selection_color_range::PreviewWorker>();
     install.add_slot::<RetouchState>();
     install.add_slot::<TileSpillStore>();
     install.add_table(("painter", commands::build_painter_commands));

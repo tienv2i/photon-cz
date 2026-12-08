@@ -1002,5 +1002,5 @@ pub fn transform_selection_mask_warped(
 
     let tiles = dst.into_tiles();
     let bounds = (min_x < max_x && min_y < max_y).then(|| PixelRect::new(min_x, min_y, max_x, max_y));
-    SelectionMask { tiles, bounds }
+    SelectionMask { tiles, bounds, ..Default::default() }
 }

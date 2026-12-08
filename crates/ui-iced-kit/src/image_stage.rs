@@ -67,6 +67,11 @@ pub struct StagePointerEvent {
     pub stage_size: Size,
 }
 
+mod marching_ants;
+mod sparse_mask;
+use marching_ants::MarchingAntsProgram;
+pub use sparse_mask::SparseMaskOverlay;
+
 pub struct TileQuad {
     pub handle: Handle,
     pub rel_x: f32,
@@ -311,7 +316,8 @@ pub struct StageOverlay {
     /// Active selection contour image fallback (`doc_width x doc_height` RGBA8).
     pub selection_outline: Option<Handle>,
     /// Vector selection boundary edge runs in normalized image UVs `([u0, v0], [u1, v1])`.
-    pub selection_edges_uv: Vec<([f32; 2], [f32; 2])>,
+    pub selection_edges_uv: marching_ants::Edges,
+    pub selection_phase: f32,
     /// Live rubber-band box in normalized image UVs `[u0, v0, u1, v1]`.
     pub preview_rect_uv: Option<[f32; 4]>,
     /// Live rubber-band line in normalized image UVs `([u0, v0], [u1, v1])` (e.g. Gradient tool).
@@ -327,6 +333,7 @@ pub struct StageOverlay {
     pub accent: Option<Color>,
     /// Quick Mask tint image (`doc_width x doc_height` RGBA8) drawn above the canvas, below selection/vector overlays.
     pub quick_mask_overlay: Option<Handle>,
+    pub quick_mask_tiles: Option<SparseMaskOverlay>,
     /// Clone Stamp source anchor in normalized image UVs (crosshair + ring reticle).
     pub clone_source_uv: Option<[f32; 2]>,
     /// Free Transform (`Ctrl+T`) bounding box with 8 scale handles, rotation handle & pivot.
@@ -387,6 +394,25 @@ impl<Message> InteractiveImageStage<'_, Message> {
         .to_doc(local)
     }
 
+    fn make_ants(&self) -> Option<Shader<Message, MarchingAntsProgram>> {
+        let overlay = self.overlay.as_ref()?;
+        if overlay.selection_edges_uv.is_empty() {
+            return None;
+        }
+        Some(
+            Shader::new(MarchingAntsProgram {
+                edges: Arc::clone(&overlay.selection_edges_uv),
+                draw_size: [self.stage.draw_w, self.stage.draw_h],
+                pan: self.stage.pan,
+                rad: self.stage.rad,
+                mirrored: self.stage.mirror_h,
+                phase: overlay.selection_phase,
+            })
+            .width(Length::Fill)
+            .height(Length::Fill),
+        )
+    }
+
     fn make_shader(&self) -> Option<Shader<Message, TransformQuadProgram>> {
         let quad = self.transform_quad.as_ref()?.clone();
         Some(
@@ -414,19 +440,20 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
     }
 
     fn children(&self) -> Vec<Tree> {
-        self.make_shader().map_or_else(Vec::new, |sh| {
-            let w: &dyn Widget<Message, Theme, iced::Renderer> = &sh;
-            vec![Tree::new(w)]
-        })
+        let transform = self.make_shader();
+        let ants = self.make_ants();
+        let children: [Option<&dyn Widget<Message, Theme, iced::Renderer>>; 2] =
+            [transform.as_ref().map(|w| w as _), ants.as_ref().map(|w| w as _)];
+        children.into_iter().flatten().map(Tree::new).collect()
     }
 
     fn diff(&self, tree: &mut Tree) {
-        if let Some(sh) = self.make_shader() {
-            let w: &dyn Widget<Message, Theme, iced::Renderer> = &sh;
-            tree.diff_children(&[w]);
-        } else {
-            tree.children.clear();
-        }
+        let transform = self.make_shader();
+        let ants = self.make_ants();
+        let children: [Option<&dyn Widget<Message, Theme, iced::Renderer>>; 2] =
+            [transform.as_ref().map(|w| w as _), ants.as_ref().map(|w| w as _)];
+        let widgets: Vec<_> = children.into_iter().flatten().collect();
+        tree.diff_children(&widgets);
     }
 
     fn size(&self) -> Size<Length> {
@@ -471,6 +498,15 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
         }
         if let Some(overlay) = &self.overlay {
             draw_stage_overlay(renderer, &self.stage, overlay, bounds, clip, cursor);
+        }
+        if let Some(ants) = self.make_ants()
+            && let Some(child_tree) = tree.children.last()
+        {
+            renderer.with_layer(clip, |renderer| {
+                <Shader<Message, MarchingAntsProgram> as Widget<Message, Theme, iced::Renderer>>::draw(
+                    &ants, child_tree, renderer, theme, style, layout, cursor, viewport,
+                );
+            });
         }
     }
 
@@ -644,15 +680,11 @@ fn draw_stage_overlay<Renderer>(
     renderer.with_layer(clip, |renderer| {
         if let Some(mask) = &overlay.quick_mask_overlay {
             draw_rotated_image(renderer, mask, stage.rad, img_bounds, clip);
+        } else if let Some(mask) = &overlay.quick_mask_tiles {
+            mask.draw(renderer, &m, stage.rad, clip, [overlay.doc_width, overlay.doc_height]);
         }
-        if overlay.selection_edges_uv.is_empty() {
-            if let Some(sel_handle) = &overlay.selection_outline {
-                draw_rotated_image(renderer, sel_handle, stage.rad, img_bounds, clip);
-            }
-        } else {
-            for &(a, b) in &overlay.selection_edges_uv {
-                draw_selection_edge(renderer, &m, a, b, clip);
-            }
+        if let Some(sel_handle) = &overlay.selection_outline {
+            draw_rotated_image(renderer, sel_handle, stage.rad, img_bounds, clip);
         }
         if let Some([u0, v0, u1, v1]) = overlay.preview_rect_uv {
             if m.is_rotated() {
@@ -988,78 +1020,6 @@ fn draw_clone_reticle<Renderer: CoreRenderer>(renderer: &mut Renderer, m: &UvMap
         let t = i as f32;
         dot(renderer, px + t, py, 1.2, light);
         dot(renderer, px, py + t, 1.2, light);
-    }
-}
-
-fn draw_selection_edge<Renderer: CoreRenderer>(
-    renderer: &mut Renderer,
-    m: &UvMap,
-    a: [f32; 2],
-    b: [f32; 2],
-    clip: Rectangle,
-) {
-    let dark = Color::from_rgba8(18, 20, 26, 0.92);
-    let light = Color::from_rgba8(255, 255, 255, 0.96);
-    let (x0, y0) = m.map(a);
-    let (x1, y1) = m.map(b);
-    let is_diagonal = (x1 - x0).abs() > 0.5 && (y1 - y0).abs() > 0.5;
-    if m.is_rotated() || is_diagonal {
-        let dist = (x1 - x0).hypot(y1 - y0);
-        let steps = (dist / 1.5).ceil().clamp(1.0, 512.0) as usize;
-        for i in 0..=steps {
-            let t = (i as f32) / (steps as f32);
-            let (px, py) = (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
-            if px < clip.x - 2.0
-                || py < clip.y - 2.0
-                || px > clip.x + clip.width + 2.0
-                || py > clip.y + clip.height + 2.0
-            {
-                continue;
-            }
-            let on = ((t * dist / 5.0) as usize).is_multiple_of(2);
-            dot(renderer, px, py, 1.5, if on { light } else { dark });
-        }
-        return;
-    }
-    let (x0, y0, x1, y1) = (x0.round(), y0.round(), x1.round(), y1.round());
-    let horizontal = (y1 - y0).abs() <= (x1 - x0).abs();
-    let thickness = 1.5_f32;
-    let dash = 5.0_f32;
-    let period = 10.0_f32;
-
-    let (rx, ry, rw, rh) = if horizontal {
-        let sx = x0.min(x1);
-        let len = (x1 - x0).abs().max(1.0);
-        (sx, y0 - thickness * 0.5, len, thickness)
-    } else {
-        let sy = y0.min(y1);
-        let len = (y1 - y0).abs().max(1.0);
-        (x0 - thickness * 0.5, sy, thickness, len)
-    };
-    let full_rect = Rectangle::new(Point::new(rx, ry), Size::new(rw, rh));
-    if full_rect.intersection(&clip).is_none() {
-        return;
-    }
-    renderer
-        .fill_quad(Quad { bounds: full_rect, border: Border::default(), shadow: Shadow::default(), snap: true }, dark);
-
-    let span = if horizontal { rw } else { rh };
-    if span < 3.0 {
-        return;
-    }
-    let mut pos = 0.0_f32;
-    let mut count = 0usize;
-    while pos < span && count < 256 {
-        let dlen = dash.min(span - pos);
-        let drect = if horizontal {
-            Rectangle::new(Point::new(rx + pos, ry), Size::new(dlen, thickness))
-        } else {
-            Rectangle::new(Point::new(rx, ry + pos), Size::new(thickness, dlen))
-        };
-        renderer
-            .fill_quad(Quad { bounds: drect, border: Border::default(), shadow: Shadow::default(), snap: true }, light);
-        pos += period;
-        count += 1;
     }
 }
 

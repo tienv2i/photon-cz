@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use iced::widget::{column, container, mouse_area, opaque, pin, responsive, row, space, stack, text, text_editor};
 use iced::{Alignment, Background, Element, Length, Size, keyboard, mouse};
-use photon_cz_engine::{MipLevel, PainterTool, TILE_CONTENT_PX, choose_lod};
+use photon_cz_engine::{MipLevel, PainterTool, choose_lod};
 use photon_cz_system_dialog::SystemDialogResult;
 use photon_cz_ui_iced_kit::{
     DebugScreenshotOutcome, ImageStage, InteractiveImageStage, KitEvent, LayerThumbMap, NewDocDraftInputs,
@@ -27,6 +27,8 @@ pub enum PainterMsg {
     KeyPressed { key: keyboard::Key, modifiers: keyboard::Modifiers },
     KeyReleased { key: keyboard::Key, modifiers: keyboard::Modifiers },
     ModifiersChanged(keyboard::Modifiers),
+    SelectionAnimationTick,
+    WindowFocused(bool),
     StageResized(Size),
     WindowRescaled(iced::window::Id),
     WindowCloseRequested(iced::window::Id),
@@ -54,6 +56,7 @@ pub struct CanvasGpuView<'a> {
     pub preview_line_uv: Option<([f32; 2], [f32; 2])>,
     pub preview_poly_uv: Vec<[f32; 2]>,
     pub preview_poly_dashed: bool,
+    pub selection_phase: f32,
     pub vector_lines_uv: Vec<([f32; 2], [f32; 2])>,
     pub vector_markers_uv: Vec<StageAnchorMarker>,
     pub new_doc_inputs: &'a NewDocDraftInputs,
@@ -189,8 +192,13 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let handle_clone = handle.clone();
             let doc_owned = doc.clone();
             let sel_outline = snap.show_selection_edges.then(|| snap.selection_outline.clone()).flatten();
-            let sel_edges_uv = if snap.show_selection_edges { snap.selection_edges_uv.clone() } else { Vec::new() };
-            let quick_mask_overlay = snap.color_range_overlay.clone().or_else(|| snap.quick_mask_overlay.clone());
+            let sel_edges_uv = if snap.show_selection_edges && snap.quick_mask_tiles.is_none() {
+                snap.selection_edges_uv.clone()
+            } else {
+                Default::default()
+            };
+            let quick_mask_overlay = snap.color_range_overlay.clone();
+            let quick_mask_tiles = snap.quick_mask_tiles.clone();
             let clone_source_uv = snap.clone_source_uv;
             let transform_box = snap.transform_overlay.map(|t| t.overlay_uv).or_else(|| snap.move_transform_controls());
             let warp_overlay = snap.warp_overlay.clone();
@@ -224,6 +232,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                 let ov = StageOverlay {
                     selection_outline: sel_outline.clone(),
                     selection_edges_uv: sel_edges_uv.clone(),
+                    selection_phase: gpu.selection_phase,
                     preview_rect_uv,
                     preview_line_uv,
                     preview_poly_uv: preview_poly_uv.clone(),
@@ -232,6 +241,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     vector_markers_uv: vector_markers_uv.clone(),
                     accent: Some(tokens.accent),
                     quick_mask_overlay: quick_mask_overlay.clone(),
+                    quick_mask_tiles: quick_mask_tiles.clone(),
                     clone_source_uv,
                     transform_box,
                     warp_overlay: warp_overlay.clone(),
@@ -357,61 +367,30 @@ fn render_pixel_stage<'a>(
     let (sin, cos) = rad.sin_cos();
 
     let mut tiles = Vec::new();
-    if !doc.view_mirror_h
-        && let (Some(levels), Some(tile_map)) = (mip_levels, tile_handles)
-        && !levels.is_empty()
-    {
-        let lod = choose_lod(zoom, levels.len());
-        if let Some(mip) = levels.iter().find(|m| m.level == lod).or_else(|| levels.first()) {
-            let lvl_w = mip.width.max(1) as f32;
-            let lvl_h = mip.height.max(1) as f32;
-            for (&(k_lod, tx, ty), (cw, ch, handle)) in tile_map {
-                if k_lod != mip.level {
-                    continue;
-                }
-                let u0 = (tx * TILE_CONTENT_PX) as f32 / lvl_w;
-                let v0 = (ty * TILE_CONTENT_PX) as f32 / lvl_h;
-                let uw = (*cw as f32) / lvl_w;
-                let vh = (*ch as f32) / lvl_h;
-                let tw = draw_w * uw;
-                let th = draw_h * vh;
-                let local_cx = (u0 + uw * 0.5 - 0.5) * draw_w;
-                let local_cy = (v0 + vh * 0.5 - 0.5) * draw_h;
-                let tile_x = img_cx + local_cx * cos - local_cy * sin - tw * 0.5;
-                let tile_y = img_cy + local_cx * sin + local_cy * cos - th * 0.5;
-                if tile_x > bounds.width + 64.0
-                    || tile_y > bounds.height + 64.0
-                    || tile_x + tw < -64.0
-                    || tile_y + th < -64.0
-                {
-                    continue;
-                }
-                tiles.push(TileQuad { handle: handle.clone(), rel_x: tile_x, rel_y: tile_y, width: tw, height: th });
-            }
-        }
-    } else if !doc.view_mirror_h
-        && let Some(tile_map) = tile_handles
-        && !tile_map.is_empty()
-    {
-        const GPU_TILE_PX: u32 = 256;
-        for (&(k_lod, tx, ty), (cw, ch, handle)) in tile_map {
-            if k_lod != 0 {
-                continue;
-            }
-            let u0 = (tx * GPU_TILE_PX) as f32 / w;
-            let v0 = (ty * GPU_TILE_PX) as f32 / h;
-            let uw = (*cw as f32) / w;
-            let vh = (*ch as f32) / h;
+    if let Some(tile_map) = tile_handles.filter(|map| !map.is_empty()) {
+        let mips = mip_levels.unwrap_or_default();
+        let lod = choose_lod(zoom, mips.len() + 1);
+        let (lw, lh) =
+            mips.iter().find(|mip| mip.level == lod).map_or((w, h), |mip| (mip.width as f32, mip.height as f32));
+        for (&(_, tx, ty), (cw, ch, handle)) in tile_map.range((lod, 0, 0)..=(lod, u32::MAX, u32::MAX)) {
+            let u0 = (tx * crate::gpu_cache::GPU_TILE_PX) as f32 / lw;
+            let v0 = (ty * crate::gpu_cache::GPU_TILE_PX) as f32 / lh;
+            let uw = *cw as f32 / lw;
+            let vh = *ch as f32 / lh;
+            let u0 = if doc.view_mirror_h { 1.0 - u0 - uw } else { u0 };
             let tw = draw_w * uw;
             let th = draw_h * vh;
             let local_cx = (u0 + uw * 0.5 - 0.5) * draw_w;
             let local_cy = (v0 + vh * 0.5 - 0.5) * draw_h;
             let tile_x = img_cx + local_cx * cos - local_cy * sin - tw * 0.5;
             let tile_y = img_cy + local_cx * sin + local_cy * cos - th * 0.5;
-            if tile_x > bounds.width + 64.0
-                || tile_y > bounds.height + 64.0
-                || tile_x + tw < -64.0
-                || tile_y + th < -64.0
+            let radius = tw.hypot(th) * 0.5;
+            let center_x = tile_x + tw * 0.5;
+            let center_y = tile_y + th * 0.5;
+            if center_x - radius > bounds.width
+                || center_y - radius > bounds.height
+                || center_x + radius < 0.0
+                || center_y + radius < 0.0
             {
                 continue;
             }

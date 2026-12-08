@@ -62,7 +62,7 @@ impl SelectionMask {
                 }
             }
         }
-        Self { tiles, bounds: (!tight.is_empty()).then_some(tight) }
+        Self { tiles, bounds: (!tight.is_empty()).then_some(tight), ..Default::default() }
     }
 }
 

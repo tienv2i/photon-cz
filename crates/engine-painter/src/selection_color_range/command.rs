@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::{ColorRange, RangeParams, proxy_size};
 use crate::doc::{PainterDocument, PainterDocumentSlot};
 use crate::geom::PixelSize;
+use crate::preview_worker::LatestWinsWorker;
 use crate::selection::{SelectOp, SelectionMask};
 use crate::selection_extra_handlers::selection_result;
 use crate::selection_magnetic::sample_pixel;
@@ -22,6 +23,28 @@ pub struct Preview {
     pub gray: Arc<Vec<u8>>,
 }
 
+#[derive(Default)]
+pub(crate) struct PreviewWorker(Option<LatestWinsWorker<(PainterDocument, RangeParams), Preview>>);
+
+pub fn poll_color_range_preview(session: &mut Session) -> Option<Preview> {
+    let worker = session.slot_mut::<PreviewWorker>().ok()?;
+    let (_, preview) = worker.0.as_ref()?.poll_latest()?;
+    let doc = session.slot::<PainterDocumentSlot>().ok()?.active_doc()?;
+    if doc.id != preview.doc_id {
+        return None;
+    }
+    session.slot_mut::<PainterState>().ok()?.color_range_preview = Some(preview.clone());
+    Some(preview)
+}
+
+pub(crate) fn handle_cancel(session: &mut Session, _args: &Value) -> Result<Value> {
+    if let Some(worker) = session.slot::<PreviewWorker>()?.0.as_ref() {
+        worker.cancel();
+    }
+    session.slot_mut::<PainterState>()?.color_range_preview = None;
+    Ok(json!({}))
+}
+
 pub(crate) fn handle_apply(session: &mut Session, args: &Value) -> Result<Value> {
     let params = parse(args)?;
     let op = params.op.unwrap_or(session.slot::<PainterState>()?.selection_op);
@@ -31,7 +54,9 @@ pub(crate) fn handle_apply(session: &mut Session, args: &Value) -> Result<Value>
     let incoming = SelectionMask::from_coverage(&coverage(doc, &params, doc.size), doc.size);
     let next = combine_selection(doc.selection.as_ref(), incoming, op, doc.size);
     doc.set_selection(next, op == SelectOp::Replace);
-    Ok(selection_result(doc.selection.as_ref()))
+    let result = selection_result(doc.selection.as_ref());
+    handle_cancel(session, &Value::Null)?;
+    Ok(result)
 }
 
 pub(crate) fn handle_preview(session: &mut Session, args: &Value) -> Result<Value> {
@@ -39,14 +64,41 @@ pub(crate) fn handle_preview(session: &mut Session, args: &Value) -> Result<Valu
     let doc = session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(no_doc)?;
     check_doc(doc, &params)?;
     let size = proxy_size(doc.size);
-    let gray: Vec<u8> = coverage(doc, &params, size).into_iter().map(|v| (v * 255.0).round() as u8).collect();
     let mut result = json!({ "width": size.width, "height": size.height });
-    if params.include_pixels {
-        result["mask"] = json!(&gray);
+    if !params.include_pixels && size.width * size.height > 128 * 128 {
+        let doc = doc.clone();
+        let worker = session.slot_mut::<PreviewWorker>()?.0.get_or_insert_with(|| {
+            LatestWinsWorker::spawn("color-range-preview", |(doc, params), cancel| make_preview(&doc, &params, cancel))
+        });
+        result["generation"] = json!(worker.submit((doc, params)));
+        return Ok(result);
     }
-    let preview = Preview { doc_id: doc.id, size, gray: Arc::new(gray) };
+    let preview = make_preview(doc, &params, &|| false).ok_or_else(no_doc)?;
+    if params.include_pixels {
+        result["mask"] = json!(&preview.gray);
+    }
     session.slot_mut::<PainterState>()?.color_range_preview = Some(preview);
     Ok(result)
+}
+
+fn make_preview(doc: &PainterDocument, params: &RangeParams, cancel: &dyn Fn() -> bool) -> Option<Preview> {
+    let size = proxy_size(doc.size);
+    let range = ColorRange::new(params);
+    let mut gray = Vec::with_capacity(size.width as usize * size.height as usize);
+    let sx = doc.size.width as f32 / size.width.max(1) as f32;
+    let sy = doc.size.height as f32 / size.height.max(1) as f32;
+    for y in 0..size.height {
+        if cancel() {
+            return None;
+        }
+        let dy = (y as f32 + 0.5) * sy;
+        gray.extend((0..size.width).map(|x| {
+            let dx = (x as f32 + 0.5) * sx;
+            let pixel = sample_pixel(doc, dx as i32, dy as i32, params.sample_all_layers);
+            (range.coverage(pixel, [dx, dy]) * 255.0).round() as u8
+        }));
+    }
+    Some(Preview { doc_id: doc.id, size, gray: Arc::new(gray) })
 }
 
 fn parse(args: &Value) -> Result<RangeParams> {
@@ -137,6 +189,7 @@ pub(crate) fn handle_dialog(session: &mut Session, _args: &Value) -> Result<Valu
             "kind": KIND, "title_key": "painter.menu.select.color_range", "confirm_command": KIND,
             "fields": fields, "field_specs": field_specs, "live_preview": true,
             "preview_command": "painter.select.colorRange.preview",
+        "cancel_command": "painter.select.colorRange.cancel",
         }),
     ))?;
     Ok(json!({ "opened": KIND }))

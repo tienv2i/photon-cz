@@ -48,6 +48,14 @@ pub(super) fn commands() -> Vec<CommandSpec> {
     );
     preview.journal = false;
     vec![
+        cmd(
+            "painter.select.colorRange.cancel",
+            "Cancel Color Range Preview",
+            "Discard background Color Range preview requests",
+            has_active_doc,
+            color::handle_cancel,
+            false,
+        ),
         trace,
         preview,
         cmd_schema(

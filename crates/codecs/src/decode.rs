@@ -82,32 +82,43 @@ pub struct DecodedImageData {
 pub fn downsample_2x_rgba8(width: u32, height: u32, src: &[u8]) -> (u32, u32, Vec<u8>) {
     let dst_w = width.div_ceil(2).max(1);
     let dst_h = height.div_ceil(2).max(1);
-    let row_stride = (width as usize).saturating_mul(4);
-    let dst_stride = (dst_w as usize).saturating_mul(4);
-    let mut dst = vec![0u8; dst_stride.saturating_mul(dst_h as usize)];
-    let max_x = width.saturating_sub(1);
-    let max_y = height.saturating_sub(1);
+    let mut dst = vec![0; dst_w as usize * dst_h as usize * 4];
+    downsample_2x_region(width, height, src, &mut dst, [0, 0, dst_w, dst_h]);
+    (dst_w, dst_h, dst)
+}
 
-    for dy in 0..dst_h {
-        let sy0 = (dy * 2).min(max_y) as usize;
-        let sy1 = (dy * 2 + 1).min(max_y) as usize;
+/// Updates a half-open rectangle in a preallocated 2× mip level.
+pub fn downsample_2x_region(width: u32, height: u32, src: &[u8], dst: &mut [u8], rect: [u32; 4]) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    let dst_w = width.div_ceil(2);
+    let dst_h = height.div_ceil(2);
+    let row_stride = width as usize * 4;
+    let dst_stride = dst_w as usize * 4;
+    if src.len() < row_stride * height as usize || dst.len() < dst_stride * dst_h as usize {
+        return;
+    }
+    let [x0, y0, x1, y1] = rect;
+    for dy in y0..y1.min(dst_h) {
+        let sy0 = (dy * 2).min(height - 1) as usize;
+        let sy1 = (dy * 2 + 1).min(height - 1) as usize;
         let row0 = &src[sy0 * row_stride..(sy0 + 1) * row_stride];
         let row1 = &src[sy1 * row_stride..(sy1 + 1) * row_stride];
-        let dst_row = &mut dst[(dy as usize) * dst_stride..((dy as usize) + 1) * dst_stride];
-        for dx in 0..dst_w {
-            let x0 = ((dx * 2).min(max_x) as usize) * 4;
-            let x1 = ((dx * 2 + 1).min(max_x) as usize) * 4;
-            let di = (dx as usize) * 4;
+        let dst_row = &mut dst[dy as usize * dst_stride..(dy as usize + 1) * dst_stride];
+        for dx in x0..x1.min(dst_w) {
+            let sx0 = (dx * 2).min(width - 1) as usize * 4;
+            let sx1 = (dx * 2 + 1).min(width - 1) as usize * 4;
+            let di = dx as usize * 4;
             for c in 0..4 {
-                let sum = u32::from(row0[x0 + c])
-                    + u32::from(row0[x1 + c])
-                    + u32::from(row1[x0 + c])
-                    + u32::from(row1[x1 + c]);
+                let sum = u32::from(row0[sx0 + c])
+                    + u32::from(row0[sx1 + c])
+                    + u32::from(row1[sx0 + c])
+                    + u32::from(row1[sx1 + c]);
                 dst_row[di + c] = ((sum + 2) >> 2) as u8;
             }
         }
     }
-    (dst_w, dst_h, dst)
 }
 
 /// Builds mip pyramid levels `[0..=K]` until `max(w, h) <= overview_max_edge`.

@@ -1,7 +1,7 @@
 //! Sparse tile-backed 8-bit selection coverage mask & scanline polygon rasterizer (`L2`, zero GUI).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -44,11 +44,23 @@ impl SelectOp {
 }
 
 /// Sparse `256x256` 8-bit coverage mask (`255` = fully selected, `0` = unselected).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SelectionMask {
     pub(crate) tiles: BTreeMap<(i32, i32), Arc<Vec<u8>>>,
     pub(crate) bounds: Option<PixelRect>,
+    #[serde(skip)]
+    pub(crate) contour: OnceLock<(PixelSize, Arc<OutlineRuns>)>,
 }
+
+pub type OutlineRuns = Vec<([f32; 2], [f32; 2])>;
+
+impl PartialEq for SelectionMask {
+    fn eq(&self, other: &Self) -> bool {
+        self.bounds == other.bounds && self.tiles == other.tiles
+    }
+}
+
+impl Eq for SelectionMask {}
 
 impl SelectionMask {
     pub fn empty() -> Self {
@@ -123,7 +135,7 @@ impl SelectionMask {
                 }
             }
         }
-        Self { tiles, bounds: Some(clipped) }
+        Self { tiles, bounds: Some(clipped), ..Self::default() }
     }
 
     /// Elliptical selection inscribed in `rect`, clipped to canvas bounds `size`.
@@ -177,7 +189,7 @@ impl SelectionMask {
                 }
             }
         }
-        Self { tiles, bounds: (!tight.is_empty()).then_some(tight) }
+        Self { tiles, bounds: (!tight.is_empty()).then_some(tight), ..Default::default() }
     }
 
     /// Translates this selection mask by `(dx, dy)` and clips to canvas `size`.
@@ -220,7 +232,7 @@ impl SelectionMask {
                 out.insert((dtx, dty), Arc::new(buf));
             }
         }
-        Self { tiles: out, bounds: (!tight.is_empty()).then_some(tight) }
+        Self { tiles: out, bounds: (!tight.is_empty()).then_some(tight), ..Default::default() }
     }
 
     /// Builds a coverage mask from normalized `0.0..=1.0` row-major canvas values (`size`).
@@ -250,7 +262,7 @@ impl SelectionMask {
                 tight = tight.union(&PixelRect::new(wx, wy, wx + 1, wy + 1));
             }
         }
-        Self { tiles, bounds: (!tight.is_empty()).then_some(tight) }
+        Self { tiles, bounds: (!tight.is_empty()).then_some(tight), ..Default::default() }
     }
 
     /// Inverts selection coverage across `0..size.width x 0..size.height`.
@@ -293,7 +305,7 @@ impl SelectionMask {
                 }
             }
         }
-        Self { tiles: out_tiles, bounds: (!tight.is_empty()).then_some(tight) }
+        Self { tiles: out_tiles, bounds: (!tight.is_empty()).then_some(tight), ..Default::default() }
     }
 
     /// Combines two masks using `op` (`Replace`, `Add`, `Subtract`).
@@ -304,6 +316,22 @@ impl SelectionMask {
             SelectOp::Subtract => combine_masks(self, incoming, size, true),
             SelectOp::Intersect => self.intersect_with(incoming, size),
         }
+    }
+
+    /// Returns shared normalized contours for rendering until selection coverage changes.
+    pub fn outline_uv(&self, size: PixelSize) -> Arc<OutlineRuns> {
+        let build = || {
+            let width = size.width.max(1) as f32;
+            let height = size.height.max(1) as f32;
+            let mut runs = self.outline_runs(size, usize::MAX).unwrap_or_default();
+            for (a, b) in &mut runs {
+                *a = [a[0] / width, a[1] / height];
+                *b = [b[0] / width, b[1] / height];
+            }
+            Arc::new(runs)
+        };
+        let (cached_size, runs) = self.contour.get_or_init(|| (size, build()));
+        if *cached_size == size { Arc::clone(runs) } else { build() }
     }
 
     /// Extracts coalesced horizontal/vertical document-space boundary edge segments (`([x0, y0], [x1, y1])`)
@@ -471,7 +499,7 @@ fn combine_masks(a: &SelectionMask, b: &SelectionMask, size: PixelSize, subtract
             }
         }
     }
-    SelectionMask { tiles, bounds: (!tight.is_empty()).then_some(tight) }
+    SelectionMask { tiles, bounds: (!tight.is_empty()).then_some(tight), ..Default::default() }
 }
 
 fn blit_shifted_sel_tile(

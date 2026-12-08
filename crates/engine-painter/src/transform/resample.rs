@@ -391,7 +391,7 @@ pub fn transform_selection_mask_matrix(
         }
     }
     let bounds = (min_x < max_x && min_y < max_y).then(|| PixelRect::new(min_x, min_y, max_x, max_y));
-    SelectionMask { tiles, bounds }
+    SelectionMask { tiles, bounds, ..Default::default() }
 }
 
 /// Fast O(tiles) integer translation for [`SelectionMask`] clipped to `clip`.
@@ -455,7 +455,7 @@ fn translate_selection_mask_fast(src: &SelectionMask, dx: i32, dy: i32, clip: Pi
         }
     }
     let bounds = (min_x < max_x && min_y < max_y).then(|| PixelRect::new(min_x, min_y, max_x, max_y));
-    SelectionMask { tiles: out, bounds }
+    SelectionMask { tiles: out, bounds, ..Default::default() }
 }
 
 fn clip_and_measure_mask_tile(buf: &mut [u8], tile_left: i32, tile_top: i32, clip: PixelRect) -> Option<PixelRect> {

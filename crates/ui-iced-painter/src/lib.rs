@@ -132,6 +132,8 @@ struct PainterApp {
     drag_box: Option<(PainterTool, [f64; 2], [f64; 2])>,
     lasso_pts: Vec<[f64; 2]>,
     magnetic_lasso: input::magnetic::MagneticLasso,
+    window_focused: bool,
+    selection_phase: f32,
     quick_select_pts: Vec<[f64; 2]>,
     crop_draft: Option<[f64; 4]>,
     pointer_bits: Arc<AtomicU64>,
@@ -210,6 +212,8 @@ impl PainterApp {
             drag_box: None,
             lasso_pts: Vec::new(),
             magnetic_lasso: Default::default(),
+            window_focused: true,
+            selection_phase: 0.0,
             quick_select_pts: Vec::new(),
             crop_draft: None,
             pointer_bits: Arc::new(AtomicU64::new(UNSET_POINTER_BITS)),
@@ -245,6 +249,16 @@ impl PainterApp {
             system_font_scale_subscription().map(PainterMsg::SystemScaleChanged),
             window::resize_events().map(|(_, size)| PainterMsg::StageResized(size)),
             window::close_requests().map(PainterMsg::WindowCloseRequested),
+            if self.snapshot.color_range_active
+                || (self.window_focused
+                    && self.snapshot.show_selection_edges
+                    && self.snapshot.quick_mask_tiles.is_none()
+                    && !self.snapshot.selection_edges_uv.is_empty())
+            {
+                Subscription::run(selection_tick_stream)
+            } else {
+                Subscription::none()
+            },
             iced::advanced::subscription::from_recipe(PointerEventsRecipe {
                 pointer_bits: Arc::clone(&self.pointer_bits),
             }),
@@ -342,7 +356,11 @@ impl PainterApp {
             };
         let (brush_resize_anchor_stage, brush_resize_label) = self.brush_resize_overlay();
         let gpu = CanvasGpuView {
-            mip_levels: self.gpu_cache.as_ref().and_then(|c| c.mip_levels.as_deref()).map(Vec::as_slice),
+            mip_levels: self
+                .gpu_cache
+                .as_ref()
+                .filter(|c| c.move_preview.is_none() && c.transform_preview.is_none())
+                .and_then(|c| c.mip_levels.as_deref()),
             tile_handles,
             move_quads,
             above_quads,
@@ -352,6 +370,7 @@ impl PainterApp {
             preview_rect_uv,
             preview_line_uv,
             preview_poly_uv,
+            selection_phase: self.selection_phase,
             preview_poly_dashed: !self.quick_select_pts.is_empty()
                 && self.snapshot.wand_mode == photon_cz_engine::WandToolMode::QuickSelect,
             vector_lines_uv,
@@ -436,6 +455,19 @@ impl PainterApp {
                 if matches!(key, keyboard::Key::Named(keyboard::key::Named::Space)) {
                     self.space_held = false;
                 }
+                Task::none()
+            }
+            PainterMsg::SelectionAnimationTick => {
+                if self.window_focused {
+                    self.selection_phase = (self.selection_phase + 18.0 * 0.055) % 10.0;
+                }
+                if self.snapshot.color_range_active {
+                    self.poll_color_range_preview();
+                }
+                Task::none()
+            }
+            PainterMsg::WindowFocused(focused) => {
+                self.window_focused = focused;
                 Task::none()
             }
             PainterMsg::ModifiersChanged(modifiers) => {
@@ -565,6 +597,21 @@ impl PainterApp {
         }
     }
 
+    fn poll_color_range_preview(&mut self) {
+        let preview = self
+            .session
+            .lock()
+            .ok()
+            .and_then(|mut session| photon_cz_engine::painter::poll_color_range_preview(&mut session));
+        if let Some(preview) = preview {
+            (self.snapshot.color_range_overlay, self.snapshot.color_range_thumbnail) =
+                crate::gpu_cache::color_range_handles(
+                    Some(&preview),
+                    self.snapshot.active_doc.as_ref().map(|doc| doc.id),
+                );
+        }
+    }
+
     fn maybe_start_debug_screenshot(&mut self) -> Task<PainterMsg> {
         let req = self
             .session
@@ -647,9 +694,26 @@ fn filter_subscription_event(ev: Event, id: window::Id, pointer_bits: &AtomicU64
             Some(PainterMsg::KeyReleased { key, modifiers })
         }
         Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => Some(PainterMsg::ModifiersChanged(modifiers)),
+        Event::Window(window::Event::Focused) => Some(PainterMsg::WindowFocused(true)),
+        Event::Window(window::Event::Unfocused) => Some(PainterMsg::WindowFocused(false)),
         Event::Window(window::Event::Rescaled(_)) => Some(PainterMsg::WindowRescaled(id)),
         _ => None,
     }
+}
+
+fn selection_tick_stream() -> impl iced::futures::Stream<Item = PainterMsg> {
+    let (mut sender, receiver) = iced::futures::channel::mpsc::channel(1);
+    let _ = std::thread::Builder::new().name("painter-stage-tick".to_string()).spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(55));
+            if let Err(err) = sender.try_send(PainterMsg::SelectionAnimationTick)
+                && err.is_disconnected()
+            {
+                break;
+            }
+        }
+    });
+    receiver
 }
 
 struct PointerEventsRecipe {
@@ -1068,11 +1132,11 @@ mod tests {
         }
 
         // 2. Quick Mask toggle builds/clears GPU quick_mask_overlay.
-        assert!(app.snapshot.quick_mask_overlay.is_none());
+        assert!(app.snapshot.quick_mask_tiles.is_none());
         let _ = app.handle_studio_event(StudioEvent::ToggleQuickMask);
-        assert!(app.snapshot.quick_mask_overlay.is_some());
+        assert!(app.snapshot.quick_mask_tiles.is_some());
         let _ = app.handle_studio_event(StudioEvent::ToggleQuickMask);
-        assert!(app.snapshot.quick_mask_overlay.is_none());
+        assert!(app.snapshot.quick_mask_tiles.is_none());
 
         // 3. QuickSelect options bar + float tolerance normalization + click magic wand.
         app.exec("t.qs", CommandInvocation::new("painter.tool.select", json!({ "tool": "quick_select" })));

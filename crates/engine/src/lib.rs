@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+pub use photon_cz_codecs::downsample_2x_region;
 pub use photon_cz_codecs::{decode_png_rgba8, save_rgba8_png};
 pub use photon_cz_engine_core::registry::{CommandInfo, CommandRegistry, CommandSpec, Install, SlotInit, Table};
 pub use photon_cz_engine_core::{

@@ -51,7 +51,7 @@ impl SelectionMask {
                 tight = tight.union(&PixelRect::new(wx, wy, wx + 1, wy + 1));
             }
         }
-        Self { tiles, bounds: (!tight.is_empty()).then_some(tight) }
+        Self { tiles, bounds: (!tight.is_empty()).then_some(tight), ..Default::default() }
     }
 
     /// Per-pixel minimum (`Intersect`) of two masks.
@@ -76,6 +76,7 @@ impl SelectionMask {
 
     /// Drops all-zero tiles and recomputes tight bounds.
     pub fn normalize(&mut self) {
+        self.contour.take();
         self.tiles.retain(|_, t| t.iter().any(|&v| v != 0));
         let side = TILE_SIZE as i32;
         let mut tight = PixelRect::EMPTY;
@@ -95,6 +96,7 @@ impl SelectionMask {
 
     /// Writes a single coverage byte at `(x, y)` (Copy-on-Write per tile).
     pub fn write_byte(&mut self, x: i32, y: i32, value: u8) {
+        self.contour.take();
         let side = TILE_SIZE as i32;
         let tx = x.div_euclid(side);
         let ty = y.div_euclid(side);
@@ -105,6 +107,7 @@ impl SelectionMask {
 
     /// Expands tracked mask bounds to include `area` clipped to `size`.
     pub fn expand_bounds(&mut self, area: PixelRect, size: PixelSize) {
+        self.contour.take();
         let clipped = area.intersect(&PixelRect::from_size(size));
         if clipped.is_empty() {
             return;
@@ -164,8 +167,19 @@ impl SelectionMask {
                 Arc::make_mut(entry)[y.rem_euclid(side) as usize * TILE_SIZE + x.rem_euclid(side) as usize] = next;
             }
         }
+        self.contour.take();
         let touched = self.bounds.map_or(area, |b| b.union(&area));
         self.bounds = Some(touched.intersect(&canvas));
+    }
+
+    /// Coordinates and bytes of allocated selection tiles, in document order.
+    pub fn tiles(&self) -> impl Iterator<Item = ((i32, i32), &[u8])> {
+        self.tiles.iter().map(|(&coord, tile)| (coord, tile.as_slice()))
+    }
+
+    /// Returns a selection tile without allocating implicit zero coverage.
+    pub fn tile_bytes(&self, tx: i32, ty: i32) -> Option<&[u8]> {
+        self.tiles.get(&(tx, ty)).map(|tile| tile.as_slice())
     }
 
     /// Rubylith Quick Mask overlay (`width x height` RGBA8): `[255, 0, 0, round(0.5 * (1 - cov) * 255)]`

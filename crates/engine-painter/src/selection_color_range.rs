@@ -4,8 +4,9 @@ use crate::geom::PixelSize;
 use crate::selection::SelectOp;
 
 mod command;
-pub use command::Preview as ColorRangePreview;
-pub(crate) use command::{handle_apply, handle_dialog, handle_pick, handle_preview};
+pub(crate) use command::PreviewWorker;
+pub use command::{Preview as ColorRangePreview, poll_color_range_preview};
+pub(crate) use command::{handle_apply, handle_cancel, handle_dialog, handle_pick, handle_preview};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]

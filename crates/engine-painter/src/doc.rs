@@ -435,6 +435,11 @@ impl PainterDocument {
         self.touch_selection();
     }
 
+    /// Revision of document content including layer and mask parameters.
+    pub const fn pixel_revision(&self) -> u64 {
+        self.pixel_revision
+    }
+
     pub fn touch_selection(&mut self) {
         self.revision = self.revision.saturating_add(1);
     }
