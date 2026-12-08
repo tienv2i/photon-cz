@@ -8,6 +8,18 @@ use crate::PainterApp;
 use crate::components::workspace::PainterMsg;
 
 impl PainterApp {
+    fn handle_f5_shortcut(&mut self, modifiers: keyboard::Modifiers) -> Task<PainterMsg> {
+        if modifiers.shift() && !modifiers.alt() && !modifiers.command() {
+            self.exec("key.fill", CommandInvocation::new("painter.dialog.edit.fill", serde_json::json!({})));
+        } else {
+            self.exec(
+                "key.f5.brushes",
+                CommandInvocation::new("painter.view.toggleSidebarFlyout", serde_json::json!({ "id": "brushes" })),
+            );
+        }
+        Task::none()
+    }
+
     pub(crate) fn handle_key_shortcut(
         &mut self,
         key: keyboard::Key,
@@ -91,20 +103,7 @@ impl PainterApp {
         }
         if let keyboard::Key::Named(named) = key {
             match named {
-                keyboard::key::Named::F5 if modifiers.shift() && !modifiers.alt() && !modifiers.command() => {
-                    self.exec("key.fill", CommandInvocation::new("painter.dialog.edit.fill", serde_json::json!({})));
-                    return Task::none();
-                }
-                keyboard::key::Named::F5 => {
-                    self.exec(
-                        "key.f5.brushes",
-                        CommandInvocation::new(
-                            "painter.view.toggleSidebarFlyout",
-                            serde_json::json!({ "id": "brushes" }),
-                        ),
-                    );
-                    return Task::none();
-                }
+                keyboard::key::Named::F5 => return self.handle_f5_shortcut(modifiers),
                 keyboard::key::Named::Escape => {
                     self.handle_escape_shortcut();
                     return Task::none();
@@ -165,6 +164,10 @@ impl PainterApp {
                         }
                     }
                     return Task::none();
+                }
+                keyboard::key::Named::F6 if !self.snapshot.splash_open => {
+                    return self
+                        .handle_studio_event(photon_cz_ui_iced_kit::StudioEvent::OpenColorPicker { target_bg: false });
                 }
                 keyboard::key::Named::F7 if !self.snapshot.splash_open => {
                     self.exec("key.f7", CommandInvocation::new("painter.view.toggleSidebar", serde_json::json!({})));

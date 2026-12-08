@@ -1564,9 +1564,9 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                     act(
                         "window.color",
                         "painter.menu.window.color",
-                        "",
-                        "painter.view.selectSidebarTab",
-                        json!({ "group_id": "top", "tab_index": 0 }),
+                        "F6",
+                        "painter.colorPicker.open",
+                        json!({ "target": "fg" }),
                         true,
                     ),
                     act(

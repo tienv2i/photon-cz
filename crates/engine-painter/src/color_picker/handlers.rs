@@ -90,7 +90,7 @@ pub fn handle_set(session: &mut Session, args: &Value) -> Result<Value> {
         color = web_safe_snap(color);
     }
     let model_values = match explicit_model {
-        Some(values) => values,
+        Some(values) => (0..values.channel_count()).fold(values, |acc, i| acc.with_channel(i, acc.channels()[i])),
         None if changed.is_some() || want_web != was_web => ModelValues::from_rgb(model, color),
         None => field_model_values(&dialog.fields).unwrap_or_else(|| ModelValues::from_rgb(model, color)),
     };

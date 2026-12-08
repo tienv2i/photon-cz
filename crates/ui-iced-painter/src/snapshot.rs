@@ -9,6 +9,7 @@ use photon_cz_engine::{
     symmetry_axis_segments_uv,
 };
 use photon_cz_ui_iced_kit::StageGuide;
+use photon_cz_ui_kit::ColorPickerSpec;
 use photon_cz_ui_kit::transform_overlay::WarpOverlaySpec;
 use photon_cz_ui_kit::{
     BrushCursorSpec, BrushesPanelSpec, DialogViewModel, DocumentTabBarSpec, DocumentTabSpec, InlineTextOverlaySpec,
@@ -107,6 +108,9 @@ pub struct PainterSnapshot {
     pub splash: SplashSpec,
     pub new_doc_dialog: Option<NewDocumentDialogSpec>,
     pub ui_dialog: Option<DialogViewModel>,
+    pub color_picker: Option<ColorPickerSpec>,
+    pub dialog_offset: [f32; 2],
+    pub dialog_size: Option<[f32; 2]>,
     pub(crate) refine_controls: Option<crate::input::refine::RefineControls>,
     pub(crate) refine_image: Option<RefineImage>,
     pub color_range_active: bool,
@@ -224,6 +228,9 @@ impl Default for PainterSnapshot {
             },
             new_doc_dialog: None,
             ui_dialog: None,
+            color_picker: None,
+            dialog_offset: [0.0, 0.0],
+            dialog_size: None,
             refine_controls: None,
             refine_image: None,
             color_range_active: false,
@@ -521,6 +528,7 @@ impl PainterSnapshot {
         let splash = build_splash_spec(&docs, &ws, &tr);
         let new_doc_dialog = build_new_doc_dialog_spec(&docs, &tr);
         let ui_dialog = DialogViewModel::from_active(&ui);
+        let color_picker = crate::color_picker_snapshot::build(&ui, &ws, tr);
         let refine_controls =
             ui.dialogs.last().filter(|dialog| dialog.kind == "painter.select.refineEdge").map(|dialog| {
                 let get = |key| dialog.fields.get(key);
@@ -775,6 +783,9 @@ impl PainterSnapshot {
             splash,
             new_doc_dialog,
             ui_dialog,
+            color_picker,
+            dialog_offset: [0.0, 0.0],
+            dialog_size: None,
             refine_controls,
             refine_image: None,
             color_range_active,

@@ -1,5 +1,6 @@
 //! Maximized `iced + wgpu` Painter Studio frontend shell (`L6`) consuming `ui-iced-kit` + `engine`.
 
+mod color_picker_snapshot;
 pub mod components;
 mod dialog_handlers;
 use crate::gpu_cache::{CachedGpuDocument, build_vector_overlay_uv, sync_snapshot_with_cache};
@@ -21,7 +22,9 @@ use std::time::Instant;
 use iced::futures::Stream;
 use iced::futures::sink::SinkExt;
 use iced::widget::image::Handle;
-use iced::{Element, Event, Length, Point, Size, Subscription, Task, Theme, keyboard, mouse, stream, widget, window};
+use iced::{
+    Element, Event, Length, Point, Size, Subscription, Task, Theme, event, keyboard, mouse, stream, widget, window,
+};
 use photon_cz_automation::LiveControlServer;
 use photon_cz_engine::{
     CommandInvocation, CommandSource, EngineError, LassoMode, MarqueeMode, PainterTool, Session, resolve_startup_path,
@@ -109,6 +112,12 @@ struct PainterApp {
     system_dialogs: SystemDialogManager,
     pending_exit_window: Option<window::Id>,
     status_message: Option<String>,
+    dialog_dragging: bool,
+    dialog_drag_cursor: Option<Point>,
+    dialog_offset: [f32; 2],
+    dialog_resizing: bool,
+    dialog_resize_cursor: Option<Point>,
+    dialog_size: Option<[f32; 2]>,
     panning: bool,
     space_held: bool,
     zooming_drag: Option<input::ZoomDragState>,
@@ -191,6 +200,12 @@ impl PainterApp {
             system_dialogs: SystemDialogManager::new(),
             pending_exit_window: None,
             status_message: None,
+            dialog_dragging: false,
+            dialog_drag_cursor: None,
+            dialog_offset: [0.0, 0.0],
+            dialog_resizing: false,
+            dialog_resize_cursor: None,
+            dialog_size: None,
             panning: false,
             space_held: false,
             zooming_drag: None,
@@ -269,6 +284,19 @@ impl PainterApp {
             iced::advanced::subscription::from_recipe(PointerEventsRecipe {
                 pointer_bits: Arc::clone(&self.pointer_bits),
             }),
+            if self.dialog_dragging || self.dialog_resizing {
+                event::listen_with(|ev, _, _| match ev {
+                    Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                        Some(PainterMsg::GlobalPointerMove(position))
+                    }
+                    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                        Some(PainterMsg::GlobalPointerReleased)
+                    }
+                    _ => None,
+                })
+            } else {
+                Subscription::none()
+            },
         ])
     }
 
@@ -609,6 +637,14 @@ impl PainterApp {
                 self.maybe_start_debug_screenshot()
             }
             PainterMsg::DebugScreenshotDone(outcome) => self.finish_debug_screenshot(outcome),
+            PainterMsg::GlobalPointerMove(pos) => self.handle_global_pointer_move(pos),
+            PainterMsg::GlobalPointerReleased => {
+                self.dialog_dragging = false;
+                self.dialog_drag_cursor = None;
+                self.dialog_resizing = false;
+                self.dialog_resize_cursor = None;
+                Task::none()
+            }
         }
     }
 
@@ -859,6 +895,67 @@ mod tests {
         assert_eq!(snap2.right_sidebar.expanded_groups[1].tabs[0].layers_panel.as_ref().map(|p| p.rows.len()), Some(2));
         assert!(snap2.options_bar.controls.len() >= 4);
         Ok(())
+    }
+
+    #[test]
+    fn color_picker_dialog_projects_models_channels_and_localized_labels() -> photon_cz_engine::Result<()> {
+        let mut s = CoreSession::from_install(painter_install());
+        s.execute(CommandInvocation::new("painter.colorPicker.open", json!({ "target": "bg" })))?;
+        let snap = PainterSnapshot::from_session(&s, None, None, None, None);
+        let picker = snap
+            .color_picker
+            .as_ref()
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected color_picker".into()))?;
+        assert!(picker.target_bg);
+        assert!(picker.dialog_id > 0);
+        assert_eq!(picker.models.len(), 5);
+        assert_eq!(picker.channels.len(), 3);
+        assert_eq!(picker.channels[0].label, "H");
+        assert!(picker.hex.starts_with('#'));
+        assert!(picker.title.contains("Background"));
+        assert_eq!(picker.left_buttons.len(), 1);
+        assert_eq!(picker.right_buttons.len(), 2);
+        for loc in [photon_cz_engine::Locale::En, photon_cz_engine::Locale::Vi] {
+            s.execute(CommandInvocation::new("ui.locale.set", json!({ "locale": loc })))?;
+            let loc_snap = PainterSnapshot::from_session(&s, None, None, None, None);
+            let p = loc_snap
+                .color_picker
+                .as_ref()
+                .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected localized picker".into()))?;
+            assert!(!p.title.contains("painter."), "untranslated title: {}", p.title);
+            assert!(p.models.iter().all(|m| !m.label.contains("painter.")));
+            assert!(p.channels.iter().all(|c| !c.label.contains("painter.")));
+            for label in [&p.labels.hex, &p.labels.alpha, &p.labels.old, &p.labels.new, &p.labels.only_web] {
+                assert!(!label.contains("painter."), "untranslated picker label: {label}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn f6_and_menu_window_color_open_the_picker_dialog() {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec(
+            "test.new",
+            CommandInvocation::new("painter.doc.new", serde_json::json!({ "width": 64, "height": 64 })),
+        );
+        let window_menu = app.snapshot.menu_bar.menus.iter().find(|m| m.id == "window");
+        let color_item = window_menu.and_then(|m| {
+            m.items.iter().find_map(|i| match i {
+                photon_cz_ui_kit::MenuNode::Action { id, shortcut, command_id, .. } if id == "window.color" => {
+                    Some((shortcut.clone(), command_id.clone()))
+                }
+                _ => None,
+            })
+        });
+        assert!(color_item.is_some_and(|(shortcut, cmd)| cmd == "painter.colorPicker.open" && shortcut == "F6"));
+        let _ = app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::F6), keyboard::Modifiers::empty());
+        assert!(app.snapshot.color_picker.is_some());
+        assert!(app.snapshot.color_picker.as_ref().is_some_and(|c| !c.target_bg));
+        let _ =
+            app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Escape), keyboard::Modifiers::empty());
+        assert!(app.snapshot.color_picker.is_none());
     }
 
     #[test]
@@ -1599,14 +1696,13 @@ mod tests {
             app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Escape), keyboard::Modifiers::empty());
         assert_eq!(app.snapshot.open_tool_flyout_id, None);
 
-        // 4. Clicking FG/BG swatch opens & focuses Color Picker with matching target_bg.
+        // 4. Clicking FG/BG swatch opens the full Color Picker dialog (not the sidebar).
         app.exec("collapse", CommandInvocation::new("painter.view.toggleSidebar", serde_json::json!({})));
         assert!(!app.snapshot.right_sidebar.visible);
         let _ = app.handle_studio_event(StudioEvent::OpenColorPicker { target_bg: true });
-        assert!(app.snapshot.right_sidebar.visible);
-        assert_eq!(app.snapshot.right_sidebar.expanded_groups[0].active_tab, 0);
-        let color_panel = app.snapshot.right_sidebar.expanded_groups[0].tabs[0].color_panel.as_ref();
-        assert!(color_panel.is_some_and(|c| c.target_bg));
+        assert!(app.snapshot.color_picker.is_some());
+        assert!(app.snapshot.color_picker.as_ref().is_some_and(|c| c.target_bg && c.dialog_id > 0));
+        assert!(!app.snapshot.right_sidebar.visible);
     }
 
     #[test]

@@ -3,14 +3,15 @@
 use std::collections::BTreeMap;
 
 use iced::widget::{column, container, mouse_area, opaque, pin, responsive, row, space, stack, text, text_editor};
-use iced::{Alignment, Background, Element, Length, Size, keyboard, mouse};
+use iced::{Alignment, Background, Element, Length, Point, Size, keyboard, mouse};
 use photon_cz_engine::{MipLevel, PainterTool, choose_lod};
 use photon_cz_system_dialog::SystemDialogResult;
 use photon_cz_ui_iced_kit::{
     DebugScreenshotOutcome, ImageStage, InteractiveImageStage, KitEvent, LayerThumbMap, NewDocDraftInputs,
     StageAnchorMarker, StageLayerQuad, StageOverlay, StagePointerEvent, StageTransformQuad, StudioEvent, ThemeTokens,
-    TileQuad, inline_text_editor_card, kit::dialog_model_overlay, kit::dialog_model_panel, kit::divider,
-    new_document_dialog_overlay, studio, tool_flyout_overlay,
+    TileQuad, color_picker::color_picker_dialog_card, inline_text_editor_card, kit::dialog_model_overlay,
+    kit::dialog_model_panel, kit::divider, kit::modal_overlay, new_document_dialog_overlay, studio,
+    tool_flyout_overlay,
 };
 
 use crate::snapshot::{ActiveDocSummary, PainterSnapshot};
@@ -38,6 +39,8 @@ pub enum PainterMsg {
     RpcWakeReady(iced::futures::channel::mpsc::Sender<u64>),
     EngineWake,
     DebugScreenshotDone(DebugScreenshotOutcome),
+    GlobalPointerMove(Point),
+    GlobalPointerReleased,
 }
 
 /// Map `(lod, tx, ty) -> (content_w, content_h, gpu_handle)` for large tiled canvases.
@@ -162,6 +165,16 @@ pub fn view<'a>(
 
     if let Some(dialog_spec) = snap.new_doc_dialog.as_ref() {
         return new_document_dialog_overlay(tokens, base, dialog_spec, new_doc_inputs, window_size, PainterMsg::Studio);
+    }
+
+    if let Some(picker) = snap.color_picker.as_ref() {
+        return modal_overlay(
+            tokens,
+            base,
+            color_picker_dialog_card(tokens, picker).map(PainterMsg::Kit),
+            snap.dialog_offset,
+            snap.dialog_size,
+        );
     }
 
     if let Some(model) = snap.ui_dialog.clone() {

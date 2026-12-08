@@ -812,6 +812,7 @@ impl GuiApp {
                 self.dialog_resize_cursor = None;
                 Task::none()
             }
+            KitEvent::Picker(_) => Task::none(),
             KitEvent::CloseContextMenu => {
                 self.context_menu = None;
                 self.snapshot.context_menu = None;

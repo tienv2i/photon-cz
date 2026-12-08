@@ -772,6 +772,64 @@ pub struct SwatchEntrySpec {
     pub color: Rgba8,
 }
 
+/// One channel row in the full Color Picker's active model group (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorPickerChannel {
+    pub id: String,
+    pub label: String,
+    pub value: f32,
+    pub min: f32,
+    pub max: f32,
+    pub step: f32,
+}
+
+/// One model choice in the full Color Picker (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorPickerModelChoice {
+    pub id: String,
+    pub label: String,
+    pub active: bool,
+}
+
+/// Localized labels for the full Color Picker dialog (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorPickerLabels {
+    pub hex: String,
+    pub model: String,
+    pub alpha: String,
+    pub old: String,
+    pub new: String,
+    pub only_web: String,
+    pub out_of_gamut: String,
+    pub not_web_safe: String,
+    pub swatches: String,
+    pub recent: String,
+}
+
+/// Complete view-model for the Pattern C full Color Picker dialog (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorPickerSpec {
+    pub dialog_id: u64,
+    pub title: String,
+    pub target_bg: bool,
+    pub color: Rgba8,
+    pub opening_color: Rgba8,
+    pub hue_deg: f32,
+    pub active_model: String,
+    pub models: Vec<ColorPickerModelChoice>,
+    pub channels: Vec<ColorPickerChannel>,
+    pub hex: String,
+    pub alpha: u8,
+    pub only_web_colors: bool,
+    pub out_of_gamut: bool,
+    pub not_web_safe: bool,
+    pub swatches: Vec<SwatchEntrySpec>,
+    pub recent: Vec<Rgba8>,
+    pub labels: ColorPickerLabels,
+    pub left_buttons: Vec<crate::dialog::DialogButtonModel>,
+    pub right_buttons: Vec<crate::dialog::DialogButtonModel>,
+}
+
 /// View-model for an interactive Studio Swatches palette panel (`L4`, zero GUI).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SwatchesPanelSpec {

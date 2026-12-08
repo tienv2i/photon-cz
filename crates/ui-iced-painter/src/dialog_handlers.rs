@@ -2,10 +2,11 @@
 
 use std::time::Instant;
 
-use iced::Task;
+use iced::{Point, Task};
 use photon_cz_engine::{BlendMode, CommandInvocation, CommandSource, PainterDocumentSlot, format_unit_dim, unit_to_px};
 use photon_cz_system_dialog::{SystemDialogKind, SystemDialogSpec, run_open_file_async, run_save_file_async};
-use photon_cz_ui_iced_kit::{KitEvent, NewDocDraftInputs, StudioEvent};
+use photon_cz_ui_iced_kit::{KitEvent, NewDocDraftInputs, StudioEvent, ThemeTokens};
+use photon_cz_ui_kit::DialogMetrics;
 
 use crate::PainterApp;
 use crate::components::workspace::PainterMsg;
@@ -236,7 +237,49 @@ impl PainterApp {
                 );
                 return self.follow_up_unsaved_close();
             }
+            KitEvent::DialogDragStart => {
+                self.dialog_dragging = true;
+                self.dialog_drag_cursor = None;
+            }
+            KitEvent::DialogResizeStart => {
+                self.dialog_resizing = true;
+                self.dialog_resize_cursor = None;
+            }
+            KitEvent::Picker(ev) => return self.handle_studio_event(ev),
             _ => {}
+        }
+        Task::none()
+    }
+
+    pub(crate) fn handle_global_pointer_move(&mut self, pos: Point) -> Task<PainterMsg> {
+        let tokens = ThemeTokens::from_mode(self.snapshot.theme);
+        let metrics = DialogMetrics::from_tokens(&tokens.raw);
+        let avail = [self.window_size.width, self.window_size.height];
+        if self.dialog_resizing {
+            if let Some(prev) = self.dialog_resize_cursor.replace(pos) {
+                let [cur_w, cur_h] = self.dialog_size.unwrap_or([metrics.card_width, 420.0]);
+                let [next_w, next_h] = metrics.clamp_size(avail, [cur_w + pos.x - prev.x, cur_h + pos.y - prev.y]);
+                self.dialog_offset = metrics.clamp_offset(
+                    avail,
+                    [next_w, next_h],
+                    [self.dialog_offset[0] + (next_w - cur_w) * 0.5, self.dialog_offset[1] + (next_h - cur_h) * 0.5],
+                );
+                self.dialog_size = Some([next_w, next_h]);
+                self.snapshot.dialog_offset = self.dialog_offset;
+                self.snapshot.dialog_size = self.dialog_size;
+            }
+            return Task::none();
+        }
+        if self.dialog_dragging
+            && let Some(prev) = self.dialog_drag_cursor.replace(pos)
+        {
+            let card_size = self.dialog_size.unwrap_or([metrics.card_width, 420.0]);
+            self.dialog_offset = metrics.clamp_offset(
+                avail,
+                card_size,
+                [self.dialog_offset[0] + pos.x - prev.x, self.dialog_offset[1] + pos.y - prev.y],
+            );
+            self.snapshot.dialog_offset = self.dialog_offset;
         }
         Task::none()
     }
@@ -389,6 +432,8 @@ impl PainterApp {
             self.open_tool_flyout_id.clone(),
             self.status_message.clone(),
         );
+        self.snapshot.dialog_offset = self.dialog_offset;
+        self.snapshot.dialog_size = self.dialog_size;
         if self.snapshot.refine_controls.is_none() {
             self.refine_gesture = Default::default();
         } else if had_refine && prev_active == self.snapshot.active_doc.as_ref().map(|doc| doc.id) {

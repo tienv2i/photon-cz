@@ -9,6 +9,30 @@ use photon_cz_ui_iced_kit::StudioEvent;
 
 use crate::PainterApp;
 use crate::components::workspace::PainterMsg;
+use crate::snapshot::PainterSnapshot;
+
+fn picker_channel_params(snap: &PainterSnapshot, index: usize, value: f32) -> serde_json::Value {
+    let Some(picker) = snap.color_picker.as_ref() else { return serde_json::json!({}) };
+    let keys: &[&str] = match picker.active_model.as_str() {
+        "hsb" => &["h", "s", "b"],
+        "rgb" => &["r", "g", "b"],
+        "cmyk" => &["c", "m", "y", "k"],
+        "lab" => &["l", "a", "b"],
+        "oklch" => &["l", "c", "h"],
+        _ => &[],
+    };
+    if keys.is_empty() {
+        return serde_json::json!({});
+    }
+    let mut model_values = serde_json::json!({ "model": picker.active_model.clone() });
+    if let Some(obj) = model_values.as_object_mut() {
+        for (i, key) in keys.iter().enumerate() {
+            let v = if i == index { value } else { picker.channels.get(i).map_or(0.0, |c| c.value) };
+            obj.insert((*key).to_string(), serde_json::json!(v));
+        }
+    }
+    serde_json::json!({ "model_values": model_values })
+}
 
 impl PainterApp {
     pub(crate) fn handle_studio_event(&mut self, ev: StudioEvent) -> Task<PainterMsg> {
@@ -210,12 +234,64 @@ impl PainterApp {
                 self.exec(
                     "tool_rail.color_picker",
                     CommandInvocation::new(
-                        "painter.view.selectSidebarTab",
-                        serde_json::json!({
-                            "group_id": "top",
-                            "tab_index": 0,
-                            "color_target": if target_bg { "bg" } else { "fg" },
-                        }),
+                        "painter.colorPicker.open",
+                        serde_json::json!({ "target": if target_bg { "bg" } else { "fg" } }),
+                    ),
+                );
+                Task::none()
+            }
+            StudioEvent::SetPickerRgba { color, hue_deg } => {
+                let mut params = serde_json::json!({ "rgba": [color.r, color.g, color.b, color.a] });
+                if let Some(hue) = hue_deg
+                    && let Some(obj) = params.as_object_mut()
+                {
+                    obj.insert("hue_deg".to_string(), serde_json::json!(hue));
+                }
+                self.exec("picker.set", CommandInvocation::new("painter.colorPicker.set", params));
+                Task::none()
+            }
+            StudioEvent::SetPickerHex(hex) => {
+                self.exec(
+                    "picker.hex",
+                    CommandInvocation::new("painter.colorPicker.set", serde_json::json!({ "hex": hex })),
+                );
+                Task::none()
+            }
+            StudioEvent::SetPickerAlpha(alpha) => {
+                self.exec(
+                    "picker.alpha",
+                    CommandInvocation::new("painter.colorPicker.set", serde_json::json!({ "alpha": alpha })),
+                );
+                Task::none()
+            }
+            StudioEvent::SetPickerModel(model) => {
+                self.exec(
+                    "picker.model",
+                    CommandInvocation::new("painter.colorPicker.set", serde_json::json!({ "model": model })),
+                );
+                Task::none()
+            }
+            StudioEvent::SetPickerChannel { index, value } => {
+                let params = picker_channel_params(&self.snapshot, index, value);
+                self.exec("picker.channel", CommandInvocation::new("painter.colorPicker.set", params));
+                Task::none()
+            }
+            StudioEvent::TogglePickerOnlyWeb(enabled) => {
+                self.exec(
+                    "picker.only_web",
+                    CommandInvocation::new(
+                        "painter.colorPicker.set",
+                        serde_json::json!({ "only_web_colors": enabled }),
+                    ),
+                );
+                Task::none()
+            }
+            StudioEvent::SelectPickerRecent(color) | StudioEvent::SelectPickerSwatch(color) => {
+                self.exec(
+                    "picker.swatch",
+                    CommandInvocation::new(
+                        "painter.colorPicker.set",
+                        serde_json::json!({ "rgba": [color.r, color.g, color.b, color.a] }),
                     ),
                 );
                 Task::none()

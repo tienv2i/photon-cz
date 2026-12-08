@@ -313,7 +313,7 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.menu.window", "Window", "Cửa sổ"),
     ("painter.menu.window.tool_columns", "2-Column Tool Rail", "Thanh công cụ 2 cột"),
     ("painter.menu.window.layers", "Right Dock Panels", "Bảng bên phải"),
-    ("painter.menu.window.color", "Color Panel", "Bảng Màu sắc"),
+    ("painter.menu.window.color", "Color…", "Màu…"),
     ("painter.menu.window.swatches", "Swatches Panel", "Bảng Mẫu màu"),
     ("painter.menu.window.properties", "Properties Panel", "Bảng Thuộc tính"),
     ("painter.menu.window.brushes", "Brushes", "Đầu cọ"),

@@ -99,6 +99,7 @@ pub enum KitEvent {
     DialogLivePreviewToggled { window_id: u64, dialog_id: u64, enabled: bool },
     DialogDragStart,
     DialogResizeStart,
+    Picker(StudioEvent),
     CloseContextMenu,
 }
 

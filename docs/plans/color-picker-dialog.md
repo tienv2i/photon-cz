@@ -72,8 +72,8 @@
 - Files: `color_picker/{fields.rs,handlers.rs}`, `commands/color_picker.rs`, `commands/mod.rs`, `color_picker/dialog_tests.rs`.
 - DoD: open/raise, set hex/rgba/hsva/model_values, OK đổi đúng target, Cancel/Reset không đổi, CLI/MCP gọi được commands; no history; schema/i18n tests. Menu/shortcut + chuyển UI sang dialog chuyển sang Phase 3 để card Pattern C sẵn sàng.
 
-### Phase 3 — Pattern C card & drag (L4/L5/L6)
-- Files: `ui-kit/src/studio.rs`, `ui-iced-kit/src/color_picker/*`, `kit.rs` export, `ui-iced-painter/src/{snapshot.rs,components/workspace.rs,dialog_handlers.rs,menus.rs,shortcuts.rs,studio_handlers.rs}`, update test `lib.rs:1602`.
+### Phase 3 — Pattern C card & drag (L4/L5/L6) ✅
+- Files: `ui-kit/src/studio.rs`, `ui-iced-kit/src/color_picker/{mod,widgets,panel,swatches,dialog_card}.rs`, `kit/lib.rs` export, `ui-iced-painter/src/{snapshot.rs,color_picker_snapshot.rs,components/workspace.rs,dialog_handlers.rs,menus.rs,shortcuts.rs,studio_handlers.rs}`, update test `lib.rs`.
 - DoD: 2-col render, SV cache, alpha slider+number, all labels via `tr()`, EN/VI no clipping, drag titlebar only, resize grip, no raw widgets; menu `Window > Color (F6)` và click chip FG/BG mở dialog thay sidebar; `cargo xtask ci`.
 
 ### Phase 4 — Eyedropper & picker interactions
