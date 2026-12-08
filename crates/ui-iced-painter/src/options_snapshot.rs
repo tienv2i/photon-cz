@@ -211,7 +211,9 @@ pub(crate) fn build_options_bar(
                 },
             ]
         }
-        PainterTool::Type => build_type_options(ws, active_font, has_doc, can_rasterize, tr),
+        PainterTool::Type => {
+            build_type_options(ws, active_font, has_doc, can_rasterize, doc.and_then(|d| d.active_text), tr)
+        }
         _ => Vec::new(),
     };
 
@@ -1361,10 +1363,30 @@ pub(crate) fn build_type_options(
     active_font: &str,
     has_doc: bool,
     can_rasterize: bool,
+    active_text: Option<crate::snapshot::ActiveTextSummary>,
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<OptionControlSpec> {
     let mut controls = vec![
         OptionControlSpec::Label { text: active_font.to_string() },
+        OptionControlSpec::IconAction {
+            id: "type.color".to_string(),
+            icon: IconId::ColorPalette,
+            tooltip: tr("painter.colorPicker.open_text"),
+            command_id: "painter.colorPicker.open".to_string(),
+            params: match active_text {
+                Some(text) => json!({
+                    "target": "fg",
+                    "color": [text.color.r, text.color.g, text.color.b, text.color.a],
+                    "title": tr("painter.colorPicker.title_text"),
+                    "title_key": "painter.colorPicker.title_text",
+                    "preview_command": "painter.text.recolor",
+                    "preview_params": { "layer": text.layer_id },
+                }),
+                None => json!({ "target": "fg" }),
+            },
+            active: false,
+            enabled: has_doc && active_text.is_some(),
+        },
         OptionControlSpec::Slider {
             id: "type.size".to_string(),
             label: tr("painter.options.size"),

@@ -1,7 +1,9 @@
 use std::sync::{Arc, Mutex};
 
 use photon_cz_engine::painter::PixelSize;
-use photon_cz_engine::{CommandInvocation, PainterDocument, PixelRect, Rgba8, SelectionMask, Session};
+use photon_cz_engine::{
+    CommandInvocation, LayerKind, PainterDocument, PainterDocumentSlot, PixelRect, Rgba8, SelectionMask, Session,
+};
 use serde_json::json;
 
 use super::{build_cached_gpu_doc, patch_cached_gpu_doc, quick_mask};
@@ -57,4 +59,85 @@ fn marching_ants_animation_keeps_existing_contours_and_cache() {
     assert!((app.selection_phase - 0.99).abs() < 0.001);
     assert!(Arc::ptr_eq(&edges, &app.snapshot.selection_edges_uv));
     assert_eq!(app.gpu_cache.as_ref().map(|c| c.overview.id()), overview);
+}
+
+#[test]
+fn picker_preview_patches_the_canvas_and_cancel_leaves_no_trace() -> photon_cz_engine::Result<()> {
+    let (mut app, _) = PainterApp::boot(Arc::new(Mutex::new(Session::painter())), 0, [1200.0, 800.0]);
+    app.exec(
+        "test",
+        CommandInvocation::new("painter.doc.new", json!({ "width": 3840, "height": 2160, "transparent": true })),
+    );
+    app.exec(
+        "test",
+        CommandInvocation::new(
+            "painter.text.create",
+            json!({ "body": "Preview", "x": 40.0, "y": 160.0, "size_pt": 120.0 }),
+        ),
+    );
+    let (layer_id, original, revision) = {
+        let guard = app.session.lock().map_err(|_| photon_cz_engine::EngineError::Failed("lock".into()))?;
+        let slot = guard.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine::EngineError::Failed("no doc".into()))?;
+        let layer = doc.layers.iter().find_map(|layer| match &layer.kind {
+            LayerKind::Text(data) => Some((layer.id, data.color)),
+            _ => None,
+        });
+        let (id, color) = layer.ok_or_else(|| photon_cz_engine::EngineError::Failed("no text layer".into()))?;
+        (id, color, doc.revision)
+    };
+    let overview_before = app.gpu_cache.as_ref().map(|c| c.overview.id());
+    app.exec(
+        "test",
+        CommandInvocation::new(
+            "painter.colorPicker.open",
+            json!({
+                "target": "fg",
+                "color": [original.r, original.g, original.b, original.a],
+                "title_key": "painter.colorPicker.title_text",
+                "preview_command": "painter.text.recolor",
+                "preview_params": { "layer": layer_id },
+            }),
+        ),
+    );
+    assert!(app.snapshot.color_picker_preview.is_none(), "the opening colour has nothing to preview");
+
+    app.exec("test", CommandInvocation::new("painter.colorPicker.set", json!({ "hex": "#E7883C" })));
+    let preview = app
+        .snapshot
+        .color_picker_preview
+        .ok_or_else(|| photon_cz_engine::EngineError::Failed("no preview spec".into()))?;
+    assert_ne!(preview.key, 0, "the preview key is tagged");
+    assert!(preview.damage[2] > preview.damage[0] && preview.damage[3] > preview.damage[1]);
+    assert!(preview.damage[2] - preview.damage[0] < 3840, "only the text layer's area is damaged");
+    assert_ne!(app.gpu_cache.as_ref().map(|c| c.preview_key), Some(0));
+    if let (Some(before), Some(cache)) = (overview_before, app.gpu_cache.as_ref()) {
+        assert_eq!(cache.overview.id(), before, "the preview patches tiles instead of rebuilding the overview");
+    }
+    {
+        let guard = app.session.lock().map_err(|_| photon_cz_engine::EngineError::Failed("lock".into()))?;
+        let slot = guard.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine::EngineError::Failed("no doc".into()))?;
+        assert_eq!(doc.revision, revision, "the preview never bumps the document revision");
+        let color = doc.layers.iter().find_map(|layer| match &layer.kind {
+            LayerKind::Text(data) if layer.id == layer_id => Some(data.color),
+            _ => None,
+        });
+        assert_eq!(color, Some(original), "the live text layer keeps its colour until OK");
+    }
+
+    app.exec("test", CommandInvocation::new("ui.dialog.cancel", json!({})));
+    assert!(app.snapshot.color_picker_preview.is_none(), "Cancel drops the preview");
+    assert_eq!(app.gpu_cache.as_ref().map(|c| c.preview_key), Some(0));
+    {
+        let guard = app.session.lock().map_err(|_| photon_cz_engine::EngineError::Failed("lock".into()))?;
+        let slot = guard.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine::EngineError::Failed("no doc".into()))?;
+        let color = doc.layers.iter().find_map(|layer| match &layer.kind {
+            LayerKind::Text(data) if layer.id == layer_id => Some(data.color),
+            _ => None,
+        });
+        assert_eq!(color, Some(original), "Cancel leaves no trace");
+    }
+    Ok(())
 }

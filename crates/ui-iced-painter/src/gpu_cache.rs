@@ -10,9 +10,9 @@ use photon_cz_engine::painter::float_selection::FloatingSelection;
 use photon_cz_engine::painter::surface::TILE_SIZE;
 use photon_cz_engine::painter::transform::warp_src_point;
 use photon_cz_engine::{
-    ActiveTransformSession, BlendMode, ChannelMask, ChannelTarget, DIRTY_TILE_SIZE, LayerKind, LayerMask, LayerNode,
-    MipLevel, PainterDocument, PainterDocumentSlot, PainterState, PixelRect, TiledSurface, TransformMatrix,
-    TransformResample, TransformTarget, TransformTargetKind, UiState, alpha_display_signature,
+    ActiveTransformSession, BlendMode, ChannelMask, ChannelTarget, CommandInvocation, DIRTY_TILE_SIZE, LayerKind,
+    LayerMask, LayerNode, MipLevel, PainterDocument, PainterDocumentSlot, PainterState, PixelRect, TiledSurface,
+    TransformMatrix, TransformResample, TransformTarget, TransformTargetKind, UiState, alpha_display_signature,
     build_document_composite, compose_channel_display_pixel, flatten_slice, update_composite_dirty_tiles,
 };
 use photon_cz_ui_iced_kit::{LayerThumbMap, StageAnchorMarker, StageLayerQuad, StageTransformQuad, StageWarpGrid};
@@ -66,6 +66,7 @@ pub(crate) struct TransformGpuPreview {
 pub(crate) struct CachedGpuDocument {
     pub(crate) doc_id: u64,
     pub(crate) revision: u64,
+    preview_key: u64,
     pub(crate) doc_width: u32,
     pub(crate) doc_height: u32,
     pub(crate) overview_width: u32,
@@ -101,9 +102,12 @@ pub(crate) fn sync_snapshot_with_cache(
     open_tool_flyout_id: Option<String>,
     status_message: Option<String>,
 ) -> PainterSnapshot {
-    let Ok(guard) = session.lock() else {
+    let Ok(mut guard) = session.lock() else {
         return PainterSnapshot::default();
     };
+    // The canvas follows an open picker's pending colour: this is a quiet command that only
+    // refreshes a cloned preview document, so it is safe to run on every snapshot refresh.
+    let _ = guard.execute(CommandInvocation::new("painter.colorPicker.preview", serde_json::json!({})));
     let mut snap =
         PainterSnapshot::from_session(&guard, open_menu_id, hovered_submenu_id, open_tool_flyout_id, status_message);
     if snap.splash_open {
@@ -111,9 +115,15 @@ pub(crate) fn sync_snapshot_with_cache(
         return snap;
     }
     if let Ok(docs) = guard.slot::<PainterDocumentSlot>()
-        && let Some(doc) = docs.active_doc()
+        && let Some(active_doc) = docs.active_doc()
     {
         let ws_state = guard.slot::<PainterState>().ok();
+        let preview = ws_state
+            .and_then(|ws| ws.color_picker_preview.as_ref())
+            .filter(|p| p.doc_id == active_doc.id && p.revision == active_doc.revision && p.key != 0);
+        let preview_key = preview.map_or(0, |p| p.key);
+        let preview_damage = preview.map(|p| p.damage);
+        let doc = preview.map_or(active_doc, |p| &p.doc);
         let quick_mask_active = ws_state.is_some_and(|ws| ws.quick_mask);
         let ws_dirty = ws_state
             .filter(|ws| ws.last_dirty_doc_id == doc.id && ws.last_dirty_revision == doc.revision)
@@ -144,6 +154,7 @@ pub(crate) fn sync_snapshot_with_cache(
         let cache_hit = gpu_cache.as_ref().is_some_and(|c| {
             c.doc_id == doc.id
                 && c.revision == doc.revision
+                && c.preview_key == preview_key
                 && c.channel_mask == doc.channel_mask
                 && c.alpha_display_sig == alpha_sig
                 && c.tiles_mirrored == doc.view_mirror_h
@@ -151,6 +162,8 @@ pub(crate) fn sync_snapshot_with_cache(
         if !cache_hit
             && let Some(c) = gpu_cache.as_mut().filter(|c| {
                 c.doc_id == doc.id
+                    && c.revision == doc.revision
+                    && c.preview_key == preview_key
                     && c.pixel_revision == doc.pixel_revision()
                     && c.tiles_mirrored == doc.view_mirror_h
                     && c.channel_mask == doc.channel_mask
@@ -168,21 +181,30 @@ pub(crate) fn sync_snapshot_with_cache(
             }
         } else if !cache_hit {
             let expected_len = (doc.size.width as usize).saturating_mul(doc.size.height as usize).saturating_mul(4);
-            let can_patch = matches!(
-                (gpu_cache.as_ref(), ws_dirty),
-                (Some(c), Some(_))
-                    if c.doc_id == doc.id
-                        && c.doc_width == doc.size.width
-                        && c.doc_height == doc.size.height
-                        && c.flat_rgba.len() == expected_len
-                        && c.tiles_mirrored == doc.view_mirror_h
-                        && c.channel_mask == doc.channel_mask
-                        && c.alpha_display_sig == alpha_sig
-            );
-            if can_patch && let (Some(c), Some(rect)) = (gpu_cache.as_mut(), ws_dirty) {
+            let same_dims = gpu_cache.as_ref().is_some_and(|c| {
+                c.doc_id == doc.id
+                    && c.doc_width == doc.size.width
+                    && c.doc_height == doc.size.height
+                    && c.flat_rgba.len() == expected_len
+                    && c.tiles_mirrored == doc.view_mirror_h
+                    && c.channel_mask == doc.channel_mask
+                    && c.alpha_display_sig == alpha_sig
+            });
+            let preview_patch = preview_damage.filter(|_| same_dims);
+            let can_patch = same_dims && ws_dirty.is_some();
+            if let (Some(rect), Some(c)) = (preview_patch, gpu_cache.as_mut()) {
+                // The clone is transient: canvas tiles follow it, thumbnails stay on the
+                // committed document until OK (or Cancel) refreshes them once.
+                patch_cached_gpu_doc(c, doc, rect, quick_mask_active, false);
+                c.preview_key = preview_key;
+            } else if can_patch && let (Some(c), Some(rect)) = (gpu_cache.as_mut(), ws_dirty) {
                 patch_cached_gpu_doc(c, doc, rect, quick_mask_active, true);
+                c.preview_key = preview_key;
             } else {
                 *gpu_cache = Some(build_cached_gpu_doc(doc, quick_mask_active));
+                if let Some(c) = gpu_cache.as_mut() {
+                    c.preview_key = preview_key;
+                }
             }
         } else if let Some(c) = gpu_cache.as_mut()
             && c.quick_mask_active != quick_mask_active
@@ -632,6 +654,7 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
     CachedGpuDocument {
         doc_id: doc.id,
         revision: doc.revision,
+        preview_key: 0,
         pixel_revision: doc.pixel_revision(),
         doc_width: doc.size.width,
         doc_height: doc.size.height,

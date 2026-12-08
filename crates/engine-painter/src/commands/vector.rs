@@ -65,10 +65,18 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd(
             "painter.text.setStyle",
             "Type Options",
-            "Configure active Type font family, point size, line height, and alignment",
+            "Configure active Type font family, point size, line height, alignment, or text layer color",
             always_enabled,
             vector_handlers::handle_text_set_style,
             false,
+        ),
+        cmd(
+            "painter.text.recolor",
+            "Recolor Text Layers",
+            "Recolour named Text layers in one undoable step (used by the live Color Picker preview)",
+            has_active_doc,
+            vector_handlers::handle_text_recolor,
+            true,
         ),
         cmd(
             "painter.text.create",

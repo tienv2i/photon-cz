@@ -5,8 +5,8 @@ use iced::widget::image::Handle;
 use photon_cz_engine::painter::RetouchState;
 use photon_cz_engine::{
     CoreSession, DesignTokens, IconId, LassoMode, LayerKind, MarqueeMode, PainterDocumentSlot, PainterState,
-    PainterTool, PixelRect, SelectedPathNode, SymmetryMode, TransformMode, TransformParams, UiState, UiThemeMode,
-    symmetry_axis_segments_uv,
+    PainterTool, PixelRect, Rgba8, SelectedPathNode, SymmetryMode, TransformMode, TransformParams, UiState,
+    UiThemeMode, symmetry_axis_segments_uv,
 };
 use photon_cz_ui_iced_kit::StageGuide;
 use photon_cz_ui_kit::ColorPickerSpec;
@@ -46,6 +46,15 @@ pub struct ActiveDocSummary {
     pub has_vector_layer: bool,
     pub can_rasterize: bool,
     pub symmetry_mode: SymmetryMode,
+    /// Active Text layer's id and color, so Type options can open the picker on it.
+    pub active_text: Option<ActiveTextSummary>,
+}
+
+/// Projected Text layer color target for the Type options toolbar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActiveTextSummary {
+    pub layer_id: u64,
+    pub color: Rgba8,
 }
 
 /// Projected vector anchor & Bézier control handles for `PathSelect` stage overlay.
@@ -68,6 +77,13 @@ pub struct TransformOverlaySnapshot {
     pub params: TransformParams,
     pub overlay_uv: TransformOverlaySpec,
     pub warp_points_doc: Option<[[f64; 2]; 16]>,
+}
+
+/// Lightweight view of the live picker preview shown on the canvas (`L6`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ColorPickerPreviewSpec {
+    pub key: u64,
+    pub damage: [i32; 4],
 }
 
 /// Complete view-model rendered each frame by `PainterApp`.
@@ -109,6 +125,7 @@ pub struct PainterSnapshot {
     pub new_doc_dialog: Option<NewDocumentDialogSpec>,
     pub ui_dialog: Option<DialogViewModel>,
     pub color_picker: Option<ColorPickerSpec>,
+    pub color_picker_preview: Option<ColorPickerPreviewSpec>,
     pub dialog_offset: [f32; 2],
     pub dialog_size: Option<[f32; 2]>,
     pub(crate) refine_controls: Option<crate::input::refine::RefineControls>,
@@ -229,6 +246,7 @@ impl Default for PainterSnapshot {
             new_doc_dialog: None,
             ui_dialog: None,
             color_picker: None,
+            color_picker_preview: None,
             dialog_offset: [0.0, 0.0],
             dialog_size: None,
             refine_controls: None,
@@ -359,7 +377,12 @@ impl PainterSnapshot {
         let tr = |k: &str| ui.i18n.tr(ui.locale, k);
 
         let active_doc = docs.active_doc().map(|doc| {
-            let active_kind = doc.active_layer().map(|l| &l.kind);
+            let active_layer = doc.active_layer();
+            let active_kind = active_layer.map(|l| &l.kind);
+            let active_text = active_layer.and_then(|layer| match &layer.kind {
+                LayerKind::Text(data) => Some(ActiveTextSummary { layer_id: layer.id, color: data.color }),
+                _ => None,
+            });
             ActiveDocSummary {
                 id: doc.id,
                 title: doc.title.clone(),
@@ -385,6 +408,7 @@ impl PainterSnapshot {
                 has_vector_layer: matches!(active_kind, Some(LayerKind::Vector(_))),
                 can_rasterize: matches!(active_kind, Some(LayerKind::Vector(_) | LayerKind::Text(_))),
                 symmetry_mode: doc.symmetry_mode,
+                active_text,
             }
         });
 
@@ -784,6 +808,9 @@ impl PainterSnapshot {
             new_doc_dialog,
             ui_dialog,
             color_picker,
+            color_picker_preview: ws.color_picker_preview.as_ref().filter(|p| p.key != 0).map(|p| {
+                ColorPickerPreviewSpec { key: p.key, damage: [p.damage.x0, p.damage.y0, p.damage.x1, p.damage.y1] }
+            }),
             dialog_offset: [0.0, 0.0],
             dialog_size: None,
             refine_controls,

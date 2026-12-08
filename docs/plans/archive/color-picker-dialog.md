@@ -82,8 +82,9 @@
 ### Phase 5 — Swatches, recent, web-safe, warnings ✅
 - DoD: swatch-library view (named swatches), recent 15 dedup, `Add to Swatches` child dialog with `Swatch N`, blank name refused, web-safe snap + warning click-to-snap, out-of-gamut warning; headless + control-channel tests.
 
-### Phase 6 — Live document preview (full parity)
-- DoD: text color/gradient stop previews on cloned doc with tagged key + damage rect, refused commands leave canvas alone, Cancel no trace, OK one step; UI test 4K canvas + EN/VI.
+### Phase 6 — Live document preview (full parity) ✅
+- Files: `engine-painter/src/color_picker/{preview.rs,preview_tests.rs}`, `commands/color_picker.rs`, `commands/vector.rs`, `vector_handlers.rs` (`painter.text.recolor`), `tools.rs`; `ui-iced-painter/src/{gpu_cache.rs,snapshot.rs,options_snapshot.rs,color_picker_preview_tests.rs}`.
+- DoD: `painter.text.recolor` previews the Type tool's text colour on a cloned document (tagged `1<<60` cache key + damage rect), `painter.colorPicker.preview/clearPreview` quiet commands, Open applies `preview_command`/`preview_params` (title override), Type options expose a Text Color icon action in EN/VI, GPU cache patches only the layer tiles and keeps thumbnails on the committed doc. Refused/untargeted commands leave the canvas alone, Cancel leaves no trace, OK recolours the text layer in one step and leaves FG/BG untouched; 4K UI test + EN/VI tests. Gradient-stop pickers have no UI target yet, so `PREVIEW_COMMANDS` lists the reachable text command only.
 
 ## Hard rules (mỗi phase)
 

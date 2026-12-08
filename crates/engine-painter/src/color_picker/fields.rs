@@ -19,6 +19,8 @@ pub const FIELD_MODEL: &str = "model";
 pub const FIELD_MODEL_VALUES: &str = "model_values";
 pub const FIELD_ONLY_WEB: &str = "only_web_colors";
 pub const FIELD_OPENING: &str = "opening_color";
+pub const FIELD_PREVIEW_COMMAND: &str = "preview_command";
+pub const FIELD_PREVIEW_PARAMS: &str = "preview_params";
 
 pub fn invalid(msg: &str) -> EngineError {
     EngineError::Failed(format!("painter.colorPicker: {msg}"))
@@ -150,13 +152,20 @@ pub fn swatch_name_buttons() -> Vec<DialogButton> {
     ]
 }
 
-pub fn raise_existing(session: &mut Session, target: &str) -> Result<Option<u64>> {
+pub fn raise_existing(
+    session: &mut Session,
+    target: &str,
+    preview: Option<(&str, Option<&Value>)>,
+) -> Result<Option<u64>> {
     let ui = session.slot_mut::<UiState>()?;
-    let Some(idx) = ui
-        .dialogs
-        .iter()
-        .position(|d| d.kind == KIND && d.fields.get(FIELD_TARGET).and_then(Value::as_str) == Some(target))
-    else {
+    let Some(idx) = ui.dialogs.iter().position(|d| {
+        d.kind == KIND
+            && d.fields.get(FIELD_TARGET).and_then(Value::as_str) == Some(target)
+            && preview.is_none_or(|(command, params)| {
+                d.fields.get(FIELD_PREVIEW_COMMAND).and_then(Value::as_str) == Some(command)
+                    && d.fields.get(FIELD_PREVIEW_PARAMS) == params
+            })
+    }) else {
         return Ok(None);
     };
     let dialog = ui.dialogs.remove(idx);

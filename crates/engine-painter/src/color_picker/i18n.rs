@@ -3,6 +3,7 @@
 pub const COLOR_PICKER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.colorPicker.title_fg", "Color Picker (Foreground)", "Bảng chọn màu (Màu chính)"),
     ("painter.colorPicker.title_bg", "Color Picker (Background)", "Bảng chọn màu (Màu nền)"),
+    ("painter.colorPicker.title_text", "Color Picker (Text)", "Bảng chọn màu (Văn bản)"),
     ("painter.colorPicker.hex", "Hex", "Hex"),
     ("painter.colorPicker.model", "Model", "Mô hình màu"),
     ("painter.colorPicker.model.hsb", "HSB", "HSB"),
@@ -42,6 +43,7 @@ pub const COLOR_PICKER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.colorPicker.cancel", "Cancel", "Hủy"),
     ("painter.colorPicker.open_fg", "Foreground Color…", "Màu chính…"),
     ("painter.colorPicker.open_bg", "Background Color…", "Màu nền…"),
+    ("painter.colorPicker.open_text", "Text Color…", "Màu văn bản…"),
 ];
 
 #[cfg(test)]

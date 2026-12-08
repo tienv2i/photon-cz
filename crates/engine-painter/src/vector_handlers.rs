@@ -1,7 +1,7 @@
 //! Shape, Pen, Vector Path, Type tool & Layer Rasterize command handlers (`L2`, zero GUI).
 
 use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec};
+use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, Rgba8};
 use serde_json::{Value, json};
 
 use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
@@ -244,6 +244,47 @@ pub fn handle_path_to_selection(session: &mut Session, _args: &Value) -> Result<
     Ok(json!({ "layer_id": active_id, "selected": true }))
 }
 
+fn recolor_text_layers(session: &mut Session, layer_ids: &[u64], color: Rgba8) -> Result<usize> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let system_loaded = slot.fonts.system_loaded;
+    let Some(doc) = slot.active_doc_mut() else {
+        return Err(EngineError::Failed("no active document".to_string()));
+    };
+    let bounds = PixelRect::from_size(doc.size);
+    let dpi = doc.dpi;
+    let mut touched = 0_usize;
+    for id in layer_ids {
+        if let Some(layer) = doc.layer_mut(*id)
+            && let LayerKind::Text(data) = &mut layer.kind
+        {
+            data.color = color;
+            data.rebuild_cache(bounds, dpi, system_loaded);
+            touched += 1;
+        }
+    }
+    if touched > 0 {
+        doc.touch();
+    }
+    Ok(touched)
+}
+
+/// Recolours named Text layers and rasterizes them again, as one undoable step.
+pub fn handle_text_recolor(session: &mut Session, args: &Value) -> Result<Value> {
+    let color =
+        args.get("color").and_then(parse_rgba).ok_or_else(|| invalid("painter.text.recolor", "missing `color`"))?;
+    let layer_ids: Vec<u64> = args
+        .get("layer")
+        .and_then(Value::as_u64)
+        .into_iter()
+        .chain(args.get("layers").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64))
+        .collect();
+    if layer_ids.is_empty() {
+        return Err(invalid("painter.text.recolor", "missing `layer` or `layers`"));
+    }
+    let recolored = recolor_text_layers(session, &layer_ids, color)?;
+    Ok(json!({ "recolored": recolored, "color": [color.r, color.g, color.b, color.a] }))
+}
+
 pub fn handle_text_set_style(session: &mut Session, args: &Value) -> Result<Value> {
     let family = args.get("family").and_then(Value::as_str).map(|s| s.trim().to_string());
     let size_pt = num_arg(args, "size_pt").map(|v| (v as f32).clamp(6.0, 400.0));
@@ -257,6 +298,13 @@ pub fn handle_text_set_style(session: &mut Session, args: &Value) -> Result<Valu
         .and_then(Value::as_str)
         .map(|s| TextAlign::from_id(s).ok_or_else(|| invalid("painter.text.setStyle", format!("unknown align `{s}`"))))
         .transpose()?;
+    let color = args.get("color").and_then(parse_rgba);
+    let layer_ids: Vec<u64> = args
+        .get("layer")
+        .and_then(Value::as_u64)
+        .into_iter()
+        .chain(args.get("layers").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64))
+        .collect();
 
     if let Some(sz) = size_pt {
         session.slot_mut::<PainterState>()?.type_size_pt = sz;
@@ -276,6 +324,11 @@ pub fn handle_text_set_style(session: &mut Session, args: &Value) -> Result<Valu
             docs.fonts.ensure_system_fonts_loaded();
         }
         docs.fonts.active_family = fam;
+    }
+    if let Some(recolor) = color
+        && !layer_ids.is_empty()
+    {
+        recolor_text_layers(session, &layer_ids, recolor)?;
     }
     crate::inline_text_handlers::sync_active_inline_text_from_ws(session)?;
     let ws = session.slot::<PainterState>()?;

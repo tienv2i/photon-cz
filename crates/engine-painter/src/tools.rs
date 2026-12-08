@@ -742,6 +742,8 @@ pub struct PainterState {
     pub recent_colors: Vec<Rgba8>,
     #[serde(skip)]
     pub color_picker_tool_restore: Option<PainterTool>,
+    #[serde(skip)]
+    pub color_picker_preview: Option<crate::color_picker::preview::ColorPickerPreview>,
     #[serde(default)]
     pub selection_op: crate::selection::SelectOp,
     pub selection_feather_px: f32,
@@ -959,6 +961,7 @@ impl Default for PainterState {
             picker_only_web: false,
             recent_colors: Vec::new(),
             color_picker_tool_restore: None,
+            color_picker_preview: None,
             selection_op: crate::selection::SelectOp::Replace,
             selection_feather_px: 0.0,
             marquee_style: MarqueeStyle::Normal,

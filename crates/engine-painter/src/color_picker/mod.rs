@@ -15,6 +15,9 @@ pub use model::{
 mod dialog_tests;
 #[cfg(test)]
 mod interaction_tests;
+pub mod preview;
+#[cfg(test)]
+mod preview_tests;
 #[cfg(test)]
 mod swatch_tests;
 #[cfg(test)]

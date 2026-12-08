@@ -1,5 +1,7 @@
 //! Maximized `iced + wgpu` Painter Studio frontend shell (`L6`) consuming `ui-iced-kit` + `engine`.
 
+#[cfg(test)]
+mod color_picker_preview_tests;
 mod color_picker_snapshot;
 pub mod components;
 mod dialog_handlers;

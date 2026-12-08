@@ -21,7 +21,9 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "color": {},
                     "model": { "type": "string", "enum": MODEL_ENUM },
                     "only_web_colors": { "type": "boolean" },
-                    "defer_tool_switch": { "type": "boolean" }
+                    "defer_tool_switch": { "type": "boolean" },
+                    "preview_command": { "type": "string" },
+                    "preview_params": { "type": "object" }
                 }
             }),
             always_enabled,
@@ -141,6 +143,25 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             }),
             always_enabled,
             handlers::handle_snap_warning,
+        ),
+        cmd_quiet_schema(
+            "painter.colorPicker.preview",
+            "Preview Picker Color",
+            "Apply the pending picker color through the target command on a clone for a live canvas preview",
+            json!({
+                "type": "object",
+                "properties": { "dialog_id": { "type": "integer", "minimum": 0 } }
+            }),
+            always_enabled,
+            crate::color_picker::preview::handle_preview,
+        ),
+        cmd_quiet_schema(
+            "painter.colorPicker.clearPreview",
+            "Clear Picker Preview",
+            "Drop the cloned document shown by a live picker preview",
+            json!({ "type": "object", "properties": {} }),
+            always_enabled,
+            crate::color_picker::preview::handle_clear,
         ),
     ]
 }

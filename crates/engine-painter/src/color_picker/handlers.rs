@@ -15,15 +15,18 @@ use crate::paint::eyedrop_document_pixel;
 use crate::paint_handlers::parse_rgba;
 
 use super::fields::{
-    FIELD_COLOR, FIELD_HUE, FIELD_MODEL, FIELD_MODEL_VALUES, FIELD_ONLY_WEB, FIELD_TARGET, KIND, field_color,
-    field_hue, field_model, field_model_values, find_dialog, hsva_hue, invalid, make_fields, only_web_colors,
-    parse_hsva, picker_buttons, raise_existing, resolve_color, swatch_name_buttons, target_bg,
+    FIELD_COLOR, FIELD_HUE, FIELD_MODEL, FIELD_MODEL_VALUES, FIELD_ONLY_WEB, FIELD_PREVIEW_COMMAND,
+    FIELD_PREVIEW_PARAMS, FIELD_TARGET, KIND, field_color, field_hue, field_model, field_model_values, find_dialog,
+    hsva_hue, invalid, make_fields, only_web_colors, parse_hsva, picker_buttons, raise_existing, resolve_color,
+    swatch_name_buttons, target_bg,
 };
 
 pub fn handle_open(session: &mut Session, args: &Value) -> Result<Value> {
     let target_bg = target_bg(args.get(FIELD_TARGET));
     let target = if target_bg { "bg" } else { "fg" };
-    if let Some(id) = raise_existing(session, target)? {
+    let preview_command = args.get(FIELD_PREVIEW_COMMAND).and_then(Value::as_str);
+    let preview_params = args.get(FIELD_PREVIEW_PARAMS);
+    if let Some(id) = raise_existing(session, target, preview_command.map(|c| (c, preview_params)))? {
         session.slot_mut::<PainterState>()?.picker_target_bg = target_bg;
         return Ok(json!({ "opened": false, "dialog_id": id, "target": target }));
     }
@@ -43,9 +46,17 @@ pub fn handle_open(session: &mut Session, args: &Value) -> Result<Value> {
     let mut hue = base_hue;
     crate::handlers::sync_chromatic_hue(color, &mut hue);
     let model_values = ModelValues::from_rgb(model, color);
-    let fields = make_fields(target, color, hue, model, model_values, only_web);
-    let title_key = if target_bg { "painter.colorPicker.title_bg" } else { "painter.colorPicker.title_fg" };
-    let title = if target_bg { "Color Picker (Background)" } else { "Color Picker (Foreground)" };
+    let mut fields = make_fields(target, color, hue, model, model_values, only_web);
+    if let Some(command) = args.get(FIELD_PREVIEW_COMMAND).and_then(Value::as_str) {
+        fields.insert(FIELD_PREVIEW_COMMAND.to_string(), json!(command));
+    }
+    if let Some(params) = args.get(FIELD_PREVIEW_PARAMS) {
+        fields.insert(FIELD_PREVIEW_PARAMS.to_string(), params.clone());
+    }
+    let default_title_key = if target_bg { "painter.colorPicker.title_bg" } else { "painter.colorPicker.title_fg" };
+    let default_title = if target_bg { "Color Picker (Background)" } else { "Color Picker (Foreground)" };
+    let title_key = args.get("title_key").and_then(Value::as_str).unwrap_or(default_title_key);
+    let title = args.get("title").and_then(Value::as_str).unwrap_or(default_title);
     let out = session.execute(CommandInvocation::new(
         "ui.dialog.open",
         json!({
@@ -64,6 +75,7 @@ pub fn handle_open(session: &mut Session, args: &Value) -> Result<Value> {
         ws.picker_target_bg = target_bg;
         ws.picker_hue_deg = hue;
         ws.picker_only_web = only_web;
+        ws.color_picker_preview = None;
     }
     let defer = args.get("defer_tool_switch").and_then(Value::as_bool).unwrap_or(false);
     let tool = crate::color_picker::tool::on_open(session, defer)?;
@@ -139,6 +151,25 @@ pub fn handle_commit(session: &mut Session, args: &Value) -> Result<Value> {
     let raw = args.get(FIELD_COLOR).and_then(parse_rgba).ok_or_else(|| invalid("missing `color` field"))?;
     let only_web = args.get(FIELD_ONLY_WEB).and_then(Value::as_bool).unwrap_or(false);
     let color = if only_web { web_safe_snap(raw) } else { raw };
+    if let Some(command) = args.get("preview_command").and_then(Value::as_str) {
+        let mut params = args.get("preview_params").and_then(Value::as_object).cloned().unwrap_or_default();
+        params.insert("color".to_string(), json!([color.r, color.g, color.b, color.a]));
+        session.execute(CommandInvocation::new(command, Value::Object(params)))?;
+        let recent = {
+            let ws = session.slot_mut::<PainterState>()?;
+            remember_recent(&mut ws.recent_colors, color);
+            ws.recent_colors.len()
+        };
+        let restored = crate::color_picker::tool::on_commit(session, to_bg)?;
+        crate::color_picker::preview::forget(session)?;
+        return Ok(json!({
+            "target": if to_bg { "bg" } else { "fg" },
+            "color": [color.r, color.g, color.b, color.a],
+            "command": command,
+            "recent": recent,
+            "restored_tool": restored.map(|t| t.id()),
+        }));
+    }
     let model =
         args.get(FIELD_MODEL).and_then(Value::as_str).and_then(ColorModelId::from_id).unwrap_or(ColorModelId::Hsb);
     let model_values = args
@@ -168,6 +199,7 @@ pub fn handle_commit(session: &mut Session, args: &Value) -> Result<Value> {
         crate::inline_text_handlers::sync_active_inline_text_from_ws(session)?;
     }
     let restored = crate::color_picker::tool::on_commit(session, to_bg)?;
+    crate::color_picker::preview::forget(session)?;
     Ok(json!({
         "target": if to_bg { "bg" } else { "fg" },
         "color": [color.r, color.g, color.b, color.a],
@@ -232,6 +264,7 @@ pub fn handle_sample(session: &mut Session, args: &Value) -> Result<Value> {
 pub fn handle_close(session: &mut Session, args: &Value) -> Result<Value> {
     let dialog_id = args.get("dialog_id").and_then(Value::as_u64);
     let removed = crate::color_picker::tool::close(session, dialog_id)?;
+    crate::color_picker::preview::forget(session)?;
     Ok(json!({ "closed": removed.is_some(), "dialog_id": removed }))
 }
 
