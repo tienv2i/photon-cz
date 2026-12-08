@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::geom::PixelRect;
 use crate::shapes::VectorPath;
 
 /// Default snap distance in document pixels when snapping coordinates to guides.
@@ -158,4 +159,46 @@ pub fn snap_coord_to_guides(val: f64, horizontal: bool, guides: &[Guide], thresh
 /// Snaps a 2D document coordinate `(x, y)` against vertical (`x`) and horizontal (`y`) guides.
 pub fn snap_point_to_guides(x: f64, y: f64, guides: &[Guide], threshold_px: f64) -> (f64, f64) {
     (snap_coord_to_guides(x, false, guides, threshold_px), snap_coord_to_guides(y, true, guides, threshold_px))
+}
+
+/// Snaps translation delta `(dx, dy)` so `bbox`'s left/center/right & top/middle/bottom align with `guides`.
+pub fn snap_bbox_delta_to_guides(bbox: PixelRect, dx: f64, dy: f64, guides: &[Guide], threshold_px: f64) -> (f64, f64) {
+    if guides.is_empty() || threshold_px <= 0.0 || bbox.is_empty() {
+        return (dx, dy);
+    }
+    let sx = snap_axis_edges(
+        [f64::from(bbox.x0), (f64::from(bbox.x0) + f64::from(bbox.x1)) * 0.5, f64::from(bbox.x1)],
+        dx,
+        false,
+        guides,
+        threshold_px,
+    );
+    let sy = snap_axis_edges(
+        [f64::from(bbox.y0), (f64::from(bbox.y0) + f64::from(bbox.y1)) * 0.5, f64::from(bbox.y1)],
+        dy,
+        true,
+        guides,
+        threshold_px,
+    );
+    (sx, sy)
+}
+
+fn snap_axis_edges(edges: [f64; 3], delta: f64, horizontal: bool, guides: &[Guide], threshold_px: f64) -> f64 {
+    let mut best_corr = 0.0_f64;
+    let mut best_dist = threshold_px;
+    for g in guides {
+        if g.horizontal != horizontal {
+            continue;
+        }
+        let target = f64::from(g.pos_px);
+        for edge in edges {
+            let corr = target - (edge + delta);
+            let dist = corr.abs();
+            if dist <= best_dist {
+                best_dist = dist;
+                best_corr = corr;
+            }
+        }
+    }
+    delta + best_corr
 }

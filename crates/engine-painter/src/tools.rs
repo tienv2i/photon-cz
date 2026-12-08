@@ -10,7 +10,7 @@ use crate::doc::LayerKind;
 use crate::geom::PixelRect;
 use crate::gradient::{GradientKind, GradientPreset};
 use crate::inline_text::ActiveInlineTextSession;
-use crate::mask::ActiveLayerMaskStroke;
+use crate::mask::{ActiveLayerMaskStroke, LayerMask};
 use crate::paint::{ActiveStrokeSession, BrushBlendMode, BrushTipShape};
 use crate::quick_mask::ActiveMaskStroke;
 use crate::shapes::{ShapeKind, VectorLayerData};
@@ -401,8 +401,16 @@ pub struct ActiveMoveSession {
     pub doc_id: u64,
     pub layer_id: u64,
     pub start_kind: LayerKind,
+    pub start_mask: Option<LayerMask>,
+    pub mask_only: bool,
+    pub start_bbox: Option<PixelRect>,
+    pub start_revision: u64,
+    pub start_dirty: bool,
+    pub last_bounds: Option<PixelRect>,
     pub total_dx: f64,
     pub total_dy: f64,
+    pub last_ix: i32,
+    pub last_iy: i32,
 }
 
 /// Live in-progress Pen anchor points (`Pen` tool) before committing to `LayerKind::Vector`.

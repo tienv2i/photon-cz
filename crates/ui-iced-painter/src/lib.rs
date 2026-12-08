@@ -116,6 +116,7 @@ struct PainterApp {
     rotating_view: bool,
     eyedropping: bool,
     moving_layer: bool,
+    move_start_doc_pos: Option<[f64; 2]>,
     editing_path_node: bool,
     transform_drag: Option<input::TransformDragState>,
     dragging_guide: Option<bool>,
@@ -182,6 +183,7 @@ impl PainterApp {
             rotating_view: false,
             eyedropping: false,
             moving_layer: false,
+            move_start_doc_pos: None,
             editing_path_node: false,
             transform_drag: None,
             dragging_guide: None,
@@ -1320,5 +1322,66 @@ mod tests {
         assert_eq!(app.snapshot.right_sidebar.expanded_groups[0].active_tab, 0);
         let color_panel = app.snapshot.right_sidebar.expanded_groups[0].tabs[0].color_panel.as_ref();
         assert!(color_panel.is_some_and(|c| c.target_bg));
+    }
+
+    #[test]
+    fn move_tool_click_without_drag_creates_no_undo_and_slow_drag_accumulates() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec(
+            "test.new",
+            CommandInvocation::new("painter.doc.new", serde_json::json!({ "width": 64, "height": 64 })),
+        );
+        app.exec("test.tool", CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "move" })));
+        let hist_before = session.lock().ok().map_or(0, |g| g.history_entries().len());
+
+        // 1. Plain click without drag must NOT push a no-op Undo step.
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [20.0, 20.0],
+            stage_pos: Point::new(400.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [20.0, 20.0],
+            stage_pos: Point::new(400.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert_eq!(session.lock().ok().map_or(0, |g| g.history_entries().len()), hist_before);
+
+        // 2. Sub-pixel incremental moves accumulate properly from start_doc_pos, and Right release doesn't abort drag.
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [20.0, 20.0],
+            stage_pos: Point::new(400.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        for i in 1..=50 {
+            let _ = app.handle_stage_pointer(StagePointerEvent {
+                kind: StagePointerKind::Moved,
+                doc_pos: [20.0 + f64::from(i) * 0.04, 20.0],
+                stage_pos: Point::new(400.0 + i as f32 * 0.04, 300.0),
+                stage_size: Size::new(1000.0, 800.0),
+            });
+        }
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Right),
+            doc_pos: [22.0, 20.0],
+            stage_pos: Point::new(402.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert!(app.moving_layer);
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [22.0, 20.0],
+            stage_pos: Point::new(402.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert!(!app.moving_layer);
+        assert_eq!(session.lock().ok().map_or(0, |g| g.history_entries().len()), hist_before + 1);
     }
 }

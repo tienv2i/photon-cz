@@ -514,6 +514,7 @@ impl PainterApp {
                 CommandInvocation::new("painter.retouch.cancel", serde_json::json!({})),
             );
         }
+        self.move_start_doc_pos = None;
         if self.moving_layer {
             self.moving_layer = false;
             self.exec(

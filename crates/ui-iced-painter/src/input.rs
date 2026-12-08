@@ -209,11 +209,7 @@ impl PainterApp {
                 );
             }
             PainterTool::Move => {
-                self.moving_layer = true;
-                self.exec(
-                    "canvas.move.begin",
-                    CommandInvocation::new("painter.layer.moveBegin", serde_json::json!({})),
-                );
+                self.move_start_doc_pos = Some(ev.doc_pos);
             }
             PainterTool::PathSelect => {
                 let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
@@ -239,11 +235,7 @@ impl PainterApp {
                 if hit {
                     self.editing_path_node = true;
                 } else {
-                    self.moving_layer = true;
-                    self.exec(
-                        "canvas.move.begin",
-                        CommandInvocation::new("painter.layer.moveBegin", serde_json::json!({})),
-                    );
+                    self.move_start_doc_pos = Some(ev.doc_pos);
                 }
             }
             PainterTool::MarqueeRect | PainterTool::Crop | PainterTool::Shape | PainterTool::Gradient => {
@@ -447,15 +439,41 @@ impl PainterApp {
                     }),
                 ),
             );
-        } else if self.moving_layer
-            && let Some(prev) = prev_doc
-        {
-            let dx = ev.doc_pos[0] - prev[0];
-            let dy = ev.doc_pos[1] - prev[1];
-            if dx.abs() > 0.05 || dy.abs() > 0.05 {
-                self.exec(
+        } else if let Some(start) = self.move_start_doc_pos {
+            let dx = ev.doc_pos[0] - start[0];
+            let dy = ev.doc_pos[1] - start[1];
+            if !self.moving_layer {
+                if dx.hypot(dy) >= 1.0 {
+                    self.exec(
+                        "canvas.move.begin",
+                        CommandInvocation::new("painter.layer.moveBegin", serde_json::json!({})),
+                    );
+                    let started = self
+                        .session
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.active_move.is_some()))
+                        .unwrap_or(false);
+                    if started {
+                        self.moving_layer = true;
+                        self.exec_stroke_move(
+                            "canvas.move.step",
+                            CommandInvocation::new(
+                                "painter.layer.moveStep",
+                                serde_json::json!({ "dx": dx, "dy": dy, "absolute": true }),
+                            ),
+                        );
+                    } else {
+                        self.move_start_doc_pos = None;
+                    }
+                }
+            } else {
+                self.exec_stroke_move(
                     "canvas.move.step",
-                    CommandInvocation::new("painter.layer.moveStep", serde_json::json!({ "dx": dx, "dy": dy })),
+                    CommandInvocation::new(
+                        "painter.layer.moveStep",
+                        serde_json::json!({ "dx": dx, "dy": dy, "absolute": true }),
+                    ),
                 );
             }
         } else if let Some((tool, start, end)) = &mut self.drag_box {
@@ -521,9 +539,32 @@ impl PainterApp {
                 CommandInvocation::new("painter.path.moveNodeEnd", serde_json::json!({})),
             );
         }
-        if self.moving_layer {
-            self.moving_layer = false;
-            self.exec("canvas.move.end", CommandInvocation::new("painter.layer.moveEnd", serde_json::json!({})));
+        if btn == mouse::Button::Left {
+            self.move_start_doc_pos = None;
+            if self.moving_layer {
+                self.moving_layer = false;
+                let nonzero = self
+                    .session
+                    .lock()
+                    .ok()
+                    .and_then(|g| {
+                        g.slot::<PainterState>()
+                            .ok()
+                            .and_then(|ws| ws.active_move.as_ref().map(|m| m.last_ix != 0 || m.last_iy != 0))
+                    })
+                    .unwrap_or(false);
+                if nonzero {
+                    self.exec(
+                        "canvas.move.end",
+                        CommandInvocation::new("painter.layer.moveEnd", serde_json::json!({})),
+                    );
+                } else {
+                    self.exec(
+                        "canvas.move.cancel_noop",
+                        CommandInvocation::new("painter.layer.moveCancel", serde_json::json!({})),
+                    );
+                }
+            }
         }
         if let Some((tool, a, b)) = self.drag_box.take() {
             let bw = (b[0] - a[0]).abs();

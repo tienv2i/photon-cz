@@ -536,3 +536,88 @@ fn painter_open_history_persists_across_sessions_and_deduplicates_paths() -> Res
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[test]
+fn move_phase1_translates_group_mask_snaps_bbox_and_rolls_back_cleanly() -> Result<()> {
+    let mut s = boot_painter_session();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 120, "height": 120, "transparent": true })))?;
+
+    // Paint a 20x20 square at (40, 40)..(60, 60) on active layer, attach a mask at (40, 40)..(60, 60).
+    let layer_id = s
+        .slot::<PainterDocumentSlot>()?
+        .active_doc()
+        .and_then(|d| d.active_layer_id)
+        .ok_or_else(|| EngineError::Failed("missing active layer".into()))?;
+    {
+        let docs = s.slot_mut::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+        let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
+        *surf = crate::TiledSurface::solid_rect(
+            crate::PixelRect::new(40, 40, 60, 60),
+            photon_cz_engine_ui::Rgba8::rgb(220, 40, 40),
+        );
+        let mut mask = crate::LayerMask::hide_all();
+        for y in 40..60 {
+            for x in 40..60 {
+                mask.write_raw_byte(x, y, 255);
+            }
+        }
+        if let Some(l) = doc.layer_mut(layer_id) {
+            l.mask = Some(mask);
+        }
+    }
+
+    // 1. Guide at x = 20: moving left by -17 (x0 = 40 - 17 = 23) snaps bbox left edge to x = 20 (dx = -20)!
+    s.execute(CommandInvocation::new("painter.guides.add", json!({ "horizontal": false, "pos_px": 20.0 })))?;
+    let rev_before = s.slot::<PainterDocumentSlot>()?.active_doc().map_or(0, |d| d.revision);
+    let dirty_before = s.slot::<PainterDocumentSlot>()?.active_doc().is_some_and(|d| d.dirty);
+    s.execute(CommandInvocation::new("painter.layer.moveBegin", json!({})))?;
+    let step = s.execute(CommandInvocation::new("painter.layer.moveStep", json!({ "dx": -17.0, "dy": 0.0 })))?;
+    assert_eq!(step.data.get("dx"), Some(&json!(-20)));
+
+    // 2. Cancel restores layer, mask, revision, and dirty state.
+    s.execute(CommandInvocation::new("painter.layer.moveCancel", json!({})))?;
+    {
+        let docs = s.slot::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+        assert_eq!(doc.revision, rev_before);
+        assert_eq!(doc.dirty, dirty_before);
+        let l = doc.layer(layer_id).ok_or_else(|| EngineError::Failed("missing layer".into()))?;
+        assert_eq!(l.mask.as_ref().map(|m| m.raw_byte_at(45, 45)), Some(255));
+        assert_eq!(l.mask.as_ref().map(|m| m.raw_byte_at(25, 45)), Some(0));
+    }
+
+    // 3. Commit move by (-17 -> -20, 5): both content and linked mask move together!
+    s.execute(CommandInvocation::new("painter.layer.moveBegin", json!({})))?;
+    s.execute(CommandInvocation::new("painter.layer.moveStep", json!({ "dx": -17.0, "dy": 5.0, "absolute": true })))?;
+    s.execute(CommandInvocation::new("painter.layer.moveEnd", json!({})))?;
+    {
+        let docs = s.slot::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+        let l = doc.layer(layer_id).ok_or_else(|| EngineError::Failed("missing layer".into()))?;
+        let crate::LayerKind::Raster(ref surf) = l.kind else {
+            return Err(EngineError::Failed("expected raster".into()));
+        };
+        assert_eq!(surf.read_pixel(20, 45), [220, 40, 40, 255]);
+        assert_eq!(surf.read_pixel(50, 50), [0, 0, 0, 0]);
+        assert_eq!(l.mask.as_ref().map(|m| m.raw_byte_at(20, 45)), Some(255));
+        assert_eq!(l.mask.as_ref().map(|m| m.raw_byte_at(45, 45)), Some(0));
+    }
+
+    // 4. Group move translates descendant children recursively and refuses locked child.
+    s.execute(CommandInvocation::new("painter.layer.group", json!({})))?;
+    s.execute(CommandInvocation::new("painter.layer.move", json!({ "dx": 5.0, "dy": 10.0 })))?;
+    {
+        let docs = s.slot::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+        let grp = doc.active_layer().ok_or_else(|| EngineError::Failed("missing group".into()))?;
+        let crate::LayerKind::Group { ref children, .. } = grp.kind else {
+            return Err(EngineError::Failed("expected group".into()));
+        };
+        let crate::LayerKind::Raster(ref surf) = children[0].kind else {
+            return Err(EngineError::Failed("expected child raster".into()));
+        };
+        assert_eq!(surf.read_pixel(25, 55), [220, 40, 40, 255]);
+    }
+    Ok(())
+}

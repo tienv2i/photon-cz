@@ -4,7 +4,7 @@
 //! selection-derived masks, brush/eraser/fill/gradient painting directly into the mask,
 //! `density` / `inverted` / `enabled` / `linked` properties, and `Apply Mask` baking.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use photon_cz_engine_ui::Rgba8;
@@ -186,6 +186,63 @@ impl LayerMask {
         }
     }
 
+    /// Bounding box covering all mask pixels differing from `default_value`.
+    pub fn content_bounds(&self) -> Option<PixelRect> {
+        let side = TILE_SIZE as i32;
+        let def = self.default_value;
+        let mut rect = PixelRect::EMPTY;
+        for (&(tx, ty), tile) in &self.tiles {
+            let left = tx * side;
+            let top = ty * side;
+            for ly in 0..TILE_SIZE {
+                let row = &tile[ly * TILE_SIZE..(ly + 1) * TILE_SIZE];
+                if let (Some(lx0), Some(lx1)) =
+                    (row.iter().position(|&b| b != def), row.iter().rposition(|&b| b != def))
+                {
+                    let wy = top + ly as i32;
+                    rect = rect.union(&PixelRect::new(left + lx0 as i32, wy, left + lx1 as i32 + 1, wy + 1));
+                }
+            }
+        }
+        (!rect.is_empty()).then_some(rect)
+    }
+
+    /// Translates all mask tiles by `(dx, dy)` using O(tiles) 2x2 block blitting.
+    pub fn translated(&self, dx: i32, dy: i32) -> Self {
+        if self.tiles.is_empty() || (dx == 0 && dy == 0) {
+            return self.clone();
+        }
+        let side = TILE_SIZE as i32;
+        let td_x = dx.div_euclid(side);
+        let td_y = dy.div_euclid(side);
+        let ox = dx.rem_euclid(side) as usize;
+        let oy = dy.rem_euclid(side) as usize;
+        if ox == 0 && oy == 0 {
+            let tiles = self.tiles.iter().map(|(&(tx, ty), buf)| ((tx + td_x, ty + td_y), Arc::clone(buf))).collect();
+            return Self { tiles, ..*self };
+        }
+        let mut dst_coords = BTreeSet::new();
+        for &(tx, ty) in self.tiles.keys() {
+            let x_span = if ox == 0 { 0..=0 } else { 0..=1 };
+            let y_span = if oy == 0 { 0..=0 } else { 0..=1 };
+            for dy_t in y_span {
+                for dx_t in x_span.clone() {
+                    dst_coords.insert((tx + td_x + dx_t, ty + td_y + dy_t));
+                }
+            }
+        }
+        let def = self.default_value;
+        let mut out = BTreeMap::new();
+        for (dtx, dty) in dst_coords {
+            let mut buf = vec![def; MASK_TILE_LEN];
+            blit_shifted_mask_tile(self, &mut buf, (dtx, dty), (td_x, td_y), (ox, oy));
+            if buf.iter().any(|&b| b != def) {
+                out.insert((dtx, dty), Arc::new(buf));
+            }
+        }
+        Self { tiles: out, ..*self }
+    }
+
     /// Destructively inverts all stored mask pixels (`255 - v`) and `default_value`.
     pub fn invert_pixels(&mut self) {
         self.default_value = 255 - self.default_value;
@@ -364,6 +421,40 @@ pub struct MaskDab {
     pub hardness: f32,
     pub strength: f32,
     pub target_gray: u8,
+}
+
+fn blit_shifted_mask_tile(
+    src: &LayerMask,
+    dst: &mut [u8],
+    dst_tile: (i32, i32),
+    tile_delta: (i32, i32),
+    sub_off: (usize, usize),
+) {
+    let (dtx, dty) = dst_tile;
+    let (td_x, td_y) = tile_delta;
+    let (ox, oy) = sub_off;
+    let x_quads: [(i32, usize, usize, usize); 2] =
+        [(dtx - td_x - 1, TILE_SIZE - ox, 0, ox), (dtx - td_x, 0, ox, TILE_SIZE - ox)];
+    let y_quads: [(i32, usize, usize, usize); 2] =
+        [(dty - td_y - 1, TILE_SIZE - oy, 0, oy), (dty - td_y, 0, oy, TILE_SIZE - oy)];
+    for &(stx, sx, dx, w) in &x_quads {
+        if w == 0 {
+            continue;
+        }
+        for &(sty, sy, dy, h) in &y_quads {
+            if h == 0 {
+                continue;
+            }
+            let Some(st) = src.tiles.get(&(stx, sty)) else {
+                continue;
+            };
+            for r in 0..h {
+                let s_off = (sy + r) * TILE_SIZE + sx;
+                let d_off = (dy + r) * TILE_SIZE + dx;
+                dst[d_off..d_off + w].copy_from_slice(&st[s_off..s_off + w]);
+            }
+        }
+    }
 }
 
 /// In-flight brush/eraser stroke targeting a layer's [`LayerMask`] via [`ActiveStrokeSession`].

@@ -1,6 +1,6 @@
 //! Sparse tile-backed 8-bit RGBA raster surface (`256x256` tiles, `0%` GUI).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use photon_cz_engine_ui::Rgba8;
@@ -234,49 +234,78 @@ impl TiledSurface {
     }
 
     /// Translates populated pixels by `(dx, dy)` and optionally clips to `clip` (post-shift coords).
+    /// Tight pixel bounding box covering all non-transparent pixels in this surface.
+    pub fn content_bounds(&self) -> Option<PixelRect> {
+        let side = TILE_SIZE as i32;
+        let mut rect = PixelRect::EMPTY;
+        for (&(tx, ty), tile) in &self.tiles {
+            let left = tx * side;
+            let top = ty * side;
+            for ly in 0..TILE_SIZE {
+                let row = &tile[ly * TILE_SIZE * 4..(ly + 1) * TILE_SIZE * 4];
+                if !row.as_chunks::<4>().0.iter().any(|p| p[3] != 0) {
+                    continue;
+                }
+                let wy = top + ly as i32;
+                let first = row.as_chunks::<4>().0.iter().position(|p| p[3] != 0);
+                let last = row.as_chunks::<4>().0.iter().rposition(|p| p[3] != 0);
+                if let (Some(lx0), Some(lx1)) = (first, last) {
+                    rect = rect.union(&PixelRect::new(left + lx0 as i32, wy, left + lx1 as i32 + 1, wy + 1));
+                }
+            }
+        }
+        (!rect.is_empty()).then_some(rect)
+    }
+
+    /// Translates all pixels by `(dx, dy)` via O(tiles) 2x2 tile-block blitting, optionally clipping to `clip`.
     pub fn translated(&self, dx: i32, dy: i32, clip: Option<PixelRect>) -> Self {
         if self.is_empty() {
             return Self::empty();
         }
+        if dx == 0 && dy == 0 && clip.is_none() {
+            return self.clone();
+        }
         let side = TILE_SIZE as i32;
-        if dx % side == 0 && dy % side == 0 && clip.is_none() {
-            let td_x = dx.div_euclid(side);
-            let td_y = dy.div_euclid(side);
+        let td_x = dx.div_euclid(side);
+        let td_y = dy.div_euclid(side);
+        let ox = dx.rem_euclid(side) as usize;
+        let oy = dy.rem_euclid(side) as usize;
+        if ox == 0 && oy == 0 && clip.is_none() {
             let tiles = self.tiles.iter().map(|(&(tx, ty), buf)| ((tx + td_x, ty + td_y), Arc::clone(buf))).collect();
             return Self { tiles };
         }
-        let mut out = Self::empty();
-        for (&(tx, ty), tile) in &self.tiles {
-            let left = tx * side + dx;
-            let top = ty * side + dy;
-            let tile_rect = PixelRect::new(left, top, left + side, top + side);
-            if let Some(bounds) = clip
-                && tile_rect.intersect(&bounds).is_empty()
-            {
-                continue;
-            }
-            for ly in 0..TILE_SIZE {
-                let wy = top + ly as i32;
-                if let Some(bounds) = clip
-                    && (wy < bounds.y0 || wy >= bounds.y1)
-                {
-                    continue;
-                }
-                for lx in 0..TILE_SIZE {
-                    let wx = left + lx as i32;
-                    if let Some(bounds) = clip
-                        && (wx < bounds.x0 || wx >= bounds.x1)
-                    {
-                        continue;
+
+        let mut dst_coords = BTreeSet::new();
+        for &(tx, ty) in self.tiles.keys() {
+            let x_span = if ox == 0 { 0..=0 } else { 0..=1 };
+            let y_span = if oy == 0 { 0..=0 } else { 0..=1 };
+            for dy_t in y_span {
+                for dx_t in x_span.clone() {
+                    let dtx = tx + td_x + dx_t;
+                    let dty = ty + td_y + dy_t;
+                    if let Some(b) = clip {
+                        let r = PixelRect::new(dtx * side, dty * side, (dtx + 1) * side, (dty + 1) * side);
+                        if r.intersect(&b).is_empty() {
+                            continue;
+                        }
                     }
-                    let off = (ly * TILE_SIZE + lx) * 4;
-                    if tile[off + 3] != 0 {
-                        out.write_pixel(wx, wy, [tile[off], tile[off + 1], tile[off + 2], tile[off + 3]]);
-                    }
+                    dst_coords.insert((dtx, dty));
                 }
             }
         }
-        out
+
+        let mut out = BTreeMap::new();
+        for (dtx, dty) in dst_coords {
+            let mut buf = vec![0u8; TILE_BYTES];
+            blit_shifted_tile(self, &mut buf, (dtx, dty), (td_x, td_y), (ox, oy));
+            if let Some(b) = clip {
+                mask_tile_to_clip(&mut buf, dtx * side, dty * side, b);
+            }
+            if buf.as_chunks::<4>().0.iter().any(|p| p[3] != 0) {
+                out.insert((dtx, dty), Arc::new(buf));
+            }
+        }
+        Self { tiles: out }
     }
 
     /// Reads tight RGBA8 pixels across `rect`, modulating alpha by `mask` when present.
@@ -398,6 +427,65 @@ fn fill_tile_rect(buf: &mut [u8], x0: usize, y0: usize, x1: usize, y1: usize, px
         let row_end = (y * TILE_SIZE + x1) * 4;
         for chunk in buf[row_start..row_end].as_chunks_mut::<4>().0 {
             chunk.copy_from_slice(&px);
+        }
+    }
+}
+
+fn blit_shifted_tile(
+    src: &TiledSurface,
+    dst: &mut [u8],
+    dst_tile: (i32, i32),
+    tile_delta: (i32, i32),
+    sub_off: (usize, usize),
+) {
+    let (dtx, dty) = dst_tile;
+    let (td_x, td_y) = tile_delta;
+    let (ox, oy) = sub_off;
+    let x_quads: [(i32, usize, usize, usize); 2] =
+        [(dtx - td_x - 1, TILE_SIZE - ox, 0, ox), (dtx - td_x, 0, ox, TILE_SIZE - ox)];
+    let y_quads: [(i32, usize, usize, usize); 2] =
+        [(dty - td_y - 1, TILE_SIZE - oy, 0, oy), (dty - td_y, 0, oy, TILE_SIZE - oy)];
+
+    for &(stx, sx, dx, w) in &x_quads {
+        if w == 0 {
+            continue;
+        }
+        for &(sty, sy, dy, h) in &y_quads {
+            if h == 0 {
+                continue;
+            }
+            let Some(st) = src.tile(stx, sty) else {
+                continue;
+            };
+            for r in 0..h {
+                let s_off = ((sy + r) * TILE_SIZE + sx) * 4;
+                let d_off = ((dy + r) * TILE_SIZE + dx) * 4;
+                dst[d_off..d_off + w * 4].copy_from_slice(&st[s_off..s_off + w * 4]);
+            }
+        }
+    }
+}
+
+fn mask_tile_to_clip(dst: &mut [u8], tile_left: i32, tile_top: i32, clip: PixelRect) {
+    let side = TILE_SIZE as i32;
+    let ix0 = (clip.x0 - tile_left).clamp(0, side) as usize;
+    let iy0 = (clip.y0 - tile_top).clamp(0, side) as usize;
+    let ix1 = (clip.x1 - tile_left).clamp(0, side) as usize;
+    let iy1 = (clip.y1 - tile_top).clamp(0, side) as usize;
+    if ix0 == 0 && iy0 == 0 && ix1 == TILE_SIZE && iy1 == TILE_SIZE {
+        return;
+    }
+    for ly in 0..TILE_SIZE {
+        let row_off = ly * TILE_SIZE * 4;
+        if ly < iy0 || ly >= iy1 {
+            dst[row_off..row_off + TILE_SIZE * 4].fill(0);
+        } else {
+            if ix0 > 0 {
+                dst[row_off..row_off + ix0 * 4].fill(0);
+            }
+            if ix1 < TILE_SIZE {
+                dst[row_off + ix1 * 4..row_off + TILE_SIZE * 4].fill(0);
+            }
         }
     }
 }

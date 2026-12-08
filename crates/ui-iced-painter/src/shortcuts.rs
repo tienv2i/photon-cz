@@ -198,8 +198,9 @@ impl PainterApp {
                 "key.escape.path_node",
                 CommandInvocation::new("painter.path.moveNodeCancel", serde_json::json!({})),
             );
-        } else if self.moving_layer {
+        } else if self.moving_layer || self.move_start_doc_pos.is_some() {
             self.moving_layer = false;
+            self.move_start_doc_pos = None;
             self.exec("key.escape.move", CommandInvocation::new("painter.layer.moveCancel", serde_json::json!({})));
         } else if !self.snapshot.pen_points.is_empty() {
             self.exec("key.escape.pen", CommandInvocation::new("painter.pen.cancel", serde_json::json!({})));

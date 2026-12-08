@@ -89,6 +89,30 @@ impl PixelRect {
         let y1 = self.y1.min(other.y1);
         if x1 <= x0 || y1 <= y0 { Self::EMPTY } else { Self::new(x0, y0, x1, y1) }
     }
+
+    pub const fn translate(self, dx: i32, dy: i32) -> Self {
+        if self.is_empty() {
+            return Self::EMPTY;
+        }
+        Self::new(
+            self.x0.saturating_add(dx),
+            self.y0.saturating_add(dy),
+            self.x1.saturating_add(dx),
+            self.y1.saturating_add(dy),
+        )
+    }
+
+    pub const fn inflate(self, pad: i32) -> Self {
+        if self.is_empty() {
+            return Self::EMPTY;
+        }
+        Self::new(
+            self.x0.saturating_sub(pad),
+            self.y0.saturating_sub(pad),
+            self.x1.saturating_add(pad),
+            self.y1.saturating_add(pad),
+        )
+    }
 }
 
 /// Anchor continuity kind for editable vector Bézier paths.
