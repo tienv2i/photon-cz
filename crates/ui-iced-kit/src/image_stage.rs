@@ -965,21 +965,27 @@ fn draw_selection_edge<Renderer: CoreRenderer>(
 ) {
     let dark = Color::from_rgba8(18, 20, 26, 0.92);
     let light = Color::from_rgba8(255, 255, 255, 0.96);
-    if m.is_rotated() {
-        let (x0, y0) = m.map(a);
-        let (x1, y1) = m.map(b);
+    let (x0, y0) = m.map(a);
+    let (x1, y1) = m.map(b);
+    let is_diagonal = (x1 - x0).abs() > 0.5 && (y1 - y0).abs() > 0.5;
+    if m.is_rotated() || is_diagonal {
         let dist = (x1 - x0).hypot(y1 - y0);
         let steps = (dist / 1.5).ceil().clamp(1.0, 512.0) as usize;
         for i in 0..=steps {
             let t = (i as f32) / (steps as f32);
             let (px, py) = (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+            if px < clip.x - 2.0
+                || py < clip.y - 2.0
+                || px > clip.x + clip.width + 2.0
+                || py > clip.y + clip.height + 2.0
+            {
+                continue;
+            }
             let on = ((t * dist / 5.0) as usize).is_multiple_of(2);
             dot(renderer, px, py, 1.5, if on { light } else { dark });
         }
         return;
     }
-    let (x0, y0) = m.map(a);
-    let (x1, y1) = m.map(b);
     let (x0, y0, x1, y1) = (x0.round(), y0.round(), x1.round(), y1.round());
     let horizontal = (y1 - y0).abs() <= (x1 - x0).abs();
     let thickness = 1.5_f32;

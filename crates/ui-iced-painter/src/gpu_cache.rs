@@ -5,17 +5,24 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use iced::widget::image::Handle;
+use photon_cz_engine::painter::RetouchState;
+use photon_cz_engine::painter::surface::TILE_SIZE;
+use photon_cz_engine::painter::transform::warp_src_point;
 use photon_cz_engine::{
-    ActiveTransformSession, BlendMode, ChannelMask, ChannelTarget, CompositeOutput, DIRTY_TILE_SIZE, DecodeBudget,
-    LayerKind, LayerNode, MipLevel, PainterDocument, PainterDocumentSlot, PainterState, PixelRect, SelectionMask,
-    TileRect, TransformMatrix, TransformResample, TransformTarget, alpha_display_signature, build_document_composite,
-    compose_channel_display_pixel, flatten_slice, update_composite_dirty_tiles, update_document_composite_incremental,
+    ActiveTransformSession, BlendMode, ChannelMask, ChannelTarget, CompositeOutput, DIRTY_TILE_SIZE, LayerKind,
+    LayerMask, LayerNode, MipLevel, PainterDocument, PainterDocumentSlot, PainterState, PixelRect, SelectionMask,
+    TileRect, TiledSurface, TransformMatrix, TransformResample, TransformTarget, TransformTargetKind, UiState,
+    alpha_display_signature, build_document_composite, compose_channel_display_pixel, flatten_slice,
+    update_composite_dirty_tiles, update_document_composite_incremental,
 };
 use photon_cz_ui_iced_kit::{LayerThumbMap, StageAnchorMarker, StageLayerQuad, StageTransformQuad, StageWarpGrid};
 
 use crate::SharedSession;
 use crate::components::workspace::TileHandleMap;
+use crate::options_snapshot::build_options_bar;
 use crate::snapshot::{PainterSnapshot, build_transform_overlay_snapshot, build_warp_overlay_spec};
+
+pub(crate) const MAX_LIVE_PREVIEW_EDGE: u32 = 2048;
 
 pub(crate) struct MoveGpuPreview {
     pub(crate) doc_id: u64,
@@ -30,6 +37,8 @@ pub(crate) struct MoveGpuPreview {
 pub(crate) struct TransformGpuPreview {
     pub(crate) doc_id: u64,
     pub(crate) layer_id: u64,
+    pub(crate) target_kind: TransformTargetKind,
+    pub(crate) src_bounds: [f64; 4],
     pub(crate) source_id: u64,
     pub(crate) below_overview: Handle,
     pub(crate) below_tiles: TileHandleMap,
@@ -67,6 +76,7 @@ pub(crate) struct CachedGpuDocument {
     pub(crate) channel_thumbs: LayerThumbMap,
     pub(crate) move_preview: Option<MoveGpuPreview>,
     pub(crate) transform_preview: Option<TransformGpuPreview>,
+    pub(crate) transform_sel_runs: Option<Vec<([f32; 2], [f32; 2])>>,
     mip_dirty: bool,
     thumbs_dirty: bool,
 }
@@ -97,16 +107,22 @@ pub(crate) fn sync_snapshot_with_cache(
             .filter(|ws| ws.last_dirty_doc_id == doc.id && ws.last_dirty_revision == doc.revision)
             .and_then(|ws| ws.last_dirty_rect);
 
+        let live_preview = ws_state.is_none_or(|ws| ws.transform_live_preview);
         let alpha_sig = alpha_display_signature(doc);
         let has_active_move = ws_state.is_some_and(|ws| ws.active_move.as_ref().is_some_and(|m| m.doc_id == doc.id));
         let active_transform = ws_state.and_then(|ws| ws.active_transform.as_ref().filter(|t| t.doc_id == doc.id));
         if !has_active_move && let Some(c) = gpu_cache.as_mut() {
             c.move_preview = None;
         }
-        if active_transform.is_none_or(|t| !t.deferred)
+        if (!live_preview || active_transform.is_none_or(|t| !t.deferred))
             && let Some(c) = gpu_cache.as_mut()
         {
             c.transform_preview = None;
+        }
+        if active_transform.is_none()
+            && let Some(c) = gpu_cache.as_mut()
+        {
+            c.transform_sel_runs = None;
         }
         let cache_hit = gpu_cache.as_ref().is_some_and(|c| {
             c.doc_id == doc.id
@@ -142,10 +158,15 @@ pub(crate) fn sync_snapshot_with_cache(
                 update_thumbs(c, doc);
             }
             if let Some(sess) = active_transform
+                && live_preview
                 && sess.deferred
                 && can_gpu_transform_preview(doc, sess)
             {
                 sync_transform_gpu_preview(c, doc, sess, &mut snap);
+                sync_transform_selection_edges(c, doc, sess, &mut snap);
+                snap.overview_width = c.overview_width;
+                snap.overview_height = c.overview_height;
+                snap.quick_mask_overlay = c.quick_mask_overlay.clone();
                 return snap;
             }
             let overview_handle = if doc.view_mirror_h {
@@ -163,6 +184,11 @@ pub(crate) fn sync_snapshot_with_cache(
             snap.overview_height = c.overview_height;
             snap.selection_outline = c.selection_outline.clone();
             snap.selection_edges_uv = c.selection_edges_uv.clone();
+            if let Some(sess) = active_transform
+                && sess.deferred
+            {
+                sync_transform_selection_edges(c, doc, sess, &mut snap);
+            }
             snap.quick_mask_overlay = c.quick_mask_overlay.clone();
         }
     } else {
@@ -194,6 +220,22 @@ pub(crate) fn sync_stroke_canvas_only(
         .and_then(|ws| ws.last_dirty_rect);
 
     let active_move = ws_state.and_then(|ws| ws.active_move.as_ref().filter(|mv| mv.doc_id == doc.id));
+    let active_transform = ws_state.and_then(|ws| ws.active_transform.as_ref().filter(|t| t.doc_id == doc.id));
+    if (active_move.is_some() || active_transform.is_some())
+        && let Some(ws) = ws_state
+    {
+        let ui = guard.slot::<UiState>().ok();
+        let tr = |k: &str| ui.map_or_else(|| k.to_string(), |u| u.i18n.tr(u.locale, k));
+        let retouch = guard.slot::<RetouchState>().cloned().unwrap_or_default();
+        snap.options_bar = build_options_bar(
+            ws,
+            &retouch,
+            snap.active_doc.as_ref(),
+            &docs.fonts.active_family,
+            docs.right_flyout.as_deref(),
+            &tr,
+        );
+    }
     if let Some(ws) = ws_state
         && let Some(mv) = active_move
     {
@@ -233,19 +275,34 @@ pub(crate) fn sync_stroke_canvas_only(
     if let Some(c) = gpu_cache.as_mut() {
         c.move_preview = None;
     }
-    if let Some(sess) = ws_state.and_then(|ws| ws.active_transform.as_ref().filter(|t| t.doc_id == doc.id)) {
+    if let Some(sess) = active_transform {
+        let live_preview = ws_state.is_none_or(|ws| ws.transform_live_preview);
         let zoom = doc.zoom_override.unwrap_or(snap.fit_zoom_hint).max(0.1);
         snap.transform_overlay = Some(build_transform_overlay_snapshot(sess, doc.size.width, doc.size.height, zoom));
         snap.warp_overlay = build_warp_overlay_spec(sess, doc.size.width, doc.size.height);
-        if sess.deferred && can_gpu_transform_preview(doc, sess) {
+        if live_preview && sess.deferred && can_gpu_transform_preview(doc, sess) {
             let c = gpu_cache.get_or_insert_with(|| build_cached_gpu_doc(doc, quick_mask_active));
             sync_transform_gpu_preview(c, doc, sess, snap);
+            sync_transform_selection_edges(c, doc, sess, snap);
+            c.revision = doc.revision;
+            return;
+        }
+        if !live_preview
+            && sess.deferred
+            && let Some(c) = gpu_cache.as_mut().filter(|c| c.doc_id == doc.id)
+        {
+            // Wireframe mode (`Live == false`): keep existing cached composite untouched and only update overlays.
+            c.transform_preview = None;
+            sync_transform_selection_edges(c, doc, sess, snap);
             c.revision = doc.revision;
             return;
         }
     }
     if let Some(c) = gpu_cache.as_mut() {
         c.transform_preview = None;
+        if active_transform.is_none() {
+            c.transform_sel_runs = None;
+        }
     }
     let alpha_sig = alpha_display_signature(doc);
     let already_fresh = gpu_cache.as_ref().is_some_and(|c| {
@@ -287,7 +344,13 @@ pub(crate) fn sync_stroke_canvas_only(
         } else {
             c.overview.clone()
         };
-        if ws_state.is_some_and(|ws| ws.active_float.as_ref().is_some_and(|f| f.doc_id == doc.id)) {
+        if let Some(sess) = active_transform
+            && sess.deferred
+        {
+            sync_transform_selection_edges(c, doc, sess, snap);
+        } else if active_transform.is_some()
+            || ws_state.is_some_and(|ws| ws.active_float.as_ref().is_some_and(|f| f.doc_id == doc.id))
+        {
             (c.selection_outline, c.selection_edges_uv) = selection_preview(doc);
             snap.selection_outline = c.selection_outline.clone();
             snap.selection_edges_uv = c.selection_edges_uv.clone();
@@ -524,6 +587,7 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
         channel_thumbs,
         move_preview: None,
         transform_preview: None,
+        transform_sel_runs: None,
         mip_dirty: false,
         thumbs_dirty: false,
     }
@@ -703,20 +767,66 @@ pub(crate) fn build_vector_overlay_uv(
     (lines, markers)
 }
 
+fn downsample_rgba_box2x(src: &[u8], w: u32, h: u32) -> (Vec<u8>, u32, u32) {
+    let nw = (w / 2).max(1);
+    let nh = (h / 2).max(1);
+    let expected = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+    let mut out = vec![0u8; (nw as usize).saturating_mul(nh as usize).saturating_mul(4)];
+    if w == 0 || h == 0 || src.len() < expected {
+        return (out, nw, nh);
+    }
+    let stride = w as usize;
+    let max_x = stride - 1;
+    let max_y = (h as usize) - 1;
+    for y in 0..nh as usize {
+        let sy0 = (y * 2).min(max_y);
+        let sy1 = (y * 2 + 1).min(max_y);
+        let row0 = sy0 * stride;
+        let row1 = sy1 * stride;
+        for x in 0..nw as usize {
+            let sx0 = (x * 2).min(max_x);
+            let sx1 = (x * 2 + 1).min(max_x);
+            let idxs = [(row0 + sx0) * 4, (row0 + sx1) * 4, (row1 + sx0) * 4, (row1 + sx1) * 4];
+            let mut sum_a: u32 = 0;
+            let mut sum_r: u32 = 0;
+            let mut sum_g: u32 = 0;
+            let mut sum_b: u32 = 0;
+            for i in idxs {
+                let a = u32::from(src[i + 3]);
+                sum_a += a;
+                sum_r += u32::from(src[i]) * a;
+                sum_g += u32::from(src[i + 1]) * a;
+                sum_b += u32::from(src[i + 2]) * a;
+            }
+            let dst = (y * nw as usize + x) * 4;
+            if let Some(denom) = std::num::NonZeroU32::new(sum_a) {
+                let half = denom.get() / 2;
+                out[dst] = ((sum_r + half) / denom).min(255) as u8;
+                out[dst + 1] = ((sum_g + half) / denom).min(255) as u8;
+                out[dst + 2] = ((sum_b + half) / denom).min(255) as u8;
+                out[dst + 3] = ((denom.get() + 2) / 4).min(255) as u8;
+            }
+        }
+    }
+    (out, nw, nh)
+}
+
+fn downsample_rgba_to_max_edge(mut rgba: Vec<u8>, mut w: u32, mut h: u32, max_edge: u32) -> (Vec<u8>, u32, u32) {
+    while (w > max_edge || h > max_edge) && (w >= 2 || h >= 2) {
+        let (next, nw, nh) = downsample_rgba_box2x(&rgba, w, h);
+        rgba = next;
+        w = nw;
+        h = nh;
+    }
+    (rgba, w, h)
+}
+
 fn can_gpu_layer_preview_base(doc: &PainterDocument, layer_id: u64) -> Option<usize> {
     if doc.view_mirror_h
         || doc.channel_mask != ChannelMask::all()
         || doc.is_editing_mask()
         || doc.channel_target != ChannelTarget::Composite
         || doc.alpha_channels.iter().any(|c| c.visible && c.spot.is_some())
-    {
-        return None;
-    }
-    let budget = DecodeBudget::default();
-    let total_bytes = u64::from(doc.size.width).saturating_mul(u64::from(doc.size.height)).saturating_mul(4);
-    if doc.size.width > budget.single_tex_max_edge
-        || doc.size.height > budget.single_tex_max_edge
-        || total_bytes > budget.single_tex_max_bytes
     {
         return None;
     }
@@ -745,20 +855,15 @@ pub(crate) fn can_gpu_move_preview(doc: &PainterDocument, layer_id: u64) -> bool
 pub(crate) fn can_gpu_transform_preview(doc: &PainterDocument, sess: &ActiveTransformSession) -> bool {
     let layer_id = match sess.target {
         TransformTarget::RasterLayer { layer_id, .. }
+        | TransformTarget::RasterSelection { layer_id, .. }
         | TransformTarget::VectorLayer { layer_id, .. }
         | TransformTarget::TextLayer { layer_id, .. } => layer_id,
-        TransformTarget::RasterSelection { .. } | TransformTarget::SelectionOnly { .. } => return false,
+        TransformTarget::SelectionOnly { .. } => return false,
     };
     let Some(idx) = can_gpu_layer_preview_base(doc, layer_id) else {
         return false;
     };
-    if doc.layers[idx].mask.as_ref().is_some_and(|m| m.enabled) {
-        return false;
-    }
-    let budget = DecodeBudget::default();
-    let rw = (sess.src_bounds[2].ceil() - sess.src_bounds[0].floor()).max(1.0) as u32;
-    let rh = (sess.src_bounds[3].ceil() - sess.src_bounds[1].floor()).max(1.0) as u32;
-    rw.saturating_add(2) <= budget.single_tex_max_edge && rh.saturating_add(2) <= budget.single_tex_max_edge
+    !doc.layers[idx].mask.as_ref().is_some_and(|m| m.enabled && !m.linked)
 }
 
 fn slice_non_empty_quads(
@@ -811,20 +916,38 @@ fn slice_non_empty_quads(
     (rects, uvs)
 }
 
-fn build_below_above_preview(doc: &PainterDocument, idx: usize) -> (Handle, TileHandleMap, Vec<StageLayerQuad>) {
+fn build_below_above_preview(
+    doc: &PainterDocument,
+    idx: usize,
+    cleared_base: Option<&TiledSurface>,
+) -> (Handle, TileHandleMap, Vec<StageLayerQuad>) {
     let w = doc.size.width.max(1);
     let h = doc.size.height.max(1);
-    let below_rgba = flatten_slice(doc.size, &doc.layers[..idx]);
-    let mut below_checker = vec![0u8; below_rgba.len()];
-    blend_checker_channel_region(doc, &below_rgba, w, h, PixelRect::from_size(doc.size), &mut below_checker);
-    let below_overview = make_sync_handle(w, h, &below_checker);
+    let below_rgba = if let Some(cleared) = cleared_base {
+        let mut layers = doc.layers[..=idx].to_vec();
+        layers[idx].kind = LayerKind::Raster(cleared.clone());
+        flatten_slice(doc.size, &layers)
+    } else {
+        flatten_slice(doc.size, &doc.layers[..idx])
+    };
+    let (below_ds, bw, bh) = downsample_rgba_to_max_edge(below_rgba, w, h, MAX_LIVE_PREVIEW_EDGE);
+    let mut below_checker = vec![0u8; below_ds.len()];
+    blend_checker_channel_region(
+        doc,
+        &below_ds,
+        bw,
+        bh,
+        PixelRect { x0: 0, y0: 0, x1: bw as i32, y1: bh as i32 },
+        &mut below_checker,
+    );
+    let below_overview = make_sync_handle(bw, bh, &below_checker);
     let mut below_tiles = BTreeMap::new();
-    if w > GPU_TILE_PX || h > GPU_TILE_PX {
-        let nx = w.div_ceil(GPU_TILE_PX);
-        let ny = h.div_ceil(GPU_TILE_PX);
+    if w <= MAX_LIVE_PREVIEW_EDGE && h <= MAX_LIVE_PREVIEW_EDGE && (bw > GPU_TILE_PX || bh > GPU_TILE_PX) {
+        let nx = bw.div_ceil(GPU_TILE_PX);
+        let ny = bh.div_ceil(GPU_TILE_PX);
         for ty in 0..ny {
             for tx in 0..nx {
-                if let Some(entry) = slice_gpu_tile(&below_checker, w, h, tx, ty) {
+                if let Some(entry) = slice_gpu_tile(&below_checker, bw, bh, tx, ty) {
                     below_tiles.insert((0, tx, ty), entry);
                 }
             }
@@ -832,7 +955,8 @@ fn build_below_above_preview(doc: &PainterDocument, idx: usize) -> (Handle, Tile
     }
     let above_quads = if doc.layers[idx + 1..].iter().any(|l| l.visible && l.opacity > 0.0) {
         let above_rgba = flatten_slice(doc.size, &doc.layers[idx + 1..]);
-        slice_non_empty_quads(&above_rgba, w, h, true).1
+        let (above_ds, aw, ah) = downsample_rgba_to_max_edge(above_rgba, w, h, MAX_LIVE_PREVIEW_EDGE);
+        slice_non_empty_quads(&above_ds, aw, ah, true).1
     } else {
         Vec::new()
     };
@@ -843,9 +967,20 @@ fn build_move_gpu_preview(doc: &PainterDocument, layer_id: u64) -> Option<MoveGp
     let idx = doc.layers.iter().position(|l| l.id == layer_id)?;
     let w = doc.size.width.max(1);
     let h = doc.size.height.max(1);
-    let (below_overview, below_tiles, above_quads) = build_below_above_preview(doc, idx);
+    let (below_overview, below_tiles, above_quads) = build_below_above_preview(doc, idx, None);
     let moving_rgba = flatten_slice(doc.size, &doc.layers[idx..=idx]);
-    let (moving_quads, _) = slice_non_empty_quads(&moving_rgba, w, h, false);
+    let (moving_ds, mw, mh) = downsample_rgba_to_max_edge(moving_rgba, w, h, MAX_LIVE_PREVIEW_EDGE);
+    let (mut moving_quads, _) = slice_non_empty_quads(&moving_ds, mw, mh, false);
+    if mw != w || mh != h {
+        let mw_u = u64::from(mw.max(1));
+        let mh_u = u64::from(mh.max(1));
+        for (rect, _) in &mut moving_quads {
+            rect.x0 = ((u64::from(rect.x0.max(0) as u32) * u64::from(w)) / mw_u) as i32;
+            rect.y0 = ((u64::from(rect.y0.max(0) as u32) * u64::from(h)) / mh_u) as i32;
+            rect.x1 = (u64::from(rect.x1.max(0) as u32) * u64::from(w)).div_ceil(mw_u) as i32;
+            rect.y1 = (u64::from(rect.y1.max(0) as u32) * u64::from(h)).div_ceil(mh_u) as i32;
+        }
+    }
     Some(MoveGpuPreview {
         doc_id: doc.id,
         layer_id,
@@ -857,18 +992,62 @@ fn build_move_gpu_preview(doc: &PainterDocument, layer_id: u64) -> Option<MoveGp
     })
 }
 
+fn bake_linked_mask_alpha(rgba: &mut [u8], rx0: i32, ry0: i32, rw: u32, rh: u32, mask: &LayerMask) {
+    if !mask.enabled || !mask.linked {
+        return;
+    }
+    if mask.tiles.is_empty() && !mask.inverted && mask.default_value == 255 && (mask.density - 1.0).abs() < 1e-4 {
+        return;
+    }
+    let side = TILE_SIZE as i32;
+    let inverted = mask.inverted;
+    let density = mask.density.clamp(0.0, 1.0);
+    let full_density = (density - 1.0).abs() < 1e-4;
+    let def = mask.default_value;
+    for y in 0..rh as i32 {
+        let wy = ry0 + y;
+        let ty = wy.div_euclid(side);
+        let ly = wy.rem_euclid(side) as usize;
+        let row_off = (y as usize) * (rw as usize);
+        let mut x = 0i32;
+        while x < rw as i32 {
+            let wx = rx0 + x;
+            let tx = wx.div_euclid(side);
+            let lx_start = wx.rem_euclid(side);
+            let chunk = (side - lx_start).min(rw as i32 - x);
+            let tile = mask.tiles.get(&(tx, ty)).map(|a| a.as_slice());
+            for dx in 0..chunk {
+                let raw = tile.map_or(def, |t| t[ly * TILE_SIZE + (lx_start + dx) as usize]);
+                let v = if inverted { 255 - raw } else { raw };
+                let ma = if full_density {
+                    v
+                } else {
+                    let hidden = f32::from(255 - v) * density;
+                    (255.0 - hidden).round().clamp(0.0, 255.0) as u8
+                };
+                let idx = (row_off + (x + dx) as usize) * 4 + 3;
+                rgba[idx] = ((u16::from(rgba[idx]) * u16::from(ma) + 127) / 255) as u8;
+            }
+            x += chunk;
+        }
+    }
+}
+
 static NEXT_TRANSFORM_SOURCE_ID: AtomicU64 = AtomicU64::new(1);
 
 fn build_transform_gpu_preview(doc: &PainterDocument, sess: &ActiveTransformSession) -> Option<TransformGpuPreview> {
-    let (layer_id, surf) = match &sess.target {
-        TransformTarget::RasterLayer { layer_id, base } => (*layer_id, base),
-        TransformTarget::VectorLayer { layer_id, base } => (*layer_id, &base.cache),
-        TransformTarget::TextLayer { layer_id, base } => (*layer_id, &base.cache),
-        TransformTarget::RasterSelection { .. } | TransformTarget::SelectionOnly { .. } => return None,
+    let (layer_id, surf, cleared_base) = match &sess.target {
+        TransformTarget::RasterLayer { layer_id, base } => (*layer_id, base, None),
+        TransformTarget::RasterSelection { layer_id, cleared_base, floating, .. } => {
+            (*layer_id, floating, Some(cleared_base))
+        }
+        TransformTarget::VectorLayer { layer_id, base } => (*layer_id, &base.cache, None),
+        TransformTarget::TextLayer { layer_id, base } => (*layer_id, &base.cache, None),
+        TransformTarget::SelectionOnly { .. } => return None,
     };
     let idx = doc.layers.iter().position(|l| l.id == layer_id)?;
     let layer = &doc.layers[idx];
-    let (below_overview, below_tiles, above_quads) = build_below_above_preview(doc, idx);
+    let (below_overview, below_tiles, above_quads) = build_below_above_preview(doc, idx, cleared_base);
 
     let rx0 = sess.src_bounds[0].floor() as i32;
     let ry0 = sess.src_bounds[1].floor() as i32;
@@ -876,30 +1055,38 @@ fn build_transform_gpu_preview(doc: &PainterDocument, sess: &ActiveTransformSess
     let ry1 = sess.src_bounds[3].ceil().max(f64::from(ry0 + 1)) as i32;
     let rw = (rx1 - rx0).max(1) as u32;
     let rh = (ry1 - ry0).max(1) as u32;
-    let raw = surf.copy_rect_rgba8(PixelRect::new(rx0, ry0, rx1, ry1), None);
-    let pw = rw + 2;
-    let ph = rh + 2;
+    let mut raw = surf.copy_rect_rgba8(PixelRect::new(rx0, ry0, rx1, ry1), None);
+    if let Some(mask) = layer.mask.as_ref() {
+        bake_linked_mask_alpha(&mut raw, rx0, ry0, rw, rh, mask);
+    }
+    let (moving_ds, dw, dh) = downsample_rgba_to_max_edge(raw, rw, rh, MAX_LIVE_PREVIEW_EDGE);
+    let pw = dw + 2;
+    let ph = dh + 2;
     let mut padded = vec![0u8; (pw as usize).saturating_mul(ph as usize).saturating_mul(4)];
-    let src_row_bytes = (rw as usize) * 4;
+    let src_row_bytes = (dw as usize) * 4;
     let dst_stride = (pw as usize) * 4;
-    for y in 0..rh as usize {
+    for y in 0..dh as usize {
         let src_off = y * src_row_bytes;
         let dst_off = (y + 1) * dst_stride + 4;
-        padded[dst_off..dst_off + src_row_bytes].copy_from_slice(&raw[src_off..src_off + src_row_bytes]);
+        padded[dst_off..dst_off + src_row_bytes].copy_from_slice(&moving_ds[src_off..src_off + src_row_bytes]);
     }
+    let sx = f64::from(dw) / f64::from(rw);
+    let sy = f64::from(dh) / f64::from(rh);
     let pw_f = pw as f32;
     let ph_f = ph as f32;
     let tex_uv_rect = [
-        (1.0 + (sess.src_bounds[0] - f64::from(rx0)) as f32) / pw_f,
-        (1.0 + (sess.src_bounds[1] - f64::from(ry0)) as f32) / ph_f,
-        (1.0 + (sess.src_bounds[2] - f64::from(rx0)) as f32) / pw_f,
-        (1.0 + (sess.src_bounds[3] - f64::from(ry0)) as f32) / ph_f,
+        (1.0 + (sess.src_bounds[0] - f64::from(rx0)) * sx) as f32 / pw_f,
+        (1.0 + (sess.src_bounds[1] - f64::from(ry0)) * sy) as f32 / ph_f,
+        (1.0 + (sess.src_bounds[2] - f64::from(rx0)) * sx) as f32 / pw_f,
+        (1.0 + (sess.src_bounds[3] - f64::from(ry0)) * sy) as f32 / ph_f,
     ];
     let corners_uv = transform_corners_uv(doc, sess);
     let warp_grid = build_warp_grid(doc, sess);
     Some(TransformGpuPreview {
         doc_id: doc.id,
         layer_id,
+        target_kind: sess.target.kind(),
+        src_bounds: sess.src_bounds,
         source_id: NEXT_TRANSFORM_SOURCE_ID.fetch_add(1, Ordering::Relaxed),
         below_overview,
         below_tiles,
@@ -958,7 +1145,10 @@ fn sync_transform_gpu_preview(
     snap: &mut PainterSnapshot,
 ) {
     let layer_id = sess.target.layer_id().unwrap_or(0);
-    let needs_build = c.transform_preview.as_ref().is_none_or(|tp| tp.doc_id != doc.id || tp.layer_id != layer_id);
+    let kind = sess.target.kind();
+    let needs_build = c.transform_preview.as_ref().is_none_or(|tp| {
+        tp.doc_id != doc.id || tp.layer_id != layer_id || tp.target_kind != kind || tp.src_bounds != sess.src_bounds
+    });
     if needs_build {
         c.transform_preview = build_transform_gpu_preview(doc, sess);
     }
@@ -968,6 +1158,58 @@ fn sync_transform_gpu_preview(
         tp.nearest = sess.params.resample == TransformResample::Nearest;
         snap.overview_handle = Some(tp.below_overview.clone());
     }
+}
+
+fn sync_transform_selection_edges(
+    c: &mut CachedGpuDocument,
+    doc: &PainterDocument,
+    sess: &ActiveTransformSession,
+    snap: &mut PainterSnapshot,
+) {
+    let base_sel = match &sess.target {
+        TransformTarget::RasterSelection { start_selection, .. } => Some(start_selection),
+        TransformTarget::SelectionOnly { base } => Some(base),
+        _ => None,
+    };
+    let Some(sel) = base_sel else {
+        snap.selection_edges_uv = c.selection_edges_uv.clone();
+        snap.selection_outline = c.selection_outline.clone();
+        return;
+    };
+    let runs = c.transform_sel_runs.get_or_insert_with(|| sel.extract_outline_runs(doc.size).unwrap_or_default());
+    if runs.is_empty() {
+        snap.selection_edges_uv.clear();
+        snap.selection_outline = c.selection_outline.clone();
+        return;
+    }
+    let matrix = sess.effective_matrix().unwrap_or_else(|| TransformMatrix::Affine(sess.params.to_affine()));
+    let warp = sess.params.warp_mesh.as_ref();
+    let dw = f64::from(doc.size.width.max(1));
+    let dh = f64::from(doc.size.height.max(1));
+    let map_pt = |pt: [f64; 2]| {
+        let mapped = warp_src_point(sess.src_bounds, matrix, warp, pt).unwrap_or(pt);
+        [(mapped[0] / dw) as f32, (mapped[1] / dh) as f32]
+    };
+    let mut out = Vec::with_capacity(runs.len());
+    for &(a, b) in runs.iter() {
+        let pa = [f64::from(a[0]), f64::from(a[1])];
+        let pb = [f64::from(b[0]), f64::from(b[1])];
+        if warp.is_some() {
+            let len = (pb[0] - pa[0]).hypot(pb[1] - pa[1]);
+            let steps = (len / 24.0).ceil().clamp(1.0, 16.0) as usize;
+            let mut prev = map_pt(pa);
+            for i in 1..=steps {
+                let t = (i as f64) / (steps as f64);
+                let cur = map_pt([pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t]);
+                out.push((prev, cur));
+                prev = cur;
+            }
+        } else {
+            out.push((map_pt(pa), map_pt(pb)));
+        }
+    }
+    snap.selection_edges_uv = out;
+    snap.selection_outline = None;
 }
 
 impl CachedGpuDocument {

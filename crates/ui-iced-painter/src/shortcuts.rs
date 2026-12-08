@@ -102,6 +102,7 @@ impl PainterApp {
                 keyboard::key::Named::Enter => {
                     if self.snapshot.transform_overlay.is_some() {
                         self.transform_drag = None;
+                        self.transform_interactive_cpu = false;
                         self.exec(
                             "transform.commit",
                             CommandInvocation::new("painter.transform.commit", serde_json::json!({})),
@@ -203,6 +204,7 @@ impl PainterApp {
     fn handle_escape_shortcut(&mut self) {
         if self.snapshot.transform_overlay.is_some() {
             self.transform_drag = None;
+            self.transform_interactive_cpu = false;
             self.exec(
                 "key.escape.transform",
                 CommandInvocation::new("painter.transform.cancel", serde_json::json!({})),

@@ -336,6 +336,7 @@ impl PainterSnapshot {
                 move_auto_select: ws.move_auto_select,
                 move_group_target: ws.move_auto_target.id() == "group",
                 move_show_transform: ws.move_show_transform,
+                transform_live_preview: ws.transform_live_preview,
                 has_floating_selection: ws.active_float.as_ref().is_some_and(|f| Some(f.doc_id) == docs.active_id),
                 can_distribute: active_doc.as_ref().is_some_and(|doc| doc.move_layer_count >= 2),
                 has_doc: doc_visible,
@@ -690,6 +691,7 @@ impl PainterSnapshot {
             let zoom = f64::from(self.fit_zoom_hint).max(0.1);
             let rot_offset = (24.0 / zoom).clamp(12.0, 96.0);
             let rotate_doc = sess.rotation_handle_pos(rot_offset);
+            overlay.rotate_doc = rotate_doc;
             overlay.overlay_uv.rotate_handle_uv =
                 [(rotate_doc[0] / f64::from(w)) as f32, (rotate_doc[1] / f64::from(h)) as f32];
         }

@@ -128,6 +128,7 @@ struct PainterApp {
     move_start_doc_pos: Option<[f64; 2]>,
     editing_path_node: bool,
     transform_drag: Option<input::TransformDragState>,
+    transform_interactive_cpu: bool,
     dragging_guide: Option<bool>,
     drag_box: Option<(PainterTool, [f64; 2], [f64; 2])>,
     lasso_pts: Vec<[f64; 2]>,
@@ -203,6 +204,7 @@ impl PainterApp {
             move_start_doc_pos: None,
             editing_path_node: false,
             transform_drag: None,
+            transform_interactive_cpu: false,
             dragging_guide: None,
             drag_box: None,
             lasso_pts: Vec::new(),
@@ -2148,5 +2150,283 @@ mod tests {
         assert!(app.snapshot.splash_open);
         assert!(out_path.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn fill_active_test_rect(
+        session: &crate::SharedSession,
+        rect: photon_cz_engine::PixelRect,
+        color: photon_cz_engine::Rgba8,
+    ) {
+        if let Ok(mut guard) = session.lock()
+            && let Ok(docs) = guard.slot_mut::<PainterDocumentSlot>()
+            && let Some(doc) = docs.active_doc_mut()
+            && let Some(lid) = doc.active_layer_id
+            && let Some(layer) = doc.layer_mut(lid)
+        {
+            layer.kind = photon_cz_engine::LayerKind::Raster(photon_cz_engine::TiledSurface::solid_rect(rect, color));
+            doc.touch();
+        }
+    }
+
+    #[test]
+    fn raster_selection_gpu_transform_preview_and_live_options_work_on_1083x1452() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_engine::{LayerKind, PainterState, PixelRect, Rgba8, TransformTargetKind};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_cz_ui_kit::OptionControlSpec;
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 1083, "height": 1452 })));
+        fill_active_test_rect(&session, PixelRect::new(0, 0, 1083, 1452), Rgba8::rgb(40, 120, 210));
+        app.refresh_snapshot();
+        let unmasked_ov_id = app.gpu_cache.as_ref().map(|c| c.overview.id());
+
+        app.exec(
+            "sel.rect",
+            CommandInvocation::new("painter.select.rect", json!({ "x0": 200, "y0": 200, "x1": 800, "y1": 1000 })),
+        );
+        app.exec("tx.begin", CommandInvocation::new("painter.transform.begin", json!({})));
+        let top_handle = app.snapshot.transform_overlay.map(|o| o.handles_doc[1]).unwrap_or([0.0, 0.0]);
+        assert!((top_handle[1] - 200.0).abs() < 1e-4);
+
+        // Drag top edge down by +200px (800px -> 600px height = 75%).
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: top_handle,
+            stage_pos: Point::new(100.0, 100.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [top_handle[0], top_handle[1] + 200.0],
+            stage_pos: Point::new(100.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+
+        let is_deferred = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterState>().ok().and_then(|ws| ws.active_transform.as_ref().map(|t| t.deferred)))
+            .unwrap_or(false);
+        assert!(is_deferred);
+        assert!(app.gpu_cache.as_ref().is_some_and(|c| {
+            c.transform_preview.as_ref().is_some_and(|tp| {
+                tp.target_kind == TransformTargetKind::RasterSelection
+                    && Some(tp.below_overview.id()) != unmasked_ov_id
+                    && tp.moving_width == 602
+                    && tp.moving_height == 802
+            })
+        }));
+
+        // Toolbar `H` scrubber reflects < 100% (75%) live mid-drag!
+        let scale_y_val = app.snapshot.options_bar.controls.iter().find_map(|c| match c {
+            OptionControlSpec::Scrubber { id, value, .. } if id == "transform.scale_y" => Some(*value),
+            _ => None,
+        });
+        assert!(scale_y_val.is_some_and(|v| (v - 0.75).abs() < 1e-3), "scale_y={scale_y_val:?}");
+
+        // Selection outline edges moved down to y=400 (UV ~ 400/1452).
+        let min_sel_v =
+            app.snapshot.selection_edges_uv.iter().map(|(a, b)| a[1].min(b[1])).fold(f32::INFINITY, f32::min);
+        assert!((min_sel_v - (400.0 / 1452.0)).abs() < 1e-3, "min_sel_v={min_sel_v}");
+
+        // Release + commit flushes exact resized pixels (top cutout transparent, bottom kept).
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [top_handle[0], top_handle[1] + 200.0],
+            stage_pos: Point::new(100.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        app.exec("tx.commit", CommandInvocation::new("painter.transform.commit", json!({})));
+        if let Ok(guard) = session.lock()
+            && let Ok(docs) = guard.slot::<PainterDocumentSlot>()
+            && let Some(doc) = docs.active_doc()
+            && let Some(layer) = doc.active_layer()
+            && let LayerKind::Raster(surf) = &layer.kind
+        {
+            assert_eq!(surf.read_pixel(500, 250)[3], 0);
+            assert_eq!(surf.read_pixel(500, 700), [40, 120, 210, 255]);
+        }
+    }
+
+    #[test]
+    fn large_4k_plus_image_uses_2k_proxy_for_gpu_transform_preview() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_engine::{PainterState, PixelRect, Rgba8};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 5000, "height": 4000 })));
+        fill_active_test_rect(&session, PixelRect::new(0, 0, 5000, 4000), Rgba8::rgb(20, 180, 90));
+        app.exec("tx.begin", CommandInvocation::new("painter.transform.begin", json!({})));
+        let can_gpu = session
+            .lock()
+            .ok()
+            .and_then(|g| {
+                let doc = g.slot::<PainterDocumentSlot>().ok()?.active_doc()?;
+                let sess = g.slot::<PainterState>().ok()?.active_transform.as_ref()?;
+                Some(crate::gpu_cache::can_gpu_transform_preview(doc, sess))
+            })
+            .unwrap_or(false);
+        assert!(can_gpu);
+
+        let right_handle = app.snapshot.transform_overlay.map(|o| o.handles_doc[3]).unwrap_or([0.0, 0.0]);
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: right_handle,
+            stage_pos: Point::new(500.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [right_handle[0] - 500.0, right_handle[1]],
+            stage_pos: Point::new(450.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+
+        let is_deferred = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterState>().ok().and_then(|ws| ws.active_transform.as_ref().map(|t| t.deferred)))
+            .unwrap_or(false);
+        assert!(is_deferred);
+        assert!(app.gpu_cache.as_ref().is_some_and(|c| {
+            c.transform_preview
+                .as_ref()
+                .is_some_and(|tp| tp.moving_width <= 2050 && tp.moving_height <= 2050 && tp.below_tiles.is_empty())
+        }));
+    }
+
+    #[test]
+    fn masked_layer_gpu_transform_preview_bakes_linked_mask() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_engine::{PixelRect, Rgba8};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 })));
+        fill_active_test_rect(&session, PixelRect::new(0, 0, 128, 128), Rgba8::rgb(220, 60, 60));
+        // Reveal only right half [64..128, 0..128] via linked layer mask.
+        app.exec(
+            "sel.half",
+            CommandInvocation::new("painter.select.rect", json!({ "x0": 64, "y0": 0, "x1": 128, "y1": 128 })),
+        );
+        app.exec("mask.add", CommandInvocation::new("painter.mask.fromSelection", json!({})));
+        app.exec("mask.target", CommandInvocation::new("painter.mask.setTarget", json!({ "target": "content" })));
+        app.exec("sel.clear", CommandInvocation::new("painter.select.deselect", json!({})));
+
+        app.exec("tx.begin", CommandInvocation::new("painter.transform.begin", json!({})));
+        let right_handle = app.snapshot.transform_overlay.map(|o| o.handles_doc[3]).unwrap_or([0.0, 0.0]);
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: right_handle,
+            stage_pos: Point::new(100.0, 100.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [right_handle[0] - 16.0, right_handle[1]],
+            stage_pos: Point::new(84.0, 100.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+
+        let mask_baked = app.gpu_cache.as_ref().is_some_and(|c| {
+            c.transform_preview.as_ref().is_some_and(|tp| {
+                // Padded by 1px border: pixel (10, 10) is inside masked-out left half, (100, 10) is revealed.
+                let w = tp.moving_width as usize;
+                let left_a = tp.moving_rgba[(11 * w + 11) * 4 + 3];
+                let right_a = tp.moving_rgba[(11 * w + 101) * 4 + 3];
+                left_a == 0 && right_a == 255
+            })
+        });
+        assert!(mask_baked);
+    }
+
+    #[test]
+    fn live_toggle_wireframe_mode_and_scrubber_preview_commit_work() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_engine::{PainterState, PixelRect, Rgba8};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_cz_ui_kit::OptionControlSpec;
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 })));
+        fill_active_test_rect(&session, PixelRect::new(20, 20, 100, 100), Rgba8::rgb(80, 160, 240));
+        app.exec("tx.begin", CommandInvocation::new("painter.transform.begin", json!({})));
+
+        // Verify `transform.live_preview` toggle and `preview_on_drag` on transform scrubbers.
+        assert!(app.snapshot.options_bar.controls.iter().any(|c| matches!(
+            c,
+            OptionControlSpec::Toggle { id, checked: true, .. } if id == "transform.live_preview"
+        )));
+        assert!(app.snapshot.options_bar.controls.iter().any(|c| matches!(
+            c,
+            OptionControlSpec::Scrubber { id, preview_on_drag: true, .. } if id == "transform.scale_x"
+        )));
+
+        // Disable Live Preview -> wireframe mode (`transform_preview` stays None during drag).
+        let _ = app.handle_studio_event(StudioEvent::RunCommand {
+            command_id: "painter.transform.setLive".to_string(),
+            params: json!({ "enabled": false }),
+        });
+        let right_handle = app.snapshot.transform_overlay.map(|o| o.handles_doc[3]).unwrap_or([0.0, 0.0]);
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: right_handle,
+            stage_pos: Point::new(100.0, 100.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [right_handle[0] - 20.0, right_handle[1]],
+            stage_pos: Point::new(80.0, 100.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let is_deferred = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterState>().ok().and_then(|ws| ws.active_transform.as_ref().map(|t| t.deferred)))
+            .unwrap_or(false);
+        assert!(is_deferred);
+        assert!(app.snapshot.transform_overlay.is_some());
+        assert!(app.gpu_cache.as_ref().is_some_and(|c| c.transform_preview.is_none()));
+
+        // Toggling Live Preview back on while deferred immediately activates GPU preview!
+        let _ = app.handle_studio_event(StudioEvent::RunCommand {
+            command_id: "painter.transform.setLive".to_string(),
+            params: json!({ "enabled": true }),
+        });
+        assert!(app.gpu_cache.as_ref().is_some_and(|c| c.transform_preview.is_some()));
+
+        // Release flushes CPU resample.
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [right_handle[0] - 20.0, right_handle[1]],
+            stage_pos: Point::new(80.0, 100.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert!(app.gpu_cache.as_ref().is_some_and(|c| c.transform_preview.is_none()));
+
+        // Scrubber preview tick routes via exec_stroke_move (GPU preview) and release commits!
+        let _ = app.handle_studio_event(StudioEvent::RunCommand {
+            command_id: "painter.transform.update".to_string(),
+            params: json!({ "scale_x": 0.5, "preview": true }),
+        });
+        assert!(app.gpu_cache.as_ref().is_some_and(|c| c.transform_preview.is_some()));
+        let sx_live = app.snapshot.options_bar.controls.iter().find_map(|c| match c {
+            OptionControlSpec::Scrubber { id, value, .. } if id == "transform.scale_x" => Some(*value),
+            _ => None,
+        });
+        assert!(sx_live.is_some_and(|v| (v - 0.5).abs() < 1e-4));
+
+        let _ = app.handle_studio_event(StudioEvent::RunCommand {
+            command_id: "painter.transform.update".to_string(),
+            params: json!({ "preview": false }),
+        });
+        assert!(app.gpu_cache.as_ref().is_some_and(|c| c.transform_preview.is_none()));
     }
 }

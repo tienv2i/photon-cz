@@ -92,6 +92,7 @@ impl PainterApp {
                     }
                     if self.snapshot.transform_overlay.is_some() {
                         self.transform_drag = None;
+                        self.transform_interactive_cpu = false;
                         self.exec(
                             "transform.commit",
                             CommandInvocation::new("painter.transform.commit", serde_json::json!({})),
@@ -124,6 +125,7 @@ impl PainterApp {
                     }
                     if self.snapshot.transform_overlay.is_some() {
                         self.transform_drag = None;
+                        self.transform_interactive_cpu = false;
                         self.exec(
                             "transform.cancel",
                             CommandInvocation::new("painter.transform.cancel", serde_json::json!({})),
@@ -140,6 +142,41 @@ impl PainterApp {
                     return Task::none();
                 }
                 let mut params = params;
+                if command_id == "painter.transform.update"
+                    && params.get("preview").and_then(serde_json::Value::as_bool) == Some(true)
+                {
+                    let (live, gpu_ok) = self.transform_preview_mode();
+                    if live
+                        && !gpu_ok
+                        && let Some(obj) = params.as_object_mut()
+                    {
+                        obj.insert("preview".to_string(), serde_json::json!(false));
+                        obj.insert("interactive".to_string(), serde_json::json!(true));
+                    }
+                    self.exec_stroke_move("menu.or.bar", CommandInvocation::new(command_id, params));
+                    return Task::none();
+                }
+                if command_id == "painter.transform.setLive" {
+                    self.exec("menu.or.bar", CommandInvocation::new(command_id, params));
+                    let (live, gpu_ok) = self.transform_preview_mode();
+                    let deferred = self
+                        .session
+                        .lock()
+                        .ok()
+                        .and_then(|g| {
+                            g.slot::<photon_cz_engine::PainterState>()
+                                .ok()
+                                .and_then(|ws| ws.active_transform.as_ref().map(|t| t.deferred))
+                        })
+                        .unwrap_or(false);
+                    if live && !gpu_ok && deferred {
+                        self.exec(
+                            "transform.live.flush",
+                            CommandInvocation::new("painter.transform.update", serde_json::json!({ "preview": false })),
+                        );
+                    }
+                    return Task::none();
+                }
                 if command_id == "painter.select.options.set"
                     && let Some(obj) = params.as_object_mut()
                     && let Some(tol) = obj.get("tolerance").and_then(serde_json::Value::as_f64)

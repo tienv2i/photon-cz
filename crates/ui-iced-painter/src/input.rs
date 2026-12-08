@@ -519,14 +519,16 @@ impl PainterApp {
         self.rotating_view = false;
         self.eyedropping = false;
         if btn == mouse::Button::Left && self.transform_drag.take().is_some() {
-            let needs_flush = self
-                .session
-                .lock()
-                .ok()
-                .and_then(|g| {
-                    g.slot::<PainterState>().ok().and_then(|ws| ws.active_transform.as_ref().map(|t| t.deferred))
-                })
-                .unwrap_or(false);
+            let needs_flush = self.transform_interactive_cpu
+                || self
+                    .session
+                    .lock()
+                    .ok()
+                    .and_then(|g| {
+                        g.slot::<PainterState>().ok().and_then(|ws| ws.active_transform.as_ref().map(|t| t.deferred))
+                    })
+                    .unwrap_or(false);
+            self.transform_interactive_cpu = false;
             if needs_flush {
                 self.exec(
                     "canvas.transform.flush",
@@ -754,6 +756,24 @@ impl PainterApp {
         true
     }
 
+    pub(crate) fn transform_preview_mode(&self) -> (bool, bool) {
+        let Ok(guard) = self.session.lock() else {
+            return (true, false);
+        };
+        let Ok(docs) = guard.slot::<PainterDocumentSlot>() else {
+            return (true, false);
+        };
+        let Ok(ws) = guard.slot::<PainterState>() else {
+            return (true, false);
+        };
+        let live = ws.transform_live_preview;
+        let gpu_ok = docs
+            .active_doc()
+            .zip(ws.active_transform.as_ref())
+            .is_some_and(|(doc, sess)| sess.doc_id == doc.id && crate::gpu_cache::can_gpu_transform_preview(doc, sess));
+        (live, gpu_ok)
+    }
+
     pub(crate) fn step_transform_drag(&mut self, drag: TransformDragState, cur_doc_pos: [f64; 2]) {
         if let Some(mut params) = compute_transform_drag_params(
             drag,
@@ -762,8 +782,15 @@ impl PainterApp {
             self.modifiers.alt(),
             self.modifiers.command(),
         ) {
+            let (live, gpu_ok) = self.transform_preview_mode();
             if let Some(obj) = params.as_object_mut() {
-                obj.insert("preview".to_string(), serde_json::json!(true));
+                if !live || gpu_ok {
+                    obj.insert("preview".to_string(), serde_json::json!(true));
+                } else {
+                    obj.insert("preview".to_string(), serde_json::json!(false));
+                    obj.insert("interactive".to_string(), serde_json::json!(true));
+                    self.transform_interactive_cpu = true;
+                }
             }
             self.exec_stroke_move(
                 "canvas.transform.update",

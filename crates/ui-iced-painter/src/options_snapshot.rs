@@ -22,7 +22,7 @@ pub(crate) fn build_options_bar(
     if let Some(sess) = ws.active_transform.as_ref()
         && doc.is_some_and(|d| d.id == sess.doc_id)
     {
-        return build_transform_options_bar(sess, tr);
+        return build_transform_options_bar(ws, sess, tr);
     }
     let has_vector = doc.is_some_and(|d| d.has_vector_layer);
     let can_rasterize = doc.is_some_and(|d| d.can_rasterize);
@@ -413,6 +413,7 @@ fn brush_scrubber(
         width,
         command_id: "painter.brush.set".to_string(),
         param_key: param_key.to_string(),
+        preview_on_drag: false,
         enabled: true,
     }
 }
@@ -562,6 +563,7 @@ fn build_brush_options(
             command_id: "painter.symmetry.set".to_string(),
             param_key: "segments".to_string(),
             tooltip: tr("painter.symmetry.radial"),
+            preview_on_drag: false,
             enabled: has_doc,
         });
     }
@@ -600,6 +602,7 @@ fn transform_scrubber(
         width,
         command_id: "painter.transform.update".to_string(),
         param_key: param_key.to_string(),
+        preview_on_drag: true,
         enabled: true,
     }
 }
@@ -639,6 +642,7 @@ fn append_warp_transform_controls(
         width: 118.0,
         command_id: "painter.transform.update".to_string(),
         param_key: "warp_bend".to_string(),
+        preview_on_drag: true,
         enabled: warp_style != WarpStyle::Custom,
     });
 }
@@ -740,7 +744,11 @@ fn append_affine_transform_controls(
     ));
 }
 
-fn build_transform_options_bar(sess: &ActiveTransformSession, tr: &dyn Fn(&str) -> String) -> OptionsBarSpec {
+fn build_transform_options_bar(
+    ws: &PainterState,
+    sess: &ActiveTransformSession,
+    tr: &dyn Fn(&str) -> String,
+) -> OptionsBarSpec {
     let p = sess.params;
     let mode_buttons = [
         (TransformMode::FreeTransform, IconId::FreeTransform, "painter.transform.mode.free_transform"),
@@ -813,6 +821,15 @@ fn build_transform_options_bar(sess: &ActiveTransformSession, tr: &dyn Fn(&str) 
         params: json!({ "reset": true }),
         active: false,
         enabled: !p.is_identity() || p.has_warp(),
+    });
+    controls.push(OptionControlSpec::Divider);
+    controls.push(OptionControlSpec::Toggle {
+        id: "transform.live_preview".to_string(),
+        label: tr("painter.transform.live_preview"),
+        command_id: "painter.transform.setLive".to_string(),
+        params: json!({ "enabled": !ws.transform_live_preview }),
+        checked: ws.transform_live_preview,
+        enabled: true,
     });
 
     let active_icon = match p.mode {

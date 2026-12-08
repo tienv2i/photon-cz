@@ -482,6 +482,12 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.transform.bilinear", "Bilinear", "Bilinear"),
     ("painter.transform.bicubic", "Bicubic", "Bicubic"),
     ("painter.transform.reset", "Reset", "Đặt lại"),
+    ("painter.transform.live_preview", "Live", "Trực tiếp"),
+    (
+        "painter.transform.live_preview_tip",
+        "Preview transformed pixels live while dragging",
+        "Xem trước trực tiếp khi đang kéo biến đổi",
+    ),
     ("painter.transform.commit", "Commit", "Áp dụng"),
     ("painter.transform.cancel", "Cancel", "Hủy"),
     // Step 3.2: Full Layer Management

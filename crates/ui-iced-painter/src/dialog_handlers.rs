@@ -351,6 +351,8 @@ impl PainterApp {
             self.moving_selection_float = false;
             self.move_float_copy = false;
             self.temp_move_cmd = false;
+            self.transform_drag = None;
+            self.transform_interactive_cpu = false;
             if self.drag_box.is_some_and(|(tool, _, _)| tool == photon_cz_engine::PainterTool::Move) {
                 self.drag_box = None;
             }

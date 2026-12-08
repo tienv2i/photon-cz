@@ -408,6 +408,7 @@ mod tests {
             src_bounds: [100.0, 100.0, 200.0, 200.0],
             params,
             deferred: false,
+            last_applied_bounds: None,
         }
     }
 
