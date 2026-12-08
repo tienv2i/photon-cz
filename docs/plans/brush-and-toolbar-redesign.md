@@ -35,17 +35,27 @@
   - Fix `on_stage_release` button matching; fix `draw_brush_cursor` (`mirror_h`, retouch tools, hide on pan/zoom, smooth stroke ring).
 - **DoD**: Headless tests + `cargo xtask ci` green → **Commit Wave 1**.
 
-## Wave 2 — Options Toolbar Redesign (`L4`, `L5`, `L6`)
+## Wave 2 — Options Toolbar, Chrome De-cluttering & Button/Menu Standardization (`L4`, `L5`, `L6`)
 
-- **Shared `L4`/`L5` controls (`crates/ui-kit/src/studio.rs`, `crates/ui-iced-kit/src/studio.rs`)**:
-  - Add `CompactScrubber` (`24px` height, `82–96px` width, horizontal drag + click-to-type + subtle progress track, respects `enabled: false`).
+- **Button & Disabled State Standardization (`crates/ui-kit/src/button.rs`, `crates/ui-iced-kit/src/theme.rs`)**:
+  - Make `ButtonInteractState::Disabled` respect `ButtonVariant`: `Ghost` disabled = `0` background + `0` border + muted icon/text (never draw grey bordered box); `Secondary`/`Primary` disabled = dimmed fill/border/text.
+  - Stop forcing `active: true` on toolbar/tab controls into bright solid `Primary` blue; use subtle `surface_selected` for toggled/active chrome controls, and remove blue hover border on `Ghost`/toolbar buttons.
+- **MenuBar & Dropdown Standardization (`crates/ui-iced-kit/src/studio.rs`, `theme.rs`)**:
+  - Top MenuBar labels use `tokens.text` (not muted grey); remove duplicated app/document title tail on right of MenuBar (already shown in OS Title Bar & Document Tab Bar).
+  - Vertically center `menu_action_row` & `menu_submenu_row` (`row!.height(Length::Fill)`).
+  - Replace raw Unicode `"●"`/`"○"` with fixed leading gutter + `IconId::Check` (shown only when checked); use subtle `surface_hover` for menu item hover so labels, check icons, and shortcuts keep high contrast in all themes.
+  - Use dedicated popup surface style (not input box `panel_style`) for dropdown menus.
+- **Shared `L4`/`L5` controls (`crates/ui-kit/src/studio.rs`, `crates/ui-iced-kit/src/studio.rs`, `layers_panel.rs`)**:
+  - Add `CompactScrubber` (`24 px` height, `82–96 px` width, horizontal drag + click-to-type + subtle progress track, respects `enabled: false`).
   - Add `OptionControlSpec::{Dropdown, IconAction, BrushPresetTrigger}` with mandatory tooltips and `Wrapping::None`.
-  - Wrap `themed_options_bar` in horizontal `scrollable` (zero overflow at `960px`–`4K`).
-- **Refactor Brush Options Bar (Pattern A)**:
-  - `[Icon + Brush] | [Preset Picker ▾] [Brush Settings] | [Mode ▾] | [Size] [Hardness] [Opacity] [Flow] [Smoothing] | [Symmetry ▾] [Reset Axis]`
-  - Remove permanently pinned `Zoom -/Fit/100%/+` and `Export` from all tool option bars (Zoom belongs to Zoom/Hand tool + Menu/Status bar; Export is in `File -> Export`).
+  - Wrap `themed_options_bar` in horizontal `scrollable` (zero overflow at `960 px`–`4K`).
+  - Switch Options Bar icon/action buttons and Layers Panel lock/footer icon buttons to `Ghost`-first (`0` idle fill/border) to eliminate visual box clutter without removing any tool/action.
+- **Refactor Brush Options Bar (Pattern A + Progressive Disclosure)**:
+  - Keep high-frequency controls directly on 1 row: `[Icon + Brush] | [Preset Picker ▾] [Brush Settings] | [Mode ▾] | [Size] [Hardness] [Opacity] [Flow] [Smoothing] | [Symmetry ▾] [Reset Axis]` (~650–700 px).
+  - Move lower-frequency controls (`Angle`, `Roundness`, `Scatter`, `Spacing`, `Jitter`, `Tip Shape`) into Brush Picker Popover & Brush Settings (`F5`).
+  - Remove duplicated `Zoom -/Fit/100%/+` and `Export` from non-Zoom toolbars (Zoom is in Tab Bar, Status Bar, Zoom tool, Menu/Wheel; Export is in `File -> Export`).
   - Unify `Size (1..=1000 px)` and `Opacity (0..=100%)` across Engine, UI, and shortcuts.
-- **DoD**: `cargo xtask ci` green → **Commit Wave 2**.
+- **DoD**: `cargo xtask ci` green + live CLI screenshot audit → **Commit Wave 2**.
 
 ## Wave 3 — Brush Picker Popover, Brush Settings & Shortcuts (`L4`–`L6`)
 
