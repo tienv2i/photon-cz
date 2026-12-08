@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use clap::{Parser, Subcommand, ValueEnum};
 use photon_cz_automation::{HeadlessRunner, RpcClient};
 use photon_cz_engine::{CommandInvocation, CommandSource, Session};
+use photon_cz_mcp::{LocalSessionBackend, McpServer, RemoteTcpBackend};
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
@@ -49,6 +50,8 @@ enum SubCmd {
     },
     /// Run a JSON-lines RPC server over stdin/stdout
     Serve,
+    /// Run a Cloudflare-style MCP Code Mode server (Rhai `search` + `execute`) over stdio
+    Mcp,
     /// Trigger an attached GUI window to capture a PNG screenshot (window-focus independent)
     Screenshot {
         /// Output PNG file path
@@ -116,6 +119,10 @@ fn dispatch<R: BufRead, W: Write>(
         }
         SubCmd::Batch { file } => run_batch(&runner, &file, reader, out)?,
         SubCmd::Serve => runner.serve(reader, out).map_err(|e| e.to_string())?,
+        SubCmd::Mcp => {
+            let server = McpServer::new(Arc::new(LocalSessionBackend::new(runner.shared())));
+            server.serve(reader, out).map_err(|e| e.to_string())?;
+        }
         SubCmd::Screenshot { .. } => {
             return Err("`screenshot` requires `--attach <control_addr>` targeting a live GUI window (for headless raster export use `run` or `batch` with `painter.doc.export`)".to_string());
         }
@@ -136,6 +143,11 @@ fn dispatch_remote<R: BufRead, W: Write>(addr: &str, cmd: SubCmd, reader: R, out
             client.call("command.batch", json!({ "commands": cmds })).map_err(|e| e.to_string())?
         }
         SubCmd::Serve => return Err("cannot run `serve` with `--attach`".to_string()),
+        SubCmd::Mcp => {
+            let server = McpServer::new(Arc::new(RemoteTcpBackend::new(addr)));
+            server.serve(reader, out).map_err(|e| e.to_string())?;
+            return Ok(());
+        }
         SubCmd::Screenshot { path, timeout_ms } => capture_remote_screenshot(&client, path, timeout_ms)?,
     };
     let json = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;

@@ -1011,6 +1011,86 @@ mod tests {
         app.exec("t.new", CommandInvocation::new("painter.doc.new", json!({ "width": 200, "height": 100 })));
         app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
 
+        // 0. Default is PhotoCraft mode (`krita_canvas_mode == false`):
+        //    M -> Marquee, Alt+Shift+. -> Rotate Right 15°, Shift+Left-drag does NOT resize brush.
+        assert!(!app.snapshot.krita_canvas_mode);
+        let m_photocraft = crate::shortcuts::shortcut_command_with_mode(
+            &keyboard::Key::Character("m".into()),
+            keyboard::Modifiers::empty(),
+            true,
+            false,
+            false,
+        );
+        assert_eq!(m_photocraft.as_ref().map(|c| c.id.as_str()), Some("painter.tool.select"));
+        let rot_photocraft = crate::shortcuts::shortcut_command_with_mode(
+            &keyboard::Key::Character(".".into()),
+            keyboard::Modifiers::ALT | keyboard::Modifiers::SHIFT,
+            true,
+            false,
+            false,
+        );
+        assert_eq!(rot_photocraft.as_ref().map(|c| c.id.as_str()), Some("painter.view.rotate"));
+
+        let start_brush_pc = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<photon_cz_engine::PainterState>().ok().map(|w| w.brush_size))
+            .unwrap_or(0.0);
+        app.modifiers = keyboard::Modifiers::SHIFT;
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [100.0, 50.0],
+            stage_pos: Point::new(500.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [120.0, 50.0],
+            stage_pos: Point::new(550.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [120.0, 50.0],
+            stage_pos: Point::new(550.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        app.modifiers = keyboard::Modifiers::empty();
+        let after_brush_pc = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<photon_cz_engine::PainterState>().ok().map(|w| w.brush_size))
+            .unwrap_or(0.0);
+        assert!((after_brush_pc - start_brush_pc).abs() < 1e-3);
+
+        // Enable Krita canvas mode via Settings
+        app.exec("t.krita", CommandInvocation::new("settings.apply", json!({ "krita_canvas_mode": true })));
+        assert!(app.snapshot.krita_canvas_mode);
+        let m_krita = crate::shortcuts::shortcut_command_with_mode(
+            &keyboard::Key::Character("m".into()),
+            keyboard::Modifiers::empty(),
+            true,
+            false,
+            true,
+        );
+        assert_eq!(m_krita.as_ref().map(|c| c.id.as_str()), Some("painter.view.toggleMirror"));
+        let shift_m_krita = crate::shortcuts::shortcut_command_with_mode(
+            &keyboard::Key::Character("m".into()),
+            keyboard::Modifiers::SHIFT,
+            true,
+            false,
+            true,
+        );
+        assert_eq!(shift_m_krita.as_ref().map(|c| c.id.as_str()), Some("painter.tool.select"));
+        let key4_krita = crate::shortcuts::shortcut_command_with_mode(
+            &keyboard::Key::Character("4".into()),
+            keyboard::Modifiers::empty(),
+            true,
+            false,
+            true,
+        );
+        assert_eq!(key4_krita.as_ref().map(|c| c.id.as_str()), Some("painter.view.rotate"));
+
         // 1. Space + Left-drag pans while keeping Brush active
         app.space_held = true;
         let _ = app.handle_stage_pointer(StagePointerEvent {

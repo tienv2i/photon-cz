@@ -103,6 +103,10 @@ pub struct AppSettings {
     pub show_viewer_controls: bool,
     #[serde(default)]
     pub show_status_bar: bool,
+    /// When enabled in Painter, switches canvas navigation gestures & shortcuts to Krita mode
+    /// (default `false`: PhotoCraft/Photoshop canvas controls and shortcuts).
+    #[serde(default)]
+    pub krita_canvas_mode: bool,
 }
 
 impl Default for AppSettings {
@@ -115,6 +119,7 @@ impl Default for AppSettings {
             auto_hide_toolbar: false,
             show_viewer_controls: true,
             show_status_bar: false,
+            krita_canvas_mode: false,
         }
     }
 }
@@ -214,6 +219,7 @@ pub fn attach_storage(session: &mut Session, path: Option<PathBuf>, boot_backend
         ui.auto_hide_toolbar = loaded.auto_hide_toolbar;
         ui.show_viewer_controls = loaded.show_viewer_controls;
         ui.show_status_bar = loaded.show_status_bar;
+        ui.krita_canvas_mode = loaded.krita_canvas_mode;
         ui.bump_revision();
     }
     Ok(())
@@ -263,7 +269,8 @@ pub fn settings_table() -> Table {
                         "locale": { "type": "string", "enum": ["en", "vi"] },
                         "auto_hide_toolbar": { "type": "boolean" },
                         "show_viewer_controls": { "type": "boolean" },
-                        "show_status_bar": { "type": "boolean" }
+                        "show_status_bar": { "type": "boolean" },
+                        "krita_canvas_mode": { "type": "boolean" }
                     }
                 }),
                 enabled: always_enabled,
@@ -282,7 +289,8 @@ pub fn settings_table() -> Table {
                     "locale": { "type": "string", "enum": ["en", "vi"] },
                     "auto_hide_toolbar": { "type": "boolean" },
                     "show_viewer_controls": { "type": "boolean" },
-                    "show_status_bar": { "type": "boolean" }
+                    "show_status_bar": { "type": "boolean" },
+                        "krita_canvas_mode": { "type": "boolean" }
                 }
                 }),
                 enabled: always_enabled,
@@ -515,6 +523,19 @@ fn build_settings_dialog_schema(
         reset_fields.insert("show_status_bar".to_string(), json!(defaults.show_status_bar));
     }
 
+    if scope == SettingsScope::Painter {
+        field_specs.push(DialogFieldSpec {
+            key: "krita_canvas_mode".to_string(),
+            label: "Krita Canvas Controls".to_string(),
+            label_key: Some("ui.settings.krita_canvas_mode".to_string()),
+            kind: DialogFieldKind::Toggle,
+            disabled: false,
+        });
+        general_keys.push("krita_canvas_mode".to_string());
+        fields.insert("krita_canvas_mode".to_string(), json!(settings.krita_canvas_mode));
+        reset_fields.insert("krita_canvas_mode".to_string(), json!(defaults.krita_canvas_mode));
+    }
+
     field_specs.push(DialogFieldSpec {
         key: "debug_ime_input".to_string(),
         label: "IME Input Test".to_string(),
@@ -536,6 +557,7 @@ impl SettingsSlotSnapshot {
         settings.auto_hide_toolbar = ui.auto_hide_toolbar;
         settings.show_viewer_controls = ui.show_viewer_controls;
         settings.show_status_bar = ui.show_status_bar;
+        settings.krita_canvas_mode = ui.krita_canvas_mode;
         Self { settings, restart_note: ui.tr("ui.settings.restart_note") }
     }
 }
@@ -550,6 +572,7 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
         auto_hide_toolbar: Option<bool>,
         show_viewer_controls: Option<bool>,
         show_status_bar: Option<bool>,
+        krita_canvas_mode: Option<bool>,
     }
     let p: P = parse_params("settings.apply", params)?;
 
@@ -571,7 +594,7 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
         None => prev_startup_fit,
     };
 
-    let (next_theme, next_locale, auto_hide_tb, show_vc, show_sb) = {
+    let (next_theme, next_locale, auto_hide_tb, show_vc, show_sb, krita_mode) = {
         let ui = s.slot_mut::<UiState>()?;
         if let Some(t) = p.theme {
             ui.theme = t;
@@ -588,8 +611,11 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
         if let Some(v) = p.show_status_bar {
             ui.show_status_bar = v;
         }
+        if let Some(v) = p.krita_canvas_mode {
+            ui.krita_canvas_mode = v;
+        }
         ui.bump_revision();
-        (ui.theme, ui.locale, ui.auto_hide_toolbar, ui.show_viewer_controls, ui.show_status_bar)
+        (ui.theme, ui.locale, ui.auto_hide_toolbar, ui.show_viewer_controls, ui.show_status_bar, ui.krita_canvas_mode)
     };
 
     let restart_required = boot_backend.map_or(next_backend != prev_backend, |b| b != next_backend);
@@ -602,6 +628,7 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
         slot.settings.auto_hide_toolbar = auto_hide_tb;
         slot.settings.show_viewer_controls = show_vc;
         slot.settings.show_status_bar = show_sb;
+        slot.settings.krita_canvas_mode = krita_mode;
         slot.pending_restart_backend = restart_required.then_some(next_backend);
     }
     persist_if_attached(s)?;
@@ -629,6 +656,7 @@ fn cmd_settings_preview(s: &mut Session, params: &Value) -> Result<Value> {
         auto_hide_toolbar: Option<bool>,
         show_viewer_controls: Option<bool>,
         show_status_bar: Option<bool>,
+        krita_canvas_mode: Option<bool>,
     }
     let p: P = parse_params("settings.preview", params)?;
     let ui = s.slot_mut::<UiState>()?;
@@ -646,6 +674,9 @@ fn cmd_settings_preview(s: &mut Session, params: &Value) -> Result<Value> {
     }
     if let Some(v) = p.show_status_bar {
         ui.show_status_bar = v;
+    }
+    if let Some(v) = p.krita_canvas_mode {
+        ui.krita_canvas_mode = v;
     }
     let note = ui.tr("ui.settings.restart_note");
     if let Some(d) = ui.dialogs.iter_mut().rev().find(|d| d.kind == "app_settings")
@@ -665,6 +696,7 @@ fn cmd_settings_cancel(s: &mut Session, _: &Value) -> Result<Value> {
     ui.auto_hide_toolbar = saved.auto_hide_toolbar;
     ui.show_viewer_controls = saved.show_viewer_controls;
     ui.show_status_bar = saved.show_status_bar;
+    ui.krita_canvas_mode = saved.krita_canvas_mode;
     ui.bump_revision();
     Ok(json!({ "restored": true, "theme": ui.theme, "locale": ui.locale }))
 }
@@ -686,6 +718,7 @@ mod tests {
             auto_hide_toolbar: false,
             show_viewer_controls: true,
             show_status_bar: false,
+            krita_canvas_mode: true,
         };
         cfg.save_to(&path)?;
         let loaded = AppSettings::load_from(&path);
@@ -712,7 +745,7 @@ mod tests {
         let out = session.execute(CommandInvocation::new("settings.open", json!({})))?;
         let specs = out.data.get("field_specs").and_then(Value::as_array).ok_or("missing field_specs")?;
         let keys: Vec<&str> = specs.iter().filter_map(|f| f.get("key").and_then(Value::as_str)).collect();
-        assert_eq!(keys, vec!["theme", "locale", "debug_ime_input"]);
+        assert_eq!(keys, vec!["theme", "locale", "krita_canvas_mode", "debug_ime_input"]);
 
         // Applying Painter settings must not clobber Viewer's saved backend
         let _ =

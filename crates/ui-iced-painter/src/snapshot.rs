@@ -111,6 +111,7 @@ pub struct PainterSnapshot {
     pub inline_text_body: Option<String>,
     pub show_rulers: bool,
     pub show_guides: bool,
+    pub krita_canvas_mode: bool,
     pub guides: Vec<StageGuide>,
 }
 
@@ -212,6 +213,7 @@ impl Default for PainterSnapshot {
             inline_text_body: None,
             show_rulers: false,
             show_guides: true,
+            krita_canvas_mode: false,
             guides: Vec::new(),
         }
     }
@@ -621,6 +623,7 @@ impl PainterSnapshot {
             inline_text_body,
             show_rulers: ws.show_rulers,
             show_guides: ws.show_guides,
+            krita_canvas_mode: ui.krita_canvas_mode,
             guides,
         }
     }

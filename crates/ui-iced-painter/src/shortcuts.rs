@@ -139,7 +139,10 @@ impl PainterApp {
             }
         }
         let doc_visible = self.snapshot.active_doc.is_some() && !self.snapshot.splash_open;
-        if let Some(cmd) = shortcut_command(&key, modifiers, doc_visible, self.snapshot.splash_open) {
+        let krita_mode = self.snapshot.krita_canvas_mode;
+        if let Some(cmd) =
+            shortcut_command_with_mode(&key, modifiers, doc_visible, self.snapshot.splash_open, krita_mode)
+        {
             if cmd.id == "painter.dialog.open" {
                 return self.open_system_file_dialog(SystemDialogKind::OpenFile);
             }
@@ -203,11 +206,22 @@ impl PainterApp {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn shortcut_command(
     key: &keyboard::Key,
     mods: keyboard::Modifiers,
     has_doc: bool,
     splash_open: bool,
+) -> Option<CommandInvocation> {
+    shortcut_command_with_mode(key, mods, has_doc, splash_open, false)
+}
+
+pub(crate) fn shortcut_command_with_mode(
+    key: &keyboard::Key,
+    mods: keyboard::Modifiers,
+    has_doc: bool,
+    splash_open: bool,
+    krita_mode: bool,
 ) -> Option<CommandInvocation> {
     let ch = match key.as_ref() {
         keyboard::Key::Character(c) => c.to_ascii_lowercase(),
@@ -216,8 +230,48 @@ pub(crate) fn shortcut_command(
     if mods.command() {
         return command_modifier_shortcut(ch.as_str(), mods, has_doc);
     }
-    if splash_open || mods.alt() {
+    if splash_open {
         return None;
+    }
+    // PhotoCraft #4911: Alt+Shift+, / Alt+Shift+. rotate canvas view by ±15° (respecting mirror).
+    if mods.alt() && mods.shift() && has_doc {
+        return match ch.as_str() {
+            "," | "<" => Some(CommandInvocation::new(
+                "painter.view.rotate",
+                serde_json::json!({ "delta_deg": -15.0, "respect_mirror": true }),
+            )),
+            "." | ">" => Some(CommandInvocation::new(
+                "painter.view.rotate",
+                serde_json::json!({ "delta_deg": 15.0, "respect_mirror": true }),
+            )),
+            _ => None,
+        };
+    }
+    if mods.alt() {
+        return None;
+    }
+    if krita_mode && has_doc {
+        match ch.as_str() {
+            "1" => return Some(CommandInvocation::new("painter.view.zoomReset", serde_json::json!({ "fit": false }))),
+            "2" => return Some(CommandInvocation::new("painter.view.zoomReset", serde_json::json!({ "fit": true }))),
+            "4" => {
+                return Some(CommandInvocation::new(
+                    "painter.view.rotate",
+                    serde_json::json!({ "delta_deg": -15.0, "respect_mirror": true }),
+                ));
+            }
+            "5" => return Some(CommandInvocation::new("painter.view.rotate.reset", serde_json::json!({}))),
+            "6" => {
+                return Some(CommandInvocation::new(
+                    "painter.view.rotate",
+                    serde_json::json!({ "delta_deg": 15.0, "respect_mirror": true }),
+                ));
+            }
+            "m" if !mods.shift() => {
+                return Some(CommandInvocation::new("painter.view.toggleMirror", serde_json::json!({})));
+            }
+            _ => {}
+        }
     }
     match ch.as_str() {
         "[" => Some(CommandInvocation::new("painter.brush.set", serde_json::json!({ "delta_size": -4.0 }))),

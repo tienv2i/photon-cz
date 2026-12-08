@@ -57,9 +57,10 @@ impl PainterApp {
     pub(crate) fn on_stage_press(&mut self, btn: mouse::Button, ev: StagePointerEvent) -> Task<PainterMsg> {
         self.last_pointer = Some(ev.stage_pos);
         self.last_doc_pointer = Some(ev.doc_pos);
+        let krita = self.snapshot.krita_canvas_mode;
         let nav_trigger = btn == mouse::Button::Middle || (btn == mouse::Button::Left && self.space_held);
         if nav_trigger {
-            if self.modifiers.command() {
+            if krita && self.modifiers.command() {
                 let fit_zoom = self.compute_fit_zoom(ev.stage_size);
                 let start_zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(fit_zoom);
                 self.zooming_drag = Some(ZoomDragState {
@@ -71,7 +72,7 @@ impl PainterApp {
                 });
                 return Task::none();
             }
-            if self.modifiers.shift() {
+            if krita && self.modifiers.shift() {
                 self.rotating_view = true;
                 return Task::none();
             }
@@ -128,8 +129,9 @@ impl PainterApp {
         }
         match self.snapshot.active_tool {
             PainterTool::Brush | PainterTool::Eraser => {
-                // Krita-style Shift+Left-drag resizes brush interactively; Ctrl/Alt+Left-click samples color.
-                if self.modifiers.shift() && !self.modifiers.command() && !self.modifiers.alt() {
+                // Krita mode: Shift+Left-drag resizes brush interactively; Ctrl/Alt+Left-click samples color.
+                // PhotoCraft mode: Alt+Left-click samples color; Shift+Left-click paints normally.
+                if krita && self.modifiers.shift() && !self.modifiers.command() && !self.modifiers.alt() {
                     let start_size = self
                         .session
                         .lock()
@@ -139,7 +141,7 @@ impl PainterApp {
                     self.resizing_brush = Some(BrushResizeState { start_x: ev.stage_pos.x, start_size });
                     return Task::none();
                 }
-                if self.modifiers.alt() || self.modifiers.command() {
+                if self.modifiers.alt() || (krita && self.modifiers.command()) {
                     self.eyedropping = true;
                     self.exec(
                         "canvas.eyedrop",

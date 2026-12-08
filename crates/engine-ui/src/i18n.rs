@@ -120,6 +120,7 @@ const CORE_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("ui.settings.auto_hide_toolbar", "Auto-hide Top Toolbar", "Tự ẩn thanh công cụ trên"),
     ("ui.settings.show_viewer_controls", "Show Viewer Controls (Edge Nav)", "Hiện nút điều hướng cạnh"),
     ("ui.settings.show_status_bar", "Show Status Bar", "Hiện thanh trạng thái"),
+    ("ui.settings.krita_canvas_mode", "Krita Canvas Controls", "Điều khiển Canvas kiểu Krita"),
     ("ui.settings.saved", "Settings saved.", "Đã lưu cài đặt."),
     (
         "ui.settings.saved_restart",

@@ -24,6 +24,7 @@ iced = { version = "0.14", default-features = false, features = ["wgpu", "crisp"
 egui = { version = "0.38", default-features = false }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "wayland", "x11"] }
 rfd = "0.18"
+rhai = { version = "1.27", default-features = false, features = ["std", "serde", "sync", "no_module", "no_custom_syntax"] }
 
 # Internal workspace crates
 photon-cz-codecs = { path = "crates/codecs" }
@@ -33,6 +34,7 @@ photon-cz-engine-viewer = { path = "crates/engine-viewer" }
 photon-cz-engine-painter = { path = "crates/engine-painter" }
 photon-cz-engine = { path = "crates/engine" }
 photon-cz-automation = { path = "crates/automation" }
+photon-cz-mcp = { path = "crates/mcp" }
 photon-cz-system-dialog = { path = "crates/system-dialog" }
 photon-cz-ui-kit = { path = "crates/ui-kit" }
 photon-cz-ui-iced-kit = { path = "crates/ui-iced-kit" }

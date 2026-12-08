@@ -1,0 +1,127 @@
+//! Cloudflare-style MCP **Code Mode** server powered by sandboxed **Rhai** (`L4`, zero GUI).
+//!
+//! Instead of flooding an AI client's context window with 100+ individual MCP tools,
+//! `photon-cz-mcp` exposes just **2 compact meta-tools** (`search` and `execute`) over
+//! standard MCP JSON-RPC 2.0 stdio:
+//! - `search` queries the engine's `CommandRegistry` on demand for matching command IDs & schemas.
+//! - `execute` evaluates a strictly bounded Rhai script with `cmd(id, params)`, `commands(query)`,
+//!   and `log(msg)` bound to either a headless [`LocalSessionBackend`] or a live GUI via
+//!   [`RemoteTcpBackend`] (`--attach`).
+
+pub mod backend;
+pub mod protocol;
+pub mod sandbox;
+
+pub use backend::{LocalSessionBackend, McpBackend, RemoteTcpBackend};
+pub use protocol::{MCP_PROTOCOL_VERSION, McpServer, code_mode_tool_specs};
+pub use sandbox::{CodeExecReport, RhaiCodeRunner, SandboxLimits};
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+    use std::sync::Arc;
+
+    use serde_json::{Value, json};
+
+    use super::{LocalSessionBackend, McpServer, SandboxLimits};
+
+    fn parse_tool_payload(resp_line: &str) -> Result<(Value, bool), String> {
+        let resp: Value = serde_json::from_str(resp_line).map_err(|e| e.to_string())?;
+        let is_err = resp["result"]["isError"].as_bool().unwrap_or(false);
+        let text =
+            resp["result"]["content"][0]["text"].as_str().ok_or_else(|| format!("missing text content in {resp}"))?;
+        let payload: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        Ok((payload, is_err))
+    }
+
+    #[test]
+    fn mcp_code_mode_exposes_only_two_tools_and_searches_registry() -> Result<(), String> {
+        let server = McpServer::new(Arc::new(LocalSessionBackend::painter()));
+
+        // 1. initialize
+        let init_line = server
+            .handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#)
+            .ok_or_else(|| "expected initialize response".to_string())?;
+        let init: Value = serde_json::from_str(&init_line).map_err(|e| e.to_string())?;
+        assert_eq!(init["result"]["serverInfo"]["name"], "photon-cz-mcp");
+
+        // 2. notification produces no response
+        assert!(server.handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
+
+        // 3. tools/list returns strictly 2 Code Mode tools (`search`, `execute`)
+        let list_line = server
+            .handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#)
+            .ok_or_else(|| "expected tools/list response".to_string())?;
+        let list: Value = serde_json::from_str(&list_line).map_err(|e| e.to_string())?;
+        let tools = list["result"]["tools"].as_array().ok_or_else(|| "missing tools array".to_string())?;
+        let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+        assert_eq!(names, vec!["search", "execute"]);
+
+        // 4. `search` discovers layer commands on demand
+        let search_req = json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "search", "arguments": { "query": "painter.layer.", "limit": 10 } }
+        });
+        let search_line =
+            server.handle_line(&search_req.to_string()).ok_or_else(|| "expected search response".to_string())?;
+        let (payload, is_err) = parse_tool_payload(&search_line)?;
+        assert!(!is_err);
+        assert!(payload["matched"].as_u64().unwrap_or(0) >= 5);
+        assert!(payload["total_commands"].as_u64().unwrap_or(0) > 50);
+        Ok(())
+    }
+
+    #[test]
+    fn rhai_execute_runs_multi_step_painter_pipeline_in_one_call() -> Result<(), String> {
+        let server = McpServer::new(Arc::new(LocalSessionBackend::painter()));
+        let script = r#"
+            let doc = cmd("painter.doc.new", #{ width: 128, height: 64, bg_preset: "white" });
+            let names = ["Sketch", "Ink", "Color"];
+            let ids = [];
+            for n in names {
+                let res = cmd("painter.layer.add", #{ name: n });
+                ids.push(res.layer_id);
+                log("added " + n);
+            }
+            cmd("painter.layer.setOpacity", #{ id: ids[1], opacity: 0.5 });
+            #{ doc_id: doc.doc_id, created_count: ids.len(), last_id: ids[2] }
+        "#;
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": { "name": "execute", "arguments": { "code": script } }
+        });
+        let resp_line = server.handle_line(&req.to_string()).ok_or_else(|| "missing response".to_string())?;
+        let (payload, is_err) = parse_tool_payload(&resp_line)?;
+        assert!(!is_err, "unexpected error: {payload}");
+        assert_eq!(payload["commands_run"], 5);
+        assert_eq!(payload["result"]["created_count"], 3);
+        assert_eq!(payload["logs"], json!(["added Sketch", "added Ink", "added Color"]));
+        Ok(())
+    }
+
+    #[test]
+    fn rhai_sandbox_terminates_infinite_loop_and_stdio_serve_works() -> Result<(), String> {
+        let limits = SandboxLimits { max_operations: 500, ..SandboxLimits::default() };
+        let server = McpServer::new(Arc::new(LocalSessionBackend::viewer())).with_limits(limits);
+
+        let input = format!(
+            "{}\n{}\n",
+            json!({"jsonrpc":"2.0","id":1,"method":"ping"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"code":"loop {}"}}})
+        );
+        let mut out = Vec::new();
+        server.serve(Cursor::new(input), &mut out).map_err(|e| e.to_string())?;
+        let out_str = String::from_utf8(out).map_err(|e| e.to_string())?;
+        let lines: Vec<&str> = out_str.lines().collect();
+        assert_eq!(lines.len(), 2);
+
+        let (payload, is_err) = parse_tool_payload(lines[1])?;
+        assert!(is_err, "expected sandbox error for infinite loop");
+        assert!(payload["error"].as_str().is_some_and(|m| m.to_ascii_lowercase().contains("too many operations")));
+        Ok(())
+    }
+}

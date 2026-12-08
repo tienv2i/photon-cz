@@ -13,3 +13,4 @@ clap = { workspace = true }
 serde_json = { workspace = true }
 photon-cz-engine = { workspace = true }
 photon-cz-automation = { workspace = true }
+photon-cz-mcp = { workspace = true }

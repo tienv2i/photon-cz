@@ -386,6 +386,7 @@ pub struct UiState {
     pub show_viewer_controls: bool,
     #[serde(default)]
     pub show_status_bar: bool,
+    pub krita_canvas_mode: bool,
     pub revision: u64,
     next_id: u64,
 }
@@ -414,6 +415,7 @@ impl Default for UiState {
             auto_hide_toolbar: false,
             show_viewer_controls: true,
             show_status_bar: false,
+            krita_canvas_mode: false,
             revision: 1,
             next_id: 2,
         };
