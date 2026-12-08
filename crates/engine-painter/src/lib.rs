@@ -123,8 +123,8 @@ pub use surface::{TILE_BYTES, TILE_SIZE, TiledSurface};
 pub use symmetry::{SymmetryDab, SymmetryMode, symmetry_axis_segments_uv, transform_dab};
 pub use text::{TextAlign, TextLayerData};
 pub use tools::{
-    BrushPreset, PainterState, PainterTool, PathHandleKind, ScreenMode, SelectedPathNode, SwatchColor, TOOL_SECTIONS,
-    WorkspacePreset, default_brush_presets,
+    BrushPreset, LassoMode, MarqueeMode, PainterState, PainterTool, PathHandleKind, ScreenMode, SelectedPathNode,
+    SwatchColor, TOOL_SECTIONS, WorkspacePreset, default_brush_presets,
 };
 pub use transform::{ActiveTransformSession, TransformParams, TransformResample, TransformTarget, TransformTargetKind};
 pub use vector::{FillRule, PathOp, Rasterizer};

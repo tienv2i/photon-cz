@@ -244,6 +244,8 @@ pub struct ToolItemSpec {
     pub label: String,
     pub shortcut: String,
     pub icon: IconId,
+    #[serde(default)]
+    pub sub_mode: Option<String>,
 }
 
 /// Grouped tool button slot (`Move | Artboard`, `Brush | Pencil`, ...).
@@ -268,6 +270,12 @@ pub struct ToolRailSpec {
     pub sections: Vec<ToolSectionSpec>,
     pub fg_color: Rgba8,
     pub bg_color: Rgba8,
+    #[serde(default)]
+    pub swatches_tooltip: String,
+    #[serde(default)]
+    pub swap_colors_tooltip: String,
+    #[serde(default)]
+    pub reset_colors_tooltip: String,
     pub quick_mask_active: bool,
     pub quick_mask_label: String,
     pub screen_mode_label: String,
@@ -693,6 +701,8 @@ pub fn build_layer_row_context_menu(
 pub struct ColorPanelSpec {
     pub fg_color: Rgba8,
     pub bg_color: Rgba8,
+    #[serde(default)]
+    pub target_bg: bool,
     pub hue_deg: f32,
     pub sat: f32,
     pub val: f32,

@@ -9,7 +9,7 @@ use photon_cz_system_dialog::SystemDialogResult;
 use photon_cz_ui_iced_kit::{
     DebugScreenshotOutcome, ImageStage, InteractiveImageStage, KitEvent, LayerThumbMap, NewDocDraftInputs,
     StageAnchorMarker, StageOverlay, StagePointerEvent, StudioEvent, ThemeTokens, TileQuad, inline_text_editor_card,
-    kit::dialog_model_overlay, kit::divider, new_document_dialog_overlay, studio,
+    kit::dialog_model_overlay, kit::divider, new_document_dialog_overlay, studio, tool_flyout_overlay,
 };
 
 use crate::snapshot::{ActiveDocSummary, PainterSnapshot};
@@ -116,6 +116,16 @@ pub fn view<'a>(
         )
     } else if let Some(anchor) = snap.brush_picker_anchor {
         studio::brush_picker_overlay(tokens, root.into(), anchor, &snap.brushes_spec, window_size, PainterMsg::Studio)
+    } else if let Some(slot_id) = snap.open_tool_flyout_id.as_deref() {
+        tool_flyout_overlay(
+            tokens,
+            root.into(),
+            &snap.tool_rail,
+            slot_id,
+            snap.open_tool_flyout_anchor_y,
+            window_size,
+            PainterMsg::Studio,
+        )
     } else {
         root.into()
     };

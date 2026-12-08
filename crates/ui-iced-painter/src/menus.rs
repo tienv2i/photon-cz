@@ -1,7 +1,7 @@
 //! Top studio menu bar (`File / Edit / Image / Layer / Select / Filter / View / Window / Help`)
 //! dispatching directly to `painter.*` engine commands or shell file dialogs.
 
-use photon_cz_engine::{ColorMode, I18nCatalog, Locale, SymmetryMode, TOOL_SECTIONS, TextAlign};
+use photon_cz_engine::{ColorMode, I18nCatalog, Locale, PainterTool, SymmetryMode, TextAlign};
 use photon_cz_ui_kit::{MenuBarModel, MenuNode, TopMenuSpec, truncate_filename_preserving_ext};
 use serde_json::json;
 
@@ -1250,9 +1250,8 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         id: "window.tools".to_string(),
                         label: tr("painter.menu.window.tools"),
                         enabled: true,
-                        children: TOOL_SECTIONS
+                        children: PainterTool::ALL
                             .iter()
-                            .flat_map(|sec| sec.iter())
                             .map(|t| {
                                 MenuBarModel::action(
                                     format!("window.tool.{}", t.id()),

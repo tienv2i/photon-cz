@@ -4,8 +4,8 @@ use iced::Point;
 use iced::widget::image::Handle;
 use photon_cz_engine::painter::RetouchState;
 use photon_cz_engine::{
-    CoreSession, DesignTokens, IconId, LayerKind, PainterDocumentSlot, PainterState, PainterTool, SelectedPathNode,
-    SymmetryMode, TransformParams, UiState, UiThemeMode, symmetry_axis_segments_uv,
+    CoreSession, DesignTokens, IconId, LassoMode, LayerKind, MarqueeMode, PainterDocumentSlot, PainterState,
+    PainterTool, SelectedPathNode, SymmetryMode, TransformParams, UiState, UiThemeMode, symmetry_axis_segments_uv,
 };
 use photon_cz_ui_iced_kit::StageGuide;
 use photon_cz_ui_kit::{
@@ -70,6 +70,8 @@ pub struct PainterSnapshot {
     pub theme: UiThemeMode,
     pub splash_open: bool,
     pub active_tool: PainterTool,
+    pub marquee_mode: MarqueeMode,
+    pub lasso_mode: LassoMode,
     pub window_title: String,
     pub active_doc: Option<ActiveDocSummary>,
     pub pen_points: Vec<[f64; 2]>,
@@ -96,6 +98,7 @@ pub struct PainterSnapshot {
     pub open_menu_id: Option<String>,
     pub hovered_submenu_id: Option<String>,
     pub open_tool_flyout_id: Option<String>,
+    pub open_tool_flyout_anchor_y: Option<f32>,
     pub status_message: Option<String>,
     /// Populated by `PainterApp` GPU cache when `active_doc` has pixels ready.
     pub overview_handle: Option<Handle>,
@@ -124,6 +127,8 @@ impl Default for PainterSnapshot {
             theme: ui.theme,
             splash_open: true,
             active_tool: PainterTool::Brush,
+            marquee_mode: MarqueeMode::Rect,
+            lasso_mode: LassoMode::Freehand,
             window_title: "Photon Painter".to_string(),
             active_doc: None,
             pen_points: Vec::new(),
@@ -194,9 +199,12 @@ impl Default for PainterSnapshot {
                 sections: Vec::new(),
                 fg_color: DesignTokens::from_mode(ui.theme).text,
                 bg_color: DesignTokens::from_mode(ui.theme).surface,
+                swatches_tooltip: String::new(),
+                swap_colors_tooltip: String::new(),
+                reset_colors_tooltip: String::new(),
                 quick_mask_active: false,
-                quick_mask_label: "Quick Mask".to_string(),
-                screen_mode_label: "Screen Mode".to_string(),
+                quick_mask_label: String::new(),
+                screen_mode_label: String::new(),
             },
             right_sidebar: RightSidebarSpec {
                 visible: true,
@@ -208,6 +216,7 @@ impl Default for PainterSnapshot {
             open_menu_id: None,
             hovered_submenu_id: None,
             open_tool_flyout_id: None,
+            open_tool_flyout_anchor_y: None,
             status_message: None,
             overview_handle: None,
             overview_width: 0,
@@ -575,7 +584,7 @@ impl PainterSnapshot {
         } else {
             Vec::new()
         };
-        let tool_rail = build_tool_rail(&ws, &tr);
+        let tool_rail = build_tool_rail(&ws, &retouch, &tr);
         let right_sidebar = build_right_sidebar(&docs, &ws, &session.history_entries(), &tr);
 
         let window_title = match &active_doc {
@@ -590,6 +599,8 @@ impl PainterSnapshot {
             theme: ui.theme,
             splash_open,
             active_tool: ws.active_tool,
+            marquee_mode: ws.marquee_mode,
+            lasso_mode: ws.lasso_mode,
             window_title,
             active_doc,
             pen_points,
@@ -616,6 +627,7 @@ impl PainterSnapshot {
             open_menu_id,
             hovered_submenu_id,
             open_tool_flyout_id,
+            open_tool_flyout_anchor_y: None,
             status_message,
             overview_handle: None,
             overview_width: 0,

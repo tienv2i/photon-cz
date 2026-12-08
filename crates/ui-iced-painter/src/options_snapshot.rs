@@ -2,8 +2,8 @@
 
 use photon_cz_engine::painter::{BlurBrushMode, BrushBlendMode, HealMode, RetouchState, ToneMode, ToneRange};
 use photon_cz_engine::{
-    ActiveTransformSession, GradientKind, GradientPreset, IconId, PainterState, PainterTool, PathOp, ShapeKind,
-    SymmetryMode, TextAlign, TransformResample,
+    ActiveTransformSession, GradientKind, GradientPreset, IconId, LassoMode, MarqueeMode, PainterState, PainterTool,
+    PathOp, ShapeKind, SymmetryMode, TextAlign, TransformResample,
 };
 use photon_cz_ui_kit::{OptionControlSpec, OptionsBarSpec};
 use serde_json::json;
@@ -62,9 +62,76 @@ pub(crate) fn build_options_bar(
             "opacity",
         )],
         PainterTool::Gradient => build_gradient_options(ws, tr),
-        PainterTool::MarqueeRect | PainterTool::Lasso => {
+        PainterTool::MarqueeRect => {
             let has_sel = doc.is_some_and(|d| d.has_selection);
             vec![
+                OptionControlSpec::IconAction {
+                    id: "marquee.rect".to_string(),
+                    icon: IconId::Marquee,
+                    tooltip: tr("painter.tool.marquee"),
+                    command_id: "painter.select.options.set".to_string(),
+                    params: json!({ "marquee_mode": "rect" }),
+                    active: ws.marquee_mode == MarqueeMode::Rect,
+                    enabled: true,
+                },
+                OptionControlSpec::IconAction {
+                    id: "marquee.ellipse".to_string(),
+                    icon: IconId::MarqueeEllipse,
+                    tooltip: tr("painter.tool.marquee_ellipse"),
+                    command_id: "painter.select.options.set".to_string(),
+                    params: json!({ "marquee_mode": "ellipse" }),
+                    active: ws.marquee_mode == MarqueeMode::Ellipse,
+                    enabled: true,
+                },
+                OptionControlSpec::Divider,
+                OptionControlSpec::Action {
+                    id: "sel.all".to_string(),
+                    label: tr("painter.cmd.select_all"),
+                    command_id: "painter.select.all".to_string(),
+                    params: json!({}),
+                    active: false,
+                    enabled: has_doc,
+                },
+                OptionControlSpec::Action {
+                    id: "sel.invert".to_string(),
+                    label: tr("painter.menu.select.inverse"),
+                    command_id: "painter.select.invert".to_string(),
+                    params: json!({}),
+                    active: false,
+                    enabled: has_doc,
+                },
+                OptionControlSpec::Action {
+                    id: "sel.deselect".to_string(),
+                    label: tr("painter.cmd.deselect"),
+                    command_id: "painter.select.deselect".to_string(),
+                    params: json!({}),
+                    active: false,
+                    enabled: has_sel,
+                },
+            ]
+        }
+        PainterTool::Lasso => {
+            let has_sel = doc.is_some_and(|d| d.has_selection);
+            vec![
+                OptionControlSpec::IconAction {
+                    id: "lasso.freehand".to_string(),
+                    icon: IconId::Lasso,
+                    tooltip: tr("painter.tool.lasso"),
+                    command_id: "painter.select.options.set".to_string(),
+                    params: json!({ "lasso_mode": "freehand" }),
+                    active: ws.lasso_mode == LassoMode::Freehand,
+                    enabled: true,
+                },
+                OptionControlSpec::IconAction {
+                    id: "lasso.polygonal".to_string(),
+                    icon: IconId::LassoPoly,
+                    tooltip: tr("painter.tool.lasso_poly"),
+                    command_id: "painter.select.options.set".to_string(),
+                    params: json!({ "lasso_mode": "polygonal" }),
+                    active: ws.lasso_mode == LassoMode::Polygonal,
+                    enabled: true,
+                },
+                OptionControlSpec::Divider,
                 OptionControlSpec::Action {
                     id: "sel.all".to_string(),
                     label: tr("painter.cmd.select_all"),
@@ -134,16 +201,35 @@ pub(crate) fn build_options_bar(
         _ => Vec::new(),
     };
 
+    let (active_tool_icon, active_tool_label) = active_tool_header(ws, retouch, tr);
     OptionsBarSpec {
         home_tooltip: tr("painter.splash.home"),
-        active_tool_icon: ws.active_tool.icon(),
-        active_tool_label: tr(ws.active_tool.label_key()),
+        active_tool_icon,
+        active_tool_label,
         controls,
         show_commit_cancel: matches!(ws.active_tool, PainterTool::Crop)
             || ws.active_pen.is_some()
             || ws.active_inline_text.is_some(),
         commit_label: tr("painter.options.commit"),
         cancel_label: tr("painter.options.cancel"),
+    }
+}
+
+fn active_tool_header(ws: &PainterState, retouch: &RetouchState, tr: &dyn Fn(&str) -> String) -> (IconId, String) {
+    match ws.active_tool {
+        PainterTool::MarqueeRect => (ws.marquee_mode.icon(), tr(ws.marquee_mode.label_key())),
+        PainterTool::Lasso => (ws.lasso_mode.icon(), tr(ws.lasso_mode.label_key())),
+        PainterTool::Blur => match retouch.blur_mode {
+            BlurBrushMode::Blur => (IconId::Blur, tr("painter.retouch.blur.blur")),
+            BlurBrushMode::Sharpen => (IconId::Sharpen, tr("painter.retouch.blur.sharpen")),
+            BlurBrushMode::Smudge => (IconId::Smudge, tr("painter.retouch.blur.smudge")),
+        },
+        PainterTool::Dodge => match retouch.dodge_mode {
+            ToneMode::Dodge => (IconId::Dodge, tr("painter.retouch.tone.dodge")),
+            ToneMode::Burn => (IconId::Burn, tr("painter.retouch.tone.burn")),
+            ToneMode::Sponge => (IconId::Sponge, tr("painter.retouch.tone.sponge")),
+        },
+        t => (t.icon(), tr(t.label_key())),
     }
 }
 
@@ -707,7 +793,11 @@ fn build_dodge_options(
     retouch: &RetouchState,
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<OptionControlSpec> {
-    let modes = [(ToneMode::Dodge, "painter.retouch.tone.dodge"), (ToneMode::Burn, "painter.retouch.tone.burn")];
+    let modes = [
+        (ToneMode::Dodge, "painter.retouch.tone.dodge"),
+        (ToneMode::Burn, "painter.retouch.tone.burn"),
+        (ToneMode::Sponge, "painter.retouch.tone.sponge"),
+    ];
     let ranges = [
         (ToneRange::Shadows, "painter.retouch.range.shadows"),
         (ToneRange::Midtones, "painter.retouch.range.midtones"),

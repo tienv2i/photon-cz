@@ -115,6 +115,56 @@ impl SelectionMask {
         Self { tiles, bounds: Some(clipped) }
     }
 
+    /// Elliptical selection inscribed in `rect`, clipped to canvas bounds `size`.
+    pub fn ellipse(rect: PixelRect, size: PixelSize) -> Self {
+        let clipped = rect.intersect(&PixelRect::from_size(size));
+        if clipped.is_empty() {
+            return Self::empty();
+        }
+        let cx = (f64::from(rect.x0) + f64::from(rect.x1)) * 0.5;
+        let cy = (f64::from(rect.y0) + f64::from(rect.y1)) * 0.5;
+        let rx = (f64::from(rect.width()) * 0.5).max(0.5);
+        let ry = (f64::from(rect.height()) * 0.5).max(0.5);
+        let inv_rx = 1.0 / rx;
+        let inv_ry = 1.0 / ry;
+        let side = TILE_SIZE as i32;
+        let tx0 = clipped.x0.div_euclid(side);
+        let ty0 = clipped.y0.div_euclid(side);
+        let tx1 = (clipped.x1 - 1).div_euclid(side);
+        let ty1 = (clipped.y1 - 1).div_euclid(side);
+
+        let mut tiles = BTreeMap::new();
+        let mut tight = PixelRect::EMPTY;
+        for ty in ty0..=ty1 {
+            for tx in tx0..=tx1 {
+                let left = tx * side;
+                let top = ty * side;
+                let ix0 = (clipped.x0.max(left) - left) as usize;
+                let iy0 = (clipped.y0.max(top) - top) as usize;
+                let ix1 = (clipped.x1.min(left + side) - left) as usize;
+                let iy1 = (clipped.y1.min(top + side) - top) as usize;
+                let mut buf = vec![0u8; MASK_TILE_LEN];
+                let mut any = false;
+                for ly in iy0..iy1 {
+                    let wy = top + ly as i32;
+                    for lx in ix0..ix1 {
+                        let wx = left + lx as i32;
+                        let a = ellipse_pixel_coverage(wx, wy, cx, cy, inv_rx, inv_ry);
+                        if a > 0 {
+                            buf[ly * TILE_SIZE + lx] = a;
+                            tight = tight.union(&PixelRect::new(wx, wy, wx + 1, wy + 1));
+                            any = true;
+                        }
+                    }
+                }
+                if any {
+                    tiles.insert((tx, ty), Arc::new(buf));
+                }
+            }
+        }
+        Self { tiles, bounds: (!tight.is_empty()).then_some(tight) }
+    }
+
     /// Scanline-rasterizes a closed polygon lasso (`[[x, y], ...]`) clipped to `size`.
     pub fn polygon(points: &[[f64; 2]], size: PixelSize) -> Self {
         if points.len() < 3 || size.width == 0 || size.height == 0 {
@@ -415,6 +465,21 @@ fn combine_masks(a: &SelectionMask, b: &SelectionMask, size: PixelSize, subtract
     SelectionMask { tiles, bounds: (!tight.is_empty()).then_some(tight) }
 }
 
+fn ellipse_pixel_coverage(wx: i32, wy: i32, cx: f64, cy: f64, inv_rx: f64, inv_ry: f64) -> u8 {
+    let mut hits = 0u32;
+    for sy in 0..4 {
+        let dy = (f64::from(wy) + (f64::from(sy) + 0.5) * 0.25 - cy) * inv_ry;
+        let dy2 = dy * dy;
+        for sx in 0..4 {
+            let dx = (f64::from(wx) + (f64::from(sx) + 0.5) * 0.25 - cx) * inv_rx;
+            if dx * dx + dy2 <= 1.0 {
+                hits += 1;
+            }
+        }
+    }
+    ((hits * 255 + 8) / 16) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::{PixelRect, PixelSize, SelectOp, SelectionMask};
@@ -425,6 +490,10 @@ mod tests {
         let rect = SelectionMask::rect(PixelRect::new(10, 10, 30, 30), size);
         assert_eq!(rect.byte_at(15, 15), 255);
         assert_eq!(rect.byte_at(5, 5), 0);
+
+        let ell = SelectionMask::ellipse(PixelRect::new(10, 10, 30, 30), size);
+        assert_eq!(ell.byte_at(20, 20), 255);
+        assert_eq!(ell.byte_at(10, 10), 0);
 
         let inv = rect.invert(size);
         assert_eq!(inv.byte_at(15, 15), 0);

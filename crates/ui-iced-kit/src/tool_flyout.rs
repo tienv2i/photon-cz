@@ -1,0 +1,298 @@
+//! ToolRail flyout trigger (right-click + long-press) and sub-tool popover (`L5`).
+
+use std::time::{Duration, Instant};
+
+use iced::advanced::layout::{Limits, Node};
+use iced::advanced::widget::{Operation, Tree, tree};
+use iced::advanced::{Clipboard, Layout, Shell, Widget, overlay, renderer};
+use iced::widget::{button, column, container, mouse_area, opaque, pin, row, space, stack, text};
+use iced::{Alignment, Element, Event, Length, Rectangle, Size, Theme, Vector, mouse, window};
+use photon_cz_engine_ui::IconId;
+use photon_cz_ui_kit::{StudioChromeMetrics, ToolItemSpec, ToolRailSpec, ToolSlotSpec};
+
+use crate::pill::vector_icon_widget;
+use crate::studio::StudioEvent;
+use crate::theme::{ThemeTokens, to_iced_color};
+
+const LONG_PRESS_DURATION: Duration = Duration::from_millis(350);
+
+#[derive(Default)]
+struct TriggerState {
+    pressed_at: Option<Instant>,
+    flyout_opened: bool,
+}
+
+/// Wraps a grouped ToolRail slot button to open its flyout on right-click or 350 ms long-press.
+pub(crate) struct ToolSlotTrigger<'a> {
+    slot_id: String,
+    content: Element<'a, StudioEvent>,
+}
+
+impl<'a> ToolSlotTrigger<'a> {
+    pub(crate) fn new(slot_id: impl Into<String>, content: Element<'a, StudioEvent>) -> Self {
+        Self { slot_id: slot_id.into(), content }
+    }
+}
+
+impl Widget<StudioEvent, Theme, iced::Renderer> for ToolSlotTrigger<'_> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<TriggerState>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(TriggerState::default())
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &Limits) -> Node {
+        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, StudioEvent>,
+        viewport: &Rectangle,
+    ) {
+        let st = tree.state.downcast_mut::<TriggerState>();
+        let over = cursor.is_over(layout.bounds());
+
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) = event
+            && over
+        {
+            st.pressed_at = None;
+            st.flyout_opened = false;
+            shell.publish(StudioEvent::ToggleToolFlyout(Some(self.slot_id.clone())));
+            shell.capture_event();
+            return;
+        }
+
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
+            && over
+        {
+            let now = Instant::now();
+            st.pressed_at = Some(now);
+            st.flyout_opened = false;
+            shell.request_redraw_at(now + LONG_PRESS_DURATION);
+        }
+
+        if let Event::Window(window::Event::RedrawRequested(now)) = event
+            && let Some(start) = st.pressed_at
+            && !st.flyout_opened
+        {
+            if !over {
+                st.pressed_at = None;
+            } else if now.saturating_duration_since(start) >= LONG_PRESS_DURATION {
+                st.flyout_opened = true;
+                shell.publish(StudioEvent::ToggleToolFlyout(Some(self.slot_id.clone())));
+                shell.request_redraw();
+            }
+        }
+
+        if let Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) = event
+            && st.pressed_at.is_some()
+        {
+            st.pressed_at = None;
+            if st.flyout_opened {
+                st.flyout_opened = false;
+                shell.capture_event();
+                return;
+            }
+        }
+
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        self.content.as_widget().mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget().draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, StudioEvent, Theme, iced::Renderer>> {
+        self.content.as_widget_mut().overlay(&mut tree.children[0], layout, renderer, viewport, translation)
+    }
+}
+
+impl<'a> From<ToolSlotTrigger<'a>> for Element<'a, StudioEvent> {
+    fn from(trigger: ToolSlotTrigger<'a>) -> Self {
+        Element::new(trigger)
+    }
+}
+
+/// Renders the sub-tool flyout popover next to the left ToolRail when `open_slot_id` is active.
+pub fn tool_flyout_overlay<'a, Message: Clone + 'a>(
+    tokens: ThemeTokens,
+    base: Element<'a, Message>,
+    spec: &'a ToolRailSpec,
+    open_slot_id: &'a str,
+    anchor_y: Option<f32>,
+    window_size: Size,
+    map_event: fn(StudioEvent) -> Message,
+) -> Element<'a, Message> {
+    let Some((slot, fallback_y)) = find_slot_and_y(spec, open_slot_id) else {
+        return base;
+    };
+    if slot.group_items.len() <= 1 {
+        return base;
+    }
+
+    let pop_w = 216.0_f32;
+    let row_h = 26.0_f32;
+    let pop_h = slot.group_items.len() as f32 * row_h + 10.0;
+    let m = StudioChromeMetrics::default();
+    let rail_w = if spec.two_columns { m.tool_rail_2col_width } else { m.tool_rail_1col_width };
+    let pos_x = (rail_w + 3.0).clamp(4.0, (window_size.width - pop_w - 6.0).max(4.0));
+    let raw_y = anchor_y.unwrap_or(fallback_y);
+    let pos_y = raw_y.clamp(58.0, (window_size.height - pop_h - 8.0).max(58.0));
+
+    let mut list = column![].spacing(2).width(Length::Fill);
+    for item in &slot.group_items {
+        list = list.push(flyout_item_row(tokens, slot, item));
+    }
+
+    let card = container(list).width(Length::Fixed(pop_w)).padding(4).style(move |_| tokens.popup_style());
+    let dismiss = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
+        .on_press(map_event(StudioEvent::ToggleToolFlyout(None)))
+        .on_right_press(map_event(StudioEvent::ToggleToolFlyout(None)));
+
+    stack![base, dismiss, pin(opaque(card).map(map_event)).x(pos_x).y(pos_y)]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+fn flyout_item_row<'a>(
+    tokens: ThemeTokens,
+    slot: &'a ToolSlotSpec,
+    item: &'a ToolItemSpec,
+) -> Element<'a, StudioEvent> {
+    let selected = item.id == slot.active_item.id && item.sub_mode == slot.active_item.sub_mode;
+    let fg = if selected { tokens.text } else { tokens.text_muted };
+    let check_el: Element<'a, StudioEvent> = if selected {
+        container(vector_icon_widget(IconId::Check, 10.0, tokens.text))
+            .width(Length::Fixed(12.0))
+            .align_x(Alignment::Center)
+            .into()
+    } else {
+        space().width(Length::Fixed(12.0)).into()
+    };
+    let mut row_items = row![
+        check_el,
+        vector_icon_widget(item.icon, 14.0, fg),
+        text(item.label.clone())
+            .size(tokens.raw.font_size_sm)
+            .color(tokens.text)
+            .wrapping(text::Wrapping::None)
+            .width(Length::Fill),
+    ]
+    .spacing(6)
+    .height(Length::Fill)
+    .align_y(Alignment::Center);
+    if !item.shortcut.is_empty() {
+        row_items = row_items
+            .push(text(item.shortcut.clone()).size(11.0).color(tokens.text_muted).wrapping(text::Wrapping::None));
+    }
+
+    let id = item.id.clone();
+    let sub_mode = item.sub_mode.clone();
+    button(row_items)
+        .width(Length::Fill)
+        .height(Length::Fixed(24.0))
+        .padding([0, 6])
+        .style(move |_, st| match st {
+            button::Status::Hovered | button::Status::Pressed => button::Style {
+                background: Some(to_iced_color(tokens.raw.surface_hover).into()),
+                text_color: tokens.text,
+                border: iced::Border { radius: tokens.raw.radius_sm.into(), ..iced::Border::default() },
+                ..button::Style::default()
+            },
+            _ => button::Style {
+                background: if selected { Some(to_iced_color(tokens.raw.surface_selected).into()) } else { None },
+                text_color: tokens.text,
+                border: iced::Border { radius: tokens.raw.radius_sm.into(), ..iced::Border::default() },
+                ..button::Style::default()
+            },
+        })
+        .on_press(StudioEvent::SelectToolItem { id, sub_mode })
+        .into()
+}
+
+fn find_slot_and_y<'a>(spec: &'a ToolRailSpec, slot_id: &str) -> Option<(&'a ToolSlotSpec, f32)> {
+    let mut y = 90.0_f32;
+    for (s_idx, sec) in spec.sections.iter().enumerate() {
+        if s_idx > 0 {
+            y += 9.0;
+        }
+        let cols = if spec.two_columns { 2 } else { 1 };
+        for (idx, slot) in sec.slots.iter().enumerate() {
+            let row_y = y + (idx / cols) as f32 * 32.0;
+            if slot.active_item.id == slot_id || slot.group_items.iter().any(|g| g.id == slot_id) {
+                return Some((slot, row_y));
+            }
+        }
+        let rows = sec.slots.len().div_ceil(cols);
+        y += rows as f32 * 32.0;
+    }
+    None
+}

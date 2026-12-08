@@ -1,7 +1,7 @@
 //! Keyboard shortcut mapping.
 
 use iced::{Task, keyboard};
-use photon_cz_engine::{CommandInvocation, PainterTool};
+use photon_cz_engine::{CommandInvocation, LassoMode, PainterTool};
 use photon_cz_system_dialog::SystemDialogKind;
 
 use crate::PainterApp;
@@ -115,6 +115,15 @@ impl PainterApp {
                                 serde_json::json!({ "x0": x0, "y0": y0, "x1": x1, "y1": y1 }),
                             ),
                         );
+                    } else if self.snapshot.active_tool == PainterTool::Lasso
+                        && self.snapshot.lasso_mode == LassoMode::Polygonal
+                        && self.lasso_pts.len() >= 3
+                    {
+                        let pts = std::mem::take(&mut self.lasso_pts);
+                        self.exec(
+                            "lasso.commit",
+                            CommandInvocation::new("painter.select.lasso", serde_json::json!({ "points": pts })),
+                        );
                     } else if self.snapshot.pen_points.len() >= 2 {
                         self.exec(
                             "pen.commit",
@@ -209,6 +218,10 @@ impl PainterApp {
         } else if self.brush_picker_anchor.is_some() {
             self.brush_picker_anchor = None;
             self.snapshot.brush_picker_anchor = None;
+        } else if self.open_tool_flyout_id.is_some() {
+            self.open_tool_flyout_id = None;
+            self.open_tool_flyout_anchor_y = None;
+            self.refresh_snapshot();
         } else if self.open_menu_id.is_some() || self.tab_context_menu.is_some() || self.layer_context_menu.is_some() {
             self.open_menu_id = None;
             self.hovered_submenu_id = None;

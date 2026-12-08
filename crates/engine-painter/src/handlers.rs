@@ -11,7 +11,8 @@ use crate::compose::flatten_document;
 use crate::doc::{CanvasAnchor, ColorMode, PainterDocumentSlot};
 use crate::io::{open_document_from_path, save_document_to_path};
 use crate::new_doc::{DocBgMode, DocBgPreset, NewDocumentDraft};
-use crate::tools::{PainterState, PainterTool};
+use crate::retouch::{BlurBrushMode, RetouchState, ToneMode};
+use crate::tools::{LassoMode, MarqueeMode, PainterState, PainterTool};
 
 fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
     EngineError::InvalidParams { command: command.to_string(), message: msg.into() }
@@ -337,6 +338,33 @@ pub fn handle_layer_delete(session: &mut Session, args: &Value) -> Result<Value>
     Ok(json!({ "deleted": deleted, "layer_count": doc.layers.len(), "active_layer_id": doc.active_layer_id }))
 }
 
+fn apply_tool_sub_mode(session: &mut Session, tool: PainterTool, raw_sub: &str) -> Result<()> {
+    match tool {
+        PainterTool::MarqueeRect => {
+            let mode = MarqueeMode::from_id(raw_sub)
+                .ok_or_else(|| invalid("painter.tool.select", format!("unknown marquee sub_mode `{raw_sub}`")))?;
+            session.slot_mut::<PainterState>()?.marquee_mode = mode;
+        }
+        PainterTool::Lasso => {
+            let mode = LassoMode::from_id(raw_sub)
+                .ok_or_else(|| invalid("painter.tool.select", format!("unknown lasso sub_mode `{raw_sub}`")))?;
+            session.slot_mut::<PainterState>()?.lasso_mode = mode;
+        }
+        PainterTool::Blur => {
+            let mode = BlurBrushMode::from_id(raw_sub)
+                .ok_or_else(|| invalid("painter.tool.select", format!("unknown blur sub_mode `{raw_sub}`")))?;
+            session.slot_mut::<RetouchState>()?.blur_mode = mode;
+        }
+        PainterTool::Dodge => {
+            let mode = ToneMode::from_id(raw_sub)
+                .ok_or_else(|| invalid("painter.tool.select", format!("unknown dodge sub_mode `{raw_sub}`")))?;
+            session.slot_mut::<RetouchState>()?.dodge_mode = mode;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> {
     let raw = args
         .get("tool")
@@ -345,7 +373,16 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
     let tool =
         PainterTool::from_id(raw).ok_or_else(|| invalid("painter.tool.select", format!("unknown tool `{raw}`")))?;
 
-    session.slot_mut::<PainterState>()?.active_tool = tool;
+    {
+        let ws = session.slot_mut::<PainterState>()?;
+        ws.active_tool = tool;
+        if matches!(tool, PainterTool::Brush | PainterTool::Eraser) {
+            ws.last_brush_slot_tool = tool;
+        }
+    }
+    if let Some(sub) = args.get("sub_mode").and_then(Value::as_str) {
+        apply_tool_sub_mode(session, tool, sub)?;
+    }
 
     let fonts_loaded = if tool == PainterTool::Type {
         session.slot_mut::<PainterDocumentSlot>()?.fonts.ensure_system_fonts_loaded()
@@ -369,7 +406,8 @@ pub fn handle_colors_swap(session: &mut Session, _args: &Value) -> Result<Value>
     let fg = {
         let ws = session.slot_mut::<PainterState>()?;
         std::mem::swap(&mut ws.fg_color, &mut ws.bg_color);
-        sync_chromatic_hue(ws.fg_color, &mut ws.picker_hue_deg);
+        let active_c = if ws.picker_target_bg { ws.bg_color } else { ws.fg_color };
+        sync_chromatic_hue(active_c, &mut ws.picker_hue_deg);
         ws.fg_color
     };
     crate::inline_text_handlers::sync_active_inline_text_from_ws(session)?;
@@ -400,6 +438,8 @@ pub fn handle_colors_set(session: &mut Session, args: &Value) -> Result<Value> {
             ws.bg_color = color;
         } else {
             ws.fg_color = color;
+        }
+        if ws.picker_target_bg == target_bg {
             if let Some(h) = explicit_hue {
                 ws.picker_hue_deg = h;
             } else {
@@ -474,17 +514,27 @@ pub fn handle_view_toggle_sidebar(session: &mut Session, _args: &Value) -> Resul
 pub fn handle_view_select_sidebar_tab(session: &mut Session, args: &Value) -> Result<Value> {
     let group_id = args.get("group_id").and_then(Value::as_str).unwrap_or("");
     let tab_index = args.get("tab_index").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let docs = session.slot_mut::<PainterDocumentSlot>()?;
-    match group_id {
-        "top" => {
-            docs.right_active_group_tab[0] = tab_index;
-            docs.right_sidebar_open = true;
+    {
+        let docs = session.slot_mut::<PainterDocumentSlot>()?;
+        match group_id {
+            "top" => {
+                docs.right_active_group_tab[0] = tab_index;
+                docs.right_sidebar_open = true;
+                docs.right_flyout = None;
+            }
+            "bottom" => {
+                docs.right_active_group_tab[1] = tab_index;
+                docs.right_sidebar_open = true;
+                docs.right_flyout = None;
+            }
+            _ => {}
         }
-        "bottom" => {
-            docs.right_active_group_tab[1] = tab_index;
-            docs.right_sidebar_open = true;
-        }
-        _ => {}
+    }
+    if let Some(target) = args.get("color_target").and_then(Value::as_str) {
+        let ws = session.slot_mut::<PainterState>()?;
+        ws.picker_target_bg = target == "bg";
+        let active_c = if ws.picker_target_bg { ws.bg_color } else { ws.fg_color };
+        sync_chromatic_hue(active_c, &mut ws.picker_hue_deg);
     }
     Ok(json!({}))
 }

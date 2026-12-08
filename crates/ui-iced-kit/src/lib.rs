@@ -16,6 +16,7 @@ pub mod sidebar_panels;
 pub mod studio;
 pub mod theme;
 pub mod titlebar;
+pub(crate) mod tool_flyout;
 
 use iced::futures::Stream;
 use iced::futures::sink::SinkExt;
@@ -41,6 +42,7 @@ pub use studio::{
 };
 pub use theme::{ThemeTokens, to_iced_color};
 pub use titlebar::{WindowChromeEvent, handle_window_chrome_event, window_titlebar, wrap_with_window_chrome};
+pub use tool_flyout::tool_flyout_overlay;
 
 /// Single embedded Noto Sans font (`NotoSans-Regular.ttf`) — no system `fontdb` scan is performed.
 pub const NOTO_SANS_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");

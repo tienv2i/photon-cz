@@ -290,6 +290,7 @@ impl PainterApp {
         self.snapshot.apply_layer_context(self.layer_context_menu);
         self.layer_context_menu = self.snapshot.layer_context_menu;
         self.snapshot.brush_picker_anchor = self.brush_picker_anchor;
+        self.snapshot.open_tool_flyout_anchor_y = self.open_tool_flyout_anchor_y;
         self.snapshot.system_dialog_open = self.system_dialogs.is_open();
         self.sync_new_doc_text_buffers();
         self.sync_inline_text_buffer();
@@ -314,6 +315,7 @@ impl PainterApp {
         self.tab_context_menu = None;
         self.layer_context_menu = None;
         self.open_tool_flyout_id = None;
+        self.open_tool_flyout_anchor_y = None;
         let Some(id) = self.system_dialogs.begin(kind) else {
             self.refresh_snapshot();
             return Task::none();

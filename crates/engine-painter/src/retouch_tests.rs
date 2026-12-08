@@ -380,5 +380,15 @@ fn options_set_updates_retouch_slot_and_tool_resolution() -> Result<()> {
     assert_eq!(session.slot::<PainterState>()?.active_tool.id(), "dodge");
     session.execute(CommandInvocation::new("painter.retouch.begin", json!({ "x": 16.0, "y": 16.0 })))?;
     session.execute(CommandInvocation::new("painter.retouch.end", json!({})))?;
+
+    // Sponge mode desaturates vivid chromatic pixels toward Rec.601 luma.
+    new_doc(&mut session, 32, 32, [240, 40, 40, 255])?;
+    session.execute(CommandInvocation::new("painter.tool.select", json!({ "tool": "dodge", "sub_mode": "sponge" })))?;
+    assert_eq!(session.slot::<RetouchState>()?.dodge_mode, ToneMode::Sponge);
+    session.execute(CommandInvocation::new("painter.retouch.options.set", json!({ "dodge_exposure": 0.8 })))?;
+    session.execute(CommandInvocation::new("painter.retouch.begin", json!({ "x": 16.0, "y": 16.0 })))?;
+    session.execute(CommandInvocation::new("painter.retouch.end", json!({})))?;
+    let px = read_active_px(&session, 16, 16)?;
+    assert!(px[0] < 235 && px[1] > 45, "sponge should reduce saturation: {px:?}");
     Ok(())
 }

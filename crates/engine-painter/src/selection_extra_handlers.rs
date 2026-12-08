@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::doc::{LayerKind, PainterDocumentSlot};
 use crate::selection::{SelectOp, SelectionMask};
 use crate::selection_wand::{SampleBuffer, combine_selection, magic_wand_mask, quick_select_mask};
-use crate::tools::PainterState;
+use crate::tools::{LassoMode, MarqueeMode, PainterState};
 
 fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
     EngineError::InvalidParams { command: command.to_string(), message: msg.into() }
@@ -45,11 +45,21 @@ pub fn handle_select_options_set(session: &mut Session, args: &Value) -> Result<
     if let Some(s) = args.get("sample_all_layers").and_then(Value::as_bool) {
         ws.quick_select_sample_all = s;
     }
+    if let Some(raw) = args.get("marquee_mode").and_then(Value::as_str) {
+        ws.marquee_mode = MarqueeMode::from_id(raw)
+            .ok_or_else(|| invalid("painter.select.options.set", format!("unknown marquee_mode `{raw}`")))?;
+    }
+    if let Some(raw) = args.get("lasso_mode").and_then(Value::as_str) {
+        ws.lasso_mode = LassoMode::from_id(raw)
+            .ok_or_else(|| invalid("painter.select.options.set", format!("unknown lasso_mode `{raw}`")))?;
+    }
     Ok(json!({
         "tolerance": ws.quick_select_tolerance,
         "contiguous": ws.quick_select_contiguous,
         "anti_alias": ws.quick_select_anti_alias,
         "sample_all_layers": ws.quick_select_sample_all,
+        "marquee_mode": ws.marquee_mode.id(),
+        "lasso_mode": ws.lasso_mode.id(),
     }))
 }
 

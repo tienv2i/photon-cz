@@ -147,50 +147,12 @@ impl PainterApp {
                 self.exec("menu.or.bar", CommandInvocation::new(command_id, params));
                 Task::none()
             }
-            StudioEvent::SelectTool(id) => {
-                self.open_menu_id = None;
-                self.open_tool_flyout_id = None;
-                if self.snapshot.inline_text.is_some() {
-                    let body = self.inline_text_content.text();
-                    self.exec(
-                        "tool_rail.inline_text_commit",
-                        CommandInvocation::new("painter.text.inline.commit", serde_json::json!({ "body": body })),
-                    );
-                }
-                if self.painting {
-                    self.painting = false;
-                    self.exec(
-                        "tool_rail.cancel",
-                        CommandInvocation::new("painter.stroke.cancel", serde_json::json!({})),
-                    );
-                }
-                if self.retouching {
-                    self.retouching = false;
-                    self.exec(
-                        "tool_rail.retouch_cancel",
-                        CommandInvocation::new("painter.retouch.cancel", serde_json::json!({})),
-                    );
-                }
-                if self.moving_layer {
-                    self.moving_layer = false;
-                    self.exec(
-                        "tool_rail.move_cancel",
-                        CommandInvocation::new("painter.layer.moveCancel", serde_json::json!({})),
-                    );
-                }
-                self.rotating_view = false;
-                self.drag_box = None;
-                self.lasso_pts.clear();
-                self.quick_select_pts.clear();
-                self.crop_draft = None;
-                self.eyedropping = false;
-                self.exec(
-                    "tool_rail",
-                    CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": id })),
-                );
-                Task::none()
-            }
+            StudioEvent::SelectTool(id) => self.select_tool_item(id, None),
+            StudioEvent::SelectToolItem { id, sub_mode } => self.select_tool_item(id, sub_mode),
             StudioEvent::ToggleToolFlyout(id) => {
+                let top_inset = self.chrome.active_top_inset(false);
+                self.open_tool_flyout_anchor_y =
+                    if id.is_some() { self.window_pointer.map(|p| (p.y - top_inset).max(0.0)) } else { None };
                 self.open_tool_flyout_id = id;
                 self.refresh_snapshot();
                 Task::none()
@@ -199,6 +161,23 @@ impl PainterApp {
                 self.exec(
                     "tool_rail.cols",
                     CommandInvocation::new("painter.tool.toggleTwoColumn", serde_json::json!({})),
+                );
+                Task::none()
+            }
+            StudioEvent::OpenColorPicker { target_bg } => {
+                self.open_menu_id = None;
+                self.open_tool_flyout_id = None;
+                self.open_tool_flyout_anchor_y = None;
+                self.exec(
+                    "tool_rail.color_picker",
+                    CommandInvocation::new(
+                        "painter.view.selectSidebarTab",
+                        serde_json::json!({
+                            "group_id": "top",
+                            "tab_index": 0,
+                            "color_target": if target_bg { "bg" } else { "fg" },
+                        }),
+                    ),
                 );
                 Task::none()
             }
@@ -511,5 +490,48 @@ impl PainterApp {
             }
             _ => {}
         }
+    }
+
+    fn select_tool_item(&mut self, id: String, sub_mode: Option<String>) -> Task<PainterMsg> {
+        self.open_menu_id = None;
+        self.open_tool_flyout_id = None;
+        self.open_tool_flyout_anchor_y = None;
+        if self.snapshot.inline_text.is_some() {
+            let body = self.inline_text_content.text();
+            self.exec(
+                "tool_rail.inline_text_commit",
+                CommandInvocation::new("painter.text.inline.commit", serde_json::json!({ "body": body })),
+            );
+        }
+        if self.painting {
+            self.painting = false;
+            self.exec("tool_rail.cancel", CommandInvocation::new("painter.stroke.cancel", serde_json::json!({})));
+        }
+        if self.retouching {
+            self.retouching = false;
+            self.exec(
+                "tool_rail.retouch_cancel",
+                CommandInvocation::new("painter.retouch.cancel", serde_json::json!({})),
+            );
+        }
+        if self.moving_layer {
+            self.moving_layer = false;
+            self.exec(
+                "tool_rail.move_cancel",
+                CommandInvocation::new("painter.layer.moveCancel", serde_json::json!({})),
+            );
+        }
+        self.rotating_view = false;
+        self.drag_box = None;
+        self.lasso_pts.clear();
+        self.quick_select_pts.clear();
+        self.crop_draft = None;
+        self.eyedropping = false;
+        let params = match sub_mode {
+            Some(sub) => serde_json::json!({ "tool": id, "sub_mode": sub }),
+            None => serde_json::json!({ "tool": id }),
+        };
+        self.exec("tool_rail", CommandInvocation::new("painter.tool.select", params));
+        Task::none()
     }
 }

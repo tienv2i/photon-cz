@@ -23,6 +23,7 @@ use crate::pill::vector_icon_widget;
 use crate::scrubber::CompactScrubber;
 use crate::sidebar_panels::{channels_panel_body, history_panel_body, navigator_panel_body, paths_panel_body};
 use crate::theme::ThemeTokens;
+use crate::tool_flyout::ToolSlotTrigger;
 
 /// Generic domain-agnostic interaction events emitted by shared Studio Chrome widgets.
 #[derive(Clone, Debug)]
@@ -33,8 +34,10 @@ pub enum StudioEvent {
     HoverSubmenu(Option<String>),
     RunCommand { command_id: String, params: Value },
     SelectTool(String),
+    SelectToolItem { id: String, sub_mode: Option<String> },
     ToggleToolFlyout(Option<String>),
     ToggleRailColumns,
+    OpenColorPicker { target_bg: bool },
     SwapColors,
     ResetColors,
     SetColorRgba { target_bg: bool, color: Rgba8, hue_deg: Option<f32> },
@@ -976,24 +979,40 @@ fn tool_slot_button<'a>(tokens: ThemeTokens, slot: &'a ToolSlotSpec, size: f32) 
         tokens.text_muted
     };
     let id = slot.active_item.id.clone();
+    let sub_mode = slot.active_item.sub_mode.clone();
     let tip = if slot.active_item.shortcut.is_empty() {
         slot.active_item.label.clone()
     } else {
         format!("{} ({})", slot.active_item.label, slot.active_item.shortcut)
     };
-    let btn = button(center(vector_icon_widget(slot.active_item.icon, 15.0, fg)))
+    let has_flyout = slot.group_items.len() > 1;
+    let icon_content: Element<'a, StudioEvent> = if has_flyout {
+        let corner = vector_icon_widget(IconId::FlyoutCorner, 7.0, Color { a: 0.78, ..fg });
+        stack![center(vector_icon_widget(slot.active_item.icon, 15.0, fg)), pin(corner).x(size - 9.0).y(size - 9.0)]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    } else {
+        center(vector_icon_widget(slot.active_item.icon, 15.0, fg)).into()
+    };
+    let ev = match sub_mode {
+        Some(sub) => StudioEvent::SelectToolItem { id: id.clone(), sub_mode: Some(sub) },
+        None => StudioEvent::SelectTool(id.clone()),
+    };
+    let btn = button(icon_content)
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
         .padding(0)
         .style(move |_, st| tokens.button_style(st, variant, slot.active))
-        .on_press(StudioEvent::SelectTool(id));
+        .on_press(ev);
 
-    tooltip(
+    let tipped: Element<'a, StudioEvent> = tooltip(
         btn,
         container(text(tip).size(tokens.raw.font_size_sm)).padding(6).style(move |_| tokens.panel_style()),
         tooltip::Position::Right,
     )
-    .into()
+    .into();
+    if has_flyout { ToolSlotTrigger::new(id, tipped).into() } else { tipped }
 }
 
 fn build_fg_bg_swatches<'a>(tokens: ThemeTokens, spec: &'a ToolRailSpec) -> Element<'a, StudioEvent> {
@@ -1005,18 +1024,18 @@ fn build_fg_bg_swatches<'a>(tokens: ThemeTokens, spec: &'a ToolRailSpec) -> Elem
         .width(Length::Fixed(16.0))
         .height(Length::Fixed(16.0))
         .style(move |_, _| swatch_chip_style(bg_col, border))
-        .on_press(StudioEvent::SwapColors);
+        .on_press(StudioEvent::OpenColorPicker { target_bg: true });
     let fg_btn = button(space())
         .width(Length::Fixed(16.0))
         .height(Length::Fixed(16.0))
         .style(move |_, _| swatch_chip_style(fg_col, border))
-        .on_press(StudioEvent::SwapColors);
+        .on_press(StudioEvent::OpenColorPicker { target_bg: false });
     let stacked = stack![pin(bg_btn).x(10.0).y(9.0), pin(fg_btn).x(2.0).y(1.0)]
         .width(Length::Fixed(28.0))
         .height(Length::Fixed(26.0));
     let well = tooltip(
         stacked,
-        container(text("Foreground / Background (X)").size(tokens.raw.font_size_sm))
+        container(text(spec.swatches_tooltip.clone()).size(tokens.raw.font_size_sm))
             .padding(m.tooltip_padding)
             .style(move |_| tokens.panel_style()),
         tooltip::Position::Right,
@@ -1028,7 +1047,7 @@ fn build_fg_bg_swatches<'a>(tokens: ThemeTokens, spec: &'a ToolRailSpec) -> Elem
             .padding(0)
             .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
             .on_press(StudioEvent::SwapColors),
-        container(text("Swap Colors (X)").size(tokens.raw.font_size_sm))
+        container(text(spec.swap_colors_tooltip.clone()).size(tokens.raw.font_size_sm))
             .padding(m.tooltip_padding)
             .style(move |_| tokens.panel_style()),
         tooltip::Position::Right,
@@ -1040,7 +1059,7 @@ fn build_fg_bg_swatches<'a>(tokens: ThemeTokens, spec: &'a ToolRailSpec) -> Elem
             .padding(0)
             .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
             .on_press(StudioEvent::ResetColors),
-        container(text("Reset Default Colors (D)").size(tokens.raw.font_size_sm))
+        container(text(spec.reset_colors_tooltip.clone()).size(tokens.raw.font_size_sm))
             .padding(m.tooltip_padding)
             .style(move |_| tokens.panel_style()),
         tooltip::Position::Right,

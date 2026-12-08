@@ -24,7 +24,9 @@ use iced::{
     Element, Event, Length, Point, Size, Subscription, Task, Theme, event, keyboard, mouse, stream, widget, window,
 };
 use photon_cz_automation::LiveControlServer;
-use photon_cz_engine::{CommandInvocation, EngineError, PainterTool, Session, resolve_startup_path};
+use photon_cz_engine::{
+    CommandInvocation, EngineError, LassoMode, MarqueeMode, PainterTool, Session, resolve_startup_path,
+};
 use photon_cz_system_dialog::{SystemDialogKind, SystemDialogManager};
 use photon_cz_ui_iced_kit::{
     AppIconKind, DEFAULT_FONT, DebugScreenshotOutcome, NOTO_SANS_REGULAR, NewDocDraftInputs, ThemeTokens,
@@ -95,6 +97,7 @@ struct PainterApp {
     open_menu_id: Option<String>,
     hovered_submenu_id: Option<String>,
     open_tool_flyout_id: Option<String>,
+    open_tool_flyout_anchor_y: Option<f32>,
     tab_context_menu: Option<(u64, Point)>,
     layer_context_menu: Option<(u64, Point)>,
     brush_picker_anchor: Option<Point>,
@@ -160,6 +163,7 @@ impl PainterApp {
             open_menu_id: None,
             hovered_submenu_id: None,
             open_tool_flyout_id: None,
+            open_tool_flyout_anchor_y: None,
             tab_context_menu: None,
             layer_context_menu: None,
             brush_picker_anchor: None,
@@ -240,9 +244,15 @@ impl PainterApp {
             .active_doc
             .as_ref()
             .map_or((1.0f32, 1.0f32), |d| (d.width.max(1) as f32, d.height.max(1) as f32));
+        let ellipse_marquee = self
+            .drag_box
+            .filter(|(t, _, _)| *t == PainterTool::MarqueeRect && self.snapshot.marquee_mode == MarqueeMode::Ellipse);
         let active_box = self
             .drag_box
-            .filter(|(t, _, _)| *t != PainterTool::Gradient)
+            .filter(|(t, _, _)| {
+                *t != PainterTool::Gradient
+                    && !(*t == PainterTool::MarqueeRect && self.snapshot.marquee_mode == MarqueeMode::Ellipse)
+            })
             .map(|(_, a, b)| [a[0], a[1], b[0], b[1]])
             .or(self.crop_draft);
         let preview_rect_uv = active_box.map(|[x0, y0, x1, y1]| {
@@ -251,9 +261,19 @@ impl PainterApp {
         let preview_line_uv = self.drag_box.filter(|(t, _, _)| *t == PainterTool::Gradient).map(|(_, a, b)| {
             ([(a[0] as f32) / doc_w, (a[1] as f32) / doc_h], [(b[0] as f32) / doc_w, (b[1] as f32) / doc_h])
         });
-        let poly_src = if !self.lasso_pts.is_empty() { &self.lasso_pts } else { &self.snapshot.pen_points };
-        let preview_poly_uv: Vec<[f32; 2]> =
-            poly_src.iter().map(|&[x, y]| [(x as f32) / doc_w, (y as f32) / doc_h]).collect();
+        let mut preview_poly_uv: Vec<[f32; 2]> = if let Some((_, a, b)) = ellipse_marquee {
+            ellipse_preview_poly_uv(a, b, doc_w, doc_h)
+        } else {
+            let poly_src = if !self.lasso_pts.is_empty() { &self.lasso_pts } else { &self.snapshot.pen_points };
+            poly_src.iter().map(|&[x, y]| [(x as f32) / doc_w, (y as f32) / doc_h]).collect()
+        };
+        if ellipse_marquee.is_none()
+            && !self.lasso_pts.is_empty()
+            && self.snapshot.lasso_mode == LassoMode::Polygonal
+            && let Some([cx, cy]) = self.last_doc_pointer
+        {
+            preview_poly_uv.push([(cx as f32) / doc_w, (cy as f32) / doc_h]);
+        }
         let (vector_lines_uv, vector_markers_uv) =
             build_vector_overlay_uv(&self.snapshot.vector_knots, &self.snapshot.vector_wire_segments, doc_w, doc_h);
 
@@ -486,6 +506,20 @@ fn control_server_status(port: u16, running: bool) -> Option<String> {
     if running { None } else { Some(format!("Live RPC port {port} busy (running GUI locally)")) }
 }
 
+fn ellipse_preview_poly_uv(a: [f64; 2], b: [f64; 2], doc_w: f32, doc_h: f32) -> Vec<[f32; 2]> {
+    let cx = ((a[0] + b[0]) * 0.5) as f32 / doc_w;
+    let cy = ((a[1] + b[1]) * 0.5) as f32 / doc_h;
+    let rx = ((b[0] - a[0]).abs() * 0.5) as f32 / doc_w;
+    let ry = ((b[1] - a[1]).abs() * 0.5) as f32 / doc_h;
+    let steps = 36usize;
+    (0..=steps)
+        .map(|i| {
+            let theta = (i as f32 / steps as f32) * std::f32::consts::TAU;
+            [cx + rx * theta.cos(), cy + ry * theta.sin()]
+        })
+        .collect()
+}
+
 fn rpc_wakeup_stream() -> impl Stream<Item = PainterMsg> {
     stream::channel(64, async |mut output: iced::futures::channel::mpsc::Sender<PainterMsg>| {
         use iced::futures::StreamExt;
@@ -501,7 +535,8 @@ fn rpc_wakeup_stream() -> impl Stream<Item = PainterMsg> {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use photon_cz_engine::{CommandInvocation, CoreSession, PainterDocumentSlot, painter_install};
+    use iced::keyboard;
+    use photon_cz_engine::{CommandInvocation, CoreSession, PainterDocumentSlot, PainterTool, painter_install};
     use serde_json::json;
 
     use crate::PainterApp;
@@ -1223,6 +1258,67 @@ mod tests {
             if let Ok(v) = serde_json::to_value(&app.snapshot.menu_bar) {
                 assert_no_raw_i18n(&v, locale, "menu_bar");
             }
+            if let Ok(v) = serde_json::to_value(&app.snapshot.tool_rail) {
+                assert_no_raw_i18n(&v, locale, "tool_rail");
+            }
+            assert!(!app.snapshot.tool_rail.swatches_tooltip.is_empty());
+            assert!(!app.snapshot.tool_rail.swap_colors_tooltip.is_empty());
+            assert!(!app.snapshot.tool_rail.reset_colors_tooltip.is_empty());
+            assert!(!app.snapshot.tool_rail.quick_mask_label.is_empty());
+            assert!(!app.snapshot.tool_rail.screen_mode_label.is_empty());
         }
+    }
+
+    #[test]
+    fn wave4_tool_rail_flyouts_swatches_icons_and_shortcuts() {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
+
+        let find_slot = |snap: &PainterSnapshot, id: &str| {
+            snap.tool_rail
+                .sections
+                .iter()
+                .flat_map(|s| s.slots.iter())
+                .find(|slot| slot.active_item.id == id || slot.group_items.iter().any(|g| g.id == id))
+                .cloned()
+        };
+
+        // 1. All 5 grouped tool slots expose >= 2 flyout items.
+        assert_eq!(find_slot(&app.snapshot, "marquee_rect").map(|s| s.group_items.len()), Some(2));
+        assert_eq!(find_slot(&app.snapshot, "lasso").map(|s| s.group_items.len()), Some(2));
+        assert_eq!(find_slot(&app.snapshot, "blur").map(|s| s.group_items.len()), Some(3));
+        assert_eq!(find_slot(&app.snapshot, "dodge").map(|s| s.group_items.len()), Some(3));
+        assert_eq!(find_slot(&app.snapshot, "brush").map(|s| s.group_items.len()), Some(2));
+
+        // 2. PathSelect icon != Move icon; Gradient shortcut == "Shift+G".
+        assert_ne!(PainterTool::PathSelect.icon(), PainterTool::Move.icon());
+        assert_eq!(PainterTool::FillBucket.shortcut(), "G");
+        assert_eq!(PainterTool::Gradient.shortcut(), "Shift+G");
+
+        // 3. Flyout open/select/Escape lifecycle.
+        let _ = app.handle_studio_event(StudioEvent::ToggleToolFlyout(Some("blur".to_string())));
+        assert_eq!(app.snapshot.open_tool_flyout_id.as_deref(), Some("blur"));
+        let _ = app.handle_studio_event(StudioEvent::SelectToolItem {
+            id: "blur".to_string(),
+            sub_mode: Some("smudge".to_string()),
+        });
+        assert_eq!(app.snapshot.open_tool_flyout_id, None);
+        assert_eq!(app.snapshot.active_tool, PainterTool::Blur);
+        assert_eq!(app.snapshot.options_bar.active_tool_icon, photon_cz_engine::IconId::Smudge);
+
+        let _ = app.handle_studio_event(StudioEvent::ToggleToolFlyout(Some("marquee_rect".to_string())));
+        assert!(app.snapshot.open_tool_flyout_id.is_some());
+        let _ =
+            app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Escape), keyboard::Modifiers::empty());
+        assert_eq!(app.snapshot.open_tool_flyout_id, None);
+
+        // 4. Clicking FG/BG swatch opens & focuses Color Picker with matching target_bg.
+        app.exec("collapse", CommandInvocation::new("painter.view.toggleSidebar", serde_json::json!({})));
+        assert!(!app.snapshot.right_sidebar.visible);
+        let _ = app.handle_studio_event(StudioEvent::OpenColorPicker { target_bg: true });
+        assert!(app.snapshot.right_sidebar.visible);
+        assert_eq!(app.snapshot.right_sidebar.expanded_groups[0].active_tab, 0);
+        let color_panel = app.snapshot.right_sidebar.expanded_groups[0].tabs[0].color_panel.as_ref();
+        assert!(color_panel.is_some_and(|c| c.target_bg));
     }
 }

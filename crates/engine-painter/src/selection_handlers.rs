@@ -94,7 +94,9 @@ pub fn handle_select_rect(session: &mut Session, args: &Value) -> Result<Value> 
         let sy1 = snap_coord_to_guides(f64::from(rect.y1), true, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX).round() as i32;
         rect = PixelRect::new(sx0.min(sx1), sy0.min(sy1), sx0.max(sx1), sy0.max(sy1));
     }
-    let incoming = SelectionMask::rect(rect, doc.size);
+    let is_ellipse = args.get("shape").and_then(Value::as_str) == Some("ellipse");
+    let incoming =
+        if is_ellipse { SelectionMask::ellipse(rect, doc.size) } else { SelectionMask::rect(rect, doc.size) };
     let combined = match &doc.selection {
         Some(prev) => prev.combine(&incoming, op, doc.size),
         None if op == SelectOp::Subtract => SelectionMask::empty(),

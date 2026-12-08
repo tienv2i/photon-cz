@@ -1,6 +1,6 @@
 # Plan: Brush Engine & Toolbar Redesign (`photon-cz`)
 
-- **Status:** Active
+- **Status:** Completed (Wave 1–4 committed and verified via `cargo xtask ci`)
 - **Reference:** `photon-painter` (Pattern A/C/D, Scrubber, 1px hairline, icon-first) + `photocraft` (`v0.23.1-nightly`, `bb1eebce58` — 5% hard-round spacing, Blend Modes, Right-click Brush Picker, horizontal-scroll Options Bar, ToolRail flyouts)
 - **Rule:** Commit after each Wave passes `cargo xtask ci`. Archive to `docs/plans/archive/` upon completion.
 

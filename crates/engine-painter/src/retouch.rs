@@ -140,13 +140,14 @@ impl BlurBrushMode {
     }
 }
 
-/// Mode for the Dodge / Burn toning tool (`O`).
+/// Mode for the Dodge / Burn / Sponge toning tool (`O`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToneMode {
     #[default]
     Dodge,
     Burn,
+    Sponge,
 }
 
 impl ToneMode {
@@ -154,6 +155,7 @@ impl ToneMode {
         match self {
             Self::Dodge => "dodge",
             Self::Burn => "burn",
+            Self::Sponge => "sponge",
         }
     }
 
@@ -161,6 +163,7 @@ impl ToneMode {
         match raw.trim() {
             "dodge" => Some(Self::Dodge),
             "burn" => Some(Self::Burn),
+            "sponge" => Some(Self::Sponge),
             _ => None,
         }
     }
@@ -1019,7 +1022,7 @@ impl ActiveRetouchSession {
         let (tx, ty) = coord;
         let side = TILE_SIZE as i32;
         let tile_rect = tile_intersection(tx, ty, dirty);
-        let burn = self.config.dodge_mode == ToneMode::Burn;
+        let mode = self.config.dodge_mode;
         let range = self.config.dodge_range;
         let exposure = self.config.dodge_exposure;
         let protect = self.config.dodge_protect_tones;
@@ -1040,7 +1043,11 @@ impl ActiveRetouchSession {
                 if orig[3] <= 1e-6 {
                     continue;
                 }
-                let toned = dodge_burn_rgb([orig[0], orig[1], orig[2]], exposure, range, burn, protect);
+                let toned = match mode {
+                    ToneMode::Dodge => dodge_burn_rgb([orig[0], orig[1], orig[2]], exposure, range, false, protect),
+                    ToneMode::Burn => dodge_burn_rgb([orig[0], orig[1], orig[2]], exposure, range, true, protect),
+                    ToneMode::Sponge => sponge_rgb([orig[0], orig[1], orig[2]], exposure),
+                };
                 let out = [
                     orig[0] + (toned[0] - orig[0]) * cov,
                     orig[1] + (toned[1] - orig[1]) * cov,
@@ -1313,6 +1320,17 @@ pub fn dodge_burn_rgb(c: [f32; 3], exposure: f32, range: ToneRange, burn: bool, 
             tone_curve(c[2], exposure, range, burn),
         ]
     }
+}
+
+/// Applies Sponge desaturation toward Rec.601 luma at `exposure`.
+pub fn sponge_rgb(c: [f32; 3], exposure: f32) -> [f32; 3] {
+    let e = exposure.clamp(0.0, 1.0);
+    let l = rec601_luma(c);
+    [
+        (c[0] + (l - c[0]) * e).clamp(0.0, 1.0),
+        (c[1] + (l - c[1]) * e).clamp(0.0, 1.0),
+        (c[2] + (l - c[2]) * e).clamp(0.0, 1.0),
+    ]
 }
 
 // -----------------------------------------------------------------------------

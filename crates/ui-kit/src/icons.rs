@@ -101,6 +101,14 @@ pub const ALL_ICONS: &[IconId] = &[
     IconId::GroupAdd,
     IconId::Ungroup,
     IconId::Check,
+    IconId::PathSelect,
+    IconId::MarqueeEllipse,
+    IconId::LassoPoly,
+    IconId::Sharpen,
+    IconId::Smudge,
+    IconId::Burn,
+    IconId::Sponge,
+    IconId::FlyoutCorner,
 ];
 
 /// Returns normalized `[0.0..1.0]` vector primitives describing `icon`.
@@ -302,8 +310,16 @@ fn studio_primitives(icon: IconId, w: f32) -> Vec<IconPrimitive> {
             IconPrimitive::TriangleFill { a: [0.82, 0.44], b: [0.66, 0.24], c: [0.62, 0.50] },
         ],
         IconId::Move => vec![
-            IconPrimitive::TriangleFill { a: [0.24, 0.16], b: [0.24, 0.72], c: [0.68, 0.48] },
-            IconPrimitive::Segment { a: [0.44, 0.52], b: [0.64, 0.84], width: 0.10 },
+            IconPrimitive::Segment { a: [0.50, 0.18], b: [0.50, 0.82], width: 0.085 },
+            IconPrimitive::Segment { a: [0.18, 0.50], b: [0.82, 0.50], width: 0.085 },
+            IconPrimitive::TriangleFill { a: [0.50, 0.10], b: [0.38, 0.26], c: [0.62, 0.26] },
+            IconPrimitive::TriangleFill { a: [0.50, 0.90], b: [0.38, 0.74], c: [0.62, 0.74] },
+            IconPrimitive::TriangleFill { a: [0.10, 0.50], b: [0.26, 0.38], c: [0.26, 0.62] },
+            IconPrimitive::TriangleFill { a: [0.90, 0.50], b: [0.74, 0.38], c: [0.74, 0.62] },
+        ],
+        IconId::PathSelect => vec![
+            IconPrimitive::TriangleFill { a: [0.24, 0.14], b: [0.24, 0.74], c: [0.70, 0.48] },
+            IconPrimitive::Segment { a: [0.44, 0.52], b: [0.64, 0.86], width: 0.10 },
         ],
         IconId::Marquee => vec![
             IconPrimitive::Segment { a: [0.20, 0.20], b: [0.44, 0.20], width: w },
@@ -608,6 +624,50 @@ fn studio_primitives(icon: IconId, w: f32) -> Vec<IconPrimitive> {
             IconPrimitive::Segment { a: [0.20, 0.54], b: [0.42, 0.76], width: 0.11 },
             IconPrimitive::Segment { a: [0.42, 0.76], b: [0.82, 0.26], width: 0.11 },
         ],
+        IconId::MarqueeEllipse => vec![
+            IconPrimitive::ArcStroke { center: [0.50, 0.50], radius: 0.30, start_deg: 15.0, end_deg: 75.0, width: w },
+            IconPrimitive::ArcStroke { center: [0.50, 0.50], radius: 0.30, start_deg: 105.0, end_deg: 165.0, width: w },
+            IconPrimitive::ArcStroke { center: [0.50, 0.50], radius: 0.30, start_deg: 195.0, end_deg: 255.0, width: w },
+            IconPrimitive::ArcStroke { center: [0.50, 0.50], radius: 0.30, start_deg: 285.0, end_deg: 345.0, width: w },
+        ],
+        IconId::LassoPoly => vec![
+            IconPrimitive::Segment { a: [0.22, 0.34], b: [0.62, 0.18], width: w },
+            IconPrimitive::Segment { a: [0.62, 0.18], b: [0.80, 0.56], width: w },
+            IconPrimitive::Segment { a: [0.80, 0.56], b: [0.48, 0.68], width: w },
+            IconPrimitive::Segment { a: [0.48, 0.68], b: [0.22, 0.34], width: w },
+            IconPrimitive::Segment { a: [0.48, 0.68], b: [0.34, 0.86], width: w },
+            IconPrimitive::CircleFill { center: [0.34, 0.86], radius: 0.06 },
+        ],
+        IconId::Sharpen => vec![
+            IconPrimitive::Segment { a: [0.50, 0.18], b: [0.20, 0.78], width: w },
+            IconPrimitive::Segment { a: [0.20, 0.78], b: [0.80, 0.78], width: w },
+            IconPrimitive::Segment { a: [0.80, 0.78], b: [0.50, 0.18], width: w },
+        ],
+        IconId::Smudge => vec![
+            IconPrimitive::Segment { a: [0.34, 0.18], b: [0.34, 0.58], width: 0.12 },
+            IconPrimitive::ArcStroke { center: [0.56, 0.58], radius: 0.22, start_deg: 180.0, end_deg: 360.0, width: w },
+            IconPrimitive::Segment { a: [0.24, 0.80], b: [0.82, 0.80], width: 0.085 },
+        ],
+        IconId::Burn => vec![
+            IconPrimitive::CircleStroke { center: [0.48, 0.52], radius: 0.28, width: w },
+            IconPrimitive::ArcStroke {
+                center: [0.54, 0.52],
+                radius: 0.16,
+                start_deg: 30.0,
+                end_deg: 210.0,
+                width: 0.10,
+            },
+        ],
+        IconId::Sponge => vec![
+            IconPrimitive::Segment { a: [0.22, 0.32], b: [0.78, 0.32], width: 0.10 },
+            IconPrimitive::Segment { a: [0.78, 0.32], b: [0.78, 0.68], width: 0.10 },
+            IconPrimitive::Segment { a: [0.78, 0.68], b: [0.22, 0.68], width: 0.10 },
+            IconPrimitive::Segment { a: [0.22, 0.68], b: [0.22, 0.32], width: 0.10 },
+            IconPrimitive::CircleFill { center: [0.36, 0.48], radius: 0.055 },
+            IconPrimitive::CircleFill { center: [0.52, 0.54], radius: 0.055 },
+            IconPrimitive::CircleFill { center: [0.64, 0.44], radius: 0.055 },
+        ],
+        IconId::FlyoutCorner => vec![IconPrimitive::TriangleFill { a: [0.92, 0.25], b: [0.92, 0.92], c: [0.25, 0.92] }],
         _ => vec![IconPrimitive::CircleStroke { center: [0.50, 0.50], radius: 0.26, width: w }],
     }
 }

@@ -23,8 +23,8 @@ fn rgba(c: Rgba8) -> Color {
 
 #[derive(Clone, Copy)]
 enum GradientField {
-    SvBox { hue_deg: f32, sat: f32, val: f32 },
-    HueBar { hue_deg: f32, sat: f32, val: f32 },
+    SvBox { hue_deg: f32, sat: f32, val: f32, target_bg: bool },
+    HueBar { hue_deg: f32, sat: f32, val: f32, target_bg: bool },
 }
 
 #[derive(Default)]
@@ -38,7 +38,7 @@ struct GradientWidget {
 }
 
 impl GradientWidget {
-    fn sv_box(hue_deg: f32, sat: f32, val: f32) -> Self {
+    fn sv_box(hue_deg: f32, sat: f32, val: f32, target_bg: bool) -> Self {
         let side = 48u32;
         let mut buf = Vec::with_capacity((side * side * 4) as usize);
         for y in 0..side {
@@ -49,10 +49,13 @@ impl GradientWidget {
                 buf.extend_from_slice(&[c.r, c.g, c.b, 255]);
             }
         }
-        Self { field: GradientField::SvBox { hue_deg, sat, val }, handle: Handle::from_rgba(side, side, buf) }
+        Self {
+            field: GradientField::SvBox { hue_deg, sat, val, target_bg },
+            handle: Handle::from_rgba(side, side, buf),
+        }
     }
 
-    fn hue_bar(hue_deg: f32, sat: f32, val: f32) -> Self {
+    fn hue_bar(hue_deg: f32, sat: f32, val: f32, target_bg: bool) -> Self {
         let width = 256u32;
         let mut buf = Vec::with_capacity((width * 4) as usize);
         for x in 0..width {
@@ -60,21 +63,21 @@ impl GradientWidget {
             let c = hsv_to_rgb(h, 1.0, 1.0, 255);
             buf.extend_from_slice(&[c.r, c.g, c.b, 255]);
         }
-        Self { field: GradientField::HueBar { hue_deg, sat, val }, handle: Handle::from_rgba(width, 1, buf) }
+        Self { field: GradientField::HueBar { hue_deg, sat, val, target_bg }, handle: Handle::from_rgba(width, 1, buf) }
     }
 
     fn emit_at(&self, local: Point, size: Size) -> StudioEvent {
         let u = (local.x / size.width.max(1.0)).clamp(0.0, 1.0);
         let v = 1.0 - (local.y / size.height.max(1.0)).clamp(0.0, 1.0);
         match self.field {
-            GradientField::SvBox { hue_deg, .. } => {
+            GradientField::SvBox { hue_deg, target_bg, .. } => {
                 let color = hsv_to_rgb(hue_deg, u, v, 255);
-                StudioEvent::SetColorRgba { target_bg: false, color, hue_deg: Some(hue_deg) }
+                StudioEvent::SetColorRgba { target_bg, color, hue_deg: Some(hue_deg) }
             }
-            GradientField::HueBar { sat, val, .. } => {
+            GradientField::HueBar { sat, val, target_bg, .. } => {
                 let new_hue = (u * 359.9).clamp(0.0, 359.9);
                 let color = hsv_to_rgb(new_hue, sat, val, 255);
-                StudioEvent::SetColorRgba { target_bg: false, color, hue_deg: Some(new_hue) }
+                StudioEvent::SetColorRgba { target_bg, color, hue_deg: Some(new_hue) }
             }
         }
     }
@@ -237,22 +240,53 @@ impl<'a> From<GradientWidget> for Element<'a, StudioEvent> {
 pub fn color_panel_body<'a>(tokens: ThemeTokens, spec: &'a ColorPanelSpec) -> Element<'a, StudioEvent> {
     let fg = spec.fg_color;
     let bg = spec.bg_color;
+    let target_bg = spec.target_bg;
+    let active = if target_bg { bg } else { fg };
     let hue = spec.hue_deg;
 
-    let fg_chip =
-        container(space()).width(Length::Fixed(20.0)).height(Length::Fixed(16.0)).style(move |_| container::Style {
-            background: Some(Background::Color(rgba(fg))),
-            border: Border { color: tokens.border, width: 1.0, radius: 2.0.into() },
-            ..container::Style::default()
-        });
-    let bg_chip =
-        container(space()).width(Length::Fixed(18.0)).height(Length::Fixed(14.0)).style(move |_| container::Style {
-            background: Some(Background::Color(rgba(bg))),
-            border: Border { color: tokens.border, width: 1.0, radius: 2.0.into() },
-            ..container::Style::default()
-        });
-
+    let fg_border = if !target_bg { tokens.accent } else { tokens.border };
+    let fg_bw = if !target_bg { 2.0 } else { 1.0 };
+    let bg_border = if target_bg { tokens.accent } else { tokens.border };
+    let bg_bw = if target_bg { 2.0 } else { 1.0 };
     let tip_pad = StudioChromeMetrics::default().tooltip_padding;
+
+    let fg_chip = tooltip(
+        button(space())
+            .width(Length::Fixed(22.0))
+            .height(Length::Fixed(18.0))
+            .padding(0)
+            .style(move |_, _| button::Style {
+                background: Some(Background::Color(rgba(fg))),
+                text_color: Color::TRANSPARENT,
+                border: Border { color: fg_border, width: fg_bw, radius: 2.0.into() },
+                shadow: Shadow::default(),
+                snap: true,
+            })
+            .on_press(StudioEvent::OpenColorPicker { target_bg: false }),
+        container(text(spec.fg_label.clone()).size(tokens.raw.font_size_sm).color(tokens.text))
+            .padding(tip_pad)
+            .style(move |_| tokens.panel_style()),
+        tooltip::Position::Top,
+    );
+    let bg_chip = tooltip(
+        button(space())
+            .width(Length::Fixed(20.0))
+            .height(Length::Fixed(16.0))
+            .padding(0)
+            .style(move |_, _| button::Style {
+                background: Some(Background::Color(rgba(bg))),
+                text_color: Color::TRANSPARENT,
+                border: Border { color: bg_border, width: bg_bw, radius: 2.0.into() },
+                shadow: Shadow::default(),
+                snap: true,
+            })
+            .on_press(StudioEvent::OpenColorPicker { target_bg: true }),
+        container(text(spec.bg_label.clone()).size(tokens.raw.font_size_sm).color(tokens.text))
+            .padding(tip_pad)
+            .style(move |_| tokens.panel_style()),
+        tooltip::Position::Top,
+    );
+
     let swap_btn = tooltip(
         icon_button_enabled(tokens, IconId::Swap, ButtonVariant::Ghost, true, StudioEvent::SwapColors),
         container(text(spec.swap_label.clone()).size(tokens.raw.font_size_sm).color(tokens.text))
@@ -271,13 +305,16 @@ pub fn color_panel_body<'a>(tokens: ThemeTokens, spec: &'a ColorPanelSpec) -> El
     .spacing(4)
     .align_y(Alignment::Center);
 
-    let r_row = rgb_slider_row(tokens, "R", fg.r, move |r| Rgba8::rgba(r, fg.g, fg.b, fg.a), hue);
-    let g_row = rgb_slider_row(tokens, "G", fg.g, move |g| Rgba8::rgba(fg.r, g, fg.b, fg.a), hue);
-    let b_row = rgb_slider_row(tokens, "B", fg.b, move |b| Rgba8::rgba(fg.r, fg.g, b, fg.a), hue);
+    let r_row =
+        rgb_slider_row(tokens, "R", active.r, target_bg, move |r| Rgba8::rgba(r, active.g, active.b, active.a), hue);
+    let g_row =
+        rgb_slider_row(tokens, "G", active.g, target_bg, move |g| Rgba8::rgba(active.r, g, active.b, active.a), hue);
+    let b_row =
+        rgb_slider_row(tokens, "B", active.b, target_bg, move |b| Rgba8::rgba(active.r, active.g, b, active.a), hue);
 
     let content = column![
-        Element::from(GradientWidget::sv_box(spec.hue_deg, spec.sat, spec.val)),
-        Element::from(GradientWidget::hue_bar(spec.hue_deg, spec.sat, spec.val)),
+        Element::from(GradientWidget::sv_box(spec.hue_deg, spec.sat, spec.val, target_bg)),
+        Element::from(GradientWidget::hue_bar(spec.hue_deg, spec.sat, spec.val, target_bg)),
         header_bar,
         r_row,
         g_row,
@@ -294,11 +331,12 @@ fn rgb_slider_row<'a>(
     tokens: ThemeTokens,
     label: &'static str,
     val: u8,
+    target_bg: bool,
     build: impl Fn(u8) -> Rgba8 + 'a,
     hue: f32,
 ) -> Element<'a, StudioEvent> {
     let s = slider(0..=255, val, move |next| StudioEvent::SetColorRgba {
-        target_bg: false,
+        target_bg,
         color: build(next),
         hue_deg: Some(hue),
     })

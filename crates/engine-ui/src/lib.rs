@@ -131,6 +131,14 @@ pub enum IconId {
     GroupAdd = 81,
     Ungroup = 82,
     Check = 83,
+    PathSelect = 84,
+    MarqueeEllipse = 85,
+    LassoPoly = 86,
+    Sharpen = 87,
+    Smudge = 88,
+    Burn = 89,
+    Sponge = 90,
+    FlyoutCorner = 91,
 }
 
 impl IconId {

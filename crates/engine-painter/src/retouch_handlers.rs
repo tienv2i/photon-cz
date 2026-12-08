@@ -401,7 +401,7 @@ pub(crate) fn build_retouch_commands() -> Vec<CommandSpec> {
                     "blur_strength": { "type": "number", "minimum": 0.01, "maximum": 1.0 },
                     "blur_sample_all": { "type": "boolean" },
                     "smudge_finger_painting": { "type": "boolean" },
-                    "dodge_mode": { "type": "string", "enum": ["dodge", "burn"] },
+                    "dodge_mode": { "type": "string", "enum": ["dodge", "burn", "sponge"] },
                     "dodge_range": { "type": "string", "enum": ["shadows", "midtones", "highlights"] },
                     "dodge_exposure": { "type": "number", "minimum": 0.01, "maximum": 1.0 },
                     "dodge_protect_tones": { "type": "boolean" }

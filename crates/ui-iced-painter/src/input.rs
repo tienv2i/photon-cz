@@ -1,7 +1,7 @@
 //! Pointer / canvas interaction dispatch.
 
 use iced::{Task, mouse};
-use photon_cz_engine::{CommandInvocation, PainterState, PainterTool, TransformParams};
+use photon_cz_engine::{CommandInvocation, LassoMode, MarqueeMode, PainterState, PainterTool, TransformParams};
 use photon_cz_ui_iced_kit::{RULER_THICKNESS_PX, StagePointerEvent, StagePointerKind};
 use photon_cz_ui_kit::{TransformHandle, hit_test_transform_handle};
 
@@ -113,6 +113,14 @@ impl PainterApp {
         {
             self.brush_picker_anchor = Some(self.last_pointer.unwrap_or(ev.stage_pos));
             self.snapshot.brush_picker_anchor = self.brush_picker_anchor;
+            return Task::none();
+        }
+        if btn == mouse::Button::Right
+            && self.snapshot.active_tool == PainterTool::Lasso
+            && self.snapshot.lasso_mode == LassoMode::Polygonal
+            && !self.lasso_pts.is_empty()
+        {
+            self.lasso_pts.clear();
             return Task::none();
         }
         if btn != mouse::Button::Left {
@@ -280,8 +288,23 @@ impl PainterApp {
                 );
             }
             PainterTool::Lasso => {
-                self.lasso_pts.clear();
-                self.lasso_pts.push(ev.doc_pos);
+                if self.snapshot.lasso_mode == LassoMode::Polygonal {
+                    let close_snap = self.lasso_pts.first().filter(|&&[fx, fy]| {
+                        self.lasso_pts.len() >= 3 && (ev.doc_pos[0] - fx).hypot(ev.doc_pos[1] - fy) <= 10.0
+                    });
+                    if close_snap.is_some() {
+                        let pts = std::mem::take(&mut self.lasso_pts);
+                        self.exec(
+                            "canvas.lasso",
+                            CommandInvocation::new("painter.select.lasso", serde_json::json!({ "points": pts })),
+                        );
+                    } else {
+                        self.lasso_pts.push(ev.doc_pos);
+                    }
+                } else {
+                    self.lasso_pts.clear();
+                    self.lasso_pts.push(ev.doc_pos);
+                }
             }
             PainterTool::QuickSelect => {
                 self.quick_select_pts.clear();
@@ -448,7 +471,7 @@ impl PainterApp {
             } else {
                 *end = constrain_drag_end(*tool, *start, ev.doc_pos, self.modifiers.shift());
             }
-        } else if !self.lasso_pts.is_empty() {
+        } else if !self.lasso_pts.is_empty() && self.snapshot.lasso_mode == LassoMode::Freehand {
             let push = self
                 .lasso_pts
                 .last()
@@ -525,11 +548,12 @@ impl PainterApp {
                         ),
                     );
                 } else if tool == PainterTool::MarqueeRect && bw >= 2.0 && bh >= 2.0 {
+                    let shape = if self.snapshot.marquee_mode == MarqueeMode::Ellipse { "ellipse" } else { "rect" };
                     self.exec(
                         "canvas.marquee",
                         CommandInvocation::new(
                             "painter.select.rect",
-                            serde_json::json!({ "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1] }),
+                            serde_json::json!({ "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1], "shape": shape }),
                         ),
                     );
                 }
@@ -540,7 +564,7 @@ impl PainterApp {
                 );
             }
         }
-        if !self.lasso_pts.is_empty() {
+        if !self.lasso_pts.is_empty() && self.snapshot.lasso_mode == LassoMode::Freehand {
             let pts = std::mem::take(&mut self.lasso_pts);
             if pts.len() >= 3 {
                 self.exec(

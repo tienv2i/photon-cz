@@ -138,7 +138,9 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "tolerance": { "type": "integer", "minimum": 0, "maximum": 255 },
                     "contiguous": { "type": "boolean" },
                     "anti_alias": { "type": "boolean" },
-                    "sample_all_layers": { "type": "boolean" }
+                    "sample_all_layers": { "type": "boolean" },
+                    "marquee_mode": { "type": "string", "enum": ["rect", "ellipse"] },
+                    "lasso_mode": { "type": "string", "enum": ["freehand", "polygonal"] }
                 }
             }),
             always_enabled,

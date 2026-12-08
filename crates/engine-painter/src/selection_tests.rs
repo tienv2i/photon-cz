@@ -331,6 +331,14 @@ fn view_rotation_normalizes_and_resets_without_history() -> Result<()> {
     let b = SelectionMask::rect(PixelRect::new(8, 8, 24, 24), sz);
     let inter = a.combine(&b, SelectOp::Intersect, sz);
     assert_eq!(inter.bounds(), Some(PixelRect::new(8, 8, 16, 16)));
+
+    // Elliptical Marquee selects center and excludes corner inside bounding rect.
+    session.execute(CommandInvocation::new(
+        "painter.select.rect",
+        json!({ "x0": 10, "y0": 10, "x1": 30, "y1": 30, "shape": "ellipse" }),
+    ))?;
+    assert_eq!(mask_byte(&session, 20, 20), 255);
+    assert_eq!(mask_byte(&session, 10, 10), 0);
     Ok(())
 }
 

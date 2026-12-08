@@ -1,8 +1,10 @@
 //! Tool rail and right sidebar snapshot builders.
 
+use photon_cz_engine::painter::{BlurBrushMode, RetouchState, ToneMode};
 use photon_cz_engine::{
-    AdjustmentData, BlendMode, ChannelMask, IconId, LayerEditTarget, LayerKind, LayerNode, PainterDocument,
-    PainterDocumentSlot, PainterState, RgbHistogram256, Rgba8, ScreenMode, TOOL_SECTIONS, flatten_document,
+    AdjustmentData, BlendMode, ChannelMask, IconId, LassoMode, LayerEditTarget, LayerKind, LayerNode, MarqueeMode,
+    PainterDocument, PainterDocumentSlot, PainterState, PainterTool, RgbHistogram256, Rgba8, ScreenMode, TOOL_SECTIONS,
+    flatten_document,
 };
 use photon_cz_ui_kit::{
     BrushDynamicsUiSpec, BrushPresetEntrySpec, BrushesPanelSpec, ChannelRowSpec, ChannelsPanelSpec, ColorPanelSpec,
@@ -12,30 +14,96 @@ use photon_cz_ui_kit::{
 };
 use serde_json::json;
 
-pub(crate) fn build_tool_rail(ws: &PainterState, tr: &dyn Fn(&str) -> String) -> ToolRailSpec {
+fn tool_item(id: &str, sub: Option<&str>, icon: IconId, label: String, shortcut: &str) -> ToolItemSpec {
+    ToolItemSpec { id: id.to_string(), label, shortcut: shortcut.to_string(), icon, sub_mode: sub.map(str::to_string) }
+}
+
+fn build_tool_slot(
+    t: PainterTool,
+    ws: &PainterState,
+    retouch: &RetouchState,
+    tr: &dyn Fn(&str) -> String,
+) -> ToolSlotSpec {
+    match t {
+        PainterTool::MarqueeRect => {
+            let items = vec![
+                tool_item("marquee_rect", Some("rect"), IconId::Marquee, tr("painter.tool.marquee"), "M"),
+                tool_item(
+                    "marquee_rect",
+                    Some("ellipse"),
+                    IconId::MarqueeEllipse,
+                    tr("painter.tool.marquee_ellipse"),
+                    "M",
+                ),
+            ];
+            let idx = usize::from(ws.marquee_mode == MarqueeMode::Ellipse);
+            ToolSlotSpec { active: ws.active_tool == t, active_item: items[idx].clone(), group_items: items }
+        }
+        PainterTool::Lasso => {
+            let items = vec![
+                tool_item("lasso", Some("freehand"), IconId::Lasso, tr("painter.tool.lasso"), "L"),
+                tool_item("lasso", Some("polygonal"), IconId::LassoPoly, tr("painter.tool.lasso_poly"), "L"),
+            ];
+            let idx = usize::from(ws.lasso_mode == LassoMode::Polygonal);
+            ToolSlotSpec { active: ws.active_tool == t, active_item: items[idx].clone(), group_items: items }
+        }
+        PainterTool::Blur => {
+            let items = vec![
+                tool_item("blur", Some("blur"), IconId::Blur, tr("painter.retouch.blur.blur"), ""),
+                tool_item("blur", Some("sharpen"), IconId::Sharpen, tr("painter.retouch.blur.sharpen"), ""),
+                tool_item("blur", Some("smudge"), IconId::Smudge, tr("painter.retouch.blur.smudge"), ""),
+            ];
+            let idx = match retouch.blur_mode {
+                BlurBrushMode::Blur => 0,
+                BlurBrushMode::Sharpen => 1,
+                BlurBrushMode::Smudge => 2,
+            };
+            ToolSlotSpec { active: ws.active_tool == t, active_item: items[idx].clone(), group_items: items }
+        }
+        PainterTool::Dodge => {
+            let items = vec![
+                tool_item("dodge", Some("dodge"), IconId::Dodge, tr("painter.retouch.tone.dodge"), "O"),
+                tool_item("dodge", Some("burn"), IconId::Burn, tr("painter.retouch.tone.burn"), "O"),
+                tool_item("dodge", Some("sponge"), IconId::Sponge, tr("painter.retouch.tone.sponge"), "O"),
+            ];
+            let idx = match retouch.dodge_mode {
+                ToneMode::Dodge => 0,
+                ToneMode::Burn => 1,
+                ToneMode::Sponge => 2,
+            };
+            ToolSlotSpec { active: ws.active_tool == t, active_item: items[idx].clone(), group_items: items }
+        }
+        PainterTool::Brush => {
+            let items = vec![
+                tool_item("brush", None, IconId::Brush, tr("painter.tool.brush"), "B"),
+                tool_item("eraser", None, IconId::Eraser, tr("painter.tool.eraser"), "E"),
+            ];
+            let is_eraser = ws.active_tool == PainterTool::Eraser
+                || (ws.active_tool != PainterTool::Brush && ws.last_brush_slot_tool == PainterTool::Eraser);
+            let idx = usize::from(is_eraser);
+            ToolSlotSpec {
+                active: matches!(ws.active_tool, PainterTool::Brush | PainterTool::Eraser),
+                active_item: items[idx].clone(),
+                group_items: items,
+            }
+        }
+        _ => {
+            let item = tool_item(t.id(), None, t.icon(), tr(t.label_key()), t.shortcut());
+            ToolSlotSpec { active: t == ws.active_tool, active_item: item.clone(), group_items: vec![item] }
+        }
+    }
+}
+
+pub(crate) fn build_tool_rail(ws: &PainterState, retouch: &RetouchState, tr: &dyn Fn(&str) -> String) -> ToolRailSpec {
     let sections = TOOL_SECTIONS
         .iter()
-        .map(|sec| {
-            let slots = sec
-                .iter()
-                .map(|&t| {
-                    let item = ToolItemSpec {
-                        id: t.id().to_string(),
-                        label: tr(t.label_key()),
-                        shortcut: t.shortcut().to_string(),
-                        icon: t.icon(),
-                    };
-                    ToolSlotSpec { active: t == ws.active_tool, active_item: item.clone(), group_items: vec![item] }
-                })
-                .collect();
-            ToolSectionSpec { slots }
-        })
+        .map(|sec| ToolSectionSpec { slots: sec.iter().map(|&t| build_tool_slot(t, ws, retouch, tr)).collect() })
         .collect();
 
     let screen_mode_label = match ws.screen_mode {
-        ScreenMode::Standard => "Standard Screen Mode (F)",
-        ScreenMode::FullScreenWithMenu => "Full Screen with Menu Bar (F)",
-        ScreenMode::FullScreen => "Full Screen Mode (F)",
+        ScreenMode::Standard => tr("painter.rail.screen.standard"),
+        ScreenMode::FullScreenWithMenu => tr("painter.rail.screen.menu_fs"),
+        ScreenMode::FullScreen => tr("painter.rail.screen.fullscreen"),
     };
 
     ToolRailSpec {
@@ -44,9 +112,12 @@ pub(crate) fn build_tool_rail(ws: &PainterState, tr: &dyn Fn(&str) -> String) ->
         sections,
         fg_color: ws.fg_color,
         bg_color: ws.bg_color,
+        swatches_tooltip: tr("painter.rail.swatches_tip"),
+        swap_colors_tooltip: tr("painter.rail.swap_tip"),
+        reset_colors_tooltip: tr("painter.rail.reset_tip"),
         quick_mask_active: ws.quick_mask,
-        quick_mask_label: "Quick Mask Mode (Q)".to_string(),
-        screen_mode_label: screen_mode_label.to_string(),
+        quick_mask_label: tr("painter.rail.quick_mask_tip"),
+        screen_mode_label,
     }
 }
 
@@ -460,14 +531,16 @@ pub(crate) fn build_right_sidebar(
     history_entries: &[photon_cz_engine::HistoryEntryInfo],
     tr: &dyn Fn(&str) -> String,
 ) -> RightSidebarSpec {
-    let [_computed_hue, sat, val] = rgb_to_hsv(ws.fg_color);
+    let active_color = if ws.picker_target_bg { ws.bg_color } else { ws.fg_color };
+    let [_computed_hue, sat, val] = rgb_to_hsv(active_color);
     let color_spec = ColorPanelSpec {
         fg_color: ws.fg_color,
         bg_color: ws.bg_color,
+        target_bg: ws.picker_target_bg,
         hue_deg: ws.picker_hue_deg,
         sat,
         val,
-        hex_label: format_hex_rgb(ws.fg_color),
+        hex_label: format_hex_rgb(active_color),
         fg_label: tr("painter.colors.fg"),
         bg_label: tr("painter.colors.bg"),
         swap_label: tr("painter.colors.swap"),
@@ -587,7 +660,7 @@ pub(crate) fn build_right_sidebar(
 
     let nav_zoom = doc.and_then(|d| d.zoom_override).unwrap_or(1.0);
     let nav_zoom_label =
-        doc.and_then(|d| d.zoom_override).map_or_else(|| "Fit".to_string(), |z| format!("{:.0}%", z * 100.0));
+        doc.and_then(|d| d.zoom_override).map_or_else(|| tr("painter.options.fit"), |z| format!("{:.0}%", z * 100.0));
     let navigator_spec = NavigatorPanelSpec {
         has_doc: doc.is_some(),
         doc_width: doc.map_or(0, |d| d.size.width),

@@ -104,7 +104,8 @@ impl PainterTool {
 
     pub const fn icon(self) -> IconId {
         match self {
-            Self::Move | Self::PathSelect => IconId::Move,
+            Self::Move => IconId::Move,
+            Self::PathSelect => IconId::PathSelect,
             Self::MarqueeRect => IconId::Marquee,
             Self::Lasso => IconId::Lasso,
             Self::QuickSelect => IconId::Wand,
@@ -138,7 +139,8 @@ impl PainterTool {
             Self::SpotHealing => "J",
             Self::Brush => "B",
             Self::Eraser => "E",
-            Self::FillBucket | Self::Gradient => "G",
+            Self::FillBucket => "G",
+            Self::Gradient => "Shift+G",
             Self::CloneStamp => "S",
             Self::Blur => "",
             Self::Dodge => "O",
@@ -192,7 +194,6 @@ pub const TOOL_SECTIONS: &[&[PainterTool]] = &[
     &[
         PainterTool::SpotHealing,
         PainterTool::Brush,
-        PainterTool::Eraser,
         PainterTool::FillBucket,
         PainterTool::Gradient,
         PainterTool::CloneStamp,
@@ -202,6 +203,86 @@ pub const TOOL_SECTIONS: &[&[PainterTool]] = &[
     &[PainterTool::Pen, PainterTool::Type, PainterTool::PathSelect, PainterTool::Shape],
     &[PainterTool::Hand, PainterTool::RotateView, PainterTool::Zoom],
 ];
+
+/// Sub-tool mode for the Marquee selection slot (`M`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarqueeMode {
+    #[default]
+    Rect,
+    Ellipse,
+}
+
+impl MarqueeMode {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Rect => "rect",
+            Self::Ellipse => "ellipse",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "rect" => Some(Self::Rect),
+            "ellipse" => Some(Self::Ellipse),
+            _ => None,
+        }
+    }
+
+    pub const fn icon(self) -> IconId {
+        match self {
+            Self::Rect => IconId::Marquee,
+            Self::Ellipse => IconId::MarqueeEllipse,
+        }
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Rect => "painter.tool.marquee",
+            Self::Ellipse => "painter.tool.marquee_ellipse",
+        }
+    }
+}
+
+/// Sub-tool mode for the Lasso selection slot (`L`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LassoMode {
+    #[default]
+    Freehand,
+    Polygonal,
+}
+
+impl LassoMode {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Freehand => "freehand",
+            Self::Polygonal => "polygonal",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "freehand" => Some(Self::Freehand),
+            "polygonal" => Some(Self::Polygonal),
+            _ => None,
+        }
+    }
+
+    pub const fn icon(self) -> IconId {
+        match self {
+            Self::Freehand => IconId::Lasso,
+            Self::Polygonal => IconId::LassoPoly,
+        }
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Freehand => "painter.tool.lasso",
+            Self::Polygonal => "painter.tool.lasso_poly",
+        }
+    }
+}
 
 /// Workspace dock arrangement presets (`Window -> Workspace` parity).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -574,6 +655,14 @@ pub struct PainterState {
     pub fg_color: Rgba8,
     pub bg_color: Rgba8,
     pub picker_hue_deg: f32,
+    #[serde(default)]
+    pub picker_target_bg: bool,
+    #[serde(default)]
+    pub marquee_mode: MarqueeMode,
+    #[serde(default)]
+    pub lasso_mode: LassoMode,
+    #[serde(default = "default_brush_slot_tool")]
+    pub last_brush_slot_tool: PainterTool,
     pub swatches: Vec<SwatchColor>,
     pub quick_mask: bool,
     pub screen_mode: ScreenMode,
@@ -704,6 +793,10 @@ const fn default_scatter_count() -> u8 {
     1
 }
 
+const fn default_brush_slot_tool() -> PainterTool {
+    PainterTool::Brush
+}
+
 impl Default for PainterState {
     fn default() -> Self {
         let mut group_tabs = BTreeMap::new();
@@ -740,6 +833,10 @@ impl Default for PainterState {
             fg_color: Rgba8::rgb(24, 24, 28),
             bg_color: Rgba8::rgb(255, 255, 255),
             picker_hue_deg: 240.0,
+            picker_target_bg: false,
+            marquee_mode: MarqueeMode::Rect,
+            lasso_mode: LassoMode::Freehand,
+            last_brush_slot_tool: PainterTool::Brush,
             swatches: default_studio_swatches(),
             quick_mask: false,
             screen_mode: ScreenMode::Standard,
