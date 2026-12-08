@@ -422,15 +422,23 @@ impl MoveAutoTarget {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct MoveLayerBase {
+    pub id: u64,
+    pub duplicated_from: Option<u64>,
+    pub kind: LayerKind,
+    pub mask: Option<LayerMask>,
+    pub mask_only: bool,
+}
+
 /// Live in-progress layer drag state committed as one atomic Undo step on release.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActiveMoveSession {
     pub doc_id: u64,
     pub layer_id: u64,
-    pub duplicated_from_id: Option<u64>,
-    pub start_kind: LayerKind,
-    pub start_mask: Option<LayerMask>,
-    pub mask_only: bool,
+    pub layers: Vec<MoveLayerBase>,
+    pub original_selection: Vec<u64>,
+    pub original_edit_target: crate::mask::LayerEditTarget,
     pub start_bbox: Option<PixelRect>,
     pub start_revision: u64,
     pub start_dirty: bool,

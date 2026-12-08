@@ -21,6 +21,8 @@ pub struct FloatingSelection {
     pub doc_id: u64,
     pub layer_id: u64,
     pub mask_only: bool,
+    original_surface: Option<TiledSurface>,
+    original_mask: Option<LayerMask>,
     pub rest_surface: Option<TiledSurface>,
     pub rest_mask: Option<LayerMask>,
     pub piece_surface: Option<TiledSurface>,
@@ -197,6 +199,8 @@ impl FloatingSelection {
                 doc_id: doc.id,
                 layer_id,
                 mask_only: true,
+                original_surface: None,
+                original_mask: Some(mask.clone()),
                 rest_surface: None,
                 rest_mask: Some(rest_mask),
                 piece_surface: None,
@@ -230,6 +234,8 @@ impl FloatingSelection {
             doc_id: doc.id,
             layer_id,
             mask_only: false,
+            original_surface: Some(surf.clone()),
+            original_mask: None,
             rest_surface: Some(rest_surf),
             rest_mask: None,
             piece_surface: Some(piece_surf),
@@ -274,11 +280,9 @@ impl FloatingSelection {
     fn rollback(&self, doc: &mut PainterDocument) {
         if let Some(layer) = doc.layer_mut(self.layer_id) {
             if self.mask_only {
-                if let (Some(rest), Some(piece)) = (self.rest_mask.as_ref(), self.piece_mask.as_ref()) {
-                    layer.mask = Some(composite_mask_over(rest, piece));
-                }
-            } else if let (Some(rest), Some(piece)) = (self.rest_surface.as_ref(), self.piece_surface.as_ref()) {
-                layer.kind = LayerKind::Raster(composite_surface_over(rest, piece));
+                layer.mask.clone_from(&self.original_mask);
+            } else if let Some(original) = &self.original_surface {
+                layer.kind = LayerKind::Raster(original.clone());
             }
         }
         doc.selection = (!self.base_selection.is_empty()).then(|| self.base_selection.clone());
@@ -303,6 +307,14 @@ pub fn drop_active_float_quietly(session: &mut Session) {
     if let Ok(ws) = session.slot_mut::<PainterState>() {
         ws.active_float = None;
     }
+}
+
+pub(crate) fn commit_active_float(session: &mut Session) -> Result<()> {
+    let float_doc = session.slot::<PainterState>()?.active_float.as_ref().map(|float| float.doc_id);
+    if float_doc.is_some() && float_doc == session.slot::<PainterDocumentSlot>()?.active_id {
+        session.execute(photon_cz_engine_core::CommandInvocation::new("painter.select.drop", json!({})))?;
+    }
+    Ok(())
 }
 
 pub fn handle_select_float(session: &mut Session, args: &Value) -> Result<Value> {
@@ -374,7 +386,7 @@ pub fn handle_select_float_cancel(session: &mut Session, _args: &Value) -> Resul
         return Ok(json!({ "cancelled": false }));
     };
     if let Ok(slot) = session.slot_mut::<PainterDocumentSlot>()
-        && let Some(doc) = slot.active_doc_mut().filter(|d| d.id == fl.doc_id)
+        && let Some(doc) = slot.documents.iter_mut().find(|d| d.id == fl.doc_id)
     {
         fl.rollback(doc);
         return Ok(json!({ "cancelled": true }));

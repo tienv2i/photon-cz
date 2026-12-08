@@ -241,12 +241,16 @@ pub fn handle_layer_add(session: &mut Session, args: &Value) -> Result<Value> {
 pub fn handle_layer_select(session: &mut Session, args: &Value) -> Result<Value> {
     let id =
         args.get("id").and_then(Value::as_u64).ok_or_else(|| invalid("painter.layer.select", "missing layer `id`"))?;
+    if session.slot::<PainterDocumentSlot>()?.active_doc().and_then(|doc| doc.active_layer_id) != Some(id) {
+        crate::float_selection::commit_active_float(session)?;
+    }
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     let Some(layer) = doc.layer(id) else {
         return Err(EngineError::Failed(format!("layer {id} not found")));
     };
     let has_mask = layer.mask.is_some();
+    doc.move_layer_selection.clear();
     doc.active_layer_id = Some(id);
     if let Some(t) = args.get("target").and_then(Value::as_str).and_then(crate::mask::LayerEditTarget::parse) {
         let next = if t == crate::mask::LayerEditTarget::Mask && has_mask {
@@ -373,6 +377,10 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
         .ok_or_else(|| invalid("painter.tool.select", "missing `tool` string"))?;
     let tool =
         PainterTool::from_id(raw).ok_or_else(|| invalid("painter.tool.select", format!("unknown tool `{raw}`")))?;
+
+    if session.slot::<PainterState>()?.active_tool != tool {
+        crate::float_selection::commit_active_float(session)?;
+    }
 
     {
         let ws = session.slot_mut::<PainterState>()?;

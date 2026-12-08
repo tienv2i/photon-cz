@@ -686,6 +686,8 @@ fn move_phase3_auto_select_pick_align_and_alt_duplicate_drag() -> Result<()> {
 fn move_cancel_restores_origin_after_document_switch_and_rejects_zero_distance() -> Result<()> {
     let mut s = boot_painter_session();
     s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })))?;
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })))?;
+    s.execute(CommandInvocation::new("painter.doc.select", json!({ "id": 1 })))?;
     let before = s.history_entries().len();
     s.execute(CommandInvocation::new("painter.layer.moveBegin", json!({ "duplicate": true })))?;
     assert!(s.execute(CommandInvocation::new("painter.layer.moveEnd", json!({}))).is_err());
@@ -694,7 +696,7 @@ fn move_cancel_restores_origin_after_document_switch_and_rejects_zero_distance()
 
     s.execute(CommandInvocation::new("painter.layer.moveBegin", json!({ "duplicate": true })))?;
     s.execute(CommandInvocation::new("painter.layer.moveStep", json!({ "dx": 10 })))?;
-    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })))?;
+    assert!(s.slot_mut::<PainterDocumentSlot>()?.select_document(2));
     assert!(s.execute(CommandInvocation::new("painter.layer.moveStep", json!({ "dx": 20 }))).is_err());
     let cancel = s.execute(CommandInvocation::new("painter.layer.moveCancel", json!({})))?;
     assert_eq!(cancel.data["cancelled"], true);
@@ -713,5 +715,57 @@ fn move_pick_ignores_zero_opacity_groups() -> Result<()> {
     s.execute(CommandInvocation::new("painter.layer.setOpacity", json!({ "id": group_id, "opacity": 0 })))?;
     let pick = s.execute(CommandInvocation::new("painter.layer.pickAt", json!({ "x": 20, "y": 20 })))?;
     assert_eq!(pick.data["layer_id"], 1);
+    Ok(())
+}
+
+#[test]
+fn move_marquee_selects_layers_distributes_and_drags_together() -> Result<()> {
+    let mut s = boot_painter_session();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 100, "height": 100, "transparent": true })))?;
+    for (id, x) in [(2, 10), (3, 30), (4, 60)] {
+        s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "Ink" })))?;
+        let doc = s
+            .slot_mut::<PainterDocumentSlot>()?
+            .active_doc_mut()
+            .ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+        *doc.raster_surface_mut(id).map_err(EngineError::Failed)? = crate::TiledSurface::solid_rect(
+            crate::PixelRect::new(x, 10, x + 10, 20),
+            photon_cz_engine_ui::Rgba8::rgb(255, 0, 0),
+        );
+    }
+    let pick =
+        s.execute(CommandInvocation::new("painter.layer.selectRect", json!({ "x0": 0, "y0": 0, "x1": 75, "y1": 30 })))?;
+    assert_eq!(pick.data["layer_ids"], json!([4, 3, 2]));
+    s.execute(CommandInvocation::new("painter.layer.pickAt", json!({ "x": 15, "y": 15 })))?;
+    s.execute(CommandInvocation::new("painter.layer.align", json!({ "mode": "distribute_x" })))?;
+    let before = s.history_entries().len();
+    s.execute(CommandInvocation::new("painter.layer.moveBegin", json!({})))?;
+    s.execute(CommandInvocation::new("painter.layer.moveStep", json!({ "dx": 0, "dy": 20 })))?;
+    s.execute(CommandInvocation::new("painter.layer.moveEnd", json!({})))?;
+    assert_eq!(s.history_entries().len(), before + 1);
+    let doc = s.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+    for (id, x) in [(2, 0), (3, 45), (4, 90)] {
+        assert_eq!(
+            doc.layer(id).and_then(|layer| crate::selection_handlers::layer_content_bounds(layer, false)),
+            Some(crate::PixelRect::new(x, 30, x + 10, 40))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn next_edit_commits_float_before_mutating_document() -> Result<()> {
+    let mut s = boot_painter_session();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })))?;
+    s.execute(CommandInvocation::new("painter.select.rect", json!({ "x0": 8, "y0": 8, "x1": 24, "y1": 24 })))?;
+    s.execute(CommandInvocation::new("painter.select.float", json!({ "dx": 12 })))?;
+    let history = s.history_entries().len();
+    s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "Separate edit" })))?;
+    assert_eq!(s.history_entries().len(), history + 2);
+    assert!(s.slot::<PainterState>()?.active_float.is_none());
+    s.undo()?;
+    let doc = s.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+    assert_eq!(doc.layers.len(), 1);
+    assert_eq!(doc.selection.as_ref().and_then(crate::SelectionMask::bounds).map(|b| b.x0), Some(20));
     Ok(())
 }

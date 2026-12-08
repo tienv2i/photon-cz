@@ -1,0 +1,170 @@
+//! Move tool pointer gestures and floating selection offsets.
+
+use photon_cz_engine::painter::float_selection::should_float_selected_pixels;
+use photon_cz_engine::{CommandInvocation, PainterDocumentSlot, PainterState, PainterTool};
+use photon_cz_ui_iced_kit::StagePointerEvent;
+use photon_cz_ui_kit::{TransformHandle, hit_test_transform_handle};
+
+use super::{TransformDragState, constrain_move_delta};
+use crate::PainterApp;
+
+impl PainterApp {
+    pub(crate) fn active_doc_has_selection_float(&self) -> bool {
+        let Ok(guard) = self.session.lock() else {
+            return false;
+        };
+        let Ok(docs) = guard.slot::<PainterDocumentSlot>() else {
+            return false;
+        };
+        let Some(doc) = docs.active_doc() else {
+            return false;
+        };
+        let Some(layer) = doc.active_layer() else {
+            return false;
+        };
+        guard.slot::<PainterState>().is_ok_and(|ws| {
+            ws.active_float.as_ref().is_some_and(|float| float.doc_id == doc.id && float.layer_id == layer.id)
+        }) || (doc.move_layer_ids().len() == 1 && should_float_selected_pixels(doc, layer))
+    }
+
+    pub(super) fn begin_move_gesture(&mut self, ev: StagePointerEvent) {
+        if self.begin_move_transform(ev) {
+            return;
+        }
+        if !self.active_doc_has_selection_float() && (self.snapshot.move_auto_select != self.modifiers.command()) {
+            let hit = self.exec_with_output(
+                "canvas.move.pick",
+                CommandInvocation::new(
+                    "painter.layer.pickAt",
+                    serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                ),
+            );
+            if hit.is_none_or(|result| result["layer_id"].is_null()) {
+                self.drag_box = Some((PainterTool::Move, ev.doc_pos, ev.doc_pos));
+                return;
+            }
+        }
+        self.move_start_doc_pos = Some(ev.doc_pos);
+        self.capture_float_origin();
+    }
+
+    fn begin_move_transform(&mut self, ev: StagePointerEvent) -> bool {
+        let Some(overlay) = self.snapshot.move_transform_controls() else {
+            return false;
+        };
+        let Some(doc) = self.snapshot.active_doc.as_ref() else {
+            return false;
+        };
+        let to_doc = |[u, v]: [f32; 2]| [f64::from(u) * f64::from(doc.width), f64::from(v) * f64::from(doc.height)];
+        let zoom = doc.zoom_override.unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size)).max(0.1);
+        let handle = hit_test_transform_handle(
+            overlay.corners_uv.map(to_doc),
+            overlay.handles_uv.map(to_doc),
+            to_doc(overlay.rotate_handle_uv),
+            to_doc(overlay.pivot_uv),
+            ev.doc_pos,
+            f64::from(7.0 / zoom),
+        );
+        let Some(handle) = handle.filter(|handle| !matches!(handle, TransformHandle::Body | TransformHandle::Pivot))
+        else {
+            return false;
+        };
+        self.exec("canvas.move.transform", CommandInvocation::new("painter.transform.begin", serde_json::json!({})));
+        if let Some(ov) = self.snapshot.transform_overlay {
+            self.transform_drag = Some(TransformDragState {
+                handle,
+                start_doc_pos: ev.doc_pos,
+                start_params: ov.params,
+                src_bounds: ov.src_bounds,
+            });
+        }
+        true
+    }
+
+    pub(super) fn capture_float_origin(&mut self) {
+        let float = self.session.lock().ok().and_then(|guard| {
+            let active_doc = guard.slot::<PainterDocumentSlot>().ok()?.active_doc()?;
+            let float = guard.slot::<PainterState>().ok()?.active_float.as_ref()?;
+            (float.doc_id == active_doc.id && active_doc.active_layer_id == Some(float.layer_id))
+                .then_some([float.offset_x, float.offset_y])
+        });
+        self.move_float_origin = float.unwrap_or([0, 0]);
+        self.move_float_copy = self.modifiers.alt() && float.is_none();
+    }
+
+    pub(super) fn handle_move_drag(&mut self, start: [f64; 2], doc_pos: [f64; 2]) {
+        let (dx, dy) = if self.modifiers.shift() {
+            constrain_move_delta(doc_pos[0] - start[0], doc_pos[1] - start[1])
+        } else {
+            (doc_pos[0] - start[0], doc_pos[1] - start[1])
+        };
+        if !self.moving_layer && !self.moving_selection_float {
+            if dx.hypot(dy) < 1.0 {
+                return;
+            }
+            if self.active_doc_has_selection_float() {
+                let copy = self.move_float_copy;
+                self.exec_stroke_move(
+                    "canvas.select.float",
+                    CommandInvocation::new(
+                        "painter.select.float",
+                        serde_json::json!({ "dx": dx + f64::from(self.move_float_origin[0]), "dy": dy + f64::from(self.move_float_origin[1]), "copy": copy, "absolute": true }),
+                    ),
+                );
+                let started = self
+                    .session
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.active_float.is_some()))
+                    .unwrap_or(false);
+                if started {
+                    self.moving_selection_float = true;
+                    self.move_float_copy = false;
+                } else {
+                    self.move_start_doc_pos = None;
+                }
+                return;
+            }
+            let duplicate = self.move_float_copy;
+            self.exec(
+                "canvas.move.begin",
+                CommandInvocation::new("painter.layer.moveBegin", serde_json::json!({ "duplicate": duplicate })),
+            );
+            let started = self
+                .session
+                .lock()
+                .ok()
+                .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.active_move.is_some()))
+                .unwrap_or(false);
+            if started {
+                self.moving_layer = true;
+                self.move_float_copy = false;
+                self.exec_stroke_move(
+                    "canvas.move.step",
+                    CommandInvocation::new(
+                        "painter.layer.moveStep",
+                        serde_json::json!({ "dx": dx, "dy": dy, "absolute": true }),
+                    ),
+                );
+            } else {
+                self.move_start_doc_pos = None;
+            }
+        } else if self.moving_selection_float {
+            self.exec_stroke_move(
+                "canvas.select.float",
+                CommandInvocation::new(
+                    "painter.select.float",
+                    serde_json::json!({ "dx": dx + f64::from(self.move_float_origin[0]), "dy": dy + f64::from(self.move_float_origin[1]), "absolute": true }),
+                ),
+            );
+        } else {
+            self.exec_stroke_move(
+                "canvas.move.step",
+                CommandInvocation::new(
+                    "painter.layer.moveStep",
+                    serde_json::json!({ "dx": dx, "dy": dy, "absolute": true }),
+                ),
+            );
+        }
+    }
+}

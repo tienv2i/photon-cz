@@ -182,7 +182,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let sel_edges_uv = snap.selection_edges_uv.clone();
             let quick_mask_overlay = snap.quick_mask_overlay.clone();
             let clone_source_uv = snap.clone_source_uv;
-            let transform_box = snap.transform_overlay.map(|t| t.overlay_uv);
+            let transform_box = snap.transform_overlay.map(|t| t.overlay_uv).or_else(|| snap.move_transform_controls());
             let brush_cursor = if gpu.cursor_override.is_some() { None } else { snap.brush_cursor };
             let symmetry_lines_uv = snap.symmetry_lines_uv.clone();
             let symmetry_center_uv = snap.symmetry_center_uv;
@@ -444,7 +444,7 @@ fn cursor_interaction(tool: PainterTool) -> mouse::Interaction {
         | PainterTool::Shape => mouse::Interaction::Crosshair,
         PainterTool::Type => mouse::Interaction::Text,
         PainterTool::Zoom => mouse::Interaction::Pointer,
-        PainterTool::Move => mouse::Interaction::Grab,
+        PainterTool::Move => mouse::Interaction::Move,
         PainterTool::PathSelect | PainterTool::RotateView => mouse::Interaction::Idle,
     }
 }

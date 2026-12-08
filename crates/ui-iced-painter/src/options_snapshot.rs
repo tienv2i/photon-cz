@@ -31,7 +31,7 @@ pub(crate) fn build_options_bar(
         None => tr("painter.options.fit"),
     };
     let controls = match ws.active_tool {
-        PainterTool::Move => build_move_options(ws, has_doc, tr),
+        PainterTool::Move => build_move_options(ws, doc, tr),
         PainterTool::Brush | PainterTool::Eraser => build_brush_options(ws, doc, right_flyout, tr),
         PainterTool::CloneStamp => build_clone_stamp_options(ws, retouch, tr),
         PainterTool::SpotHealing => build_spot_healing_options(ws, retouch, tr),
@@ -234,7 +234,11 @@ fn active_tool_header(ws: &PainterState, retouch: &RetouchState, tr: &dyn Fn(&st
     }
 }
 
-fn build_move_options(ws: &PainterState, has_doc: bool, tr: &dyn Fn(&str) -> String) -> Vec<OptionControlSpec> {
+fn build_move_options(
+    ws: &PainterState,
+    doc: Option<&ActiveDocSummary>,
+    tr: &dyn Fn(&str) -> String,
+) -> Vec<OptionControlSpec> {
     let target_opts = vec![
         ("layer".to_string(), tr("painter.move.target.layer")),
         ("group".to_string(), tr("painter.move.target.group")),
@@ -246,6 +250,8 @@ fn build_move_options(ws: &PainterState, has_doc: bool, tr: &dyn Fn(&str) -> Str
         ("top", "painter.move.align.top"),
         ("center_y", "painter.move.align.center_y"),
         ("bottom", "painter.move.align.bottom"),
+        ("distribute_x", "painter.move.distribute_x"),
+        ("distribute_y", "painter.move.distribute_y"),
     ];
     let mut controls = vec![
         OptionControlSpec::Toggle {
@@ -283,7 +289,7 @@ fn build_move_options(ws: &PainterState, has_doc: bool, tr: &dyn Fn(&str) -> Str
             command_id: "painter.layer.align".to_string(),
             params: json!({ "mode": mode }),
             active: false,
-            enabled: has_doc,
+            enabled: doc.is_some_and(|d| !mode.starts_with("distribute") || d.move_layer_count >= 2),
         });
     }
     controls

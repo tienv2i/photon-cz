@@ -7,17 +7,22 @@ use serde_json::{Value, json};
 
 use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
 use crate::geom::PixelRect;
-use crate::mask::{LayerEditTarget, LayerMask};
 use crate::selection::{SelectOp, SelectionMask};
-use crate::sidebar_ops::{DEFAULT_SNAP_THRESHOLD_PX, snap_bbox_delta_to_guides, snap_coord_to_guides};
+use crate::sidebar_ops::{DEFAULT_SNAP_THRESHOLD_PX, snap_coord_to_guides};
 use crate::surface::TiledSurface;
-use crate::tools::{ActiveMoveSession, ClipboardBuffer, PainterState};
+use crate::tools::{ClipboardBuffer, PainterState};
+
+mod move_layer;
+pub(crate) use move_layer::{any_descendant_locked, layer_content_bounds, translate_layer_from_base};
+pub use move_layer::{
+    handle_layer_move, handle_layer_move_begin, handle_layer_move_cancel, handle_layer_move_end, handle_layer_move_step,
+};
 
 fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
     EngineError::InvalidParams { command: command.to_string(), message: msg.into() }
 }
 
-fn parse_rect_arg(args: &Value, cmd: &str) -> Result<PixelRect> {
+pub(crate) fn parse_rect_arg(args: &Value, cmd: &str) -> Result<PixelRect> {
     if let (Some(x0), Some(y0), Some(x1), Some(y1)) = (
         args.get("x0").and_then(Value::as_f64),
         args.get("y0").and_then(Value::as_f64),
@@ -53,7 +58,7 @@ fn selection_summary(sel: Option<&SelectionMask>) -> Value {
 }
 
 pub fn handle_select_all(session: &mut Session, _args: &Value) -> Result<Value> {
-    crate::float_selection::drop_active_float_quietly(session);
+    crate::float_selection::commit_active_float(session)?;
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     doc.selection = Some(SelectionMask::select_all(doc.size));
@@ -62,7 +67,7 @@ pub fn handle_select_all(session: &mut Session, _args: &Value) -> Result<Value> 
 }
 
 pub fn handle_select_deselect(session: &mut Session, _args: &Value) -> Result<Value> {
-    crate::float_selection::drop_active_float_quietly(session);
+    crate::float_selection::commit_active_float(session)?;
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     doc.selection = None;
@@ -235,336 +240,6 @@ pub fn handle_edit_paste(session: &mut Session, _args: &Value) -> Result<Value> 
     doc.active_layer_id = Some(id);
     doc.touch();
     Ok(json!({ "layer_id": id, "width": clip.width, "height": clip.height, "layer_count": doc.layers.len() }))
-}
-
-pub(crate) fn any_descendant_locked(layer: &LayerNode) -> bool {
-    if layer.locked {
-        return true;
-    }
-    match &layer.kind {
-        LayerKind::Group { children, .. } => children.iter().any(any_descendant_locked),
-        _ => false,
-    }
-}
-
-pub(crate) fn layer_content_bounds(layer: &LayerNode, mask_only: bool) -> Option<PixelRect> {
-    if mask_only {
-        return layer.mask.as_ref().and_then(LayerMask::content_bounds);
-    }
-    let body = match &layer.kind {
-        LayerKind::Raster(surf) => surf.content_bounds(),
-        LayerKind::Vector(vec_data) => vec_data.cache.content_bounds(),
-        LayerKind::Text(text_data) => text_data.cache.content_bounds(),
-        LayerKind::Group { children, .. } => {
-            let mut acc = PixelRect::EMPTY;
-            for child in children {
-                if let Some(cb) = layer_content_bounds(child, false) {
-                    acc = acc.union(&cb);
-                }
-            }
-            (!acc.is_empty()).then_some(acc)
-        }
-        LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) => {
-            layer.mask.as_ref().and_then(LayerMask::content_bounds)
-        }
-    };
-    if let (Some(b), Some(m)) = (body, layer.mask.as_ref().filter(|m| m.linked).and_then(LayerMask::content_bounds)) {
-        Some(b.union(&m))
-    } else {
-        body
-    }
-}
-
-fn translate_kind_from_base(
-    base: &LayerKind,
-    dx: f64,
-    dy: f64,
-    bounds: PixelRect,
-    dpi: u16,
-    fonts_loaded: bool,
-) -> LayerKind {
-    let ix = dx.round() as i32;
-    let iy = dy.round() as i32;
-    match base {
-        LayerKind::Raster(surf) => LayerKind::Raster(surf.translated(ix, iy, None)),
-        LayerKind::Vector(vec_data) => {
-            let mut next = vec_data.clone();
-            next.translate(dx, dy, Some(bounds));
-            LayerKind::Vector(next)
-        }
-        LayerKind::Text(text_data) => {
-            let mut next = text_data.clone();
-            next.translate(dx, dy, Some(bounds), dpi, fonts_loaded);
-            LayerKind::Text(next)
-        }
-        LayerKind::Group { children, pass_through } => {
-            let next_children = children
-                .iter()
-                .map(|c| {
-                    let mut cloned = c.clone();
-                    translate_layer_from_base(
-                        &mut cloned,
-                        &c.kind,
-                        c.mask.as_ref(),
-                        false,
-                        dx,
-                        dy,
-                        bounds,
-                        dpi,
-                        fonts_loaded,
-                    );
-                    cloned
-                })
-                .collect();
-            LayerKind::Group { children: next_children, pass_through: *pass_through }
-        }
-        LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) => base.clone(),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn translate_layer_from_base(
-    layer: &mut LayerNode,
-    start_kind: &LayerKind,
-    start_mask: Option<&LayerMask>,
-    mask_only: bool,
-    dx: f64,
-    dy: f64,
-    bounds: PixelRect,
-    dpi: u16,
-    fonts_loaded: bool,
-) {
-    let ix = dx.round() as i32;
-    let iy = dy.round() as i32;
-    if mask_only {
-        if let Some(m) = start_mask {
-            layer.mask = Some(m.translated(ix, iy));
-        }
-        return;
-    }
-    layer.kind = translate_kind_from_base(start_kind, dx, dy, bounds, dpi, fonts_loaded);
-    if let Some(m) = start_mask {
-        layer.mask = Some(if m.linked { m.translated(ix, iy) } else { m.clone() });
-    }
-}
-
-fn effects_inflate_px(layer: &LayerNode) -> i32 {
-    let e = &layer.effects;
-    let mut pad = 2i32;
-    if e.drop_shadow.enabled {
-        pad = pad.max(e.drop_shadow.blur_radius.ceil() as i32 + e.drop_shadow.distance.ceil() as i32 + 4);
-    }
-    if e.outer_glow.enabled {
-        pad = pad.max(e.outer_glow.blur_radius.ceil() as i32 + e.outer_glow.spread.ceil() as i32 + 4);
-    }
-    if e.stroke.enabled {
-        pad = pad.max(e.stroke.size.ceil() as i32 + 4);
-    }
-    pad
-}
-
-pub fn handle_layer_move(session: &mut Session, args: &Value) -> Result<Value> {
-    let mut dx = args.get("dx").and_then(Value::as_f64).unwrap_or(0.0);
-    let mut dy = args.get("dy").and_then(Value::as_f64).unwrap_or(0.0);
-    let snap_active = session.slot::<PainterState>().is_ok_and(|ws| ws.snap_enabled && ws.show_guides);
-    let slot = session.slot_mut::<PainterDocumentSlot>()?;
-    let fonts_loaded = slot.fonts.system_loaded;
-    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let edit_target = doc.edit_target;
-    let guides = doc.guides.clone();
-    let layer_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
-    let bounds = PixelRect::from_size(doc.size);
-    let dpi = doc.dpi;
-    let layer = doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
-    if any_descendant_locked(layer) {
-        return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
-    }
-    let mask_only = edit_target == LayerEditTarget::Mask && layer.mask.is_some();
-    if snap_active && !guides.is_empty() {
-        if let Some(bbox) = layer_content_bounds(layer, mask_only) {
-            (dx, dy) = snap_bbox_delta_to_guides(bbox, dx, dy, &guides, DEFAULT_SNAP_THRESHOLD_PX);
-        } else {
-            dx = snap_coord_to_guides(dx, false, &guides, DEFAULT_SNAP_THRESHOLD_PX);
-            dy = snap_coord_to_guides(dy, true, &guides, DEFAULT_SNAP_THRESHOLD_PX);
-        }
-    }
-    let base_kind = layer.kind.clone();
-    let base_mask = layer.mask.clone();
-    translate_layer_from_base(layer, &base_kind, base_mask.as_ref(), mask_only, dx, dy, bounds, dpi, fonts_loaded);
-    doc.touch();
-    Ok(json!({ "layer_id": layer_id, "dx": dx.round() as i32, "dy": dy.round() as i32 }))
-}
-
-pub fn handle_layer_move_begin(session: &mut Session, args: &Value) -> Result<Value> {
-    let _ = handle_layer_move_cancel(session, &json!({}));
-    let duplicate = args.get("duplicate").and_then(Value::as_bool).unwrap_or(false);
-    let mv = {
-        let slot = session.slot_mut::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-        let orig_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
-        let orig_rev = doc.revision;
-        let orig_dirty = doc.dirty;
-        {
-            let orig = doc.layer(orig_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
-            if any_descendant_locked(orig) {
-                return Err(EngineError::Failed(format!("layer `{}` is locked", orig.name)));
-            }
-        }
-        let (layer_id, duplicated_from_id) = if duplicate {
-            let new_id = crate::layer_ops::duplicate_layer(doc, orig_id).map_err(EngineError::Failed)?;
-            (new_id, Some(orig_id))
-        } else {
-            (orig_id, None)
-        };
-        let layer = doc.layer(layer_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
-        let mask_only = doc.edit_target == LayerEditTarget::Mask && layer.mask.is_some();
-        let start_bbox = layer_content_bounds(layer, mask_only);
-        ActiveMoveSession {
-            doc_id: doc.id,
-            layer_id,
-            duplicated_from_id,
-            start_kind: layer.kind.clone(),
-            start_mask: layer.mask.clone(),
-            mask_only,
-            start_bbox,
-            start_revision: orig_rev,
-            start_dirty: orig_dirty,
-            last_bounds: start_bbox,
-            total_dx: 0.0,
-            total_dy: 0.0,
-            last_ix: 0,
-            last_iy: 0,
-        }
-    };
-    let layer_id = mv.layer_id;
-    session.slot_mut::<PainterState>()?.active_move = Some(mv);
-    Ok(json!({ "layer_id": layer_id }))
-}
-
-pub fn handle_layer_move_step(session: &mut Session, args: &Value) -> Result<Value> {
-    let dx = args.get("dx").and_then(Value::as_f64).unwrap_or(0.0);
-    let dy = args.get("dy").and_then(Value::as_f64).unwrap_or(0.0);
-    let absolute = args.get("absolute").and_then(Value::as_bool).unwrap_or(false);
-    let (snap_active, mut mv) = {
-        let ws = session.slot_mut::<PainterState>()?;
-        let snap_active = ws.snap_enabled && ws.show_guides;
-        let mv = ws.active_move.take().ok_or_else(|| EngineError::Failed("no active layer move".to_string()))?;
-        (snap_active, mv)
-    };
-    if absolute {
-        mv.total_dx = dx;
-        mv.total_dy = dy;
-    } else {
-        mv.total_dx += dx;
-        mv.total_dy += dy;
-    }
-    let mut eff_dx = mv.total_dx;
-    let mut eff_dy = mv.total_dy;
-    let mut dirty_info: Option<(u64, u64, Option<PixelRect>)> = None;
-
-    let res = (|| {
-        let slot = session.slot_mut::<PainterDocumentSlot>()?;
-        let fonts_loaded = slot.fonts.system_loaded;
-        let doc = slot
-            .active_doc_mut()
-            .filter(|d| d.id == mv.doc_id)
-            .ok_or_else(|| EngineError::Failed("move document is not active".to_string()))?;
-        if snap_active && !doc.guides.is_empty() {
-            if let Some(bbox) = mv.start_bbox {
-                (eff_dx, eff_dy) =
-                    snap_bbox_delta_to_guides(bbox, eff_dx, eff_dy, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX);
-            } else {
-                eff_dx = snap_coord_to_guides(eff_dx, false, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX);
-                eff_dy = snap_coord_to_guides(eff_dy, true, &doc.guides, DEFAULT_SNAP_THRESHOLD_PX);
-            }
-        }
-        let bounds = PixelRect::from_size(doc.size);
-        let dpi = doc.dpi;
-        let ix = eff_dx.round() as i32;
-        let iy = eff_dy.round() as i32;
-        let layer = doc.layer_mut(mv.layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
-        if ix != mv.last_ix || iy != mv.last_iy {
-            translate_layer_from_base(
-                layer,
-                &mv.start_kind,
-                mv.start_mask.as_ref(),
-                mv.mask_only,
-                eff_dx,
-                eff_dy,
-                bounds,
-                dpi,
-                fonts_loaded,
-            );
-            let pad = effects_inflate_px(layer);
-            let next_bounds = mv.start_bbox.map(|b| b.translate(ix, iy));
-            let dirty = match (mv.last_bounds, next_bounds) {
-                (Some(prev), Some(next)) => Some(prev.union(&next).inflate(pad).intersect(&bounds)),
-                _ => None,
-            };
-            mv.last_bounds = next_bounds;
-            mv.last_ix = ix;
-            mv.last_iy = iy;
-            doc.touch();
-            dirty_info = Some((doc.id, doc.revision, dirty));
-        }
-        Ok(())
-    })();
-    let ix = mv.last_ix;
-    let iy = mv.last_iy;
-    {
-        let ws = session.slot_mut::<PainterState>()?;
-        ws.active_move = Some(mv);
-        if let Some((doc_id, rev, rect)) = dirty_info {
-            ws.last_dirty_doc_id = doc_id;
-            ws.last_dirty_revision = rev;
-            ws.last_dirty_rect = rect;
-        }
-    }
-    res?;
-    Ok(json!({ "dx": ix, "dy": iy }))
-}
-
-pub fn handle_layer_move_end(session: &mut Session, _args: &Value) -> Result<Value> {
-    let mv = session
-        .slot::<PainterState>()?
-        .active_move
-        .as_ref()
-        .ok_or_else(|| EngineError::Failed("no active layer move to commit".to_string()))?;
-    if session.slot::<PainterDocumentSlot>()?.active_id != Some(mv.doc_id) {
-        return Err(EngineError::Failed("move document is not active".to_string()));
-    }
-    if mv.last_ix == 0 && mv.last_iy == 0 {
-        handle_layer_move_cancel(session, &json!({}))?;
-        return Err(EngineError::Failed("no layer displacement to commit".to_string()));
-    }
-    let out = json!({ "layer_id": mv.layer_id, "dx": mv.last_ix, "dy": mv.last_iy });
-    session.slot_mut::<PainterState>()?.active_move = None;
-    Ok(out)
-}
-
-pub fn handle_layer_move_cancel(session: &mut Session, _args: &Value) -> Result<Value> {
-    let Some(mv) = session.slot_mut::<PainterState>()?.active_move.take() else {
-        return Ok(json!({ "cancelled": false }));
-    };
-    if let Ok(slot) = session.slot_mut::<PainterDocumentSlot>()
-        && let Some(doc) = slot.documents.iter_mut().find(|d| d.id == mv.doc_id)
-    {
-        if let Some(orig_id) = mv.duplicated_from_id {
-            doc.remove_layer(mv.layer_id);
-            doc.active_layer_id = Some(orig_id);
-            doc.revision = mv.start_revision;
-            doc.dirty = mv.start_dirty;
-            return Ok(json!({ "cancelled": true }));
-        }
-        if let Some(layer) = doc.layer_mut(mv.layer_id) {
-            layer.kind = mv.start_kind;
-            layer.mask = mv.start_mask;
-            doc.revision = mv.start_revision;
-            doc.dirty = mv.start_dirty;
-            return Ok(json!({ "cancelled": true }));
-        }
-    }
-    Ok(json!({ "cancelled": false }))
 }
 
 pub fn handle_doc_crop(session: &mut Session, args: &Value) -> Result<Value> {

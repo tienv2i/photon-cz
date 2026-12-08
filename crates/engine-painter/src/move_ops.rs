@@ -26,6 +26,8 @@ enum AlignMode {
     Top,
     CenterY,
     Bottom,
+    DistributeX,
+    DistributeY,
 }
 
 impl AlignMode {
@@ -37,6 +39,8 @@ impl AlignMode {
             "top" => Some(Self::Top),
             "center_y" | "center_v" | "vcenter" => Some(Self::CenterY),
             "bottom" => Some(Self::Bottom),
+            "distribute_x" => Some(Self::DistributeX),
+            "distribute_y" => Some(Self::DistributeY),
             _ => None,
         }
     }
@@ -79,28 +83,18 @@ fn layer_hits_point(layer: &LayerNode, x: i32, y: i32, doc_bounds: PixelRect) ->
     }
 }
 
-fn pick_in_stack(
-    layers: &[LayerNode],
-    x: i32,
-    y: i32,
-    doc_bounds: PixelRect,
-    group_mode: bool,
-    top_group_id: Option<u64>,
-) -> Option<u64> {
+fn pick_in_stack(layers: &[LayerNode], x: i32, y: i32, doc_bounds: PixelRect, group_mode: bool) -> Option<(u64, bool)> {
     for layer in layers.iter().rev() {
-        if layer.locked || !layer_covers_point(layer, x, y) {
+        if !layer_covers_point(layer, x, y) {
             continue;
         }
         if let LayerKind::Group { children, .. } = &layer.kind {
-            if group_mode && any_descendant_locked(layer) {
-                continue;
-            }
-            let group_id = top_group_id.unwrap_or(layer.id);
-            if let Some(hit) = pick_in_stack(children, x, y, doc_bounds, group_mode, Some(group_id)) {
-                return Some(if group_mode { group_id } else { hit });
+            if let Some((hit, locked)) = pick_in_stack(children, x, y, doc_bounds, group_mode) {
+                let id = if group_mode { layer.id } else { hit };
+                return Some((id, locked || layer.locked || (group_mode && any_descendant_locked(layer))));
             }
         } else if layer_hits_point(layer, x, y, doc_bounds) {
-            return Some(if group_mode { top_group_id.unwrap_or(layer.id) } else { layer.id });
+            return Some((layer.id, layer.locked));
         }
     }
     None
@@ -124,18 +118,115 @@ pub fn handle_layer_pick_at(session: &mut Session, args: &Value) -> Result<Value
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
     let bounds = PixelRect::from_size(doc.size);
-    let hit = bounds
+    let candidate = bounds
         .contains_point(x, y)
-        .then(|| pick_in_stack(&doc.layers, x, y, bounds, target == MoveAutoTarget::Group, None))
+        .then(|| pick_in_stack(&doc.layers, x, y, bounds, target == MoveAutoTarget::Group))
         .flatten();
+    let hit = candidate.and_then(|(id, locked)| (!locked).then_some(id));
     if select
         && let Some(id) = hit
-        && doc.active_layer_id != Some(id)
+        && !doc.move_layer_ids().contains(&id)
     {
+        doc.move_layer_selection.clear();
         doc.active_layer_id = Some(id);
         doc.set_edit_target(LayerEditTarget::Content);
     }
-    Ok(json!({ "layer_id": hit, "selected": select && hit.is_some() }))
+    Ok(
+        json!({ "layer_id": hit, "selected": select && hit.is_some(), "blocked": candidate.is_some_and(|(_, locked)| locked) }),
+    )
+}
+
+fn collect_marquee_layers(layers: &[LayerNode], rect: PixelRect, groups: bool, ids: &mut Vec<u64>) {
+    for layer in layers.iter().rev().filter(|layer| layer.visible && layer.opacity > 0.0 && !layer.locked) {
+        if let LayerKind::Group { children, .. } = &layer.kind
+            && !groups
+        {
+            collect_marquee_layers(children, rect, false, ids);
+        } else if !any_descendant_locked(layer)
+            && layer_content_bounds(layer, false).is_some_and(|bounds| !bounds.intersect(&rect).is_empty())
+        {
+            ids.push(layer.id);
+        }
+    }
+}
+
+pub fn handle_layer_select_rect(session: &mut Session, args: &Value) -> Result<Value> {
+    let rect = crate::selection_handlers::parse_rect_arg(args, "painter.layer.selectRect")?;
+    let groups = session.slot::<PainterState>()?.move_auto_target == MoveAutoTarget::Group;
+    let doc = session.slot_mut::<PainterDocumentSlot>()?.active_doc_mut().ok_or_else(no_doc)?;
+    let mut ids = Vec::new();
+    collect_marquee_layers(&doc.layers, rect.intersect(&PixelRect::from_size(doc.size)), groups, &mut ids);
+    if let Some(&id) = ids.first() {
+        doc.active_layer_id = Some(id);
+        doc.set_edit_target(LayerEditTarget::Content);
+    }
+    doc.move_layer_selection = ids;
+    Ok(json!({ "layer_ids": doc.move_layer_selection }))
+}
+
+impl AlignMode {
+    fn offset(self, bbox: PixelRect, target: PixelRect) -> (i32, i32) {
+        match self {
+            Self::Left => (target.x0 - bbox.x0, 0),
+            Self::CenterX => (center(target.x0, target.x1) - center(bbox.x0, bbox.x1), 0),
+            Self::Right => (target.x1 - bbox.x1, 0),
+            Self::Top => (0, target.y0 - bbox.y0),
+            Self::CenterY => (0, center(target.y0, target.y1) - center(bbox.y0, bbox.y1)),
+            Self::Bottom => (0, target.y1 - bbox.y1),
+            Self::DistributeX | Self::DistributeY => (0, 0),
+        }
+    }
+}
+
+fn center(start: i32, end: i32) -> i32 {
+    start.midpoint(end)
+}
+
+fn arrange_offsets(
+    mode: AlignMode,
+    mut layers: Vec<(u64, PixelRect)>,
+    target: PixelRect,
+) -> Result<Vec<(u64, i32, i32)>> {
+    let horizontal = match mode {
+        AlignMode::DistributeX => true,
+        AlignMode::DistributeY => false,
+        _ => {
+            return Ok(layers
+                .into_iter()
+                .map(|(id, b)| {
+                    let (dx, dy) = mode.offset(b, target);
+                    (id, dx, dy)
+                })
+                .collect());
+        }
+    };
+    if layers.len() < 2 {
+        return Err(EngineError::Failed("select at least two nonempty layers to distribute".into()));
+    }
+    let axis = |rect: PixelRect| if horizontal { (rect.x0, rect.x1) } else { (rect.y0, rect.y1) };
+    layers.sort_by_key(|&(_, bounds)| {
+        let (start, end) = axis(bounds);
+        center(start, end)
+    });
+    let (target_start, target_end) = axis(target);
+    let total_extent: f64 = layers
+        .iter()
+        .map(|&(_, b)| {
+            let (start, end) = axis(b);
+            f64::from(end) - f64::from(start)
+        })
+        .sum();
+    let gap = (f64::from(target_end) - f64::from(target_start) - total_extent) / (layers.len() - 1) as f64;
+    let mut next = f64::from(target_start);
+    Ok(layers
+        .into_iter()
+        .map(|(id, bounds)| {
+            let (start, end) = axis(bounds);
+            let delta = (next - f64::from(start)).round() as i32;
+            next += f64::from(end) - f64::from(start) + gap;
+            if horizontal { (id, delta, 0) } else { (id, 0, delta) }
+        })
+        .collect())
 }
 
 pub fn handle_layer_align(session: &mut Session, args: &Value) -> Result<Value> {
@@ -150,51 +241,66 @@ pub fn handle_layer_align(session: &mut Session, args: &Value) -> Result<Value> 
     let fonts_loaded = slot.fonts.system_loaded;
     let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
     let canvas = PixelRect::from_size(doc.size);
-    let target_rect = doc.selection.as_ref().and_then(SelectionMask::bounds).unwrap_or(canvas);
-    let edit_target = doc.edit_target;
+    let target = doc.selection.as_ref().and_then(SelectionMask::bounds).unwrap_or(canvas);
+    let mask_only = doc.edit_target == LayerEditTarget::Mask;
     let dpi = doc.dpi;
-    let layer_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
-    let layer = doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
-    if any_descendant_locked(layer) {
-        return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+    let primary = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".into()))?;
+    let mut layers = Vec::new();
+    for &id in doc.move_layer_ids() {
+        let Some(layer) = doc.layer(id) else {
+            continue;
+        };
+        if any_descendant_locked(layer) {
+            return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+        }
+        if let Some(bounds) = layer_content_bounds(layer, mask_only && layer.mask.is_some()) {
+            layers.push((id, bounds));
+        }
     }
-    let mask_only = edit_target == LayerEditTarget::Mask && layer.mask.is_some();
-    let Some(bbox) = layer_content_bounds(layer, mask_only) else {
-        return Ok(json!({ "layer_id": layer_id, "dx": 0, "dy": 0 }));
-    };
 
-    let (dx, dy) = match mode {
-        AlignMode::Left => (target_rect.x0 - bbox.x0, 0),
-        AlignMode::CenterX => (((target_rect.x0 + target_rect.x1) - (bbox.x0 + bbox.x1)) / 2, 0),
-        AlignMode::Right => (target_rect.x1 - bbox.x1, 0),
-        AlignMode::Top => (0, target_rect.y0 - bbox.y0),
-        AlignMode::CenterY => (0, ((target_rect.y0 + target_rect.y1) - (bbox.y0 + bbox.y1)) / 2),
-        AlignMode::Bottom => (0, target_rect.y1 - bbox.y1),
-    };
-    if dx != 0 || dy != 0 {
-        let base_kind = layer.kind.clone();
-        let base_mask = layer.mask.clone();
-        translate_layer_from_base(
-            layer,
-            &base_kind,
-            base_mask.as_ref(),
-            mask_only,
-            f64::from(dx),
-            f64::from(dy),
-            canvas,
-            dpi,
-            fonts_loaded,
-        );
+    let offsets = arrange_offsets(mode, layers, target)?;
+    let mut primary_delta = (0, 0);
+    let mut changed = false;
+    for &(id, dx, dy) in &offsets {
+        if id == primary {
+            primary_delta = (dx, dy);
+        }
+        if (dx, dy) != (0, 0)
+            && let Some(layer) = doc.layer_mut(id)
+        {
+            let kind = layer.kind.clone();
+            let mask = layer.mask.clone();
+            translate_layer_from_base(
+                layer,
+                &kind,
+                mask.as_ref(),
+                mask_only && mask.is_some(),
+                f64::from(dx),
+                f64::from(dy),
+                canvas,
+                dpi,
+                fonts_loaded,
+            );
+            changed = true;
+        }
+    }
+    if changed {
         doc.touch();
     }
-    Ok(json!({ "layer_id": layer_id, "dx": dx, "dy": dy }))
+    Ok(json!({ "layer_id": primary, "dx": primary_delta.0, "dy": primary_delta.1, "offsets": offsets }))
 }
 
-/// Computes normalized `[x0, y0, x1, y1]` UV box of the active layer for `Show Transform Controls`.
+/// Computes the normalized bounding box of selected Move targets.
 pub fn active_layer_bounds_uv(doc: &PainterDocument) -> Option<[f32; 4]> {
-    let layer = doc.active_layer()?;
-    let mask_only = doc.edit_target == LayerEditTarget::Mask && layer.mask.is_some();
-    let bbox = layer_content_bounds(layer, mask_only)?;
+    let bbox = doc
+        .move_layer_ids()
+        .iter()
+        .filter_map(|&id| {
+            let layer = doc.layer(id)?;
+            let mask_only = doc.edit_target == LayerEditTarget::Mask && layer.mask.is_some();
+            layer_content_bounds(layer, mask_only)
+        })
+        .reduce(|a, b| a.union(&b))?;
     Some(layer_bounds_uv(doc, bbox))
 }
 

@@ -181,6 +181,7 @@ pub struct StageGuide {
     pub horizontal: bool,
     pub pos_px: f32,
     pub locked: bool,
+    pub snapped: bool,
 }
 
 /// Anchor or Bézier control handle marker in normalized image UV coordinates `[0..1]`.
@@ -345,7 +346,9 @@ where
 
         match mouse_ev {
             mouse::Event::ButtonPressed(btn) => {
-                if let Some(local) = cursor.position_in(bounds) {
+                if state.pressed.is_none()
+                    && let Some(local) = cursor.position_in(bounds)
+                {
                     state.pressed = Some(*btn);
                     state.last_stage_pos = local;
                     shell.publish((self.on_pointer)(StagePointerEvent {
@@ -563,8 +566,13 @@ fn draw_guides<Renderer: CoreRenderer>(
     let doc_w = overlay.doc_width.max(1) as f32;
     let doc_h = overlay.doc_height.max(1) as f32;
     for g in &overlay.guides {
-        let color =
-            if g.locked { Color::from_rgba8(140, 200, 220, 0.75) } else { Color::from_rgba8(0, 212, 255, 0.90) };
+        let color = if g.snapped {
+            overlay.accent.unwrap_or(Color::WHITE)
+        } else if g.locked {
+            Color::from_rgba8(140, 200, 220, 0.75)
+        } else {
+            Color::from_rgba8(0, 212, 255, 0.90)
+        };
         if m.is_rotated() {
             let (a, b) = if g.horizontal {
                 let v = g.pos_px / doc_h;

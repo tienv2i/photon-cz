@@ -240,15 +240,27 @@ impl PainterApp {
     }
 
     pub(crate) fn exec(&mut self, control_id: &str, cmd: CommandInvocation) {
-        if let Ok(mut guard) = self.session.lock() {
+        let _ = self.exec_with_output(control_id, cmd);
+    }
+
+    pub(crate) fn exec_with_output(&mut self, control_id: &str, cmd: CommandInvocation) -> Option<serde_json::Value> {
+        let output = if let Ok(mut guard) = self.session.lock() {
             let src = CommandSource::Gui { window_id: "win:1".to_string(), control_id: control_id.to_string() };
-            if let Err(err) = guard.execute_from(src, cmd) {
-                self.status_message = Some(err.to_string());
-            } else {
-                self.status_message = None;
+            match guard.execute_from(src, cmd) {
+                Ok(out) => {
+                    self.status_message = None;
+                    Some(out.data)
+                }
+                Err(err) => {
+                    self.status_message = Some(err.to_string());
+                    None
+                }
             }
-        }
+        } else {
+            None
+        };
         self.refresh_snapshot();
+        output
     }
 
     /// Hot-path command execution for interactive stroke/retouch moves: updates only dirty GPU tiles
@@ -277,6 +289,14 @@ impl PainterApp {
         );
         let next_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
         if prev_active != next_active {
+            self.move_start_doc_pos = None;
+            self.moving_layer = false;
+            self.moving_selection_float = false;
+            self.move_float_copy = false;
+            self.temp_move_cmd = false;
+            if self.drag_box.is_some_and(|(tool, _, _)| tool == photon_cz_engine::PainterTool::Move) {
+                self.drag_box = None;
+            }
             self.tab_context_menu = None;
             self.layer_context_menu = None;
             self.brush_picker_anchor = None;

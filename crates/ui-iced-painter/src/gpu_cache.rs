@@ -37,6 +37,7 @@ pub(crate) struct CachedGpuDocument {
     pub(crate) tile_handles: TileHandleMap,
     pub(crate) layer_thumbs: LayerThumbMap,
     pub(crate) channel_thumbs: LayerThumbMap,
+    thumbs_dirty: bool,
 }
 
 pub(crate) fn sync_snapshot_with_cache(
@@ -94,6 +95,9 @@ pub(crate) fn sync_snapshot_with_cache(
             c.quick_mask_overlay = quick_mask_active.then(|| build_quick_mask_handle(doc));
         }
         if let Some(c) = gpu_cache.as_mut() {
+            if c.thumbs_dirty {
+                update_thumbs(c, doc);
+            }
             let overview_handle = if doc.view_mirror_h {
                 if !c.mirrored_overview.as_ref().is_some_and(|(rev, _)| *rev == c.revision) {
                     let flipped = flip_rgba_horizontal(c.overview_width, c.overview_height, &c.checker_rgba);
@@ -139,13 +143,22 @@ pub(crate) fn sync_stroke_canvas_only(
         .filter(|ws| ws.last_dirty_doc_id == doc.id && ws.last_dirty_revision == doc.revision)
         .and_then(|ws| ws.last_dirty_rect);
 
-    if let Some(mv) = ws_state
-        .filter(|ws| ws.move_show_transform && ws.active_tool == photon_cz_engine::PainterTool::Move)
-        .and_then(|ws| ws.active_move.as_ref())
-        .filter(|mv| mv.doc_id == doc.id)
+    if let Some(ws) = ws_state
+        && let Some(mv) = ws.active_move.as_ref().filter(|mv| mv.doc_id == doc.id)
     {
-        snap.move_show_transform_box_uv =
-            mv.last_bounds.map(|bounds| photon_cz_engine::painter::move_ops::layer_bounds_uv(doc, bounds));
+        if ws.move_show_transform && ws.active_tool == photon_cz_engine::PainterTool::Move {
+            snap.move_show_transform_box_uv =
+                mv.last_bounds.map(|bounds| photon_cz_engine::painter::move_ops::layer_bounds_uv(doc, bounds));
+        }
+        for guide in &mut snap.guides {
+            guide.snapped = ws.snap_enabled
+                && mv.last_bounds.is_some_and(|bounds| {
+                    let (start, end) = if guide.horizontal { (bounds.y0, bounds.y1) } else { (bounds.x0, bounds.x1) };
+                    let guide_pos = f64::from(guide.pos_px);
+                    let edges = [f64::from(start), (f64::from(start) + f64::from(end)) * 0.5, f64::from(end)];
+                    edges.into_iter().any(|edge| (edge - guide_pos).abs() <= 0.5)
+                });
+        }
     }
 
     let expected_len = (doc.size.width as usize).saturating_mul(doc.size.height as usize).saturating_mul(4);
@@ -176,6 +189,11 @@ pub(crate) fn sync_stroke_canvas_only(
         } else {
             c.overview.clone()
         };
+        if ws_state.is_some_and(|ws| ws.active_float.as_ref().is_some_and(|f| f.doc_id == doc.id)) {
+            (c.selection_outline, c.selection_edges_uv) = selection_preview(doc);
+            snap.selection_outline = c.selection_outline.clone();
+            snap.selection_edges_uv = c.selection_edges_uv.clone();
+        }
         snap.overview_handle = Some(overview_handle);
         snap.quick_mask_overlay = c.quick_mask_overlay.clone();
     }
@@ -248,16 +266,21 @@ fn patch_cached_gpu_doc(
     c.alpha_display_sig = alpha_display_signature(doc);
     c.mirrored_overview = None;
     if rebuild_thumbs {
-        c.layer_thumbs = build_layer_thumbs(doc);
-        c.channel_thumbs = build_channel_thumbs(doc, &c.flat_rgba);
+        update_thumbs(c, doc);
+        (c.selection_outline, c.selection_edges_uv) = selection_preview(doc);
+    } else {
+        c.thumbs_dirty = true;
     }
     if c.quick_mask_active != quick_mask_active {
         c.quick_mask_active = quick_mask_active;
         c.quick_mask_overlay = quick_mask_active.then(|| build_quick_mask_handle(doc));
-        if rebuild_thumbs {
-            c.channel_thumbs = build_channel_thumbs(doc, &c.flat_rgba);
-        }
     }
+}
+
+fn update_thumbs(cache: &mut CachedGpuDocument, doc: &PainterDocument) {
+    cache.layer_thumbs = build_layer_thumbs(doc);
+    cache.channel_thumbs = build_channel_thumbs(doc, &cache.flat_rgba);
+    cache.thumbs_dirty = false;
 }
 
 fn flip_rgba_horizontal(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
@@ -370,24 +393,7 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
             }
         }
     }
-    let selection_edges_uv: Vec<([f32; 2], [f32; 2])> = doc
-        .selection
-        .as_ref()
-        .and_then(|sel| sel.extract_outline_runs(doc.size))
-        .map(|runs| {
-            let dw = doc.size.width.max(1) as f32;
-            let dh = doc.size.height.max(1) as f32;
-            runs.into_iter().map(|([x0, y0], [x1, y1])| ([x0 / dw, y0 / dh], [x1 / dw, y1 / dh])).collect()
-        })
-        .unwrap_or_default();
-    let selection_outline = if selection_edges_uv.is_empty() {
-        doc.selection
-            .as_ref()
-            .and_then(|sel| sel.build_outline_rgba8(doc.size))
-            .map(|buf| make_sync_handle(doc.size.width, doc.size.height, &buf))
-    } else {
-        None
-    };
+    let (selection_outline, selection_edges_uv) = selection_preview(doc);
     let quick_mask_overlay = quick_mask_active.then(|| build_quick_mask_handle(doc));
     let channel_thumbs = build_channel_thumbs(doc, &composed.rgba8);
     CachedGpuDocument {
@@ -411,10 +417,35 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
         tile_handles,
         layer_thumbs: build_layer_thumbs(doc),
         channel_thumbs,
+        thumbs_dirty: false,
     }
 }
 
 /// Renders compact 24×24 thumbnails for Composite, R/G/B, active Layer Mask, Quick Mask, and Alpha channels.
+type SelectionEdges = Vec<([f32; 2], [f32; 2])>;
+
+fn selection_preview(doc: &PainterDocument) -> (Option<Handle>, SelectionEdges) {
+    let selection_edges_uv: Vec<([f32; 2], [f32; 2])> = doc
+        .selection
+        .as_ref()
+        .and_then(|sel| sel.extract_outline_runs(doc.size))
+        .map(|runs| {
+            let dw = doc.size.width.max(1) as f32;
+            let dh = doc.size.height.max(1) as f32;
+            runs.into_iter().map(|([x0, y0], [x1, y1])| ([x0 / dw, y0 / dh], [x1 / dw, y1 / dh])).collect()
+        })
+        .unwrap_or_default();
+    let selection_outline = if selection_edges_uv.is_empty() {
+        doc.selection
+            .as_ref()
+            .and_then(|sel| sel.build_outline_rgba8(doc.size))
+            .map(|buf| make_sync_handle(doc.size.width, doc.size.height, &buf))
+    } else {
+        None
+    };
+    (selection_outline, selection_edges_uv)
+}
+
 fn build_channel_thumbs(doc: &PainterDocument, flat_rgba: &[u8]) -> LayerThumbMap {
     const S: u32 = 24;
     let mut map = LayerThumbMap::new();

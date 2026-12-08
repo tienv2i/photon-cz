@@ -118,6 +118,7 @@ struct PainterApp {
     moving_layer: bool,
     moving_selection_float: bool,
     move_float_copy: bool,
+    move_float_origin: [i32; 2],
     moving_selection_outline: bool,
     selection_outline_start_doc_pos: Option<[f64; 2]>,
     temp_move_cmd: bool,
@@ -190,6 +191,7 @@ impl PainterApp {
             moving_layer: false,
             moving_selection_float: false,
             move_float_copy: false,
+            move_float_origin: [0, 0],
             moving_selection_outline: false,
             selection_outline_start_doc_pos: None,
             temp_move_cmd: false,
@@ -271,7 +273,9 @@ impl PainterApp {
             .map(|[x0, y0, x1, y1]| {
                 [(x0 as f32) / doc_w, (y0 as f32) / doc_h, (x1 as f32) / doc_w, (y1 as f32) / doc_h]
             })
-            .or(self.snapshot.move_show_transform_box_uv);
+            .or_else(|| {
+                self.snapshot.move_show_transform_box_uv.filter(|_| self.snapshot.move_transform_controls().is_none())
+            });
         let preview_line_uv = self.drag_box.filter(|(t, _, _)| *t == PainterTool::Gradient).map(|(_, a, b)| {
             ([(a[0] as f32) / doc_w, (a[1] as f32) / doc_h], [(b[0] as f32) / doc_w, (b[1] as f32) / doc_h])
         });
@@ -291,8 +295,12 @@ impl PainterApp {
         let (vector_lines_uv, vector_markers_uv) =
             build_vector_overlay_uv(&self.snapshot.vector_knots, &self.snapshot.vector_wire_segments, doc_w, doc_h);
 
-        let cursor_override = if self.panning || self.moving_layer || self.moving_selection_float {
+        let cursor_override = if self.panning {
             Some(mouse::Interaction::Grabbing)
+        } else if self.moving_layer || self.moving_selection_float {
+            Some(if self.modifiers.alt() { mouse::Interaction::Copy } else { mouse::Interaction::Move })
+        } else if self.drag_box.is_some_and(|(tool, _, _)| tool == PainterTool::Move) {
+            Some(mouse::Interaction::Crosshair)
         } else if self.resizing_brush.is_some() {
             Some(mouse::Interaction::ResizingHorizontally)
         } else if self.zooming_drag.is_some() {
@@ -1484,6 +1492,87 @@ mod tests {
             g.execute(CommandInvocation::new("painter.tool.eyedrop", serde_json::json!({ "x": 20.0, "y": 20.0 }))).ok()
         });
         assert_eq!(cut_px.and_then(|o| o.data.get("color").cloned()), Some(serde_json::json!([0, 0, 0, 0])));
+    }
+
+    #[test]
+    fn move_float_remains_live_across_releases_until_enter() {
+        use iced::{Point, Size, keyboard, mouse};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        for (id, params) in [
+            ("painter.doc.new", serde_json::json!({ "width": 64, "height": 64 })),
+            ("painter.select.rect", serde_json::json!({ "x0": 8, "y0": 8, "x1": 24, "y1": 24 })),
+            ("painter.tool.select", serde_json::json!({ "tool": "move" })),
+        ] {
+            app.exec("test.float", CommandInvocation::new(id, params));
+        }
+        let history = session.lock().ok().map_or(0, |s| s.history_entries().len());
+        for [start, end] in [[12.0, 22.0], [22.0, 27.0]] {
+            for (kind, x) in [
+                (StagePointerKind::Pressed(mouse::Button::Left), start),
+                (StagePointerKind::Released(mouse::Button::Left), end),
+            ] {
+                let _ = app.handle_stage_pointer(StagePointerEvent {
+                    kind,
+                    doc_pos: [x, 12.0],
+                    stage_pos: Point::new(x as f32, 200.0),
+                    stage_size: Size::new(1000.0, 800.0),
+                });
+            }
+            assert!(app.snapshot.has_floating_selection);
+        }
+        assert_eq!(session.lock().ok().map_or(0, |s| s.history_entries().len()), history);
+        let _ =
+            app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Enter), keyboard::Modifiers::empty());
+        assert!(!app.snapshot.has_floating_selection);
+        assert_eq!(session.lock().ok().map_or(0, |s| s.history_entries().len()), history + 1);
+        let selection_x = session
+            .lock()
+            .ok()
+            .and_then(|s| {
+                s.slot::<photon_cz_engine::PainterDocumentSlot>().ok()?.active_doc()?.selection.as_ref()?.bounds()
+            })
+            .map(|bounds| bounds.x0);
+        assert_eq!(selection_x, Some(23));
+    }
+
+    #[test]
+    fn move_transform_handle_enters_and_updates_free_transform() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(session, 0, [1000.0, 800.0]);
+        for (id, params) in [
+            ("painter.doc.new", serde_json::json!({ "width": 256, "height": 256, "transparent": true })),
+            ("painter.stroke.apply", serde_json::json!({ "points": [{ "x": 60, "y": 60 }, { "x": 95, "y": 60 }] })),
+            ("painter.tool.select", serde_json::json!({ "tool": "move" })),
+            ("painter.move.options.set", serde_json::json!({ "show_transform": true })),
+        ] {
+            app.exec("test.move.transform", CommandInvocation::new(id, params));
+        }
+        let controls = app.snapshot.move_transform_controls();
+        assert!(controls.is_some());
+        if let Some(controls) = controls {
+            let [u, v] = controls.handles_uv[3];
+            let [x, y] = [f64::from(u) * 256.0, f64::from(v) * 256.0];
+            for (kind, doc_x) in [
+                (StagePointerKind::Pressed(mouse::Button::Left), x),
+                (StagePointerKind::Moved, x + 30.0),
+                (StagePointerKind::Released(mouse::Button::Left), x + 30.0),
+            ] {
+                let _ = app.handle_stage_pointer(StagePointerEvent {
+                    kind,
+                    doc_pos: [doc_x, y],
+                    stage_pos: Point::new(doc_x as f32, y as f32),
+                    stage_size: Size::new(1000.0, 800.0),
+                });
+            }
+        }
+        assert!(app.snapshot.transform_overlay.is_some_and(|overlay| overlay.params.scale_x > 1.0));
+        assert!(!app.moving_layer);
     }
 
     #[test]

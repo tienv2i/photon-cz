@@ -29,6 +29,8 @@ pub struct ActiveDocSummary {
     pub height: u32,
     pub dpi: u16,
     pub layer_count: usize,
+    pub move_layer_count: usize,
+    pub move_transformable: bool,
     pub active_layer_name: String,
     pub revision: u64,
     pub zoom_override: Option<f32>,
@@ -117,6 +119,7 @@ pub struct PainterSnapshot {
     pub show_rulers: bool,
     pub show_guides: bool,
     pub krita_canvas_mode: bool,
+    pub has_floating_selection: bool,
     pub move_auto_select: bool,
     pub move_show_transform_box_uv: Option<[f32; 4]>,
     pub guides: Vec<StageGuide>,
@@ -236,6 +239,7 @@ impl Default for PainterSnapshot {
             show_rulers: false,
             show_guides: true,
             krita_canvas_mode: false,
+            has_floating_selection: false,
             move_auto_select: true,
             move_show_transform_box_uv: None,
             guides: Vec::new(),
@@ -266,6 +270,12 @@ impl PainterSnapshot {
                 width: doc.size.width,
                 height: doc.size.height,
                 dpi: doc.dpi,
+                move_transformable: doc.move_layer_ids().len() == 1
+                    && doc.edit_target != photon_cz_engine::LayerEditTarget::Mask
+                    && doc.active_layer().is_some_and(|layer| layer.visible && !layer.locked)
+                    && matches!(active_kind, Some(LayerKind::Raster(_) | LayerKind::Vector(_) | LayerKind::Text(_)))
+                    && (doc.selection.is_none() || !matches!(active_kind, Some(LayerKind::Raster(_)))),
+                move_layer_count: doc.move_layer_ids().iter().filter(|&&id| doc.layer(id).is_some()).count(),
                 layer_count: doc.layers.len(),
                 active_layer_name: doc.active_layer().map_or_else(|| "-".to_string(), |l| l.name.clone()),
                 revision: doc.revision,
@@ -317,6 +327,11 @@ impl PainterSnapshot {
             &ui.i18n,
             ui.locale,
             MenuEnableFlags {
+                move_auto_select: ws.move_auto_select,
+                move_group_target: ws.move_auto_target.id() == "group",
+                move_show_transform: ws.move_show_transform,
+                has_floating_selection: ws.active_float.as_ref().is_some_and(|f| Some(f.doc_id) == docs.active_id),
+                can_distribute: active_doc.as_ref().is_some_and(|doc| doc.move_layer_count >= 2),
                 has_doc: doc_visible,
                 can_undo: session.can_undo(),
                 can_redo: session.can_redo(),
@@ -590,7 +605,12 @@ impl PainterSnapshot {
                 .map(|d| {
                     d.guides
                         .iter()
-                        .map(|g| StageGuide { horizontal: g.horizontal, pos_px: g.pos_px, locked: d.guides_locked })
+                        .map(|g| StageGuide {
+                            horizontal: g.horizontal,
+                            pos_px: g.pos_px,
+                            locked: d.guides_locked,
+                            snapped: false,
+                        })
                         .collect()
                 })
                 .unwrap_or_default()
@@ -658,6 +678,8 @@ impl PainterSnapshot {
             show_rulers: ws.show_rulers,
             show_guides: ws.show_guides,
             krita_canvas_mode: ui.krita_canvas_mode,
+            has_floating_selection: doc_visible
+                && ws.active_float.as_ref().is_some_and(|f| Some(f.doc_id) == docs.active_id),
             move_auto_select: ws.move_auto_select,
             move_show_transform_box_uv,
             guides,
@@ -785,4 +807,14 @@ fn build_brush_cursor_spec(ws: &PainterState, doc_visible: bool, has_transform: 
         roundness: if is_paint { ws.brush_roundness } else { 1.0 },
         is_square: is_paint && ws.brush_tip_shape == photon_cz_engine::painter::BrushTipShape::Square,
     })
+}
+
+impl PainterSnapshot {
+    pub(crate) fn move_transform_controls(&self) -> Option<TransformOverlaySpec> {
+        let doc = self.active_doc.as_ref().filter(|doc| doc.move_transformable)?;
+        let bounds = self.move_show_transform_box_uv?;
+        let zoom = doc.zoom_override.unwrap_or(1.0).max(0.1);
+        let rotation_offset = (24.0 / zoom).clamp(12.0, 96.0) / doc.height.max(1) as f32;
+        Some(TransformOverlaySpec::from_rect(bounds, rotation_offset))
+    }
 }

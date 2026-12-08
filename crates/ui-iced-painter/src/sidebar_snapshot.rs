@@ -262,7 +262,7 @@ pub(crate) fn collect_layer_rows(
             blend_label: l.blend.label().to_string(),
             opacity_pct: (l.opacity * 100.0).round().clamp(0.0, 100.0) as u8,
             visible: l.visible,
-            active: is_active,
+            active: doc.move_layer_ids().contains(&l.id),
             locked: l.locked,
             lock_alpha: l.lock_alpha,
             is_group,

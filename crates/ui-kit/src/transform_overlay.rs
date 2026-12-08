@@ -54,6 +54,28 @@ pub struct TransformOverlaySpec {
     pub pivot_uv: [f32; 2],
 }
 
+impl TransformOverlaySpec {
+    pub fn from_rect([left, top, right, bottom]: [f32; 4], rotation_offset: f32) -> Self {
+        let x_mid = (left + right) * 0.5;
+        let y_mid = (top + bottom) * 0.5;
+        Self {
+            corners_uv: [[left, top], [right, top], [right, bottom], [left, bottom]],
+            handles_uv: [
+                [left, top],
+                [x_mid, top],
+                [right, top],
+                [right, y_mid],
+                [right, bottom],
+                [x_mid, bottom],
+                [left, bottom],
+                [left, y_mid],
+            ],
+            rotate_handle_uv: [x_mid, top - rotation_offset],
+            pivot_uv: [x_mid, y_mid],
+        }
+    }
+}
+
 /// Hit-tests Free Transform handles in document pixel space (`Pivot` -> `Rotate` -> 8 scale handles -> `Body`).
 pub fn hit_test_transform_handle(
     corners: [[f64; 2]; 4],

@@ -225,6 +225,8 @@ pub struct PainterDocument {
     pub background: Rgba8,
     pub layers: Vec<LayerNode>,
     pub active_layer_id: Option<u64>,
+    #[serde(skip)]
+    pub move_layer_selection: Vec<u64>,
     #[serde(default)]
     pub edit_target: LayerEditTarget,
     #[serde(default)]
@@ -271,6 +273,14 @@ const fn default_next_alpha_id() -> u64 {
 }
 
 impl PainterDocument {
+    pub fn move_layer_ids(&self) -> &[u64] {
+        if self.move_layer_selection.first().copied() == self.active_layer_id && !self.move_layer_selection.is_empty() {
+            &self.move_layer_selection
+        } else {
+            self.active_layer_id.as_slice()
+        }
+    }
+
     /// Creates a new canvas document with a filled or transparent `"Background"` layer.
     pub fn new(id: u64, title: impl Into<String>, size: PixelSize, dpi: u16, background: Rgba8) -> Self {
         let initial_surface = if background.a > 0 {
@@ -292,6 +302,7 @@ impl PainterDocument {
             background,
             layers: vec![bg_layer],
             active_layer_id: Some(1),
+            move_layer_selection: Vec::new(),
             edit_target: LayerEditTarget::Content,
             selection: None,
             dirty: false,
@@ -358,6 +369,7 @@ impl PainterDocument {
             background: Rgba8::rgba(0, 0, 0, 0),
             layers,
             active_layer_id,
+            move_layer_selection: Vec::new(),
             edit_target: LayerEditTarget::Content,
             selection: None,
             dirty: false,

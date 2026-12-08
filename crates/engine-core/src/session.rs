@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::registry::{
-    CommandInfo, CommandRegistry, CommandSpec, Install, SlotInit, Table, always_enabled, parse_params,
+    BeforeCommand, CommandInfo, CommandRegistry, CommandSpec, Install, SlotInit, Table, always_enabled, parse_params,
 };
 use crate::{CommandInvocation, CommandOutput, CommandSource, EngineError, EngineEvent, Result};
 
@@ -64,6 +64,7 @@ pub struct Session {
     registry: CommandRegistry,
     slots: BTreeMap<TypeId, Box<dyn Any + Send + Sync>>,
     slot_meta: Vec<SlotInit>,
+    before_commands: Vec<BeforeCommand>,
     undo: VecDeque<HistoryState>,
     redo: Vec<HistoryState>,
     current_history: HistoryState,
@@ -95,6 +96,7 @@ impl Session {
             registry,
             slots,
             slot_meta: install.slots,
+            before_commands: install.before_commands,
             undo: VecDeque::new(),
             redo: Vec::new(),
             current_history: HistoryState { id: 1, label: "Initial".to_string(), snapshots: initial_snaps },
@@ -255,6 +257,10 @@ impl Session {
             return Err(EngineError::Disabled { command: cmd.id.clone(), reason });
         }
 
+        for index in 0..self.before_commands.len() {
+            let before = self.before_commands[index];
+            before(self, &spec)?;
+        }
         let data = (spec.run)(self, &cmd.params)?;
 
         if spec.undoable {

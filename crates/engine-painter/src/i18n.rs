@@ -538,6 +538,10 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.move.align.top", "Align Top", "Căn trên"),
     ("painter.move.align.center_y", "Align Middle V", "Căn giữa dọc"),
     ("painter.move.align.bottom", "Align Bottom", "Căn dưới"),
+    ("painter.select.float.drop", "Commit Floating Selection", "Áp dụng vùng chọn nổi"),
+    ("painter.select.float.cancel", "Cancel Floating Selection", "Hủy vùng chọn nổi"),
+    ("painter.move.distribute_x", "Distribute Horizontally", "Dàn đều theo chiều ngang"),
+    ("painter.move.distribute_y", "Distribute Vertically", "Dàn đều theo chiều dọc"),
     // Channels Panel & Save/Load Selection
     ("painter.channels.composite_rgb", "RGB", "RGB"),
     ("painter.channels.composite_gray", "Gray", "Độ xám"),

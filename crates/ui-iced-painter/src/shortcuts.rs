@@ -107,6 +107,13 @@ impl PainterApp {
                         );
                         return Task::none();
                     }
+                    if self.snapshot.has_floating_selection {
+                        self.exec(
+                            "key.float.drop",
+                            CommandInvocation::new("painter.select.drop", serde_json::json!({})),
+                        );
+                        return Task::none();
+                    }
                     if let Some([x0, y0, x1, y1]) = self.crop_draft.take() {
                         self.exec(
                             "crop.commit",
@@ -214,7 +221,7 @@ impl PainterApp {
                 "key.escape.path_node",
                 CommandInvocation::new("painter.path.moveNodeCancel", serde_json::json!({})),
             );
-        } else if self.moving_selection_float {
+        } else if self.moving_selection_float || self.snapshot.has_floating_selection {
             self.moving_selection_float = false;
             self.move_start_doc_pos = None;
             self.move_float_copy = false;
@@ -274,10 +281,9 @@ impl PainterApp {
                     "key.nudge.float",
                     CommandInvocation::new(
                         "painter.select.float",
-                        serde_json::json!({ "dx": dx, "dy": dy, "copy": mods.alt() }),
+                        serde_json::json!({ "dx": dx, "dy": dy, "copy": mods.alt() && !self.snapshot.has_floating_selection }),
                     ),
                 );
-                self.exec("key.nudge.drop", CommandInvocation::new("painter.select.drop", serde_json::json!({})));
             } else {
                 self.exec(
                     "key.nudge.layer",

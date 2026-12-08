@@ -495,14 +495,32 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             false,
         ),
         cmd_schema(
+            "painter.layer.selectRect",
+            "Select Layers in Rectangle",
+            "Select visible movable layers intersecting the canvas rectangle",
+            json!({
+                "type": "object",
+                "required": ["x0", "y0", "x1", "y1"],
+                "properties": {
+                    "x0": { "type": "number" },
+                    "y0": { "type": "number" },
+                    "x1": { "type": "number" },
+                    "y1": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            move_ops::handle_layer_select_rect,
+            false,
+        ),
+        cmd_schema(
             "painter.layer.align",
             "Align Layer",
-            "Align active layer to selection or canvas bounds",
+            "Align or distribute selected layers within selection or canvas bounds",
             json!({
                 "type": "object",
                 "required": ["mode"],
                 "properties": {
-                    "mode": { "type": "string", "enum": ["left", "center_x", "right", "top", "center_y", "bottom"] }
+                    "mode": { "type": "string", "enum": ["left", "center_x", "right", "top", "center_y", "bottom", "distribute_x", "distribute_y"] }
                 }
             }),
             has_active_doc,

@@ -32,6 +32,7 @@ pub mod layer_ops_handlers;
 mod layer_ops_tests;
 pub mod mask;
 pub mod mask_handlers;
+mod move_lifecycle;
 pub mod move_ops;
 pub mod new_doc;
 pub mod new_doc_handlers;
@@ -154,6 +155,7 @@ pub fn register(install: &mut Install) {
     install.add_slot::<TileSpillStore>();
     install.add_table(("painter", commands::build_painter_commands));
     install.add_init(init_painter_ui);
+    install.add_before_command(move_lifecycle::finish_previous_move);
 }
 
 fn init_painter_ui(session: &mut Session) -> Result<()> {

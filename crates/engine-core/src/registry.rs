@@ -16,6 +16,9 @@ pub type RunFn = fn(&mut Session, &Value) -> Result<Value>;
 /// Precondition predicate returning `Ok(())` when enabled or `Err(reason)` when disabled.
 pub type EnabledFn = fn(&Session) -> std::result::Result<(), String>;
 
+/// Module callback for finishing transient state before another command runs.
+pub type BeforeCommand = fn(&mut Session, &CommandSpec) -> Result<()>;
+
 /// Always-enabled predicate helper for commands without preconditions.
 pub fn always_enabled(_: &Session) -> std::result::Result<(), String> {
     Ok(())
@@ -104,6 +107,7 @@ pub struct Install {
     pub tables: Vec<Table>,
     pub slots: Vec<SlotInit>,
     pub init_hooks: Vec<InitHook>,
+    pub(crate) before_commands: Vec<BeforeCommand>,
 }
 
 impl Install {
@@ -120,6 +124,12 @@ impl Install {
     pub fn add_init(&mut self, hook: InitHook) {
         if !self.init_hooks.iter().any(|h| std::ptr::fn_addr_eq(*h, hook)) {
             self.init_hooks.push(hook);
+        }
+    }
+
+    pub fn add_before_command(&mut self, hook: BeforeCommand) {
+        if !self.before_commands.iter().any(|registered| std::ptr::fn_addr_eq(*registered, hook)) {
+            self.before_commands.push(hook);
         }
     }
 
