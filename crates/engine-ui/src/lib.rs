@@ -151,6 +151,15 @@ pub enum IconId {
     FlipV = 101,
     Plus = 102,
     Minus = 103,
+    TransformSkew = 104,
+    TransformDistort = 105,
+    TransformPerspective = 106,
+    TransformWarp = 107,
+    LinkChain = 108,
+    AnchorGrid = 109,
+    TransformScale = 110,
+    TransformRotate = 111,
+    Cancel = 112,
 }
 
 impl IconId {

@@ -16,7 +16,7 @@ use photon_cz_ui_kit::{
 use crate::theme::{ThemeTokens, to_iced_color};
 use crate::{ControlLookup, KitEvent};
 
-type IconCacheMap = Mutex<HashMap<(u8, u32, u32), Handle>>;
+type IconCacheMap = Mutex<HashMap<(u64, u32, u32), Handle>>;
 static ICON_HANDLE_CACHE: OnceLock<IconCacheMap> = OnceLock::new();
 
 /// Renders a cached 4x4 supersampled vector [`IconId`] bitmap as a crisp `iced` image widget.
@@ -358,6 +358,6 @@ fn pack_rgba(c: Rgba8) -> u32 {
     u32::from_be_bytes([c.r, c.g, c.b, c.a])
 }
 
-const fn icon_tag(icon: IconId) -> u8 {
-    icon.stable_key() as u8
+const fn icon_tag(icon: IconId) -> u64 {
+    icon.stable_key()
 }

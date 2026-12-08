@@ -10,6 +10,7 @@ use iced::{Alignment, Element, Event, Length, Rectangle, Size, Theme, Vector, mo
 use photon_cz_engine_ui::IconId;
 use photon_cz_ui_kit::{StudioChromeMetrics, ToolItemSpec, ToolRailSpec, ToolSlotSpec};
 
+use crate::kit::divider;
 use crate::pill::vector_icon_widget;
 use crate::studio::StudioEvent;
 use crate::theme::{ThemeTokens, to_iced_color};
@@ -197,19 +198,27 @@ pub fn tool_flyout_overlay<'a, Message: Clone + 'a>(
         return base;
     }
 
-    let pop_w = 216.0_f32;
+    let pop_w = 228.0_f32;
     let row_h = 26.0_f32;
-    let pop_h = slot.group_items.len() as f32 * row_h + 10.0;
     let m = StudioChromeMetrics::default();
     let rail_w = if spec.two_columns { m.tool_rail_2col_width } else { m.tool_rail_1col_width };
+
+    let mut list = column![].spacing(2).width(Length::Fill);
+    let mut prev_was_tool = false;
+    let mut sep_count = 0usize;
+    for item in &slot.group_items {
+        let is_cmd = item.is_command_action();
+        if is_cmd && prev_was_tool {
+            list = list.push(container(divider(tokens)).padding([2, 6]).width(Length::Fill));
+            sep_count += 1;
+        }
+        prev_was_tool = !is_cmd;
+        list = list.push(flyout_item_row(tokens, slot, item));
+    }
+    let pop_h = slot.group_items.len() as f32 * row_h + sep_count as f32 * 5.0 + 10.0;
     let pos_x = (rail_w + 3.0).clamp(4.0, (window_size.width - pop_w - 6.0).max(4.0));
     let raw_y = anchor_y.unwrap_or(fallback_y);
     let pos_y = raw_y.clamp(58.0, (window_size.height - pop_h - 8.0).max(58.0));
-
-    let mut list = column![].spacing(2).width(Length::Fill);
-    for item in &slot.group_items {
-        list = list.push(flyout_item_row(tokens, slot, item));
-    }
 
     let card = container(list).width(Length::Fixed(pop_w)).padding(4).style(move |_| tokens.popup_style());
     let dismiss = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
@@ -227,12 +236,14 @@ fn flyout_item_row<'a>(
     slot: &'a ToolSlotSpec,
     item: &'a ToolItemSpec,
 ) -> Element<'a, StudioEvent> {
-    let selected = item.id == slot.active_item.id && item.sub_mode == slot.active_item.sub_mode;
+    let selected = !item.is_command_action() && item.id == slot.active_item.id && item.sub_mode == slot.active_item.sub_mode;
     let fg = if selected { tokens.text } else { tokens.text_muted };
     let check_el: Element<'a, StudioEvent> = if selected {
         container(vector_icon_widget(IconId::Check, 10.0, tokens.text))
             .width(Length::Fixed(12.0))
+            .height(Length::Fill)
             .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
             .into()
     } else {
         space().width(Length::Fixed(12.0)).into()
@@ -240,13 +251,14 @@ fn flyout_item_row<'a>(
     let mut row_items = row![
         check_el,
         vector_icon_widget(item.icon, 14.0, fg),
-        text(item.label.clone())
-            .size(tokens.raw.font_size_sm)
-            .color(tokens.text)
-            .wrapping(text::Wrapping::None)
-            .width(Length::Fill),
+        container(text(item.label.clone()).size(tokens.raw.font_size_sm).color(tokens.text).wrapping(text::Wrapping::None))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+            .clip(true),
     ]
     .spacing(6)
+    .width(Length::Fill)
     .height(Length::Fill)
     .align_y(Alignment::Center);
     if !item.shortcut.is_empty() {
@@ -254,9 +266,13 @@ fn flyout_item_row<'a>(
             .push(text(item.shortcut.clone()).size(11.0).color(tokens.text_muted).wrapping(text::Wrapping::None));
     }
 
-    let id = item.id.clone();
-    let sub_mode = item.sub_mode.clone();
-    button(row_items)
+    let ev = if let Some((cmd, params)) = item.flyout_command() {
+        StudioEvent::RunCommand { command_id: cmd.to_string(), params }
+    } else {
+        StudioEvent::SelectToolItem { id: item.id.clone(), sub_mode: item.sub_mode.clone() }
+    };
+    let ev_right = ev.clone();
+    let b = button(row_items)
         .width(Length::Fill)
         .height(Length::Fixed(24.0))
         .padding([0, 6])
@@ -274,8 +290,8 @@ fn flyout_item_row<'a>(
                 ..button::Style::default()
             },
         })
-        .on_press(StudioEvent::SelectToolItem { id, sub_mode })
-        .into()
+        .on_press(ev);
+    mouse_area(b).on_right_press(ev_right).into()
 }
 
 fn find_slot_and_y<'a>(spec: &'a ToolRailSpec, slot_id: &str) -> Option<(&'a ToolSlotSpec, f32)> {

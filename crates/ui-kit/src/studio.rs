@@ -237,6 +237,10 @@ impl Default for StudioChromeMetrics {
     }
 }
 
+/// Prefix stored in [`ToolItemSpec::sub_mode`] when a flyout item dispatches a `RunCommand`
+/// action instead of selecting a sub-tool (`cmd:<command_id>` or `cmd:<command_id>|<json>`).
+pub const FLYOUT_COMMAND_PREFIX: &str = "cmd:";
+
 /// Single interactive entry inside a tool slot (supports primary click + flyout alternatives).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolItemSpec {
@@ -246,6 +250,53 @@ pub struct ToolItemSpec {
     pub icon: IconId,
     #[serde(default)]
     pub sub_mode: Option<String>,
+}
+
+impl ToolItemSpec {
+    /// Creates a standard selectable tool or sub-tool entry.
+    pub fn tool(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        shortcut: impl Into<String>,
+        icon: IconId,
+        sub_mode: Option<String>,
+    ) -> Self {
+        Self { id: id.into(), label: label.into(), shortcut: shortcut.into(), icon, sub_mode }
+    }
+
+    /// Creates a flyout menu action entry that dispatches `RunCommand(command_id, params)` on press.
+    pub fn command_action(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        shortcut: impl Into<String>,
+        icon: IconId,
+        command_id: impl Into<String>,
+        params: Value,
+    ) -> Self {
+        let cmd = command_id.into();
+        let encoded = if params == Value::Object(serde_json::Map::new()) || params.is_null() {
+            format!("{FLYOUT_COMMAND_PREFIX}{cmd}")
+        } else {
+            format!("{FLYOUT_COMMAND_PREFIX}{cmd}|{params}")
+        };
+        Self { id: id.into(), label: label.into(), shortcut: shortcut.into(), icon, sub_mode: Some(encoded) }
+    }
+
+    /// Returns `(command_id, params)` when this flyout entry represents a command action.
+    pub fn flyout_command(&self) -> Option<(&str, Value)> {
+        let raw = self.sub_mode.as_deref()?.strip_prefix(FLYOUT_COMMAND_PREFIX)?;
+        if let Some((cmd, json_str)) = raw.split_once('|') {
+            let params = serde_json::from_str(json_str).unwrap_or_else(|_| json!({}));
+            Some((cmd, params))
+        } else {
+            Some((raw, json!({})))
+        }
+    }
+
+    /// Returns `true` when this entry dispatches a command action rather than selecting a tool.
+    pub fn is_command_action(&self) -> bool {
+        self.sub_mode.as_deref().is_some_and(|s| s.starts_with(FLYOUT_COMMAND_PREFIX))
+    }
 }
 
 /// Grouped tool button slot (`Move | Artboard`, `Brush | Pencil`, ...).
@@ -1066,7 +1117,8 @@ mod tests {
     use photon_cz_engine_ui::Rgba8;
 
     use super::{
-        format_hex_rgb, hsv_to_rgb, parse_hex_color, rgb_to_hsv, truncate_filename_preserving_ext, truncate_path_middle,
+        ToolItemSpec, format_hex_rgb, hsv_to_rgb, parse_hex_color, rgb_to_hsv, truncate_filename_preserving_ext,
+        truncate_path_middle,
     };
 
     #[test]
@@ -1111,5 +1163,33 @@ mod tests {
             let hex = format_hex_rgb(c);
             assert_eq!(parse_hex_color(&hex), Some(c));
         }
+    }
+
+    #[test]
+    fn tool_item_command_action_roundtrips_command_and_params() {
+        let tool = ToolItemSpec::tool("move", "Move", "V", super::IconId::Move, None);
+        assert!(!tool.is_command_action());
+        assert_eq!(tool.flyout_command(), None);
+
+        let action = ToolItemSpec::command_action(
+            "move.skew",
+            "Skew",
+            "",
+            super::IconId::TransformSkew,
+            "painter.transform.begin",
+            super::json!({ "mode": "skew" }),
+        );
+        assert!(action.is_command_action());
+        assert_eq!(action.flyout_command(), Some(("painter.transform.begin", super::json!({ "mode": "skew" }))));
+
+        let plain = ToolItemSpec::command_action(
+            "move.free",
+            "Free Transform",
+            "Ctrl+T",
+            super::IconId::FreeTransform,
+            "painter.transform.begin",
+            super::json!({}),
+        );
+        assert_eq!(plain.flyout_command(), Some(("painter.transform.begin", super::json!({}))));
     }
 }
