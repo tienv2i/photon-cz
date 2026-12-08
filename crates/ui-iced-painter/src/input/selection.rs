@@ -133,4 +133,29 @@ mod tests {
             Some(("painter.select.quick".to_string(), json!(71.0)))
         );
     }
+    #[test]
+    fn fill_shortcut_opens_localized_dialog_and_reselect_restores_selection() {
+        let session = Arc::new(Mutex::new(Session::painter()));
+        let (mut app, _) = PainterApp::boot(session, 0, [1000.0, 800.0]);
+        app.exec("test", CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })));
+        app.exec("test", CommandInvocation::new("painter.select.all", json!({})));
+        app.exec("test", CommandInvocation::new("painter.select.deselect", json!({})));
+        let _ = app.handle_key_shortcut(
+            keyboard::Key::Character("d".into()),
+            keyboard::Modifiers::CTRL | keyboard::Modifiers::SHIFT,
+        );
+        assert!(app.snapshot.active_doc.as_ref().is_some_and(|doc| doc.has_selection));
+        for (locale, title) in [("en", "Fill…"), ("vi", "Tô màu…")] {
+            app.exec("test.locale", CommandInvocation::new("ui.locale.set", json!({ "locale": locale })));
+            let _ = app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::F5), keyboard::Modifiers::SHIFT);
+            let dialog = app.snapshot.ui_dialog.as_ref();
+            assert_eq!(dialog.map(|dlg| dlg.title.as_str()), Some(title));
+            assert!(dialog.is_some_and(|dlg| dlg.fields.iter().any(|field| {
+                matches!(&field.kind, photon_cz_engine::DialogFieldKind::LocalizedSelect { options }
+                    if options.iter().all(|option| !option.label.is_empty() && !option.label.starts_with("painter.")))
+            })));
+            let _ = app
+                .handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Escape), keyboard::Modifiers::empty());
+        }
+    }
 }

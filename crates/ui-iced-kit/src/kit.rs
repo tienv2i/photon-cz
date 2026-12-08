@@ -175,6 +175,20 @@ pub fn dialog_field_row<'a>(
                 KitEvent::DialogFieldChanged { window_id, dialog_id, field: fld.clone(), value: json!(chosen) }
             })
         }
+        DialogFieldKind::LocalizedSelect { options } => {
+            let selected = options.iter().find(|option| option.value == field.text_value).cloned();
+            if field.disabled {
+                return text(selected.map_or_else(String::new, |option| option.label)).into();
+            }
+            let control = pick_list(options, selected, move |choice: photon_cz_engine_ui::DialogChoice| {
+                KitEvent::DialogFieldChanged { window_id, dialog_id, field: fld.clone(), value: json!(choice.value) }
+            })
+            .width(Length::Fill)
+            .text_size(tokens.raw.font_size_md)
+            .style(move |_, st| tokens.pick_list_style(st))
+            .menu_style(move |_| tokens.pick_menu_style());
+            control.into()
+        }
         DialogFieldKind::Number { min, max, step } => {
             let placeholder = fld.clone();
             let mut ti = text_input(&placeholder, &field.text_value)

@@ -487,3 +487,5 @@ fn undoing_selection_after_save_keeps_document_clean() -> Result<()> {
     assert!(doc.selection.is_some());
     Ok(())
 }
+
+mod studio;

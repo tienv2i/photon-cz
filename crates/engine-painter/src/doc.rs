@@ -231,6 +231,8 @@ pub struct PainterDocument {
     pub edit_target: LayerEditTarget,
     #[serde(default)]
     pub selection: Option<SelectionMask>,
+    #[serde(skip)]
+    pub last_selection: Option<SelectionMask>,
     pub dirty: bool,
     pub revision: u64,
     #[serde(skip)]
@@ -307,6 +309,7 @@ impl PainterDocument {
             move_layer_selection: Vec::new(),
             edit_target: LayerEditTarget::Content,
             selection: None,
+            last_selection: None,
             dirty: false,
             revision: 1,
             pixel_revision: 0,
@@ -375,6 +378,7 @@ impl PainterDocument {
             move_layer_selection: Vec::new(),
             edit_target: LayerEditTarget::Content,
             selection: None,
+            last_selection: None,
             dirty: false,
             revision: 1,
             pixel_revision: 0,
@@ -420,6 +424,14 @@ impl PainterDocument {
 
         self.dirty = true;
         self.pixel_revision = NEXT_PIXEL_REVISION.fetch_add(1, Ordering::Relaxed);
+        self.touch_selection();
+    }
+
+    pub fn set_selection(&mut self, selection: Option<SelectionMask>, remember_previous: bool) {
+        if remember_previous && self.selection.as_ref().is_some_and(|mask| !mask.is_empty()) {
+            self.last_selection = self.selection.take();
+        }
+        self.selection = selection;
         self.touch_selection();
     }
 
@@ -588,6 +600,7 @@ impl PainterDocument {
         translate_layers_rec(&mut self.layers, dx, dy, Some(new_bounds));
         self.size = new_size;
         self.selection = None;
+        self.last_selection = None;
         self.pan = [0.0, 0.0];
         self.touch();
         true
@@ -602,6 +615,7 @@ impl PainterDocument {
         if old_size != new_size {
             resize_layers_rec(&mut self.layers, old_size, new_size);
             self.selection = None;
+            self.last_selection = None;
             self.pan = [0.0, 0.0];
         }
         self.size = new_size;
@@ -619,6 +633,7 @@ impl PainterDocument {
         translate_layers_rec(&mut self.layers, dx, dy, Some(new_bounds));
         self.size = new_size;
         self.selection = None;
+        self.last_selection = None;
         self.pan = [0.0, 0.0];
         self.touch();
     }

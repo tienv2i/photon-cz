@@ -2,6 +2,9 @@
 //!
 //! Ported from `photocraft` v0.24.2 (`algo/src/selection.rs`): tolerance match with 1 px AA fringe.
 
+mod related;
+pub use related::{grow_selection_mask, similar_selection_mask};
+
 use crate::compose::flatten_document;
 use crate::doc::{LayerKind, PainterDocument};
 use crate::geom::{PixelRect, PixelSize};

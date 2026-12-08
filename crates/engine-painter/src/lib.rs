@@ -51,6 +51,9 @@ pub mod selection_extra_handlers;
 pub mod selection_handlers;
 pub mod selection_modify;
 pub mod selection_ops;
+mod selection_stroke_fill;
+pub use selection_extra_handlers::can_reselect;
+pub use selection_stroke_fill::can_fill as can_fill_selection;
 #[cfg(test)]
 mod selection_tests;
 pub mod selection_wand;

@@ -183,12 +183,28 @@ pub enum DialogFieldKind {
     Select {
         options: Vec<String>,
     },
+    LocalizedSelect {
+        options: Vec<DialogChoice>,
+    },
     Number {
         min: f64,
         max: f64,
         step: f64,
     },
     Info,
+}
+
+/// Value and label for a localized dialog choice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialogChoice {
+    pub value: String,
+    pub label: String,
+}
+
+impl std::fmt::Display for DialogChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
 }
 
 /// Typed field schema descriptor inside [`DialogState`].
@@ -319,7 +335,18 @@ impl DialogState {
                 key: f.key.clone(),
                 label: f.label_key.as_deref().map_or_else(|| f.label.clone(), |k| i18n.tr(locale, k)),
                 label_key: f.label_key.clone(),
-                kind: f.kind.clone(),
+                kind: match &f.kind {
+                    DialogFieldKind::LocalizedSelect { options } => DialogFieldKind::LocalizedSelect {
+                        options: options
+                            .iter()
+                            .map(|option| DialogChoice {
+                                value: option.value.clone(),
+                                label: i18n.tr(locale, &option.label),
+                            })
+                            .collect(),
+                    },
+                    kind => kind.clone(),
+                },
                 disabled: f.disabled,
             })
             .collect()

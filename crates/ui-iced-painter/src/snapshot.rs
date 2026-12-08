@@ -355,6 +355,8 @@ impl PainterSnapshot {
                 can_undo: session.can_undo(),
                 can_redo: session.can_redo(),
                 has_selection,
+                can_reselect: doc_visible && photon_cz_engine::painter::can_reselect(session).is_ok(),
+                can_fill_selection: doc_visible && photon_cz_engine::painter::can_fill_selection(session).is_ok(),
                 has_clipboard: ws.clipboard.is_some(),
                 has_recent: !docs.recent_files.is_empty(),
                 has_vector_layer,

@@ -135,7 +135,7 @@ impl BrushBlendMode {
         }
     }
 
-    const fn to_layer_blend(self) -> BlendMode {
+    pub(crate) const fn to_layer_blend(self) -> BlendMode {
         match self {
             Self::Normal | Self::Behind | Self::Clear => BlendMode::Normal,
             Self::Multiply => BlendMode::Multiply,
@@ -927,7 +927,7 @@ fn apply_stroke_color_dynamics(fg: Rgba8, bg: Rgba8, fg_bg_jitter: f32, hue_jitt
 }
 
 /// Porter-Duff Destination-Over (`Behind` brush mode): paints source strictly behind existing alpha.
-fn composite_behind_u8(dst: [u8; 4], src: [u8; 4], src_k: f32) -> [u8; 4] {
+pub(crate) fn composite_behind_u8(dst: [u8; 4], src: [u8; 4], src_k: f32) -> [u8; 4] {
     let da = f32::from(dst[3]) / 255.0;
     let sa = src_k.clamp(0.0, 1.0);
     let out_a = da + sa * (1.0 - da);

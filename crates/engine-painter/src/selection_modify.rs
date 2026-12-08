@@ -20,7 +20,7 @@ fn finish(cov: &[f32], region: PixelRect) -> SelectionMask {
 }
 
 /// Squared Euclidean distance to nearest `feature` pixel (Felzenszwalb & Huttenlocher), `INF` if none.
-fn edt_sq(feature: &[bool], w: usize, h: usize) -> Vec<f32> {
+pub(crate) fn edt_sq(feature: &[bool], w: usize, h: usize) -> Vec<f32> {
     let mut grid: Vec<f32> = feature.iter().map(|&f| if f { 0.0 } else { INF }).collect();
     let n = w.max(h);
     let mut f1 = vec![0.0f32; n];

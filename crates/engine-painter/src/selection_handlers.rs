@@ -63,8 +63,7 @@ pub fn handle_select_all(session: &mut Session, _args: &Value) -> Result<Value> 
     crate::float_selection::commit_active_float(session)?;
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    doc.selection = Some(SelectionMask::select_all(doc.size));
-    doc.touch_selection();
+    doc.set_selection(Some(SelectionMask::select_all(doc.size)), true);
     Ok(selection_summary(doc.selection.as_ref()))
 }
 
@@ -72,8 +71,7 @@ pub fn handle_select_deselect(session: &mut Session, _args: &Value) -> Result<Va
     crate::float_selection::commit_active_float(session)?;
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    doc.selection = None;
-    doc.touch_selection();
+    doc.set_selection(None, true);
     Ok(json!({ "active": false }))
 }
 
@@ -153,8 +151,8 @@ fn apply_shape_selection(
     feather: f32,
 ) -> Value {
     let incoming = if feather > 0.0 { incoming.feathered(feather, doc.size) } else { incoming };
-    doc.selection = combine_selection(doc.selection.as_ref(), incoming, op, doc.size);
-    doc.touch_selection();
+    let selection = combine_selection(doc.selection.as_ref(), incoming, op, doc.size);
+    doc.set_selection(selection, op == SelectOp::Replace);
     crate::selection_extra_handlers::selection_result(doc.selection.as_ref())
 }
 

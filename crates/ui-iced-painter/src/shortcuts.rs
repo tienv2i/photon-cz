@@ -85,6 +85,10 @@ impl PainterApp {
         }
         if let keyboard::Key::Named(named) = key {
             match named {
+                keyboard::key::Named::F5 if modifiers.shift() && !modifiers.alt() && !modifiers.command() => {
+                    self.exec("key.fill", CommandInvocation::new("painter.dialog.edit.fill", serde_json::json!({})));
+                    return Task::none();
+                }
                 keyboard::key::Named::F5 => {
                     self.exec(
                         "key.f5.brushes",
@@ -485,6 +489,7 @@ fn doc_modifier_shortcut(ch: &str, shift: bool, alt: bool) -> Option<(&'static s
         ("\\", _, _) => ("painter.channels.target", serde_json::json!({ "target": "mask" })),
         ("h", false, false) => ("painter.view.toggleSelectionEdges", serde_json::json!({})),
         ("a", _, _) => ("painter.select.all", serde_json::json!({})),
+        ("d", true, false) => ("painter.select.reselect", serde_json::json!({})),
         ("d", _, _) => ("painter.select.deselect", serde_json::json!({})),
         ("j", _, _) => ("painter.layer.duplicate", serde_json::json!({})),
         ("e", true, _) => ("painter.layer.mergeVisible", serde_json::json!({})),

@@ -309,7 +309,10 @@ impl SelectionMask {
     /// Extracts coalesced horizontal/vertical document-space boundary edge segments (`([x0, y0], [x1, y1])`)
     /// for crisp zoom-invariant marching-ants rendering. Returns `None` if empty or too fragmented (`> 8192` runs).
     pub fn extract_outline_runs(&self, size: PixelSize) -> Option<Vec<([f32; 2], [f32; 2])>> {
-        const MAX_RUNS: usize = 8_192;
+        self.outline_runs(size, 8_192)
+    }
+
+    pub(crate) fn outline_runs(&self, size: PixelSize, max_runs: usize) -> Option<Vec<([f32; 2], [f32; 2])>> {
         let bounds = self.bounds?.intersect(&PixelRect::from_size(size));
         if bounds.is_empty() {
             return None;
@@ -331,7 +334,7 @@ impl SelectionMask {
                     }
                 } else if let Some(x0) = top_start.take() {
                     runs.push(([x0 as f32, wy as f32], [wx as f32, wy as f32]));
-                    if runs.len() > MAX_RUNS {
+                    if runs.len() > max_runs {
                         return None;
                     }
                 }
@@ -343,7 +346,7 @@ impl SelectionMask {
                 } else if let Some(x0) = bot_start.take() {
                     let y1 = (wy + 1) as f32;
                     runs.push(([x0 as f32, y1], [wx as f32, y1]));
-                    if runs.len() > MAX_RUNS {
+                    if runs.len() > max_runs {
                         return None;
                     }
                 }
@@ -365,7 +368,7 @@ impl SelectionMask {
                     }
                 } else if let Some(y0) = left_start.take() {
                     runs.push(([wx as f32, y0 as f32], [wx as f32, wy as f32]));
-                    if runs.len() > MAX_RUNS {
+                    if runs.len() > max_runs {
                         return None;
                     }
                 }
@@ -377,7 +380,7 @@ impl SelectionMask {
                 } else if let Some(y0) = right_start.take() {
                     let x1 = (wx + 1) as f32;
                     runs.push(([x1, y0 as f32], [x1, wy as f32]));
-                    if runs.len() > MAX_RUNS {
+                    if runs.len() > max_runs {
                         return None;
                     }
                 }

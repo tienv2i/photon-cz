@@ -406,6 +406,24 @@ pub fn dialog_field_row(
                 });
             }
         }
+        DialogFieldKind::LocalizedSelect { options } => {
+            let mut value = field.text_value.clone();
+            let current = options.iter().find(|option| option.value == value).map_or("", |option| &option.label);
+            ui.add_enabled_ui(!field.disabled, |ui| {
+                egui::ComboBox::from_id_salt((dialog_id, &field.key)).selected_text(current).show_ui(ui, |ui| {
+                    for option in options {
+                        ui.selectable_value(&mut value, option.value.clone(), &option.label);
+                    }
+                });
+            });
+            if value != field.text_value {
+                out_msgs.push(UiMessage::DialogFieldChanged {
+                    dialog_id,
+                    field: field.key.clone(),
+                    value: json!(value),
+                });
+            }
+        }
         DialogFieldKind::Number { .. } => {
             let mut buf = field.text_value.clone();
             let changed = draw_themed_text_input(ui, tokens, metrics, full_w, !field.disabled, &mut buf);

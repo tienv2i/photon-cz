@@ -10,7 +10,9 @@ use crate::selection_wand::{SampleBuffer, combine_selection, magic_wand_mask, qu
 use crate::tools::PainterState;
 
 mod options;
+mod related;
 pub use options::{handle_select_options_set, handle_toggle_selection_edges};
+pub use related::{can_reselect, handle_grow, handle_reselect, handle_similar};
 
 fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
     EngineError::InvalidParams { command: command.to_string(), message: msg.into() }
@@ -59,8 +61,8 @@ pub fn handle_select_magic_wand(session: &mut Session, args: &Value) -> Result<V
     }
     let buf = SampleBuffer::from_document(doc, sample_all);
     let incoming = magic_wand_mask(&buf, (x, y), tol, contiguous, anti_alias);
-    doc.selection = combine_selection(doc.selection.as_ref(), incoming, op, doc.size);
-    doc.touch_selection();
+    let selection = combine_selection(doc.selection.as_ref(), incoming, op, doc.size);
+    doc.set_selection(selection, op == SelectOp::Replace);
     Ok(selection_result(doc.selection.as_ref()))
 }
 
@@ -113,14 +115,13 @@ pub fn handle_select_quick(session: &mut Session, args: &Value) -> Result<Value>
     let dh = doc.size.height as f32;
     let all_off_canvas = pts.iter().all(|&[px, py]| px < 0.0 || py < 0.0 || px >= dw || py >= dh);
     if all_off_canvas {
-        doc.selection = None;
-        doc.touch_selection();
+        doc.set_selection(None, true);
         return Ok(selection_result(None));
     }
     let buf = SampleBuffer::from_document(doc, sample_all);
     let incoming = quick_select_mask_ex(&buf, &pts, radius, tol, anti_alias);
-    doc.selection = combine_selection(doc.selection.as_ref(), incoming, op, doc.size);
-    doc.touch_selection();
+    let selection = combine_selection(doc.selection.as_ref(), incoming, op, doc.size);
+    doc.set_selection(selection, op == SelectOp::Replace);
     Ok(selection_result(doc.selection.as_ref()))
 }
 

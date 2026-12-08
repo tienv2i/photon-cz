@@ -57,7 +57,7 @@ fn parse_points_arg(args: &Value, cmd: &str) -> Result<Vec<StrokePoint>> {
 pub(crate) fn parse_rgba(val: &Value) -> Option<Rgba8> {
     if let Some(hex) = val.as_str() {
         let s = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
-        if s.len() == 6 {
+        if s.len() == 6 && s.bytes().all(|c| c.is_ascii_hexdigit()) {
             let r = u8::from_str_radix(&s[0..2], 16).ok()?;
             let g = u8::from_str_radix(&s[2..4], 16).ok()?;
             let b = u8::from_str_radix(&s[4..6], 16).ok()?;
@@ -73,7 +73,7 @@ pub(crate) fn parse_rgba(val: &Value) -> Option<Rgba8> {
     Some(Rgba8::rgba(r, g, b, a))
 }
 
-fn resolve_brush_params(ws: &mut PainterState, args: &Value) -> BrushParams {
+pub(crate) fn resolve_brush_params(ws: &mut PainterState, args: &Value) -> BrushParams {
     let erase_override = args.get("erase").and_then(Value::as_bool).or_else(|| {
         args.get("tool").and_then(Value::as_str).and_then(PainterTool::from_id).map(|t| t == PainterTool::Eraser)
     });
@@ -129,7 +129,7 @@ fn resolve_brush_params(ws: &mut PainterState, args: &Value) -> BrushParams {
     .clamped()
 }
 
-fn dirty_json(rect: PixelRect) -> Value {
+pub(crate) fn dirty_json(rect: PixelRect) -> Value {
     json!({ "x0": rect.x0, "y0": rect.y0, "x1": rect.x1, "y1": rect.y1 })
 }
 
