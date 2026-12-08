@@ -42,6 +42,10 @@ pub struct MenuEnableFlags {
     pub quick_mask: bool,
     pub show_rulers: bool,
     pub show_guides: bool,
+    pub show_selection_edges: bool,
+    pub selection_op: photon_cz_engine::SelectOp,
+    pub selection_anti_alias: bool,
+    pub marquee_style: photon_cz_engine::MarqueeStyle,
     pub snap_enabled: bool,
     pub view_mirror_h: bool,
     pub guides_locked: bool,
@@ -979,6 +983,78 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                 id: "select".to_string(),
                 label: tr("painter.menu.select"),
                 items: vec![
+                    MenuNode::Submenu {
+                        id: "select.mode".to_string(),
+                        label: tr("painter.select.mode"),
+                        enabled: true,
+                        children: crate::options_snapshot::selection::SELECTION_OPS
+                            .into_iter()
+                            .map(|(op, _, key)| {
+                                MenuBarModel::check(
+                                    key,
+                                    tr(key),
+                                    "",
+                                    "painter.select.options.set",
+                                    json!({ "op": op }),
+                                    true,
+                                    flags.selection_op == op,
+                                )
+                            })
+                            .collect(),
+                    },
+                    MenuNode::Submenu {
+                        id: "select.marquee_style".to_string(),
+                        label: tr("painter.select.style"),
+                        enabled: true,
+                        children: crate::options_snapshot::selection::MARQUEE_STYLES
+                            .into_iter()
+                            .map(|(style, id, key)| {
+                                MenuBarModel::check(
+                                    key,
+                                    tr(key),
+                                    "",
+                                    "painter.select.options.set",
+                                    json!({ "marquee_style": id }),
+                                    true,
+                                    flags.marquee_style == style,
+                                )
+                            })
+                            .collect(),
+                    },
+                    MenuBarModel::check(
+                        "select.anti_alias",
+                        tr("painter.select.anti_alias"),
+                        "",
+                        "painter.select.options.set",
+                        json!({ "anti_alias": !flags.selection_anti_alias }),
+                        true,
+                        flags.selection_anti_alias,
+                    ),
+                    MenuNode::Submenu {
+                        id: "select.tools".to_string(),
+                        label: tr("painter.select.tools"),
+                        enabled: true,
+                        children: [
+                            ("marquee_rect", "rect", "painter.tool.marquee", "M"),
+                            ("marquee_rect", "ellipse", "painter.tool.marquee_ellipse", "Shift+M"),
+                            ("lasso", "freehand", "painter.tool.lasso", "L"),
+                            ("lasso", "polygonal", "painter.tool.lasso_poly", "Shift+L"),
+                            ("quick_select", "quick_select", "painter.tool.quick_select", "W"),
+                            ("quick_select", "magic_wand", "painter.tool.magic_wand", "Shift+W"),
+                        ]
+                        .into_iter()
+                        .map(|(tool, sub, key, shortcut)| {
+                            act(
+                                key,
+                                key,
+                                shortcut,
+                                "painter.tool.select",
+                                json!({ "tool": tool, "sub_mode": sub }),
+                                true,
+                            )
+                        })
+                        .collect(),
+                    },
                     act(
                         "select.float.drop",
                         "painter.select.float.drop",
@@ -1215,6 +1291,20 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         true,
                         flags.show_guides,
                     ),
+                    MenuNode::Submenu {
+                        id: "view.show".to_string(),
+                        label: tr("painter.menu.view.show"),
+                        enabled: has_doc,
+                        children: vec![MenuBarModel::check(
+                            "view.selection_edges",
+                            tr("painter.menu.view.selection_edges"),
+                            "Ctrl+H",
+                            "painter.view.toggleSelectionEdges",
+                            json!({}),
+                            has_doc,
+                            flags.show_selection_edges,
+                        )],
+                    },
                     MenuNode::Submenu {
                         id: "view.add_guide".to_string(),
                         label: tr("painter.menu.view.add_guide"),

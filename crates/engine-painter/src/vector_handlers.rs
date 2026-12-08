@@ -239,8 +239,8 @@ pub fn handle_path_to_selection(session: &mut Session, _args: &Value) -> Result<
     let rast = vec_data.path.compile_fill_rasterizer(DEFAULT_FLATTEN_TOL);
     let cov = rast.render(bounds);
     let mask = SelectionMask::from_coverage(&cov, size);
-    doc.selection = Some(mask);
-    doc.touch();
+    doc.selection = (!mask.is_empty()).then_some(mask);
+    doc.touch_selection();
     Ok(json!({ "layer_id": active_id, "selected": true }))
 }
 

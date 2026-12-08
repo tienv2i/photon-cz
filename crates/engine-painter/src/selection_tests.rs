@@ -415,3 +415,75 @@ fn mask_byte(session: &Session, x: i32, y: i32) -> u8 {
 fn unreachable_err() -> photon_cz_engine_core::EngineError {
     photon_cz_engine_core::EngineError::Failed("unexpected missing test state".into())
 }
+
+#[test]
+fn shape_selection_options_feather_and_preserve_clean_history() -> Result<()> {
+    let mut session = boot();
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })))?;
+    session.execute(CommandInvocation::new("painter.select.options.set", json!({ "feather": 3.0 })))?;
+    session.execute(CommandInvocation::new("painter.select.rect", json!({ "x0": 8, "y0": 8, "x1": 32, "y1": 32 })))?;
+    let selected = |session: &Session| -> Result<SelectionMask> {
+        let doc = session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(unreachable_err)?;
+        assert!(!doc.dirty);
+        doc.selection.clone().ok_or_else(unreachable_err)
+    };
+    assert!((1..255).contains(&selected(&session)?.byte_at(8, 12)));
+
+    let triangle = [[8.0, 8.0], [32.0, 8.0], [8.0, 32.0]];
+    session.execute(CommandInvocation::new("painter.select.lasso", json!({ "points": triangle, "feather": 0.0 })))?;
+    assert!((1..255).contains(&selected(&session)?.byte_at(20, 19)));
+    session
+        .execute(CommandInvocation::new("painter.select.lasso", json!({ "points": triangle, "anti_alias": false })))?;
+    assert!((1..255).contains(&selected(&session)?.byte_at(20, 18)));
+
+    let empty = session.execute(CommandInvocation::new(
+        "painter.select.rect",
+        json!({ "x0": 70, "y0": 70, "x1": 80, "y1": 80, "mode": "intersect" }),
+    ))?;
+    assert_eq!(empty.data["warning_key"], "painter.select.warning.empty");
+    session.undo()?;
+    let _ = selected(&session)?;
+    session.redo()?;
+    let doc = session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(unreachable_err)?;
+    assert!(!doc.dirty);
+    assert!(doc.selection.is_none());
+
+    let edges = session.execute(CommandInvocation::new("painter.view.toggleSelectionEdges", json!({})))?;
+    assert_eq!(edges.data["show_selection_edges"], false);
+    Ok(())
+}
+
+#[test]
+fn quick_select_custom_diameter_changes_single_click_result() -> Result<()> {
+    let mut session = boot();
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 100, "height": 100 })))?;
+    let args = json!({ "points": [[50, 50]], "op": "replace" });
+    let default = session.execute(CommandInvocation::new("painter.select.quick", args.clone()))?;
+    let mut custom = args;
+    custom["size"] = json!(4);
+    let small = session.execute(CommandInvocation::new("painter.select.quick", custom))?;
+    assert_eq!(default.data["bounds"]["x0"], 5);
+    assert_eq!(small.data["bounds"]["x0"], 44);
+    Ok(())
+}
+
+#[test]
+fn undoing_selection_after_save_keeps_document_clean() -> Result<()> {
+    let mut session = boot();
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 16, "height": 16 })))?;
+    session.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "Ink" })))?;
+    session.execute(CommandInvocation::new("painter.select.all", json!({})))?;
+    let path = std::env::temp_dir().join(format!("photoncz_selection_history_{}.ora", std::process::id()));
+    session.execute(CommandInvocation::new("painter.doc.export", json!({ "path": path })))?;
+    let _ = std::fs::remove_file(&path);
+    session.undo()?;
+    let doc = session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(unreachable_err)?;
+    assert!(!doc.dirty);
+    assert!(doc.selection.is_none());
+    assert_eq!(doc.file_path.as_deref(), path.to_str());
+    session.redo()?;
+    let doc = session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(unreachable_err)?;
+    assert!(!doc.dirty);
+    assert!(doc.selection.is_some());
+    Ok(())
+}

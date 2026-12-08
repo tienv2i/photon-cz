@@ -233,6 +233,8 @@ pub struct PainterDocument {
     pub selection: Option<SelectionMask>,
     pub dirty: bool,
     pub revision: u64,
+    #[serde(skip)]
+    pixel_revision: u64,
     pub zoom_override: Option<f32>,
     pub pan: [f32; 2],
     /// Non-destructive canvas view rotation in degrees, normalized to `(-180, 180]`.
@@ -307,6 +309,7 @@ impl PainterDocument {
             selection: None,
             dirty: false,
             revision: 1,
+            pixel_revision: 0,
             zoom_override: None,
             pan: [0.0, 0.0],
             view_rotation_deg: 0.0,
@@ -374,6 +377,7 @@ impl PainterDocument {
             selection: None,
             dirty: false,
             revision: 1,
+            pixel_revision: 0,
             zoom_override: None,
             pan: [0.0, 0.0],
             view_rotation_deg: 0.0,
@@ -411,7 +415,15 @@ impl PainterDocument {
     }
 
     pub fn touch(&mut self) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_PIXEL_REVISION: AtomicU64 = AtomicU64::new(1);
+
         self.dirty = true;
+        self.pixel_revision = NEXT_PIXEL_REVISION.fetch_add(1, Ordering::Relaxed);
+        self.touch_selection();
+    }
+
+    pub fn touch_selection(&mut self) {
         self.revision = self.revision.saturating_add(1);
     }
 
@@ -935,6 +947,22 @@ impl Default for PainterDocumentSlot {
             history_storage_path: None,
             pending_unsaved: None,
         }
+    }
+}
+
+impl PainterDocumentSlot {
+    pub(crate) fn restore_history(live: &mut Self, snapshot: &Self) {
+        let mut restored = snapshot.clone();
+        for doc in &mut restored.documents {
+            if let Some(current) = live.documents.iter().find(|current| current.id == doc.id)
+                && current.pixel_revision == doc.pixel_revision
+            {
+                doc.dirty = current.dirty;
+                doc.file_path.clone_from(&current.file_path);
+                doc.title.clone_from(&current.title);
+            }
+        }
+        *live = restored;
     }
 }
 

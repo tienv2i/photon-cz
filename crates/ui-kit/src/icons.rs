@@ -130,6 +130,10 @@ pub const ALL_ICONS: &[IconId] = &[
     IconId::TransformScale,
     IconId::TransformRotate,
     IconId::Cancel,
+    IconId::SelectReplace,
+    IconId::SelectAdd,
+    IconId::SelectSubtract,
+    IconId::SelectIntersect,
 ];
 
 /// Returns normalized `[0.0..1.0]` vector primitives describing `icon`.
@@ -294,6 +298,11 @@ fn chrome_primitives(icon: IconId, w: f32) -> Vec<IconPrimitive> {
     }
 }
 
+fn selection_square(min: f32, max: f32, width: f32) -> [IconPrimitive; 4] {
+    let corners = [[min, min], [max, min], [max, max], [min, max]];
+    std::array::from_fn(|i| IconPrimitive::Segment { a: corners[i], b: corners[(i + 1) % 4], width })
+}
+
 fn studio_primitives(icon: IconId, w: f32) -> Vec<IconPrimitive> {
     match icon {
         IconId::Home => vec![
@@ -342,6 +351,20 @@ fn studio_primitives(icon: IconId, w: f32) -> Vec<IconPrimitive> {
             IconPrimitive::TriangleFill { a: [0.24, 0.14], b: [0.24, 0.74], c: [0.70, 0.48] },
             IconPrimitive::Segment { a: [0.44, 0.52], b: [0.64, 0.86], width: 0.10 },
         ],
+        IconId::SelectReplace => selection_square(0.25, 0.75, w).to_vec(),
+        IconId::SelectAdd | IconId::SelectSubtract | IconId::SelectIntersect => {
+            let mut primitives = selection_square(0.16, 0.60, w).to_vec();
+            primitives.extend(selection_square(0.38, 0.84, w));
+            if icon == IconId::SelectIntersect {
+                primitives.push(IconPrimitive::CircleFill { center: [0.49, 0.49], radius: 0.095 });
+            } else {
+                primitives.push(IconPrimitive::Segment { a: [0.54, 0.67], b: [0.76, 0.67], width: w });
+                if icon == IconId::SelectAdd {
+                    primitives.push(IconPrimitive::Segment { a: [0.65, 0.56], b: [0.65, 0.78], width: w });
+                }
+            }
+            primitives
+        }
         IconId::Marquee => vec![
             IconPrimitive::Segment { a: [0.20, 0.20], b: [0.44, 0.20], width: w },
             IconPrimitive::Segment { a: [0.58, 0.20], b: [0.80, 0.20], width: w },

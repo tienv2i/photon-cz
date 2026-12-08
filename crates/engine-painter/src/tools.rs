@@ -205,6 +205,23 @@ pub const TOOL_SECTIONS: &[&[PainterTool]] = &[
     &[PainterTool::Hand, PainterTool::RotateView, PainterTool::Zoom],
 ];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarqueeStyle {
+    #[default]
+    Normal,
+    FixedRatio,
+    FixedSize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WandToolMode {
+    #[default]
+    QuickSelect,
+    MagicWand,
+}
+
 /// Sub-tool mode for the Marquee selection slot (`M`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -705,6 +722,15 @@ pub struct PainterState {
     #[serde(default)]
     pub picker_target_bg: bool,
     #[serde(default)]
+    pub selection_op: crate::selection::SelectOp,
+    pub selection_feather_px: f32,
+    pub marquee_style: MarqueeStyle,
+    pub marquee_ratio_w: f32,
+    pub marquee_ratio_h: f32,
+    pub marquee_fixed_w: u32,
+    pub marquee_fixed_h: u32,
+    pub wand_mode: WandToolMode,
+    pub show_selection_edges: bool,
     pub marquee_mode: MarqueeMode,
     #[serde(default)]
     pub lasso_mode: LassoMode,
@@ -765,7 +791,7 @@ pub struct PainterState {
     #[serde(default = "default_true")]
     pub quick_select_contiguous: bool,
     #[serde(default = "default_true")]
-    pub quick_select_anti_alias: bool,
+    pub selection_anti_alias: bool,
     #[serde(default)]
     pub quick_select_sample_all: bool,
     #[serde(default = "default_true")]
@@ -893,6 +919,15 @@ impl Default for PainterState {
             bg_color: Rgba8::rgb(255, 255, 255),
             picker_hue_deg: 240.0,
             picker_target_bg: false,
+            selection_op: crate::selection::SelectOp::Replace,
+            selection_feather_px: 0.0,
+            marquee_style: MarqueeStyle::Normal,
+            marquee_ratio_w: 1.0,
+            marquee_ratio_h: 1.0,
+            marquee_fixed_w: 64,
+            marquee_fixed_h: 64,
+            wand_mode: WandToolMode::QuickSelect,
+            show_selection_edges: true,
             marquee_mode: MarqueeMode::Rect,
             lasso_mode: LassoMode::Freehand,
             last_brush_slot_tool: PainterTool::Brush,
@@ -930,7 +965,7 @@ impl Default for PainterState {
             gradient_opacity: default_gradient_opacity(),
             quick_select_tolerance: default_quick_select_tolerance(),
             quick_select_contiguous: true,
-            quick_select_anti_alias: true,
+            selection_anti_alias: true,
             quick_select_sample_all: false,
             move_auto_select: true,
             move_auto_target: MoveAutoTarget::Layer,

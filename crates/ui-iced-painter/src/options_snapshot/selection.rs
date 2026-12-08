@@ -1,0 +1,129 @@
+use photon_cz_engine::{IconId, MarqueeStyle, PainterState, PainterTool, SelectOp, WandToolMode};
+use photon_cz_ui_kit::OptionControlSpec;
+use serde_json::json;
+
+pub(crate) const SELECTION_OPS: [(SelectOp, IconId, &str); 4] = [
+    (SelectOp::Replace, IconId::SelectReplace, "painter.select.op.replace"),
+    (SelectOp::Add, IconId::SelectAdd, "painter.select.op.add"),
+    (SelectOp::Subtract, IconId::SelectSubtract, "painter.select.op.subtract"),
+    (SelectOp::Intersect, IconId::SelectIntersect, "painter.select.op.intersect"),
+];
+
+pub(crate) const MARQUEE_STYLES: [(MarqueeStyle, &str, &str); 3] = [
+    (MarqueeStyle::Normal, "normal", "painter.select.style.normal"),
+    (MarqueeStyle::FixedRatio, "fixed_ratio", "painter.select.style.fixed_ratio"),
+    (MarqueeStyle::FixedSize, "fixed_size", "painter.select.style.fixed_size"),
+];
+
+const OPTIONS: &str = "painter.select.options.set";
+
+pub(super) fn controls(ws: &PainterState, has_doc: bool, tr: &dyn Fn(&str) -> String) -> Vec<OptionControlSpec> {
+    let mut out = SELECTION_OPS
+        .map(|(op, icon, key)| OptionControlSpec::IconAction {
+            id: key.to_string(),
+            icon,
+            tooltip: tr(key),
+            command_id: OPTIONS.to_string(),
+            params: json!({ "op": op }),
+            active: ws.selection_op == op,
+            enabled: true,
+        })
+        .to_vec();
+    out.push(OptionControlSpec::Toggle {
+        id: "selection.anti_alias".to_string(),
+        label: tr("painter.select.anti_alias"),
+        command_id: OPTIONS.to_string(),
+        params: json!({ "anti_alias": !ws.selection_anti_alias }),
+        checked: ws.selection_anti_alias,
+        enabled: true,
+    });
+    match ws.active_tool {
+        PainterTool::MarqueeRect => out.extend(marquee_controls(ws, tr)),
+        PainterTool::Lasso => out.push(feather(ws, tr)),
+        PainterTool::QuickSelect => {
+            if ws.wand_mode == WandToolMode::QuickSelect {
+                out.push(super::brush_scrubber(
+                    "qsel.size",
+                    tr("painter.options.size"),
+                    format!("{:.0} px", ws.brush_size.clamp(1.0, 500.0)),
+                    ws.brush_size.clamp(1.0, 500.0),
+                    (1.0, 500.0, 1.0),
+                    96.0,
+                    "size",
+                ));
+            }
+            out.push(OptionControlSpec::Action {
+                id: "sel.invert".to_string(),
+                label: tr("painter.menu.select.inverse"),
+                command_id: "painter.select.invert".to_string(),
+                params: json!({}),
+                active: false,
+                enabled: has_doc,
+            });
+        }
+        _ => {}
+    }
+    out
+}
+
+fn feather(ws: &PainterState, tr: &dyn Fn(&str) -> String) -> OptionControlSpec {
+    scrubber("feather", tr("painter.select.feather"), ws.selection_feather_px, (0.0, 250.0, 0.1), true)
+}
+
+fn marquee_controls(ws: &PainterState, tr: &dyn Fn(&str) -> String) -> Vec<OptionControlSpec> {
+    let mut out = vec![
+        feather(ws, tr),
+        OptionControlSpec::Dropdown {
+            id: "selection.marquee_style".to_string(),
+            selected: MARQUEE_STYLES
+                .iter()
+                .find(|(style, _, _)| *style == ws.marquee_style)
+                .map_or("normal", |(_, id, _)| *id)
+                .to_string(),
+            options: MARQUEE_STYLES.iter().map(|(_, id, key)| (id.to_string(), tr(key))).collect(),
+            width: 166.0,
+            command_id: OPTIONS.to_string(),
+            param_key: "marquee_style".to_string(),
+            tooltip: tr("painter.select.style"),
+            enabled: true,
+        },
+    ];
+    let width = tr("painter.select.width");
+    let height = tr("painter.select.height");
+    match ws.marquee_style {
+        MarqueeStyle::FixedRatio => {
+            out.push(scrubber("ratio_w", width, ws.marquee_ratio_w, (0.1, 100.0, 0.1), false));
+            out.push(scrubber("ratio_h", height, ws.marquee_ratio_h, (0.1, 100.0, 0.1), false));
+        }
+        MarqueeStyle::FixedSize => {
+            out.push(scrubber("fixed_w", width, ws.marquee_fixed_w as f32, (1.0, 32768.0, 1.0), true));
+            out.push(scrubber("fixed_h", height, ws.marquee_fixed_h as f32, (1.0, 32768.0, 1.0), true));
+        }
+        MarqueeStyle::Normal => {}
+    }
+    out
+}
+
+fn scrubber(
+    key: &str,
+    label: String,
+    value: f32,
+    (min, max, step): (f32, f32, f32),
+    pixels: bool,
+) -> OptionControlSpec {
+    OptionControlSpec::Scrubber {
+        id: format!("selection.{key}"),
+        tooltip: label.clone(),
+        label,
+        value_text: if pixels { format!("{value:.1} px") } else { format!("{value:.1}") },
+        value,
+        min,
+        max,
+        step,
+        width: 96.0,
+        command_id: OPTIONS.to_string(),
+        param_key: key.to_string(),
+        preview_on_drag: false,
+        enabled: true,
+    }
+}

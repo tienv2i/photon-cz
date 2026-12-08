@@ -405,7 +405,7 @@ pub fn handle_select_translate(session: &mut Session, args: &Value) -> Result<Va
     };
     let next = sel.translated(dx, dy, doc.size);
     doc.selection = (!next.is_empty()).then_some(next);
-    doc.touch();
+    doc.touch_selection();
     Ok(json!({ "dx": dx, "dy": dy, "active": doc.selection.is_some() }))
 }
 
@@ -476,7 +476,7 @@ pub fn handle_select_outline_move_step(session: &mut Session, args: &Value) -> R
             doc.selection = (!next.is_empty()).then_some(next);
             mv.last_ix = ix;
             mv.last_iy = iy;
-            doc.touch();
+            doc.touch_selection();
         }
         Ok(())
     };

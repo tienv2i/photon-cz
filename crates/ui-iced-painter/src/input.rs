@@ -53,6 +53,10 @@ fn is_brush_resize_tool(tool: PainterTool) -> bool {
     )
 }
 
+pub(crate) mod selection;
+
+use self::selection::constrain_marquee_box;
+
 impl PainterApp {
     pub(crate) fn handle_stage_pointer(&mut self, ev: StagePointerEvent) -> Task<PainterMsg> {
         self.last_stage_size = Some(ev.stage_size);
@@ -75,7 +79,11 @@ impl PainterApp {
                     && self.last_doc_pointer != Some(ev.doc_pos)
                     && (self.move_start_doc_pos.is_some()
                         || self.transform_drag.is_some()
-                        || self.drag_box.is_some_and(|(tool, _, _)| tool == PainterTool::Move))
+                        || self
+                            .drag_box
+                            .is_some_and(|(tool, _, _)| matches!(tool, PainterTool::Move | PainterTool::MarqueeRect))
+                        || !self.quick_select_pts.is_empty()
+                        || (!self.lasso_pts.is_empty() && self.snapshot.lasso_mode == LassoMode::Freehand))
                 {
                     let _ = self.on_stage_move(ev);
                 }
@@ -259,11 +267,20 @@ impl PainterApp {
                 if self.snapshot.active_tool == PainterTool::MarqueeRect
                     && !self.modifiers.shift()
                     && !self.modifiers.alt()
+                    && self.snapshot.selection_op == photon_cz_engine::SelectOp::Replace
                     && self.point_inside_selection(ev.doc_pos)
                 {
                     self.selection_outline_start_doc_pos = Some(ev.doc_pos);
                 } else {
-                    self.drag_box = Some((self.snapshot.active_tool, ev.doc_pos, ev.doc_pos));
+                    let tool = self.snapshot.active_tool;
+                    let end = if tool == PainterTool::MarqueeRect
+                        && self.snapshot.marquee_style == photon_cz_engine::MarqueeStyle::FixedSize
+                    {
+                        [ev.doc_pos[0] + self.snapshot.marquee_size[0], ev.doc_pos[1] + self.snapshot.marquee_size[1]]
+                    } else {
+                        ev.doc_pos
+                    };
+                    self.drag_box = Some((tool, ev.doc_pos, end));
                     if self.snapshot.active_tool == PainterTool::Crop {
                         self.crop_draft = None;
                     }
@@ -308,6 +325,7 @@ impl PainterApp {
                 if self.lasso_pts.is_empty()
                     && !self.modifiers.shift()
                     && !self.modifiers.alt()
+                    && self.snapshot.selection_op == photon_cz_engine::SelectOp::Replace
                     && self.point_inside_selection(ev.doc_pos)
                 {
                     self.selection_outline_start_doc_pos = Some(ev.doc_pos);
@@ -317,10 +335,7 @@ impl PainterApp {
                     });
                     if close_snap.is_some() {
                         let pts = std::mem::take(&mut self.lasso_pts);
-                        self.exec(
-                            "canvas.lasso",
-                            CommandInvocation::new("painter.select.lasso", serde_json::json!({ "points": pts })),
-                        );
+                        self.exec("canvas.lasso", self.lasso_invocation(pts));
                     } else {
                         self.lasso_pts.push(ev.doc_pos);
                     }
@@ -330,12 +345,8 @@ impl PainterApp {
                 }
             }
             PainterTool::QuickSelect => {
-                if !self.modifiers.shift() && !self.modifiers.alt() && self.point_inside_selection(ev.doc_pos) {
-                    self.selection_outline_start_doc_pos = Some(ev.doc_pos);
-                } else {
-                    self.quick_select_pts.clear();
-                    self.quick_select_pts.push(ev.doc_pos);
-                }
+                self.quick_select_pts.clear();
+                self.quick_select_pts.push(ev.doc_pos);
             }
             PainterTool::CloneStamp => {
                 if self.modifiers.alt() {
@@ -505,7 +516,11 @@ impl PainterApp {
                 end[0] += dx;
                 end[1] += dy;
             } else {
-                *end = constrain_drag_end(*tool, *start, ev.doc_pos, self.modifiers.shift());
+                *end = if *tool == PainterTool::MarqueeRect {
+                    ev.doc_pos
+                } else {
+                    constrain_drag_end(*tool, *start, ev.doc_pos, self.modifiers.shift())
+                };
             }
         } else if !self.lasso_pts.is_empty() && self.snapshot.lasso_mode == LassoMode::Freehand {
             let push = self
@@ -515,7 +530,9 @@ impl PainterApp {
             if push {
                 self.lasso_pts.push(ev.doc_pos);
             }
-        } else if !self.quick_select_pts.is_empty() {
+        } else if !self.quick_select_pts.is_empty()
+            && self.snapshot.wand_mode == photon_cz_engine::WandToolMode::QuickSelect
+        {
             let push = self
                 .quick_select_pts
                 .last()
@@ -583,9 +600,14 @@ impl PainterApp {
         if btn == mouse::Button::Left
             && let Some((tool, a, b)) = self.drag_box.take()
         {
+            let (a, b) = if tool == PainterTool::MarqueeRect {
+                constrain_marquee_box(&self.snapshot, a, b, self.modifiers)
+            } else {
+                (a, b)
+            };
             let bw = (b[0] - a[0]).abs();
             let bh = (b[1] - a[1]).abs();
-            if bw >= 2.0 || bh >= 2.0 {
+            if bw >= 2.0 || bh >= 2.0 || (tool == PainterTool::MarqueeRect && bw >= 1.0 && bh >= 1.0) {
                 if tool == PainterTool::Move {
                     self.exec(
                         "canvas.move.marquee",
@@ -612,38 +634,37 @@ impl PainterApp {
                             serde_json::json!({ "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1] }),
                         ),
                     );
-                } else if tool == PainterTool::MarqueeRect && bw >= 2.0 && bh >= 2.0 {
+                } else if tool == PainterTool::MarqueeRect && bw >= 1.0 && bh >= 1.0 {
                     let shape = if self.snapshot.marquee_mode == MarqueeMode::Ellipse { "ellipse" } else { "rect" };
                     self.exec(
                         "canvas.marquee",
                         CommandInvocation::new(
                             "painter.select.rect",
-                            serde_json::json!({ "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1], "shape": shape }),
+                            serde_json::json!({ "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1], "shape": shape, "mode": self.selection_gesture_op().id() }),
                         ),
                     );
                 }
-            } else if tool == PainterTool::MarqueeRect {
+            } else if tool == PainterTool::MarqueeRect
+                && self.selection_gesture_op() == photon_cz_engine::SelectOp::Replace
+            {
                 self.exec(
                     "canvas.marquee.clear",
                     CommandInvocation::new("painter.select.deselect", serde_json::json!({})),
                 );
             }
         }
-        if !self.lasso_pts.is_empty() && self.snapshot.lasso_mode == LassoMode::Freehand {
+        if btn == mouse::Button::Left && !self.lasso_pts.is_empty() && self.snapshot.lasso_mode == LassoMode::Freehand {
             let pts = std::mem::take(&mut self.lasso_pts);
             if pts.len() >= 3 {
-                self.exec(
-                    "canvas.lasso",
-                    CommandInvocation::new("painter.select.lasso", serde_json::json!({ "points": pts })),
-                );
-            } else {
+                self.exec("canvas.lasso", self.lasso_invocation(pts));
+            } else if self.selection_gesture_op() == photon_cz_engine::SelectOp::Replace {
                 self.exec(
                     "canvas.lasso.clear",
                     CommandInvocation::new("painter.select.deselect", serde_json::json!({})),
                 );
             }
         }
-        if !self.quick_select_pts.is_empty() {
+        if btn == mouse::Button::Left && !self.quick_select_pts.is_empty() {
             let pts = std::mem::take(&mut self.quick_select_pts);
             self.finish_quick_select(pts);
         }
@@ -712,70 +733,6 @@ impl PainterApp {
                 CommandInvocation::new(
                     "painter.view.rotate",
                     serde_json::json!({ "delta_deg": delta, "respect_mirror": true }),
-                ),
-            );
-        }
-    }
-
-    fn finish_quick_select(&mut self, pts: Vec<[f64; 2]>) {
-        let (tol, contiguous, anti_alias, sample_all) = self
-            .session
-            .lock()
-            .ok()
-            .and_then(|g| {
-                g.slot::<PainterState>().ok().map(|ws| {
-                    (
-                        ws.quick_select_tolerance,
-                        ws.quick_select_contiguous,
-                        ws.quick_select_anti_alias,
-                        ws.quick_select_sample_all,
-                    )
-                })
-            })
-            .unwrap_or((32, true, true, false));
-        let shift = self.modifiers.shift();
-        let alt = self.modifiers.alt();
-        if pts.len() <= 1 {
-            let op = match (shift, alt) {
-                (true, true) => "intersect",
-                (true, false) => "add",
-                (false, true) => "subtract",
-                (false, false) => "replace",
-            };
-            if let Some(&[x, y]) = pts.first() {
-                self.exec(
-                    "canvas.magic_wand",
-                    CommandInvocation::new(
-                        "painter.select.magic_wand",
-                        serde_json::json!({
-                            "x": x,
-                            "y": y,
-                            "tolerance": tol,
-                            "contiguous": contiguous,
-                            "anti_alias": anti_alias,
-                            "sample_all_layers": sample_all,
-                            "op": op,
-                        }),
-                    ),
-                );
-            }
-        } else {
-            let op = match (shift, alt) {
-                (true, true) => "intersect",
-                (true, false) => "add",
-                (false, true) => "subtract",
-                (false, false) => "add",
-            };
-            self.exec(
-                "canvas.quick_select",
-                CommandInvocation::new(
-                    "painter.select.quick",
-                    serde_json::json!({
-                        "points": pts,
-                        "tolerance": tol,
-                        "sample_all_layers": sample_all,
-                        "op": op,
-                    }),
                 ),
             );
         }

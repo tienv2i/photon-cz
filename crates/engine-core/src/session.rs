@@ -406,7 +406,7 @@ fn restore_snapshots(
 ) {
     for snap in snaps {
         if let Some(m) = meta.iter().find(|m| m.type_id == snap.type_id)
-            && let Some(restore_fn) = m.restore_snapshot
+            && let Some(restore_fn) = &m.restore_snapshot
             && let Some(slot) = slots.get_mut(&snap.type_id)
         {
             restore_fn(slot.as_mut(), snap.data.as_ref());

@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::geom::{PixelRect, PixelSize};
 use crate::surface::TILE_SIZE;
 
+mod polygon;
+
 pub(crate) const MASK_TILE_LEN: usize = TILE_SIZE * TILE_SIZE;
 
 /// Boolean combination mode for sequential marquee/lasso operations.
@@ -22,6 +24,15 @@ pub enum SelectOp {
 }
 
 impl SelectOp {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Replace => "replace",
+            Self::Add => "add",
+            Self::Subtract => "subtract",
+            Self::Intersect => "intersect",
+        }
+    }
+
     pub fn parse(raw: Option<&str>) -> Self {
         match raw.map(str::trim) {
             Some("add" | "union") => Self::Add,
@@ -117,6 +128,10 @@ impl SelectionMask {
 
     /// Elliptical selection inscribed in `rect`, clipped to canvas bounds `size`.
     pub fn ellipse(rect: PixelRect, size: PixelSize) -> Self {
+        Self::ellipse_ex(rect, size, true)
+    }
+
+    pub fn ellipse_ex(rect: PixelRect, size: PixelSize, anti_alias: bool) -> Self {
         let clipped = rect.intersect(&PixelRect::from_size(size));
         if clipped.is_empty() {
             return Self::empty();
@@ -149,7 +164,7 @@ impl SelectionMask {
                     let wy = top + ly as i32;
                     for lx in ix0..ix1 {
                         let wx = left + lx as i32;
-                        let a = ellipse_pixel_coverage(wx, wy, cx, cy, inv_rx, inv_ry);
+                        let a = ellipse_pixel_coverage(wx, wy, cx, cy, inv_rx, inv_ry, anti_alias);
                         if a > 0 {
                             buf[ly * TILE_SIZE + lx] = a;
                             tight = tight.union(&PixelRect::new(wx, wy, wx + 1, wy + 1));
@@ -162,58 +177,6 @@ impl SelectionMask {
                 }
             }
         }
-        Self { tiles, bounds: (!tight.is_empty()).then_some(tight) }
-    }
-
-    /// Scanline-rasterizes a closed polygon lasso (`[[x, y], ...]`) clipped to `size`.
-    pub fn polygon(points: &[[f64; 2]], size: PixelSize) -> Self {
-        if points.len() < 3 || size.width == 0 || size.height == 0 {
-            return Self::empty();
-        }
-        let mut min_x = f64::INFINITY;
-        let mut min_y = f64::INFINITY;
-        let mut max_x = f64::NEG_INFINITY;
-        let mut max_y = f64::NEG_INFINITY;
-        for &[px, py] in points {
-            min_x = min_x.min(px);
-            min_y = min_y.min(py);
-            max_x = max_x.max(px);
-            max_y = max_y.max(py);
-        }
-        let y0 = (min_y.floor() as i32).max(0);
-        let y1 = (max_y.ceil() as i32 + 1).min(size.height as i32);
-        let x_limit = size.width as i32;
-        if y0 >= y1 || min_x >= f64::from(x_limit) || max_x < 0.0 {
-            return Self::empty();
-        }
-
-        let mut tiles = BTreeMap::new();
-        let mut xs = Vec::new();
-        let mut tight = PixelRect::EMPTY;
-
-        for wy in y0..y1 {
-            let sy = f64::from(wy) + 0.5;
-            xs.clear();
-            for i in 0..points.len() {
-                let [ax, ay] = points[i];
-                let [bx, by] = points[(i + 1) % points.len()];
-                if (ay <= sy && by > sy) || (by <= sy && ay > sy) {
-                    let t = (sy - ay) / (by - ay);
-                    xs.push(ax + t * (bx - ax));
-                }
-            }
-            xs.sort_by(f64::total_cmp);
-            for pair in xs.as_chunks::<2>().0 {
-                let sx0 = (pair[0].floor() as i32).max(0);
-                let sx1 = (pair[1].ceil() as i32).min(x_limit);
-                if sx0 >= sx1 {
-                    continue;
-                }
-                tight = tight.union(&PixelRect::new(sx0, wy, sx1, wy + 1));
-                write_mask_span(&mut tiles, wy, sx0, sx1, 255);
-            }
-        }
-
         Self { tiles, bounds: (!tight.is_empty()).then_some(tight) }
     }
 
@@ -575,7 +538,12 @@ fn clip_sel_tile(buf: &mut [u8], tile_left: i32, tile_top: i32, clip: PixelRect)
     (!tight.is_empty()).then_some(tight)
 }
 
-fn ellipse_pixel_coverage(wx: i32, wy: i32, cx: f64, cy: f64, inv_rx: f64, inv_ry: f64) -> u8 {
+fn ellipse_pixel_coverage(wx: i32, wy: i32, cx: f64, cy: f64, inv_rx: f64, inv_ry: f64, anti_alias: bool) -> u8 {
+    if !anti_alias {
+        let dx = (f64::from(wx) + 0.5 - cx) * inv_rx;
+        let dy = (f64::from(wy) + 0.5 - cy) * inv_ry;
+        return if dx * dx + dy * dy <= 1.0 { 255 } else { 0 };
+    }
     let mut hits = 0u32;
     for sy in 0..4 {
         let dy = (f64::from(wy) + (f64::from(sy) + 0.5) * 0.25 - cy) * inv_ry;

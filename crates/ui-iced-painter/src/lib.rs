@@ -256,11 +256,17 @@ impl PainterApp {
             .active_doc
             .as_ref()
             .map_or((1.0f32, 1.0f32), |d| (d.width.max(1) as f32, d.height.max(1) as f32));
-        let ellipse_marquee = self
-            .drag_box
+        let drag_box = self.drag_box.map(|(tool, a, b)| {
+            if tool == PainterTool::MarqueeRect {
+                let (a, b) = input::selection::constrain_marquee_box(&self.snapshot, a, b, self.modifiers);
+                (tool, a, b)
+            } else {
+                (tool, a, b)
+            }
+        });
+        let ellipse_marquee = drag_box
             .filter(|(t, _, _)| *t == PainterTool::MarqueeRect && self.snapshot.marquee_mode == MarqueeMode::Ellipse);
-        let active_box = self
-            .drag_box
+        let active_box = drag_box
             .filter(|(t, _, _)| {
                 *t != PainterTool::Gradient
                     && !(*t == PainterTool::MarqueeRect && self.snapshot.marquee_mode == MarqueeMode::Ellipse)
@@ -280,7 +286,15 @@ impl PainterApp {
         let mut preview_poly_uv: Vec<[f32; 2]> = if let Some((_, a, b)) = ellipse_marquee {
             ellipse_preview_poly_uv(a, b, doc_w, doc_h)
         } else {
-            let poly_src = if !self.lasso_pts.is_empty() { &self.lasso_pts } else { &self.snapshot.pen_points };
+            let poly_src = if !self.lasso_pts.is_empty() {
+                &self.lasso_pts
+            } else if !self.quick_select_pts.is_empty()
+                && self.snapshot.wand_mode == photon_cz_engine::WandToolMode::QuickSelect
+            {
+                &self.quick_select_pts
+            } else {
+                &self.snapshot.pen_points
+            };
             poly_src.iter().map(|&[x, y]| [(x as f32) / doc_w, (y as f32) / doc_h]).collect()
         };
         if ellipse_marquee.is_none()
@@ -334,6 +348,8 @@ impl PainterApp {
             preview_rect_uv,
             preview_line_uv,
             preview_poly_uv,
+            preview_poly_dashed: !self.quick_select_pts.is_empty()
+                && self.snapshot.wand_mode == photon_cz_engine::WandToolMode::QuickSelect,
             vector_lines_uv,
             vector_markers_uv,
             new_doc_inputs: &self.new_doc_inputs,
@@ -1415,6 +1431,16 @@ mod tests {
             app.exec("test.locale", CommandInvocation::new("ui.locale.set", serde_json::json!({ "locale": locale })));
             if let Ok(v) = serde_json::to_value(&app.snapshot.options_bar) {
                 assert_no_raw_i18n(&v, locale, "options_bar");
+            }
+            for tool in ["marquee_rect", "lasso", "quick_select"] {
+                app.exec("test.tool", CommandInvocation::new("painter.tool.select", json!({ "tool": tool })));
+                app.exec(
+                    "test.style",
+                    CommandInvocation::new("painter.select.options.set", json!({ "marquee_style": "fixed_size" })),
+                );
+                if let Ok(v) = serde_json::to_value(&app.snapshot.options_bar) {
+                    assert_no_raw_i18n(&v, locale, tool);
+                }
             }
             if let Ok(v) = serde_json::to_value(&app.snapshot.brushes_spec) {
                 assert_no_raw_i18n(&v, locale, "brushes_spec");

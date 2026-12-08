@@ -53,6 +53,7 @@ pub struct CanvasGpuView<'a> {
     pub preview_rect_uv: Option<[f32; 4]>,
     pub preview_line_uv: Option<([f32; 2], [f32; 2])>,
     pub preview_poly_uv: Vec<[f32; 2]>,
+    pub preview_poly_dashed: bool,
     pub vector_lines_uv: Vec<([f32; 2], [f32; 2])>,
     pub vector_markers_uv: Vec<StageAnchorMarker>,
     pub new_doc_inputs: &'a NewDocDraftInputs,
@@ -184,8 +185,8 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
         (Some(doc), Some(handle)) => {
             let handle_clone = handle.clone();
             let doc_owned = doc.clone();
-            let sel_outline = snap.selection_outline.clone();
-            let sel_edges_uv = snap.selection_edges_uv.clone();
+            let sel_outline = snap.show_selection_edges.then(|| snap.selection_outline.clone()).flatten();
+            let sel_edges_uv = if snap.show_selection_edges { snap.selection_edges_uv.clone() } else { Vec::new() };
             let quick_mask_overlay = snap.quick_mask_overlay.clone();
             let clone_source_uv = snap.clone_source_uv;
             let transform_box = snap.transform_overlay.map(|t| t.overlay_uv).or_else(|| snap.move_transform_controls());
@@ -223,6 +224,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     preview_rect_uv,
                     preview_line_uv,
                     preview_poly_uv: preview_poly_uv.clone(),
+                    preview_poly_dashed: gpu.preview_poly_dashed,
                     vector_lines_uv: vector_lines_uv.clone(),
                     vector_markers_uv: vector_markers_uv.clone(),
                     accent: Some(tokens.accent),

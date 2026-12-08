@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
 use crate::geom::PixelRect;
 use crate::selection::{SelectOp, SelectionMask};
+use crate::selection_wand::combine_selection;
 use crate::sidebar_ops::{DEFAULT_SNAP_THRESHOLD_PX, snap_coord_to_guides};
 use crate::surface::TiledSurface;
 use crate::tools::{ClipboardBuffer, PainterState};
@@ -63,7 +64,7 @@ pub fn handle_select_all(session: &mut Session, _args: &Value) -> Result<Value> 
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     doc.selection = Some(SelectionMask::select_all(doc.size));
-    doc.touch();
+    doc.touch_selection();
     Ok(selection_summary(doc.selection.as_ref()))
 }
 
@@ -72,7 +73,7 @@ pub fn handle_select_deselect(session: &mut Session, _args: &Value) -> Result<Va
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     doc.selection = None;
-    doc.touch();
+    doc.touch_selection();
     Ok(json!({ "active": false }))
 }
 
@@ -84,13 +85,13 @@ pub fn handle_select_invert(session: &mut Session, _args: &Value) -> Result<Valu
         None => SelectionMask::select_all(doc.size),
     };
     doc.selection = (!inverted.is_empty()).then_some(inverted);
-    doc.touch();
+    doc.touch_selection();
     Ok(selection_summary(doc.selection.as_ref()))
 }
 
 pub fn handle_select_rect(session: &mut Session, args: &Value) -> Result<Value> {
     let mut rect = parse_rect_arg(args, "painter.select.rect")?;
-    let op = SelectOp::parse(args.get("mode").and_then(Value::as_str));
+    let (op, feather, anti_alias) = selection_args(session, args)?;
     let snap_active = session.slot::<PainterState>().is_ok_and(|ws| ws.snap_enabled && ws.show_guides);
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
@@ -104,16 +105,12 @@ pub fn handle_select_rect(session: &mut Session, args: &Value) -> Result<Value> 
         rect = PixelRect::new(sx0.min(sx1), sy0.min(sy1), sx0.max(sx1), sy0.max(sy1));
     }
     let is_ellipse = args.get("shape").and_then(Value::as_str) == Some("ellipse");
-    let incoming =
-        if is_ellipse { SelectionMask::ellipse(rect, doc.size) } else { SelectionMask::rect(rect, doc.size) };
-    let combined = match &doc.selection {
-        Some(prev) => prev.combine(&incoming, op, doc.size),
-        None if op == SelectOp::Subtract => SelectionMask::empty(),
-        None => incoming,
+    let incoming = if is_ellipse {
+        SelectionMask::ellipse_ex(rect, doc.size, anti_alias)
+    } else {
+        SelectionMask::rect(rect, doc.size)
     };
-    doc.selection = (!combined.is_empty()).then_some(combined);
-    doc.touch();
-    Ok(selection_summary(doc.selection.as_ref()))
+    Ok(apply_shape_selection(doc, incoming, op, feather))
 }
 
 pub fn handle_select_lasso(session: &mut Session, args: &Value) -> Result<Value> {
@@ -133,18 +130,32 @@ pub fn handle_select_lasso(session: &mut Session, args: &Value) -> Result<Value>
             pts.push([x, y]);
         }
     }
-    let op = SelectOp::parse(args.get("mode").and_then(Value::as_str));
+    let (op, feather, anti_alias) = selection_args(session, args)?;
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let incoming = SelectionMask::polygon(&pts, doc.size);
-    let combined = match &doc.selection {
-        Some(prev) => prev.combine(&incoming, op, doc.size),
-        None if op == SelectOp::Subtract => SelectionMask::empty(),
-        None => incoming,
-    };
-    doc.selection = (!combined.is_empty()).then_some(combined);
-    doc.touch();
-    Ok(selection_summary(doc.selection.as_ref()))
+    let incoming = SelectionMask::polygon_ex(&pts, doc.size, anti_alias);
+    Ok(apply_shape_selection(doc, incoming, op, feather))
+}
+
+fn selection_args(session: &Session, args: &Value) -> Result<(SelectOp, f32, bool)> {
+    let ws = session.slot::<PainterState>()?;
+    let op = args.get("mode").and_then(Value::as_str).map_or(ws.selection_op, |mode| SelectOp::parse(Some(mode)));
+    let feather =
+        args.get("feather").and_then(Value::as_f64).map_or(ws.selection_feather_px, |px| px.clamp(0.0, 250.0) as f32);
+    let aa = args.get("anti_alias").and_then(Value::as_bool).unwrap_or(ws.selection_anti_alias);
+    Ok((op, feather, aa))
+}
+
+fn apply_shape_selection(
+    doc: &mut crate::doc::PainterDocument,
+    incoming: SelectionMask,
+    op: SelectOp,
+    feather: f32,
+) -> Value {
+    let incoming = if feather > 0.0 { incoming.feathered(feather, doc.size) } else { incoming };
+    doc.selection = combine_selection(doc.selection.as_ref(), incoming, op, doc.size);
+    doc.touch_selection();
+    crate::selection_extra_handlers::selection_result(doc.selection.as_ref())
 }
 
 pub fn handle_select_delete(session: &mut Session, _args: &Value) -> Result<Value> {

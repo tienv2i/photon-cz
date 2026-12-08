@@ -6,10 +6,19 @@ use crate::{handlers, paint_handlers, transform_handlers};
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
-        cmd(
+        cmd_schema(
             "painter.tool.select",
             "Select Tool",
             "Select active painter tool",
+            json!({
+                "type": "object",
+                "required": ["tool"],
+                "properties": {
+                    "tool": { "type": "string" },
+                    "sub_mode": { "type": "string" },
+                    "cycle": { "type": "boolean" }
+                }
+            }),
             always_enabled,
             handlers::handle_tool_select,
             false,

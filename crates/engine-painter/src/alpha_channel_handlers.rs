@@ -338,7 +338,7 @@ pub fn handle_select_load_from_channel(session: &mut Session, args: &Value) -> R
             (!combined.is_empty()).then_some(combined)
         }
     };
-    doc.touch();
+    doc.touch_selection();
     Ok(json!({ "has_selection": doc.selection.is_some() }))
 }
 

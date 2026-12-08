@@ -160,6 +160,10 @@ pub enum IconId {
     TransformScale = 110,
     TransformRotate = 111,
     Cancel = 112,
+    SelectReplace = 113,
+    SelectAdd = 114,
+    SelectSubtract = 115,
+    SelectIntersect = 116,
 }
 
 impl IconId {

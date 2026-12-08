@@ -164,7 +164,11 @@ fn apply_transform_to_doc(session: &mut Session, sess: &mut ActiveTransformSessi
                 doc.selection = (!next_sel.is_empty()).then_some(next_sel);
             }
         }
-        doc.touch();
+        if matches!(sess.target, TransformTarget::SelectionOnly { .. }) {
+            doc.touch_selection();
+        } else {
+            doc.touch();
+        }
         (doc.id, doc.revision, doc_bounds)
     };
 
@@ -210,6 +214,8 @@ fn restore_transform_target(session: &mut Session, sess: ActiveTransformSession)
         }
         TransformTarget::SelectionOnly { base } => {
             doc.selection = Some(base);
+            doc.touch_selection();
+            return Some((doc.revision, doc_bounds));
         }
     }
     doc.touch();

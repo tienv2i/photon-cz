@@ -140,6 +140,7 @@ pub use tools::{
     BrushPreset, LassoMode, MarqueeMode, MoveAutoTarget, PainterState, PainterTool, PathHandleKind, ScreenMode,
     SelectedPathNode, SwatchColor, TOOL_SECTIONS, WorkspacePreset, default_brush_presets,
 };
+pub use tools::{MarqueeStyle, WandToolMode};
 pub use transform::{
     ActiveTransformSession, Homography, TransformAnchor, TransformMatrix, TransformMode, TransformParams,
     TransformResample, TransformTarget, TransformTargetKind, is_valid_convex_quad, quad_winding,
@@ -154,7 +155,7 @@ pub fn attach_painter_history_storage(session: &mut Session, path: Option<std::p
 }
 
 pub fn register(install: &mut Install) {
-    install.add_undoable_slot::<PainterDocumentSlot>();
+    install.push_slot(photon_cz_engine_core::registry::SlotInit::undoable_with(PainterDocumentSlot::restore_history));
     install.add_slot::<PainterState>();
     install.add_slot::<RetouchState>();
     install.add_slot::<TileSpillStore>();

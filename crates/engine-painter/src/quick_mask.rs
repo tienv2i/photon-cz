@@ -101,7 +101,7 @@ fn apply(session: &mut Session, stroke: &mut ActiveMaskStroke, pts: &[StrokePoin
     let dirty = stroke.push_points(&mut mask, pts, size);
     mask.normalize();
     doc.selection = (!mask.is_empty()).then_some(mask);
-    doc.touch();
+    doc.touch_selection();
     Ok((dirty, doc.revision))
 }
 
@@ -162,7 +162,7 @@ pub fn end(session: &mut Session, mut stroke: ActiveMaskStroke) -> Value {
         mask.normalize();
         doc.selection = (!mask.is_empty()).then_some(mask);
         if !tail.is_empty() {
-            doc.touch();
+            doc.touch_selection();
             let rev = doc.revision;
             record_mask_dirty(session, stroke.doc_id, rev, tail);
         }
@@ -194,7 +194,7 @@ pub fn apply_stroke(session: &mut Session, pts: &[StrokePoint], params: &BrushPa
         mask.normalize();
         doc.selection = (!mask.is_empty()).then_some(mask);
         if !td.is_empty() {
-            doc.touch();
+            doc.touch_selection();
         }
         td
     };
@@ -214,7 +214,7 @@ pub fn cancel(session: &mut Session) -> bool {
         && let Some(doc) = docs.active_doc_mut().filter(|d| d.id == stroke.doc_id)
     {
         doc.selection = stroke.pre_selection;
-        doc.touch();
+        doc.touch_selection();
     }
     true
 }

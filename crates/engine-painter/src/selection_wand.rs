@@ -138,6 +138,16 @@ fn add_fringe(buf: &SampleBuffer, sel: &[bool], cov: &mut [f32], target: [u8; 4]
 
 /// Brush-seeded tolerance-adaptive grow along stroke `points` (document px) with brush `radius`.
 pub fn quick_select_mask(buf: &SampleBuffer, points: &[[f32; 2]], radius: f32, tolerance: u8) -> SelectionMask {
+    quick_select_mask_ex(buf, points, radius, tolerance, false)
+}
+
+pub fn quick_select_mask_ex(
+    buf: &SampleBuffer,
+    points: &[[f32; 2]],
+    radius: f32,
+    tolerance: u8,
+    anti_alias: bool,
+) -> SelectionMask {
     let w = buf.size.width as usize;
     let h = buf.size.height as usize;
     let mut cov = vec![0.0f32; w * h];
@@ -158,14 +168,13 @@ pub fn quick_select_mask(buf: &SampleBuffer, points: &[[f32; 2]], radius: f32, t
         }
     }
     for dab in dabs {
-        grow_dab(buf, &mut cov, dab, r, tolerance);
+        grow_dab(buf, &mut cov, dab, r, tolerance, anti_alias);
     }
     SelectionMask::from_coverage(&cov, buf.size)
 }
 
-fn grow_dab(buf: &SampleBuffer, cov: &mut [f32], dab: [f32; 2], r: f32, tolerance: u8) {
+fn grow_dab(buf: &SampleBuffer, cov: &mut [f32], dab: [f32; 2], r: f32, tolerance: u8, anti_alias: bool) {
     let w = buf.size.width as usize;
-    let h = buf.size.height as usize;
     let canvas = PixelRect::from_size(buf.size);
     let cx = dab[0].round() as i32;
     let cy = dab[1].round() as i32;
@@ -198,11 +207,12 @@ fn grow_dab(buf: &SampleBuffer, cov: &mut [f32], dab: [f32; 2], r: f32, toleranc
         cy + (3.0 * r) as i32 + 1,
     )
     .intersect(&canvas);
-    let mut seen = vec![false; w * h];
+    let local_index = |x: usize, y: usize| (y - win.y0 as usize) * win.width() as usize + x - win.x0 as usize;
+    let mut seen = vec![false; win.width() as usize * win.height() as usize];
     let mut stack = Vec::new();
     for_disc(cx, cy, r, &canvas, |x, y| {
         if matches(buf.px(x, y), reference, tol) {
-            seen[y * w + x] = true;
+            seen[local_index(x, y)] = true;
             stack.push((x, y));
         }
     });
@@ -214,9 +224,19 @@ fn grow_dab(buf: &SampleBuffer, cov: &mut [f32], dab: [f32; 2], r: f32, toleranc
                 continue;
             }
             let (ux, uy) = (nx as usize, ny as usize);
-            if !seen[uy * w + ux] && matches(buf.px(ux, uy), reference, tol) {
-                seen[uy * w + ux] = true;
+            let idx = local_index(ux, uy);
+            if seen[idx] {
+                continue;
+            }
+            let pixel = buf.px(ux, uy);
+            if matches(pixel, reference, tol) {
+                seen[idx] = true;
                 stack.push((ux, uy));
+            } else if anti_alias {
+                let over = (max_diff(pixel, reference) - tol) as f32;
+                let alpha = f32::from(pixel[3].min(reference[3])) / 255.0;
+                let fringe = (1.0 - over / 216.0).clamp(0.0, 1.0) * alpha;
+                cov[uy * w + ux] = cov[uy * w + ux].max(fringe);
             }
         }
     }
@@ -242,7 +262,7 @@ pub fn combine_selection(
 ) -> Option<SelectionMask> {
     let out = match prev {
         Some(p) => p.combine(&incoming, op, size),
-        None if op == SelectOp::Subtract => SelectionMask::empty(),
+        None if matches!(op, SelectOp::Subtract | SelectOp::Intersect) => SelectionMask::empty(),
         None => incoming,
     };
     (!out.is_empty()).then_some(out)

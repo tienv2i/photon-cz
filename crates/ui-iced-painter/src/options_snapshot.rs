@@ -10,6 +10,8 @@ use serde_json::json;
 
 use crate::snapshot::ActiveDocSummary;
 
+pub(crate) mod selection;
+
 pub(crate) fn build_options_bar(
     ws: &PainterState,
     retouch: &RetouchState,
@@ -30,7 +32,7 @@ pub(crate) fn build_options_bar(
         Some(z) => format!("{:.0}%", z * 100.0),
         None => tr("painter.options.fit"),
     };
-    let controls = match ws.active_tool {
+    let mut controls = match ws.active_tool {
         PainterTool::Move => build_move_options(ws, doc, tr),
         PainterTool::Brush | PainterTool::Eraser => build_brush_options(ws, doc, right_flyout, tr),
         PainterTool::CloneStamp => build_clone_stamp_options(ws, retouch, tr),
@@ -202,6 +204,11 @@ pub(crate) fn build_options_bar(
         _ => Vec::new(),
     };
 
+    if matches!(ws.active_tool, PainterTool::MarqueeRect | PainterTool::Lasso | PainterTool::QuickSelect) {
+        let mut selection = selection::controls(ws, has_doc, tr);
+        selection.append(&mut controls);
+        controls = selection;
+    }
     let (active_tool_icon, active_tool_label) = active_tool_header(ws, retouch, tr);
     OptionsBarSpec {
         home_tooltip: tr("painter.splash.home"),
@@ -220,6 +227,10 @@ fn active_tool_header(ws: &PainterState, retouch: &RetouchState, tr: &dyn Fn(&st
     match ws.active_tool {
         PainterTool::MarqueeRect => (ws.marquee_mode.icon(), tr(ws.marquee_mode.label_key())),
         PainterTool::Lasso => (ws.lasso_mode.icon(), tr(ws.lasso_mode.label_key())),
+        PainterTool::QuickSelect if ws.wand_mode == photon_cz_engine::WandToolMode::MagicWand => {
+            (IconId::Wand, tr("painter.tool.magic_wand"))
+        }
+        PainterTool::QuickSelect => (IconId::Brush, tr("painter.tool.quick_select")),
         PainterTool::Blur => match retouch.blur_mode {
             BlurBrushMode::Blur => (IconId::Blur, tr("painter.retouch.blur.blur")),
             BlurBrushMode::Sharpen => (IconId::Sharpen, tr("painter.retouch.blur.sharpen")),

@@ -13,7 +13,26 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             }
         })
     };
+    let shape_schema = |geometry: serde_json::Value, required: serde_json::Value| {
+        let mut properties = json!({
+            "mode": { "type": "string", "enum": ["replace", "add", "subtract", "intersect"] },
+            "feather": { "type": "number", "minimum": 0, "maximum": 250 },
+            "anti_alias": { "type": "boolean" }
+        });
+        if let (Some(props), Some(extra)) = (properties.as_object_mut(), geometry.as_object()) {
+            props.extend(extra.clone());
+        }
+        json!({ "type": "object", "properties": properties, "required": required })
+    };
     vec![
+        cmd(
+            "painter.view.toggleSelectionEdges",
+            "Show Selection Edges",
+            "Toggle display of the selection outline",
+            has_active_doc,
+            selection_extra_handlers::handle_toggle_selection_edges,
+            false,
+        ),
         cmd(
             "painter.select.all",
             "Select All",
@@ -38,18 +57,29 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             selection_handlers::handle_select_invert,
             true,
         ),
-        cmd(
+        cmd_schema(
             "painter.select.rect",
             "Rectangular Marquee",
             "Set or combine rectangular selection region",
+            shape_schema(
+                json!({
+                    "x0": { "type": "number" }, "y0": { "type": "number" },
+                    "x1": { "type": "number" }, "y1": { "type": "number" },
+                    "x": { "type": "number" }, "y": { "type": "number" },
+                    "width": { "type": "number" }, "height": { "type": "number" },
+                    "shape": { "type": "string", "enum": ["rect", "ellipse"] }
+                }),
+                json!([]),
+            ),
             has_active_doc,
             selection_handlers::handle_select_rect,
             true,
         ),
-        cmd(
+        cmd_schema(
             "painter.select.lasso",
             "Lasso Selection",
             "Set or combine polygon lasso selection",
+            shape_schema(json!({ "points": { "type": "array" } }), json!(["points"])),
             has_active_doc,
             selection_handlers::handle_select_lasso,
             true,
@@ -120,6 +150,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "radius": { "type": "number", "minimum": 1.0, "maximum": 500.0 },
                     "size": { "type": "number", "minimum": 1.0, "maximum": 1000.0, "default": 30.0 },
                     "tolerance": { "type": "integer", "minimum": 0, "maximum": 255, "default": 32 },
+                    "anti_alias": { "type": "boolean" },
                     "sample_all_layers": { "type": "boolean", "default": false },
                     "op": { "type": "string", "enum": ["add", "subtract", "replace", "intersect"], "default": "add" }
                 }
@@ -139,6 +170,14 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "contiguous": { "type": "boolean" },
                     "anti_alias": { "type": "boolean" },
                     "sample_all_layers": { "type": "boolean" },
+                    "op": { "type": "string", "enum": ["replace", "add", "subtract", "intersect"] },
+                    "feather": { "type": "number", "minimum": 0, "maximum": 250 },
+                    "marquee_style": { "type": "string", "enum": ["normal", "fixed_ratio", "fixed_size"] },
+                    "ratio_w": { "type": "number", "minimum": 0.1, "maximum": 100 },
+                    "ratio_h": { "type": "number", "minimum": 0.1, "maximum": 100 },
+                    "fixed_w": { "type": "number", "minimum": 1, "maximum": 32768 },
+                    "fixed_h": { "type": "number", "minimum": 1, "maximum": 32768 },
+                    "wand_mode": { "type": "string", "enum": ["quick_select", "magic_wand"] },
                     "marquee_mode": { "type": "string", "enum": ["rect", "ellipse"] },
                     "lasso_mode": { "type": "string", "enum": ["freehand", "polygonal"] }
                 }

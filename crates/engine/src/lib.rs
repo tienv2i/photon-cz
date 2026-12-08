@@ -31,6 +31,7 @@ pub use photon_cz_engine_painter::{
     snap_point_to_guides, symmetry_axis_segments_uv, unit_to_px, update_composite_dirty_tiles,
     update_document_composite_incremental,
 };
+pub use photon_cz_engine_painter::{MarqueeStyle, WandToolMode};
 pub use photon_cz_engine_ui::{
     AppSettings, ButtonVariant, ControlSpec, ControlStatus, DIALOG_TAB_FIELD_KEY, DebugScreenshotReport,
     DebugScreenshotRequest, DesignTokens, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec,

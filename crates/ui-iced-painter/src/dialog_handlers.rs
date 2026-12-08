@@ -297,7 +297,10 @@ impl PainterApp {
             let src = CommandSource::Gui { window_id: "win:1".to_string(), control_id: control_id.to_string() };
             match guard.execute_from(src, cmd) {
                 Ok(out) => {
-                    self.status_message = None;
+                    self.status_message =
+                        out.data.get("warning_key").and_then(serde_json::Value::as_str).and_then(|key| {
+                            guard.slot::<photon_cz_engine::UiState>().ok().map(|ui| ui.i18n.tr(ui.locale, key))
+                        });
                     Some(out.data)
                 }
                 Err(err) => {
@@ -351,9 +354,15 @@ impl PainterApp {
             self.moving_selection_float = false;
             self.move_float_copy = false;
             self.temp_move_cmd = false;
+            self.lasso_pts.clear();
+            self.quick_select_pts.clear();
+            self.selection_outline_start_doc_pos = None;
+            self.moving_selection_outline = false;
             self.transform_drag = None;
             self.transform_interactive_cpu = false;
-            if self.drag_box.is_some_and(|(tool, _, _)| tool == photon_cz_engine::PainterTool::Move) {
+            if self.drag_box.is_some_and(|(tool, _, _)| {
+                matches!(tool, photon_cz_engine::PainterTool::Move | photon_cz_engine::PainterTool::MarqueeRect)
+            }) {
                 self.drag_box = None;
             }
             self.tab_context_menu = None;

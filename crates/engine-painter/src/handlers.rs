@@ -616,6 +616,10 @@ fn apply_tool_sub_mode(session: &mut Session, tool: PainterTool, raw_sub: &str) 
                 .ok_or_else(|| invalid("painter.tool.select", format!("unknown lasso sub_mode `{raw_sub}`")))?;
             session.slot_mut::<PainterState>()?.lasso_mode = mode;
         }
+        PainterTool::QuickSelect => {
+            session.slot_mut::<PainterState>()?.wand_mode = serde_json::from_value(json!(raw_sub))
+                .map_err(|err| invalid("painter.tool.select", err.to_string()))?;
+        }
         PainterTool::Blur => {
             let mode = BlurBrushMode::from_id(raw_sub)
                 .ok_or_else(|| invalid("painter.tool.select", format!("unknown blur sub_mode `{raw_sub}`")))?;
@@ -629,6 +633,32 @@ fn apply_tool_sub_mode(session: &mut Session, tool: PainterTool, raw_sub: &str) 
         _ => {}
     }
     Ok(())
+}
+
+fn cycle_selection_mode(ws: &mut PainterState, tool: PainterTool) {
+    use crate::tools::WandToolMode;
+
+    match tool {
+        PainterTool::MarqueeRect => {
+            ws.marquee_mode = match ws.marquee_mode {
+                MarqueeMode::Rect => MarqueeMode::Ellipse,
+                MarqueeMode::Ellipse => MarqueeMode::Rect,
+            };
+        }
+        PainterTool::Lasso => {
+            ws.lasso_mode = match ws.lasso_mode {
+                LassoMode::Freehand => LassoMode::Polygonal,
+                LassoMode::Polygonal => LassoMode::Freehand,
+            };
+        }
+        PainterTool::QuickSelect => {
+            ws.wand_mode = match ws.wand_mode {
+                WandToolMode::QuickSelect => WandToolMode::MagicWand,
+                WandToolMode::MagicWand => WandToolMode::QuickSelect,
+            };
+        }
+        _ => {}
+    }
 }
 
 pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> {
@@ -652,6 +682,8 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
     }
     if let Some(sub) = args.get("sub_mode").and_then(Value::as_str) {
         apply_tool_sub_mode(session, tool, sub)?;
+    } else if args.get("cycle").and_then(Value::as_bool) == Some(true) {
+        cycle_selection_mode(session.slot_mut::<PainterState>()?, tool);
     }
 
     let fonts_loaded = if tool == PainterTool::Type {

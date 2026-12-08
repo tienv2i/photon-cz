@@ -61,7 +61,7 @@ pub type InitHook = fn(&mut Session) -> Result<()>;
 
 type InitSlotFn = fn() -> Box<dyn Any + Send + Sync>;
 type CloneSnapshotFn = fn(&dyn Any) -> Arc<dyn Any + Send + Sync>;
-type RestoreSnapshotFn = fn(&mut dyn Any, &dyn Any);
+type RestoreSnapshotFn = Arc<dyn Fn(&mut dyn Any, &dyn Any) + Send + Sync>;
 
 /// Type-erased initializer and optional undo/redo snapshot adapter for a per-session slot.
 #[derive(Clone)]
@@ -85,6 +85,11 @@ impl SlotInit {
 
     /// Registers an undoable session state slot whose value participates in `History`.
     pub fn undoable<T: Clone + Default + Send + Sync + 'static>() -> Self {
+        Self::undoable_with::<T>(|dst, src| *dst = src.clone())
+    }
+
+    /// Registers a slot that merges live, non-historical state when restoring a snapshot.
+    pub fn undoable_with<T: Clone + Default + Send + Sync + 'static>(restore: fn(&mut T, &T)) -> Self {
         Self {
             type_id: TypeId::of::<T>(),
             init: || Box::new(T::default()),
@@ -92,11 +97,11 @@ impl SlotInit {
                 let val = any.downcast_ref::<T>().cloned().unwrap_or_default();
                 Arc::new(val)
             }),
-            restore_snapshot: Some(|dst, src| {
+            restore_snapshot: Some(Arc::new(move |dst, src| {
                 if let (Some(d), Some(s)) = (dst.downcast_mut::<T>(), src.downcast_ref::<T>()) {
-                    *d = s.clone();
+                    restore(d, s);
                 }
-            }),
+            })),
         }
     }
 }
@@ -141,7 +146,7 @@ impl Install {
         self.push_slot(SlotInit::undoable::<T>());
     }
 
-    fn push_slot(&mut self, slot: SlotInit) {
+    pub fn push_slot(&mut self, slot: SlotInit) {
         if let Some(existing) = self.slots.iter_mut().find(|s| s.type_id == slot.type_id) {
             if slot.clone_snapshot.is_some() {
                 *existing = slot;

@@ -129,10 +129,7 @@ impl PainterApp {
                         && self.lasso_pts.len() >= 3
                     {
                         let pts = std::mem::take(&mut self.lasso_pts);
-                        self.exec(
-                            "lasso.commit",
-                            CommandInvocation::new("painter.select.lasso", serde_json::json!({ "points": pts })),
-                        );
+                        self.exec("lasso.commit", self.lasso_invocation(pts));
                     } else if self.snapshot.pen_points.len() >= 2 {
                         self.exec(
                             "pen.commit",
@@ -405,6 +402,14 @@ pub(crate) fn shortcut_command_with_mode(
         "q" => Some(CommandInvocation::new("painter.select.quick_mask.toggle", serde_json::json!({}))),
         "f" => Some(CommandInvocation::new("painter.view.cycleScreenMode", serde_json::json!({}))),
         "v" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "move" }))),
+        "m" | "l" | "w" if mods.shift() => {
+            let tool = match ch.as_str() {
+                "m" => "marquee_rect",
+                "l" => "lasso",
+                _ => "quick_select",
+            };
+            Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": tool, "cycle": true })))
+        }
         "m" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "marquee_rect" }))),
         "l" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "lasso" }))),
         "w" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "quick_select" }))),
@@ -478,6 +483,7 @@ fn doc_modifier_shortcut(ch: &str, shift: bool, alt: bool) -> Option<(&'static s
         ("8", _, _) => ("painter.channels.target", serde_json::json!({ "target": "alpha", "index": 2 })),
         ("9", _, _) => ("painter.channels.target", serde_json::json!({ "target": "alpha", "index": 3 })),
         ("\\", _, _) => ("painter.channels.target", serde_json::json!({ "target": "mask" })),
+        ("h", false, false) => ("painter.view.toggleSelectionEdges", serde_json::json!({})),
         ("a", _, _) => ("painter.select.all", serde_json::json!({})),
         ("d", _, _) => ("painter.select.deselect", serde_json::json!({})),
         ("j", _, _) => ("painter.layer.duplicate", serde_json::json!({})),

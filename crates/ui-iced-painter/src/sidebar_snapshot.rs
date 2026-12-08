@@ -48,6 +48,14 @@ fn build_tool_slot(
             let idx = usize::from(ws.lasso_mode == LassoMode::Polygonal);
             ToolSlotSpec { active: ws.active_tool == t, active_item: items[idx].clone(), group_items: items }
         }
+        PainterTool::QuickSelect => {
+            let items = vec![
+                tool_item("quick_select", Some("quick_select"), IconId::Brush, tr("painter.tool.quick_select"), "W"),
+                tool_item("quick_select", Some("magic_wand"), IconId::Wand, tr("painter.tool.magic_wand"), "W"),
+            ];
+            let idx = usize::from(ws.wand_mode == photon_cz_engine::WandToolMode::MagicWand);
+            ToolSlotSpec { active: ws.active_tool == t, active_item: items[idx].clone(), group_items: items }
+        }
         PainterTool::Blur => {
             let items = vec![
                 tool_item("blur", Some("blur"), IconId::Blur, tr("painter.retouch.blur.blur"), ""),

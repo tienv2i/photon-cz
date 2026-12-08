@@ -318,6 +318,7 @@ pub struct StageOverlay {
     pub preview_line_uv: Option<([f32; 2], [f32; 2])>,
     /// Live Lasso polyline points in normalized image UVs `[u, v]`.
     pub preview_poly_uv: Vec<[f32; 2]>,
+    pub preview_poly_dashed: bool,
     /// Vector Bézier handle arms and guide lines in normalized image UVs.
     pub vector_lines_uv: Vec<([f32; 2], [f32; 2])>,
     /// Vector anchor and handle markers in normalized image UVs.
@@ -675,10 +676,14 @@ fn draw_stage_overlay<Renderer>(
                 );
             }
         }
-        for pair in overlay.preview_poly_uv.windows(2) {
+        if overlay.preview_poly_dashed {
+            draw_dashed_preview(renderer, &m, &overlay.preview_poly_uv, border_col);
+        }
+        let solid_preview = if overlay.preview_poly_dashed { &[][..] } else { &overlay.preview_poly_uv };
+        for pair in solid_preview.windows(2) {
             draw_uv_segment(renderer, &m, pair[0], pair[1], border_col);
         }
-        for &uv in &overlay.preview_poly_uv {
+        for &uv in solid_preview {
             let (px, py) = m.map(uv);
             renderer.fill_quad(
                 Quad {
@@ -1407,6 +1412,23 @@ fn draw_brush_resize_overlay<Renderer>(
         Color::from_rgba8(245, 247, 250, 0.98),
         clip,
     );
+}
+
+fn draw_dashed_preview<Renderer: CoreRenderer>(renderer: &mut Renderer, m: &UvMap, points: &[[f32; 2]], color: Color) {
+    let mut phase = 0.0;
+    for pair in points.windows(2) {
+        let (x0, y0) = m.map(pair[0]);
+        let (x1, y1) = m.map(pair[1]);
+        let distance = (x1 - x0).hypot(y1 - y0);
+        let steps = (distance / 1.2).ceil().clamp(1.0, 512.0) as usize;
+        for i in 0..steps {
+            let t = i as f32 / steps as f32;
+            if (phase + distance * t) % 10.0 < 5.0 {
+                dot(renderer, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 1.5, color);
+            }
+        }
+        phase = (phase + distance) % 10.0;
+    }
 }
 
 fn draw_uv_segment<Renderer: CoreRenderer>(renderer: &mut Renderer, m: &UvMap, a: [f32; 2], b: [f32; 2], color: Color) {

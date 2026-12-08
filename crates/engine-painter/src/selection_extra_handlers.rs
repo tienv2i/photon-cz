@@ -6,8 +6,11 @@ use serde_json::{Value, json};
 
 use crate::doc::{LayerKind, PainterDocumentSlot};
 use crate::selection::{SelectOp, SelectionMask};
-use crate::selection_wand::{SampleBuffer, combine_selection, magic_wand_mask, quick_select_mask};
-use crate::tools::{LassoMode, MarqueeMode, PainterState};
+use crate::selection_wand::{SampleBuffer, combine_selection, magic_wand_mask, quick_select_mask_ex};
+use crate::tools::PainterState;
+
+mod options;
+pub use options::{handle_select_options_set, handle_toggle_selection_edges};
 
 fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
     EngineError::InvalidParams { command: command.to_string(), message: msg.into() }
@@ -17,10 +20,12 @@ fn no_doc() -> EngineError {
     EngineError::Failed("no active document".to_string())
 }
 
-fn summary(sel: Option<&SelectionMask>) -> Value {
+pub(crate) fn selection_result(sel: Option<&SelectionMask>) -> Value {
     match sel.and_then(SelectionMask::bounds) {
         Some(b) => json!({ "active": true, "bounds": { "x0": b.x0, "y0": b.y0, "x1": b.x1, "y1": b.y1 } }),
-        None => json!({ "active": false }),
+        None => {
+            json!({ "active": false, "warning": "No pixels are selected.", "warning_key": "painter.select.warning.empty" })
+        }
     }
 }
 
@@ -31,45 +36,13 @@ fn parse_op(args: &Value, default: SelectOp) -> SelectOp {
     }
 }
 
-pub fn handle_select_options_set(session: &mut Session, args: &Value) -> Result<Value> {
-    let ws = session.slot_mut::<PainterState>()?;
-    if let Some(t) = args.get("tolerance").and_then(Value::as_u64) {
-        ws.quick_select_tolerance = t.min(255) as u8;
-    }
-    if let Some(c) = args.get("contiguous").and_then(Value::as_bool) {
-        ws.quick_select_contiguous = c;
-    }
-    if let Some(a) = args.get("anti_alias").and_then(Value::as_bool) {
-        ws.quick_select_anti_alias = a;
-    }
-    if let Some(s) = args.get("sample_all_layers").and_then(Value::as_bool) {
-        ws.quick_select_sample_all = s;
-    }
-    if let Some(raw) = args.get("marquee_mode").and_then(Value::as_str) {
-        ws.marquee_mode = MarqueeMode::from_id(raw)
-            .ok_or_else(|| invalid("painter.select.options.set", format!("unknown marquee_mode `{raw}`")))?;
-    }
-    if let Some(raw) = args.get("lasso_mode").and_then(Value::as_str) {
-        ws.lasso_mode = LassoMode::from_id(raw)
-            .ok_or_else(|| invalid("painter.select.options.set", format!("unknown lasso_mode `{raw}`")))?;
-    }
-    Ok(json!({
-        "tolerance": ws.quick_select_tolerance,
-        "contiguous": ws.quick_select_contiguous,
-        "anti_alias": ws.quick_select_anti_alias,
-        "sample_all_layers": ws.quick_select_sample_all,
-        "marquee_mode": ws.marquee_mode.id(),
-        "lasso_mode": ws.lasso_mode.id(),
-    }))
-}
-
 pub fn handle_select_magic_wand(session: &mut Session, args: &Value) -> Result<Value> {
     let cmd = "painter.select.magic_wand";
     let x = args.get("x").and_then(Value::as_f64).ok_or_else(|| invalid(cmd, "missing numeric `x`"))?.round() as i32;
     let y = args.get("y").and_then(Value::as_f64).ok_or_else(|| invalid(cmd, "missing numeric `y`"))?.round() as i32;
     let (def_tol, def_cont, def_aa, def_all) = {
         let ws = session.slot::<PainterState>()?;
-        (ws.quick_select_tolerance, ws.quick_select_contiguous, ws.quick_select_anti_alias, ws.quick_select_sample_all)
+        (ws.quick_select_tolerance, ws.quick_select_contiguous, ws.selection_anti_alias, ws.quick_select_sample_all)
     };
     let tol = args.get("tolerance").and_then(Value::as_u64).map_or(def_tol, |v| v.min(255) as u8);
     let contiguous = args.get("contiguous").and_then(Value::as_bool).unwrap_or(def_cont);
@@ -87,14 +60,8 @@ pub fn handle_select_magic_wand(session: &mut Session, args: &Value) -> Result<V
     let buf = SampleBuffer::from_document(doc, sample_all);
     let incoming = magic_wand_mask(&buf, (x, y), tol, contiguous, anti_alias);
     doc.selection = combine_selection(doc.selection.as_ref(), incoming, op, doc.size);
-    doc.touch();
-    let mut out = summary(doc.selection.as_ref());
-    if doc.selection.is_none()
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("warning".to_string(), json!("No pixels are selected."));
-    }
-    Ok(out)
+    doc.touch_selection();
+    Ok(selection_result(doc.selection.as_ref()))
 }
 
 fn parse_quick_points(args: &Value, cmd: &str) -> Result<Vec<[f32; 2]>> {
@@ -124,9 +91,9 @@ fn parse_quick_points(args: &Value, cmd: &str) -> Result<Vec<[f32; 2]>> {
 pub fn handle_select_quick(session: &mut Session, args: &Value) -> Result<Value> {
     let cmd = "painter.select.quick";
     let pts = parse_quick_points(args, cmd)?;
-    let (def_tol, def_all) = {
+    let (def_tol, def_all, def_aa) = {
         let ws = session.slot::<PainterState>()?;
-        (ws.quick_select_tolerance, ws.quick_select_sample_all)
+        (ws.quick_select_tolerance, ws.quick_select_sample_all, ws.selection_anti_alias)
     };
     let radius = if let Some(r) = args.get("radius").and_then(Value::as_f64) {
         r as f32
@@ -138,6 +105,7 @@ pub fn handle_select_quick(session: &mut Session, args: &Value) -> Result<Value>
     let tol = args.get("tolerance").and_then(Value::as_u64).map_or(def_tol, |v| v.min(255) as u8);
     let sample_all = args.get("sample_all_layers").and_then(Value::as_bool).unwrap_or(def_all);
     let op = parse_op(args, SelectOp::Add);
+    let anti_alias = args.get("anti_alias").and_then(Value::as_bool).unwrap_or(def_aa);
 
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
@@ -146,14 +114,14 @@ pub fn handle_select_quick(session: &mut Session, args: &Value) -> Result<Value>
     let all_off_canvas = pts.iter().all(|&[px, py]| px < 0.0 || py < 0.0 || px >= dw || py >= dh);
     if all_off_canvas {
         doc.selection = None;
-        doc.touch();
-        return Ok(summary(None));
+        doc.touch_selection();
+        return Ok(selection_result(None));
     }
     let buf = SampleBuffer::from_document(doc, sample_all);
-    let incoming = quick_select_mask(&buf, &pts, radius, tol);
+    let incoming = quick_select_mask_ex(&buf, &pts, radius, tol, anti_alias);
     doc.selection = combine_selection(doc.selection.as_ref(), incoming, op, doc.size);
-    doc.touch();
-    Ok(summary(doc.selection.as_ref()))
+    doc.touch_selection();
+    Ok(selection_result(doc.selection.as_ref()))
 }
 
 fn apply_modify(
@@ -163,12 +131,12 @@ fn apply_modify(
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
     let Some(cur) = doc.selection.as_ref().filter(|m| !m.is_empty()) else {
-        return Ok(summary(None));
+        return Ok(selection_result(None));
     };
     let next = f(cur, doc.size);
     doc.selection = (!next.is_empty()).then_some(next);
-    doc.touch();
-    Ok(summary(doc.selection.as_ref()))
+    doc.touch_selection();
+    Ok(selection_result(doc.selection.as_ref()))
 }
 
 pub fn handle_select_modify_feather(session: &mut Session, args: &Value) -> Result<Value> {
