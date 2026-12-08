@@ -33,9 +33,14 @@ pub fn action_button<'a>(
 ) -> Element<'a, KitEvent> {
     let model = ButtonModel::from_control(controls.control(control_id), control_id, active);
     let pad = ButtonSize::Compact.padding();
-    let mut btn = button(text(model.label).size(ButtonSize::Compact.font_size(&tokens.raw)))
-        .padding([pad[1] as u16, pad[0] as u16])
-        .style(move |_, st| tokens.button_style(st, model.variant, model.active));
+    let mut btn = button(
+        container(text(model.label).size(ButtonSize::Compact.font_size(&tokens.raw)).wrapping(text::Wrapping::None))
+            .height(Length::Fill)
+            .align_y(Alignment::Center),
+    )
+    .height(Length::Fixed(ButtonSize::Compact.min_height()))
+    .padding([0, pad[0] as u16])
+    .style(move |_, st| tokens.button_style(st, model.variant, model.active));
     if model.enabled && !controls.is_ui_locked() {
         btn = btn.on_press(KitEvent::TriggerControl { window_id, control_id: model.id });
     }
@@ -92,9 +97,14 @@ pub fn list_item_button<'a, Message: Clone + 'a>(
 ) -> Element<'a, Message> {
     let variant = if active { ButtonVariant::Primary } else { ButtonVariant::Secondary };
     let pad = ButtonSize::Compact.padding();
-    let mut b = button(text(label).size(ButtonSize::Compact.font_size(&tokens.raw)))
-        .padding([pad[1] as u16, pad[0] as u16])
-        .style(move |_, st| tokens.button_style(st, variant, active));
+    let mut b = button(
+        container(text(label).size(ButtonSize::Compact.font_size(&tokens.raw)).wrapping(text::Wrapping::None))
+            .height(Length::Fill)
+            .align_y(Alignment::Center),
+    )
+    .height(Length::Fixed(ButtonSize::Compact.min_height()))
+    .padding([0, pad[0] as u16])
+    .style(move |_, st| tokens.button_style(st, variant, active));
     if enabled {
         b = b.on_press(msg);
     }
@@ -114,11 +124,16 @@ pub fn dialog_button<'a>(
     let button_id = button_id.into();
     let label = label.into();
     let pad = ButtonSize::Standard.padding();
-    button(text(label).size(ButtonSize::Standard.font_size(&tokens.raw)))
-        .padding([pad[1] as u16, pad[0] as u16])
-        .style(move |_, st| tokens.button_style(st, variant, active))
-        .on_press(KitEvent::DialogButtonPressed { window_id, dialog_id, button_id })
-        .into()
+    button(
+        container(text(label).size(ButtonSize::Standard.font_size(&tokens.raw)).wrapping(text::Wrapping::None))
+            .height(Length::Fill)
+            .align_y(Alignment::Center),
+    )
+    .height(Length::Fixed(ButtonSize::Standard.min_height()))
+    .padding([0, pad[0] as u16])
+    .style(move |_, st| tokens.button_style(st, variant, active))
+    .on_press(KitEvent::DialogButtonPressed { window_id, dialog_id, button_id })
+    .into()
 }
 
 /// Renders one typed field row inside a modal dialog from shared `ui-kit` [`DialogFieldModel`].
@@ -554,17 +569,28 @@ pub fn context_menu_overlay<'a, Message: 'a>(
                 items_col = items_col.push(container(divider(tokens)).padding([3, 6]).width(Length::Fill));
             }
             ContextMenuEntry::Item { id, label, shortcut, command_id, enabled } => {
-                let mut r = row![text(label.clone()).size(tokens.raw.font_size_sm), space::horizontal()]
-                    .align_y(Alignment::Center);
+                let mut r = row![
+                    container(text(label.clone()).size(tokens.raw.font_size_sm).wrapping(text::Wrapping::None))
+                        .width(Length::Fill)
+                        .clip(true),
+                ]
+                .spacing(6)
+                .height(Length::Fill)
+                .align_y(Alignment::Center);
                 if !shortcut.is_empty() {
                     let sc_color = tokens.text_muted;
-                    r = r.push(text(*shortcut).size(tokens.raw.font_size_sm - 1.0).color(sc_color));
+                    r = r.push(
+                        text(*shortcut)
+                            .size(tokens.raw.font_size_sm - 1.0)
+                            .color(sc_color)
+                            .wrapping(text::Wrapping::None),
+                    );
                 }
                 let enabled_val = *enabled;
                 let mut b = button(r)
                     .width(Length::Fill)
                     .height(Length::Fixed(m.item_height))
-                    .padding([2, m.pad_x as u16])
+                    .padding([0, m.pad_x as u16])
                     .style(move |_, st| tokens.menu_item_style(st, enabled_val));
                 if enabled_val {
                     b = b.on_press(KitEvent::RunCommand {
