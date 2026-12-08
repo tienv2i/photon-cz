@@ -40,7 +40,12 @@ impl PainterApp {
                 ),
             );
             if hit.is_none_or(|result| result["layer_id"].is_null()) {
-                self.drag_box = Some((PainterTool::Move, ev.doc_pos, ev.doc_pos));
+                self.drag_box = Some(super::selection::DragBox {
+                    tool: PainterTool::Move,
+                    start: ev.doc_pos,
+                    end: ev.doc_pos,
+                    op: photon_cz_engine::SelectOp::Replace,
+                });
                 return;
             }
         }

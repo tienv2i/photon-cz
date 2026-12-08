@@ -1,10 +1,12 @@
 use std::time::{Duration, Instant};
 
 use photon_cz_engine::painter::PixelSize;
-use photon_cz_engine::{CommandInvocation, PainterTool, WandToolMode};
+use photon_cz_engine::{CommandInvocation, PainterTool, SelectOp, WandToolMode};
 use serde_json::json;
 
 use crate::PainterApp;
+
+use super::selection::DragBox;
 
 impl PainterApp {
     pub(crate) fn object_tool_active(&self) -> bool {
@@ -15,16 +17,18 @@ impl PainterApp {
     pub(super) fn begin_object_selection(&mut self, pos: [f64; 2]) {
         self.snapshot.object_tint = None;
         self.object_hover = None;
+        let op = self.selection_gesture_op();
         if self.snapshot.object_lasso {
-            self.quick_select_pts.clear();
-            self.quick_select_pts.push(pos);
+            self.quick_select_draft.points.clear();
+            self.quick_select_draft.points.push(pos);
+            self.quick_select_draft.op = op;
         } else {
-            self.drag_box = Some((PainterTool::QuickSelect, pos, pos));
+            self.drag_box = Some(DragBox { tool: PainterTool::QuickSelect, start: pos, end: pos, op });
         }
     }
 
-    pub(super) fn finish_object_rect(&mut self, a: [f64; 2], b: [f64; 2]) {
-        let op = self.selection_gesture_op().id();
+    pub(super) fn finish_object_rect(&mut self, a: [f64; 2], b: [f64; 2], op: SelectOp) {
+        let op = op.id();
         let params = if (b[0] - a[0]).abs() < 2.0 || (b[1] - a[1]).abs() < 2.0 {
             json!({ "mode": "point", "x": a[0], "y": a[1], "op": op })
         } else {

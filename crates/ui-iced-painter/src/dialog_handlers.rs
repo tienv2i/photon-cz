@@ -370,14 +370,14 @@ impl PainterApp {
             self.moving_selection_float = false;
             self.move_float_copy = false;
             self.temp_move_cmd = false;
-            self.lasso_pts.clear();
-            self.quick_select_pts.clear();
+            self.lasso_draft.clear();
+            self.quick_select_draft.clear();
             self.selection_outline_start_doc_pos = None;
             self.moving_selection_outline = false;
             self.transform_drag = None;
             self.transform_interactive_cpu = false;
-            if self.drag_box.is_some_and(|(tool, _, _)| {
-                matches!(tool, photon_cz_engine::PainterTool::Move | photon_cz_engine::PainterTool::MarqueeRect)
+            if self.drag_box.is_some_and(|b| {
+                matches!(b.tool, photon_cz_engine::PainterTool::Move | photon_cz_engine::PainterTool::MarqueeRect)
             }) {
                 self.drag_box = None;
             }

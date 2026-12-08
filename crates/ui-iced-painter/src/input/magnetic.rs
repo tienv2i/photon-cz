@@ -1,5 +1,5 @@
 use iced::keyboard;
-use photon_cz_engine::{CommandInvocation, CommandSource, LassoMode, PainterTool};
+use photon_cz_engine::{CommandInvocation, CommandSource, LassoMode, PainterTool, SelectOp};
 use serde_json::json;
 
 use crate::PainterApp;
@@ -11,6 +11,7 @@ pub(crate) struct MagneticLasso {
     segments: Vec<Vec<Point>>,
     live: Vec<Point>,
     last_pointer: Option<Point>,
+    op: SelectOp,
 }
 
 impl MagneticLasso {
@@ -66,6 +67,7 @@ impl PainterApp {
 
     pub(super) fn magnetic_anchor(&mut self, pointer: Point) {
         let Some(anchor) = self.magnetic_lasso.end() else {
+            self.magnetic_lasso.op = self.selection_gesture_op();
             let point = self.trace_magnetic(pointer, pointer, true);
             self.magnetic_lasso.segments.push(point);
             return;
@@ -109,7 +111,7 @@ impl PainterApp {
         let draft = std::mem::take(&mut self.magnetic_lasso);
         let mut points: Vec<_> = draft.segments.into_iter().flatten().collect();
         points.extend(close.into_iter().skip(1));
-        self.exec("canvas.magnetic_lasso", self.lasso_invocation(points));
+        self.exec("canvas.magnetic_lasso", self.lasso_invocation(points, draft.op));
     }
 
     fn trace_magnetic(&self, from: Point, to: Point, snap: bool) -> Vec<Point> {

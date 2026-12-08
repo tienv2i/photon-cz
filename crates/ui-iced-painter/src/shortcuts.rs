@@ -136,10 +136,10 @@ impl PainterApp {
                         );
                     } else if self.snapshot.active_tool == PainterTool::Lasso
                         && self.snapshot.lasso_mode == LassoMode::Polygonal
-                        && self.lasso_pts.len() >= 3
+                        && self.lasso_draft.points.len() >= 3
                     {
-                        let pts = std::mem::take(&mut self.lasso_pts);
-                        self.exec("lasso.commit", self.lasso_invocation(pts));
+                        let draft = std::mem::take(&mut self.lasso_draft);
+                        self.exec("lasso.commit", self.lasso_invocation(draft.points, draft.op));
                     } else if self.snapshot.pen_points.len() >= 2 {
                         self.exec(
                             "pen.commit",
@@ -254,13 +254,13 @@ impl PainterApp {
         } else if self.magnetic_lasso.is_active() {
             self.magnetic_lasso = Default::default();
         } else if self.drag_box.is_some()
-            || !self.lasso_pts.is_empty()
-            || !self.quick_select_pts.is_empty()
+            || !self.lasso_draft.points.is_empty()
+            || !self.quick_select_draft.points.is_empty()
             || self.crop_draft.is_some()
         {
             self.drag_box = None;
-            self.lasso_pts.clear();
-            self.quick_select_pts.clear();
+            self.lasso_draft.clear();
+            self.quick_select_draft.clear();
             self.crop_draft = None;
         } else if self.renaming_layer.is_some() {
             self.renaming_layer = None;

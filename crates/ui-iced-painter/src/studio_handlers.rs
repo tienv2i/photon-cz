@@ -134,7 +134,7 @@ impl PainterApp {
                     }
                     self.crop_draft = None;
                     self.drag_box = None;
-                    self.lasso_pts.clear();
+                    self.lasso_draft.clear();
                     self.exec(
                         "session.pen_cancel",
                         CommandInvocation::new("painter.pen.cancel", serde_json::json!({})),
@@ -603,8 +603,8 @@ impl PainterApp {
         }
         self.rotating_view = false;
         self.drag_box = None;
-        self.lasso_pts.clear();
-        self.quick_select_pts.clear();
+        self.lasso_draft.clear();
+        self.quick_select_draft.clear();
         self.crop_draft = None;
         self.eyedropping = false;
         let params = match sub_mode {

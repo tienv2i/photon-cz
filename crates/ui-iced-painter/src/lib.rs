@@ -129,14 +129,14 @@ struct PainterApp {
     transform_drag: Option<input::TransformDragState>,
     transform_interactive_cpu: bool,
     dragging_guide: Option<bool>,
-    drag_box: Option<(PainterTool, [f64; 2], [f64; 2])>,
-    lasso_pts: Vec<[f64; 2]>,
+    drag_box: Option<input::selection::DragBox>,
+    lasso_draft: input::selection::PointSelectDraft,
     magnetic_lasso: input::magnetic::MagneticLasso,
     window_focused: bool,
     selection_phase: f32,
     object_hover: Option<([f64; 2], std::time::Instant)>,
     refine_gesture: input::refine::RefineGesture,
-    quick_select_pts: Vec<[f64; 2]>,
+    quick_select_draft: input::selection::PointSelectDraft,
     crop_draft: Option<[f64; 4]>,
     pointer_bits: Arc<AtomicU64>,
     window_pointer: Option<Point>,
@@ -212,13 +212,13 @@ impl PainterApp {
             transform_interactive_cpu: false,
             dragging_guide: None,
             drag_box: None,
-            lasso_pts: Vec::new(),
+            lasso_draft: Default::default(),
             magnetic_lasso: Default::default(),
             window_focused: true,
             selection_phase: 0.0,
             object_hover: None,
             refine_gesture: Default::default(),
-            quick_select_pts: Vec::new(),
+            quick_select_draft: Default::default(),
             crop_draft: None,
             pointer_bits: Arc::new(AtomicU64::new(UNSET_POINTER_BITS)),
             window_pointer: None,
@@ -279,12 +279,13 @@ impl PainterApp {
             .active_doc
             .as_ref()
             .map_or((1.0f32, 1.0f32), |d| (d.width.max(1) as f32, d.height.max(1) as f32));
-        let drag_box = self.drag_box.map(|(tool, a, b)| {
-            if tool == PainterTool::MarqueeRect {
-                let (a, b) = input::selection::constrain_marquee_box(&self.snapshot, a, b, self.modifiers);
-                (tool, a, b)
+        let drag_box = self.drag_box.map(|b| {
+            if b.tool == PainterTool::MarqueeRect {
+                let (a, b_end) =
+                    input::selection::constrain_marquee_box(&self.snapshot, b.start, b.end, self.modifiers);
+                (b.tool, a, b_end)
             } else {
-                (tool, a, b)
+                (b.tool, b.start, b.end)
             }
         });
         let ellipse_marquee = drag_box
@@ -303,27 +304,30 @@ impl PainterApp {
             .or_else(|| {
                 self.snapshot.move_show_transform_box_uv.filter(|_| self.snapshot.move_transform_controls().is_none())
             });
-        let preview_line_uv = self.drag_box.filter(|(t, _, _)| *t == PainterTool::Gradient).map(|(_, a, b)| {
-            ([(a[0] as f32) / doc_w, (a[1] as f32) / doc_h], [(b[0] as f32) / doc_w, (b[1] as f32) / doc_h])
+        let preview_line_uv = self.drag_box.filter(|b| b.tool == PainterTool::Gradient).map(|b| {
+            (
+                [(b.start[0] as f32) / doc_w, (b.start[1] as f32) / doc_h],
+                [(b.end[0] as f32) / doc_w, (b.end[1] as f32) / doc_h],
+            )
         });
         let mut preview_poly_uv: Vec<[f32; 2]> = if let Some((_, a, b)) = ellipse_marquee {
             ellipse_preview_poly_uv(a, b, doc_w, doc_h)
         } else if self.magnetic_lasso.is_active() {
             self.magnetic_lasso.points().map(|[x, y]| [x as f32 / doc_w, y as f32 / doc_h]).collect()
         } else {
-            let poly_src = if !self.lasso_pts.is_empty() {
-                &self.lasso_pts
-            } else if !self.quick_select_pts.is_empty()
+            let poly_src = if !self.lasso_draft.points.is_empty() {
+                &self.lasso_draft.points
+            } else if !self.quick_select_draft.points.is_empty()
                 && self.snapshot.wand_mode != photon_cz_engine::WandToolMode::MagicWand
             {
-                &self.quick_select_pts
+                &self.quick_select_draft.points
             } else {
                 &self.snapshot.pen_points
             };
             poly_src.iter().map(|&[x, y]| [(x as f32) / doc_w, (y as f32) / doc_h]).collect()
         };
         if ellipse_marquee.is_none()
-            && !self.lasso_pts.is_empty()
+            && !self.lasso_draft.points.is_empty()
             && self.snapshot.lasso_mode == LassoMode::Polygonal
             && let Some([cx, cy]) = self.last_doc_pointer
         {
@@ -336,7 +340,7 @@ impl PainterApp {
             Some(mouse::Interaction::Grabbing)
         } else if self.moving_layer || self.moving_selection_float {
             Some(if self.modifiers.alt() { mouse::Interaction::Copy } else { mouse::Interaction::Move })
-        } else if self.drag_box.is_some_and(|(tool, _, _)| tool == PainterTool::Move) {
+        } else if self.drag_box.is_some_and(|b| b.tool == PainterTool::Move) {
             Some(mouse::Interaction::Crosshair)
         } else if self.resizing_brush.is_some() {
             Some(mouse::Interaction::ResizingHorizontally)
@@ -378,7 +382,7 @@ impl PainterApp {
             preview_line_uv,
             preview_poly_uv,
             selection_phase: self.selection_phase,
-            preview_poly_dashed: !self.quick_select_pts.is_empty()
+            preview_poly_dashed: !self.quick_select_draft.points.is_empty()
                 && self.snapshot.wand_mode == photon_cz_engine::WandToolMode::QuickSelect,
             vector_lines_uv,
             vector_markers_uv,
