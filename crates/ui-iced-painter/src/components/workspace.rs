@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use iced::widget::{column, container, mouse_area, opaque, pin, responsive, row, space, stack, text, text_editor};
-use iced::{Alignment, Background, Element, Length, Point, Size, keyboard, mouse};
+use iced::{Alignment, Background, Element, Length, Size, keyboard, mouse};
 use photon_cz_engine::{MipLevel, PainterTool, TILE_CONTENT_PX, choose_lod};
 use photon_cz_system_dialog::SystemDialogResult;
 use photon_cz_ui_iced_kit::{
@@ -24,7 +24,6 @@ pub enum PainterMsg {
     InlineTextAction(text_editor::Action),
     InlineTextCommit,
     InlineTextCancel,
-    PointerMoved(Point),
     KeyPressed { key: keyboard::Key, modifiers: keyboard::Modifiers },
     KeyReleased { key: keyboard::Key, modifiers: keyboard::Modifiers },
     ModifiersChanged(keyboard::Modifiers),
@@ -59,6 +58,8 @@ pub struct CanvasGpuView<'a> {
     pub new_doc_inputs: &'a NewDocDraftInputs,
     pub inline_text_content: &'a text_editor::Content,
     pub cursor_override: Option<mouse::Interaction>,
+    pub brush_resize_anchor_stage: Option<[f32; 2]>,
+    pub brush_resize_label: Option<String>,
 }
 
 /// Renders the maximized Photoshop/PhotoCraft Studio workspace or centered Splash screen.
@@ -189,7 +190,13 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let clone_source_uv = snap.clone_source_uv;
             let transform_box = snap.transform_overlay.map(|t| t.overlay_uv).or_else(|| snap.move_transform_controls());
             let warp_overlay = snap.warp_overlay.clone();
-            let brush_cursor = if gpu.cursor_override.is_some() { None } else { snap.brush_cursor };
+            let brush_resize_anchor_stage = gpu.brush_resize_anchor_stage;
+            let brush_resize_label = gpu.brush_resize_label;
+            let brush_cursor = if gpu.cursor_override.is_some() && brush_resize_anchor_stage.is_none() {
+                None
+            } else {
+                snap.brush_cursor
+            };
             let symmetry_lines_uv = snap.symmetry_lines_uv.clone();
             let symmetry_center_uv = snap.symmetry_center_uv;
             let show_rulers = snap.show_rulers;
@@ -224,6 +231,8 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     transform_box,
                     warp_overlay: warp_overlay.clone(),
                     brush_cursor,
+                    brush_resize_anchor_stage,
+                    brush_resize_label: brush_resize_label.clone(),
                     symmetry_lines_uv: symmetry_lines_uv.clone(),
                     symmetry_center_uv,
                     show_rulers,

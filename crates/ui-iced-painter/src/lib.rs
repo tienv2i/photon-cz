@@ -14,18 +14,17 @@ mod splash_snapshot;
 mod studio_handlers;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use iced::futures::Stream;
 use iced::futures::sink::SinkExt;
 use iced::widget::image::Handle;
-use iced::{
-    Element, Event, Length, Point, Size, Subscription, Task, Theme, event, keyboard, mouse, stream, widget, window,
-};
+use iced::{Element, Event, Length, Point, Size, Subscription, Task, Theme, keyboard, mouse, stream, widget, window};
 use photon_cz_automation::LiveControlServer;
 use photon_cz_engine::{
-    CommandInvocation, EngineError, LassoMode, MarqueeMode, PainterTool, Session, resolve_startup_path,
+    CommandInvocation, CommandSource, EngineError, LassoMode, MarqueeMode, PainterTool, Session, resolve_startup_path,
 };
 use photon_cz_system_dialog::{SystemDialogKind, SystemDialogManager};
 use photon_cz_ui_iced_kit::{
@@ -134,6 +133,7 @@ struct PainterApp {
     lasso_pts: Vec<[f64; 2]>,
     quick_select_pts: Vec<[f64; 2]>,
     crop_draft: Option<[f64; 4]>,
+    pointer_bits: Arc<AtomicU64>,
     window_pointer: Option<Point>,
     last_pointer: Option<Point>,
     last_doc_pointer: Option<[f64; 2]>,
@@ -210,6 +210,7 @@ impl PainterApp {
             lasso_pts: Vec::new(),
             quick_select_pts: Vec::new(),
             crop_draft: None,
+            pointer_bits: Arc::new(AtomicU64::new(UNSET_POINTER_BITS)),
             window_pointer: None,
             last_pointer: None,
             last_doc_pointer: None,
@@ -242,19 +243,8 @@ impl PainterApp {
             system_font_scale_subscription().map(PainterMsg::SystemScaleChanged),
             window::resize_events().map(|(_, size)| PainterMsg::StageResized(size)),
             window::close_requests().map(PainterMsg::WindowCloseRequested),
-            event::listen_with(|ev, _status, id| match ev {
-                Event::Mouse(mouse::Event::CursorMoved { position }) => Some(PainterMsg::PointerMoved(position)),
-                Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-                    Some(PainterMsg::KeyPressed { key, modifiers })
-                }
-                Event::Keyboard(keyboard::Event::KeyReleased { key, modifiers, .. }) => {
-                    Some(PainterMsg::KeyReleased { key, modifiers })
-                }
-                Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
-                    Some(PainterMsg::ModifiersChanged(modifiers))
-                }
-                Event::Window(window::Event::Rescaled(_)) => Some(PainterMsg::WindowRescaled(id)),
-                _ => None,
+            iced::advanced::subscription::from_recipe(PointerEventsRecipe {
+                pointer_bits: Arc::clone(&self.pointer_bits),
             }),
         ])
     }
@@ -332,6 +322,7 @@ impl PainterApp {
                 (Some(c), None) => (Some(&c.tile_handles), Vec::new(), Vec::new(), None),
                 (None, _) => (None, Vec::new(), Vec::new(), None),
             };
+        let (brush_resize_anchor_stage, brush_resize_label) = self.brush_resize_overlay();
         let gpu = CanvasGpuView {
             mip_levels: self.gpu_cache.as_ref().and_then(|c| c.mip_levels.as_deref()).map(Vec::as_slice),
             tile_handles,
@@ -348,6 +339,8 @@ impl PainterApp {
             new_doc_inputs: &self.new_doc_inputs,
             inline_text_content: &self.inline_text_content,
             cursor_override,
+            brush_resize_anchor_stage,
+            brush_resize_label,
         };
         let top_inset = self.chrome.active_top_inset(false);
         let workspace_size = Size::new(self.window_size.width, (self.window_size.height - top_inset).max(100.0));
@@ -368,6 +361,9 @@ impl PainterApp {
     fn update(&mut self, msg: PainterMsg) -> Task<PainterMsg> {
         let _ = &self.control_server;
         let _ = self.control_port;
+        if let Some(pos) = unpack_pointer_bits(self.pointer_bits.load(Ordering::Relaxed)) {
+            self.window_pointer = Some(pos);
+        }
         match msg {
             PainterMsg::Studio(ev) => self.handle_studio_event(ev),
             PainterMsg::Kit(ev) => self.handle_kit_event(ev),
@@ -401,10 +397,6 @@ impl PainterApp {
                         CommandInvocation::new("painter.text.inline.cancel", serde_json::json!({})),
                     );
                 }
-                Task::none()
-            }
-            PainterMsg::PointerMoved(pos) => {
-                self.window_pointer = Some(pos);
                 Task::none()
             }
             PainterMsg::KeyPressed { key, modifiers } => {
@@ -577,6 +569,100 @@ impl PainterApp {
             CommandInvocation::new("ui.debug.completeScreenshot", outcome.to_complete_params()),
         );
         Task::none()
+    }
+
+    pub(crate) fn exec_brush_resize(&mut self, control_id: &str, cmd: CommandInvocation) {
+        if let Ok(mut guard) = self.session.lock() {
+            let src = CommandSource::Gui { window_id: "win:1".to_string(), control_id: control_id.to_string() };
+            if let Err(err) = guard.execute_from(src, cmd) {
+                self.status_message = Some(err.to_string());
+            } else {
+                self.status_message = None;
+            }
+        }
+        crate::gpu_cache::sync_brush_resize_snapshot(&self.session, &mut self.snapshot);
+    }
+
+    pub(crate) fn brush_resize_overlay(&self) -> (Option<[f32; 2]>, Option<String>) {
+        let Some(br) = self.resizing_brush else {
+            return (None, None);
+        };
+        let size = self.snapshot.brush_cursor.map_or(br.current_size, |b| b.diameter_px);
+        let label = if br.adjust_hardness && (br.current_hardness - br.start_hardness).abs() >= 0.5 {
+            format!("{size:.0} px · {:.0}%", br.current_hardness)
+        } else {
+            format!("{size:.0} px")
+        };
+        (Some(br.start_stage_pos), Some(label))
+    }
+}
+
+const UNSET_POINTER_BITS: u64 = u64::MAX;
+
+fn pack_pointer_bits(pos: Point) -> u64 {
+    u64::from(pos.x.to_bits()) | (u64::from(pos.y.to_bits()) << 32)
+}
+
+fn unpack_pointer_bits(bits: u64) -> Option<Point> {
+    if bits == UNSET_POINTER_BITS {
+        return None;
+    }
+    let x = f32::from_bits(bits as u32);
+    let y = f32::from_bits((bits >> 32) as u32);
+    (x.is_finite() && y.is_finite()).then_some(Point::new(x, y))
+}
+
+fn filter_subscription_event(ev: Event, id: window::Id, pointer_bits: &AtomicU64) -> Option<PainterMsg> {
+    match ev {
+        Event::Mouse(mouse::Event::CursorMoved { position }) => {
+            if position.x.is_finite() && position.y.is_finite() {
+                pointer_bits.store(pack_pointer_bits(position), Ordering::Relaxed);
+            }
+            None
+        }
+        Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+            Some(PainterMsg::KeyPressed { key, modifiers })
+        }
+        Event::Keyboard(keyboard::Event::KeyReleased { key, modifiers, .. }) => {
+            Some(PainterMsg::KeyReleased { key, modifiers })
+        }
+        Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => Some(PainterMsg::ModifiersChanged(modifiers)),
+        Event::Window(window::Event::Rescaled(_)) => Some(PainterMsg::WindowRescaled(id)),
+        _ => None,
+    }
+}
+
+struct PointerEventsRecipe {
+    pointer_bits: Arc<AtomicU64>,
+}
+
+impl iced::advanced::subscription::Recipe for PointerEventsRecipe {
+    type Output = PainterMsg;
+
+    fn hash(&self, state: &mut iced::advanced::subscription::Hasher) {
+        use std::hash::Hash;
+        std::any::TypeId::of::<Self>().hash(state);
+        Arc::as_ptr(&self.pointer_bits).hash(state);
+    }
+
+    fn stream(
+        self: Box<Self>,
+        input: iced::advanced::subscription::EventStream,
+    ) -> iced::futures::stream::BoxStream<'static, Self::Output> {
+        use iced::advanced::subscription::Event as SubEvent;
+        use iced::futures::StreamExt;
+        let pointer_bits = self.pointer_bits;
+        Box::pin(input.filter_map(move |sub_ev| {
+            let msg = match sub_ev {
+                SubEvent::Interaction { window, event: ev, .. }
+                    if !matches!(ev, Event::Window(window::Event::RedrawRequested(_))) =>
+                {
+                    filter_subscription_event(ev, window, &pointer_bits)
+                }
+                _ => None,
+            };
+            std::future::ready(msg)
+        }))
     }
 }
 
@@ -2428,5 +2514,196 @@ mod tests {
             params: json!({ "preview": false }),
         });
         assert!(app.gpu_cache.as_ref().is_some_and(|c| c.transform_preview.is_none()));
+    }
+
+    #[test]
+    fn alt_right_drag_resizes_brush_and_hardness_without_opening_brush_picker() {
+        use iced::{Point, Size, keyboard, mouse};
+        use photon_cz_engine::PainterState;
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_cz_ui_kit::OptionControlSpec;
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 800, "height": 600 })));
+        app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
+        app.exec("b.init", CommandInvocation::new("painter.brush.set", json!({ "size": 30.0, "hardness": 50.0 })));
+
+        assert!(!app.snapshot.krita_canvas_mode);
+        app.modifiers = keyboard::Modifiers::ALT;
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Right),
+            doc_pos: [400.0, 300.0],
+            stage_pos: Point::new(500.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert!(app.brush_picker_anchor.is_none());
+        assert!(app.snapshot.brush_picker_anchor.is_none());
+        assert!(app.resizing_brush.is_some());
+        assert_eq!(app.brush_resize_overlay(), (Some([500.0, 400.0]), Some("30 px".to_string())));
+
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [460.0, 260.0],
+            stage_pos: Point::new(560.0, 360.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert!(app.resizing_brush.is_some_and(|b| b.dragging));
+        let (next_size, next_hardness) = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterState>().ok().map(|ws| (ws.brush_size, ws.brush_hardness)))
+            .unwrap_or((0.0, 0.0));
+        assert!(next_size > 40.0, "expected size growth, got {next_size}");
+        assert!(next_hardness > 60.0, "expected hardness growth on upward drag, got {next_hardness}");
+        assert_eq!(app.snapshot.brush_cursor.map(|c| c.diameter_px), Some(next_size));
+        assert!(app.snapshot.options_bar.controls.iter().any(|c| matches!(
+            c,
+            OptionControlSpec::Scrubber { id, value, .. } if id == "brush.size" && (*value - next_size).abs() < 1e-3
+        )));
+        assert!(app.snapshot.options_bar.controls.iter().any(|c| matches!(
+            c,
+            OptionControlSpec::Scrubber { id, value, .. } if id == "brush.hardness" && (*value - next_hardness).abs() < 1e-3
+        )));
+        let (anchor, label) = app.brush_resize_overlay();
+        assert_eq!(anchor, Some([500.0, 400.0]));
+        assert!(label.as_deref().is_some_and(|s| s.contains("px")));
+
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Right),
+            doc_pos: [460.0, 260.0],
+            stage_pos: Point::new(560.0, 360.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert!(app.resizing_brush.is_none());
+        assert!(app.brush_picker_anchor.is_none());
+        assert_eq!(app.brush_resize_overlay(), (None, None));
+
+        // Also works on non-Brush brush-like tools (e.g. QuickSelect, CloneStamp) without opening brush picker.
+        for tool in ["quick_select", "clone_stamp"] {
+            app.exec("t.other", CommandInvocation::new("painter.tool.select", json!({ "tool": tool })));
+            let _ = app.handle_stage_pointer(StagePointerEvent {
+                kind: StagePointerKind::Pressed(mouse::Button::Right),
+                doc_pos: [400.0, 300.0],
+                stage_pos: Point::new(450.0, 350.0),
+                stage_size: Size::new(1000.0, 800.0),
+            });
+            assert!(app.brush_picker_anchor.is_none());
+            assert!(app.resizing_brush.is_some(), "expected Alt+Right resize on {tool}");
+            let _ = app.handle_stage_pointer(StagePointerEvent {
+                kind: StagePointerKind::Released(mouse::Button::Right),
+                doc_pos: [400.0, 300.0],
+                stage_pos: Point::new(450.0, 350.0),
+                stage_size: Size::new(1000.0, 800.0),
+            });
+        }
+        app.modifiers = keyboard::Modifiers::empty();
+    }
+
+    #[test]
+    fn krita_shift_left_drag_anchors_resize_overlay_and_updates_options_bar() {
+        use iced::{Point, Size, keyboard, mouse};
+        use photon_cz_engine::PainterState;
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_cz_ui_kit::OptionControlSpec;
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 800, "height": 600 })));
+        app.exec("t.krita", CommandInvocation::new("settings.apply", json!({ "krita_canvas_mode": true })));
+        app.exec("b.init", CommandInvocation::new("painter.brush.set", json!({ "size": 24.0, "hardness": 75.0 })));
+
+        app.modifiers = keyboard::Modifiers::SHIFT;
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [300.0, 200.0],
+            stage_pos: Point::new(420.0, 310.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert_eq!(app.brush_resize_overlay(), (Some([420.0, 310.0]), Some("24 px".to_string())));
+
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [360.0, 230.0],
+            stage_pos: Point::new(480.0, 340.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let (next_size, next_hardness) = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterState>().ok().map(|ws| (ws.brush_size, ws.brush_hardness)))
+            .unwrap_or((0.0, 0.0));
+        assert!(next_size > 40.0, "expected size growth, got {next_size}");
+        assert!((next_hardness - 75.0).abs() < 1e-4, "Shift+Left in Krita mode should keep hardness unchanged");
+        assert_eq!(app.brush_resize_overlay(), (Some([420.0, 310.0]), Some(format!("{next_size:.0} px"))));
+        assert!(app.snapshot.options_bar.controls.iter().any(|c| matches!(
+            c,
+            OptionControlSpec::Scrubber { id, value, .. } if id == "brush.size" && (*value - next_size).abs() < 1e-3
+        )));
+
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [360.0, 230.0],
+            stage_pos: Point::new(480.0, 340.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        app.modifiers = keyboard::Modifiers::empty();
+        assert_eq!(app.brush_resize_overlay(), (None, None));
+    }
+
+    #[test]
+    fn subscription_hover_updates_pointer_bits_without_emitting_messages() {
+        use std::sync::atomic::Ordering;
+
+        use iced::{Event, Point, mouse, window};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 200, "height": 200 })));
+        let tab_id = app.snapshot.doc_tabs.tabs[0].id;
+        let layer_id = app.snapshot.right_sidebar.expanded_groups[1].tabs[0]
+            .layers_panel
+            .as_ref()
+            .and_then(|lp| lp.active_layer_id)
+            .unwrap_or(0);
+        assert!(layer_id > 0);
+
+        let win_id = window::Id::unique();
+        // Raw CursorMoved hover produces ZERO Elm messages (`None`) while storing latest coordinates atomically.
+        let msg = crate::filter_subscription_event(
+            Event::Mouse(mouse::Event::CursorMoved { position: Point::new(312.0, 48.0) }),
+            win_id,
+            &app.pointer_bits,
+        );
+        assert!(msg.is_none());
+        assert_eq!(crate::unpack_pointer_bits(app.pointer_bits.load(Ordering::Relaxed)), Some(Point::new(312.0, 48.0)));
+
+        let _ = app.update(crate::components::workspace::PainterMsg::Studio(StudioEvent::OpenDocTabMenu(tab_id)));
+        assert_eq!(app.snapshot.tab_context_menu, Some((tab_id, Point::new(312.0, 48.0))));
+
+        assert!(
+            crate::filter_subscription_event(
+                Event::Mouse(mouse::Event::CursorMoved { position: Point::new(28.0, 215.0) }),
+                win_id,
+                &app.pointer_bits,
+            )
+            .is_none()
+        );
+        let _ = app.update(crate::components::workspace::PainterMsg::Studio(StudioEvent::ToggleToolFlyout(Some(
+            "brush".to_string(),
+        ))));
+        assert_eq!(app.snapshot.open_tool_flyout_anchor_y, Some(215.0));
+
+        assert!(
+            crate::filter_subscription_event(
+                Event::Mouse(mouse::Event::CursorMoved { position: Point::new(1250.0, 510.0) }),
+                win_id,
+                &app.pointer_bits,
+            )
+            .is_none()
+        );
+        let _ =
+            app.update(crate::components::workspace::PainterMsg::Studio(StudioEvent::OpenLayerContextMenu(layer_id)));
+        assert_eq!(app.snapshot.layer_context_menu, Some((layer_id, Point::new(1250.0, 510.0))));
     }
 }

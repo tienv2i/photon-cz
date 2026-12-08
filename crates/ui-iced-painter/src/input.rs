@@ -26,11 +26,31 @@ pub(crate) struct ZoomDragState {
     pub fit_zoom: f32,
 }
 
-/// Krita-style interactive brush resize drag (`Shift+Left-drag` when Brush/Eraser active).
+/// Interactive brush resize drag (`Shift+Left-drag` in Krita mode, `Alt+Right-drag` in all modes).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BrushResizeState {
     pub start_x: f32,
+    pub start_y: f32,
+    pub start_stage_pos: [f32; 2],
     pub start_size: f32,
+    pub start_hardness: f32,
+    pub current_size: f32,
+    pub current_hardness: f32,
+    pub adjust_hardness: bool,
+    pub dragging: bool,
+}
+
+fn is_brush_resize_tool(tool: PainterTool) -> bool {
+    matches!(
+        tool,
+        PainterTool::Brush
+            | PainterTool::Eraser
+            | PainterTool::CloneStamp
+            | PainterTool::SpotHealing
+            | PainterTool::Blur
+            | PainterTool::Dodge
+            | PainterTool::QuickSelect
+    )
 }
 
 impl PainterApp {
@@ -110,18 +130,11 @@ impl PainterApp {
             );
             return Task::none();
         }
-        if btn == mouse::Button::Right
-            && matches!(
-                self.snapshot.active_tool,
-                PainterTool::Brush
-                    | PainterTool::Eraser
-                    | PainterTool::CloneStamp
-                    | PainterTool::SpotHealing
-                    | PainterTool::Blur
-                    | PainterTool::Dodge
-                    | PainterTool::QuickSelect
-            )
-        {
+        if btn == mouse::Button::Right && is_brush_resize_tool(self.snapshot.active_tool) {
+            if self.modifiers.alt() && !self.modifiers.command() && !self.modifiers.shift() {
+                self.begin_brush_resize(ev.stage_pos, true);
+                return Task::none();
+            }
             self.brush_picker_anchor = Some(self.last_pointer.unwrap_or(ev.stage_pos));
             self.snapshot.brush_picker_anchor = self.brush_picker_anchor;
             return Task::none();
@@ -150,6 +163,10 @@ impl PainterApp {
         if self.try_press_transform_overlay(&ev) {
             return Task::none();
         }
+        if krita && self.modifiers.shift() && !self.modifiers.alt() && is_brush_resize_tool(self.snapshot.active_tool) {
+            self.begin_brush_resize(ev.stage_pos, self.modifiers.command());
+            return Task::none();
+        }
         let krita_color_pick = krita && matches!(self.snapshot.active_tool, PainterTool::Brush | PainterTool::Eraser);
         if self.modifiers.command()
             && !krita_color_pick
@@ -165,18 +182,8 @@ impl PainterApp {
         }
         match self.snapshot.active_tool {
             PainterTool::Brush | PainterTool::Eraser => {
-                // Krita mode: Shift+Left-drag resizes brush interactively; Ctrl/Alt+Left-click samples color.
+                // Krita mode: Shift+Left-drag resizes brush interactively (handled above); Ctrl/Alt+Left-click samples color.
                 // PhotoCraft mode: Alt+Left-click samples color; Shift+Left-click paints normally.
-                if krita && self.modifiers.shift() && !self.modifiers.command() && !self.modifiers.alt() {
-                    let start_size = self
-                        .session
-                        .lock()
-                        .ok()
-                        .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.brush_size))
-                        .unwrap_or(16.0);
-                    self.resizing_brush = Some(BrushResizeState { start_x: ev.stage_pos.x, start_size });
-                    return Task::none();
-                }
                 if self.modifiers.alt() || (krita && self.modifiers.command()) {
                     self.eyedropping = true;
                     self.exec(
@@ -409,13 +416,29 @@ impl PainterApp {
                 );
                 return Task::none();
             }
-            if let Some(br) = self.resizing_brush {
+            if let Some(mut br) = self.resizing_brush {
                 let dx = ev.stage_pos.x - br.start_x;
-                let next_size = (br.start_size + dx * 0.4).clamp(1.0, 500.0);
-                self.exec(
-                    "canvas.brush.resize",
-                    CommandInvocation::new("painter.brush.set", serde_json::json!({ "size": next_size })),
-                );
+                let dy = ev.stage_pos.y - br.start_y;
+                let zoom = self
+                    .snapshot
+                    .active_doc
+                    .as_ref()
+                    .and_then(|d| d.zoom_override)
+                    .unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size))
+                    .max(0.05);
+                let size_scale = 0.5 / zoom.clamp(0.25, 1.0);
+                let next_size = (br.start_size + dx * size_scale).clamp(1.0, 500.0);
+                br.dragging = br.dragging || dx.hypot(dy) >= 1.0;
+                br.current_size = next_size;
+                let params = if br.adjust_hardness {
+                    let next_hardness = (br.start_hardness - dy * 0.5).clamp(0.0, 100.0);
+                    br.current_hardness = next_hardness;
+                    serde_json::json!({ "size": next_size, "hardness": next_hardness })
+                } else {
+                    serde_json::json!({ "size": next_size })
+                };
+                self.resizing_brush = Some(br);
+                self.exec_brush_resize("canvas.brush.resize", CommandInvocation::new("painter.brush.set", params));
                 return Task::none();
             }
             if self.panning {
@@ -515,9 +538,12 @@ impl PainterApp {
     pub(crate) fn on_stage_release(&mut self, btn: mouse::Button) -> Task<PainterMsg> {
         self.panning = false;
         self.zooming_drag = None;
-        self.resizing_brush = None;
         self.rotating_view = false;
         self.eyedropping = false;
+        if self.resizing_brush.take().is_some() {
+            self.refresh_snapshot();
+            return Task::none();
+        }
         if btn == mouse::Button::Left && self.transform_drag.take().is_some() {
             let needs_flush = self.transform_interactive_cpu
                 || self
@@ -634,6 +660,28 @@ impl PainterApp {
             );
         }
         Task::none()
+    }
+
+    fn begin_brush_resize(&mut self, stage_pos: iced::Point, adjust_hardness: bool) {
+        let (start_size, start_hardness) = self
+            .session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterState>().ok().map(|ws| (ws.brush_size, ws.brush_hardness)))
+            .unwrap_or((16.0, 80.0));
+        self.brush_picker_anchor = None;
+        self.snapshot.brush_picker_anchor = None;
+        self.resizing_brush = Some(BrushResizeState {
+            start_x: stage_pos.x,
+            start_y: stage_pos.y,
+            start_stage_pos: [stage_pos.x, stage_pos.y],
+            start_size,
+            start_hardness,
+            current_size: start_size,
+            current_hardness: start_hardness,
+            adjust_hardness,
+            dragging: false,
+        });
     }
 
     fn begin_retouch_stroke(&mut self, tool: &str, doc_pos: [f64; 2]) {

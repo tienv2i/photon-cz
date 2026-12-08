@@ -197,6 +197,43 @@ pub(crate) fn sync_snapshot_with_cache(
     snap
 }
 
+fn refresh_options_bar_from_session(
+    guard: &photon_cz_engine::Session,
+    docs: &PainterDocumentSlot,
+    ws: &PainterState,
+    snap: &mut PainterSnapshot,
+) {
+    let ui = guard.slot::<UiState>().ok();
+    let tr = |k: &str| ui.map_or_else(|| k.to_string(), |u| u.i18n.tr(u.locale, k));
+    let retouch = guard.slot::<RetouchState>().cloned().unwrap_or_default();
+    snap.options_bar = build_options_bar(
+        ws,
+        &retouch,
+        snap.active_doc.as_ref(),
+        &docs.fonts.active_family,
+        docs.right_flyout.as_deref(),
+        &tr,
+    );
+}
+
+/// Fast-path snapshot sync during interactive brush resize: updates only `brush_cursor`
+/// and `options_bar` without rebuilding menus, sidebar panels, layer thumbnails, or GPU tiles.
+pub(crate) fn sync_brush_resize_snapshot(session: &SharedSession, snap: &mut PainterSnapshot) {
+    let Ok(guard) = session.lock() else {
+        return;
+    };
+    let Ok(docs) = guard.slot::<PainterDocumentSlot>() else {
+        return;
+    };
+    let Ok(ws) = guard.slot::<PainterState>() else {
+        return;
+    };
+    if let Some(cursor) = snap.brush_cursor.as_mut() {
+        cursor.diameter_px = ws.brush_size;
+    }
+    refresh_options_bar_from_session(&guard, docs, ws, snap);
+}
+
 /// Fast-path GPU canvas patch during an active brush/retouch stroke: skips rebuilding menus,
 /// sidebar panels, layer thumbnails, and histogram until `stroke.end`.
 pub(crate) fn sync_stroke_canvas_only(
@@ -224,17 +261,7 @@ pub(crate) fn sync_stroke_canvas_only(
     if (active_move.is_some() || active_transform.is_some())
         && let Some(ws) = ws_state
     {
-        let ui = guard.slot::<UiState>().ok();
-        let tr = |k: &str| ui.map_or_else(|| k.to_string(), |u| u.i18n.tr(u.locale, k));
-        let retouch = guard.slot::<RetouchState>().cloned().unwrap_or_default();
-        snap.options_bar = build_options_bar(
-            ws,
-            &retouch,
-            snap.active_doc.as_ref(),
-            &docs.fonts.active_family,
-            docs.right_flyout.as_deref(),
-            &tr,
-        );
+        refresh_options_bar_from_session(&guard, docs, ws, snap);
     }
     if let Some(ws) = ws_state
         && let Some(mv) = active_move
