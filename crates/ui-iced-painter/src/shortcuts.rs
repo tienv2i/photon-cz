@@ -83,6 +83,9 @@ impl PainterApp {
             }
             return Task::none();
         }
+        if self.handle_magnetic_shortcut(&key, modifiers) {
+            return Task::none();
+        }
         if let keyboard::Key::Named(named) = key {
             match named {
                 keyboard::key::Named::F5 if modifiers.shift() && !modifiers.alt() && !modifiers.command() => {
@@ -245,6 +248,8 @@ impl PainterApp {
             self.exec("key.escape.move", CommandInvocation::new("painter.layer.moveCancel", serde_json::json!({})));
         } else if !self.snapshot.pen_points.is_empty() {
             self.exec("key.escape.pen", CommandInvocation::new("painter.pen.cancel", serde_json::json!({})));
+        } else if self.magnetic_lasso.is_active() {
+            self.magnetic_lasso = Default::default();
         } else if self.drag_box.is_some()
             || !self.lasso_pts.is_empty()
             || !self.quick_select_pts.is_empty()

@@ -687,6 +687,39 @@ pub fn dialog_model_overlay<'a, Message: 'a>(
     window_id: u64,
     map_event: fn(KitEvent) -> Message,
 ) -> Element<'a, Message> {
+    let card = dialog_model_card(tokens, model, window_id, map_event, None);
+    modal_overlay(tokens, base, card, [0.0, 0.0], None)
+}
+
+/// Positions an engine dialog at the right edge while leaving the uncovered canvas interactive.
+pub fn dialog_model_panel<'a, Message: 'a>(
+    tokens: ThemeTokens,
+    base: Element<'a, Message>,
+    model: DialogViewModel,
+    window_id: u64,
+    map_event: fn(KitEvent) -> Message,
+    preview: Option<Handle>,
+) -> Element<'a, Message> {
+    let card = dialog_model_card(tokens, model, window_id, map_event, preview);
+    stack![
+        base,
+        container(opaque(container(card).width(320.0)))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::End)
+            .align_y(Alignment::Center)
+            .padding(16)
+    ]
+    .into()
+}
+
+fn dialog_model_card<'a, Message: 'a>(
+    tokens: ThemeTokens,
+    model: DialogViewModel,
+    window_id: u64,
+    map_event: fn(KitEvent) -> Message,
+    preview: Option<Handle>,
+) -> Element<'a, Message> {
     let metrics = DialogMetrics::from_tokens(&tokens.raw);
     let header = dialog_header_strip(
         tokens,
@@ -696,6 +729,9 @@ pub fn dialog_model_overlay<'a, Message: 'a>(
     );
 
     let mut body = column![].spacing(metrics.section_spacing);
+    if let Some(preview) = preview {
+        body = body.push(image(preview).width(Length::Fill).height(104.0));
+    }
     for field in model.fields {
         let label = field.label.clone();
         let inline = field.is_inline_row();
@@ -759,9 +795,6 @@ pub fn dialog_model_overlay<'a, Message: 'a>(
     }
     card_col = card_col.push(body_scroll).push(divider(tokens)).push(footer);
 
-    let card: Element<'a, Message> = Element::from(
-        container(card_col).width(Length::Fill).padding(1).clip(true).style(move |_| tokens.dialog_style()),
-    )
-    .map(map_event);
-    modal_overlay(tokens, base, card, [0.0, 0.0], None)
+    Element::from(container(card_col).width(Length::Fill).padding(1).clip(true).style(move |_| tokens.dialog_style()))
+        .map(map_event)
 }

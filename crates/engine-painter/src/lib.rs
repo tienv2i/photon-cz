@@ -47,8 +47,11 @@ pub mod retouch_handlers;
 #[cfg(test)]
 mod retouch_tests;
 pub mod selection;
+mod selection_color_range;
 pub mod selection_extra_handlers;
 pub mod selection_handlers;
+mod selection_magnetic;
+pub use selection_color_range::ColorRangePreview;
 pub mod selection_modify;
 pub mod selection_ops;
 mod selection_stroke_fill;

@@ -164,6 +164,7 @@ pub enum IconId {
     SelectAdd = 114,
     SelectSubtract = 115,
     SelectIntersect = 116,
+    LassoMagnetic = 117,
 }
 
 impl IconId {

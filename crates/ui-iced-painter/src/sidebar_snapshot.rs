@@ -44,8 +44,13 @@ fn build_tool_slot(
             let items = vec![
                 tool_item("lasso", Some("freehand"), IconId::Lasso, tr("painter.tool.lasso"), "L"),
                 tool_item("lasso", Some("polygonal"), IconId::LassoPoly, tr("painter.tool.lasso_poly"), "L"),
+                tool_item("lasso", Some("magnetic"), IconId::LassoMagnetic, tr("painter.tool.lasso_magnetic"), "L"),
             ];
-            let idx = usize::from(ws.lasso_mode == LassoMode::Polygonal);
+            let idx = match ws.lasso_mode {
+                LassoMode::Freehand => 0,
+                LassoMode::Polygonal => 1,
+                LassoMode::Magnetic => 2,
+            };
             ToolSlotSpec { active: ws.active_tool == t, active_item: items[idx].clone(), group_items: items }
         }
         PainterTool::QuickSelect => {

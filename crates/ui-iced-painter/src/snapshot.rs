@@ -102,6 +102,11 @@ pub struct PainterSnapshot {
     pub splash: SplashSpec,
     pub new_doc_dialog: Option<NewDocumentDialogSpec>,
     pub ui_dialog: Option<DialogViewModel>,
+    pub color_range_active: bool,
+    pub color_range_overlay: Option<Handle>,
+    pub color_range_thumbnail: Option<Handle>,
+    pub magnetic_width: f32,
+    pub magnetic_frequency: u8,
     pub system_dialog_open: bool,
     pub options_bar: OptionsBarSpec,
     pub tool_rail: ToolRailSpec,
@@ -205,6 +210,11 @@ impl Default for PainterSnapshot {
             },
             new_doc_dialog: None,
             ui_dialog: None,
+            color_range_active: false,
+            color_range_overlay: None,
+            color_range_thumbnail: None,
+            magnetic_width: 10.0,
+            magnetic_frequency: 57,
             system_dialog_open: false,
             options_bar: OptionsBarSpec {
                 home_tooltip: "Home".to_string(),
@@ -447,6 +457,12 @@ impl PainterSnapshot {
         let splash = build_splash_spec(&docs, &ws, &tr);
         let new_doc_dialog = build_new_doc_dialog_spec(&docs, &tr);
         let ui_dialog = DialogViewModel::from_active(&ui);
+        let color_range_active = ui.dialogs.last().is_some_and(|d| d.kind == "painter.select.colorRange");
+        let (color_range_overlay, color_range_thumbnail) = if color_range_active {
+            crate::gpu_cache::color_range_handles(ws.color_range_preview.as_ref(), active_doc.as_ref().map(|d| d.id))
+        } else {
+            (None, None)
+        };
         let options_bar = build_options_bar(
             &ws,
             &retouch,
@@ -658,6 +674,11 @@ impl PainterSnapshot {
             splash,
             new_doc_dialog,
             ui_dialog,
+            color_range_active,
+            color_range_overlay,
+            color_range_thumbnail,
+            magnetic_width: ws.magnetic_width_px,
+            magnetic_frequency: ws.magnetic_frequency,
             system_dialog_open: false,
             options_bar,
             tool_rail,

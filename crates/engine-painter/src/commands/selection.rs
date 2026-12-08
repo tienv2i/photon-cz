@@ -179,7 +179,10 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "fixed_h": { "type": "number", "minimum": 1, "maximum": 32768 },
                     "wand_mode": { "type": "string", "enum": ["quick_select", "magic_wand"] },
                     "marquee_mode": { "type": "string", "enum": ["rect", "ellipse"] },
-                    "lasso_mode": { "type": "string", "enum": ["freehand", "polygonal"] }
+                    "lasso_mode": { "type": "string", "enum": ["freehand", "polygonal", "magnetic"] },
+                    "magnetic_width": { "type": "number", "minimum": 4, "maximum": 64 },
+                    "magnetic_contrast": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "magnetic_frequency": { "type": "number", "minimum": 0, "maximum": 100 }
                 }
             }),
             always_enabled,

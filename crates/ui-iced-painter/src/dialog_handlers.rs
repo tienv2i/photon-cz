@@ -348,6 +348,12 @@ impl PainterApp {
             self.status_message.clone(),
         );
         let next_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
+        if self.snapshot.active_tool != photon_cz_engine::PainterTool::Lasso
+            || self.snapshot.lasso_mode != photon_cz_engine::LassoMode::Magnetic
+            || prev_active != next_active
+        {
+            self.magnetic_lasso = Default::default();
+        }
         if prev_active != next_active {
             self.move_start_doc_pos = None;
             self.moving_layer = false;

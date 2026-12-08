@@ -269,6 +269,7 @@ pub enum LassoMode {
     #[default]
     Freehand,
     Polygonal,
+    Magnetic,
 }
 
 impl LassoMode {
@@ -276,6 +277,7 @@ impl LassoMode {
         match self {
             Self::Freehand => "freehand",
             Self::Polygonal => "polygonal",
+            Self::Magnetic => "magnetic",
         }
     }
 
@@ -283,6 +285,7 @@ impl LassoMode {
         match raw.trim() {
             "freehand" => Some(Self::Freehand),
             "polygonal" => Some(Self::Polygonal),
+            "magnetic" => Some(Self::Magnetic),
             _ => None,
         }
     }
@@ -291,6 +294,7 @@ impl LassoMode {
         match self {
             Self::Freehand => IconId::Lasso,
             Self::Polygonal => IconId::LassoPoly,
+            Self::Magnetic => IconId::LassoMagnetic,
         }
     }
 
@@ -298,6 +302,7 @@ impl LassoMode {
         match self {
             Self::Freehand => "painter.tool.lasso",
             Self::Polygonal => "painter.tool.lasso_poly",
+            Self::Magnetic => "painter.tool.lasso_magnetic",
         }
     }
 }
@@ -734,6 +739,13 @@ pub struct PainterState {
     pub marquee_mode: MarqueeMode,
     #[serde(default)]
     pub lasso_mode: LassoMode,
+    pub magnetic_width_px: f32,
+    pub magnetic_contrast: f32,
+    pub magnetic_frequency: u8,
+    #[serde(skip)]
+    pub color_range_preview: Option<crate::ColorRangePreview>,
+    #[serde(skip)]
+    pub(crate) magnetic_cache: Option<crate::selection_magnetic::Cache>,
     #[serde(default = "default_brush_slot_tool")]
     pub last_brush_slot_tool: PainterTool,
     pub swatches: Vec<SwatchColor>,
@@ -930,6 +942,11 @@ impl Default for PainterState {
             show_selection_edges: true,
             marquee_mode: MarqueeMode::Rect,
             lasso_mode: LassoMode::Freehand,
+            magnetic_width_px: 10.0,
+            magnetic_contrast: 0.1,
+            magnetic_frequency: 57,
+            magnetic_cache: None,
+            color_range_preview: None,
             last_brush_slot_tool: PainterTool::Brush,
             swatches: default_studio_swatches(),
             quick_mask: false,

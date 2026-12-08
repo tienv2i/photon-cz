@@ -39,7 +39,34 @@ pub(super) fn controls(ws: &PainterState, has_doc: bool, tr: &dyn Fn(&str) -> St
     });
     match ws.active_tool {
         PainterTool::MarqueeRect => out.extend(marquee_controls(ws, tr)),
-        PainterTool::Lasso => out.push(feather(ws, tr)),
+        PainterTool::Lasso => {
+            out.push(feather(ws, tr));
+            if ws.lasso_mode == photon_cz_engine::LassoMode::Magnetic {
+                out.extend([
+                    scrubber(
+                        "magnetic_width",
+                        tr("painter.select.width"),
+                        ws.magnetic_width_px,
+                        (4.0, 64.0, 1.0),
+                        true,
+                    ),
+                    scrubber(
+                        "magnetic_contrast",
+                        tr("painter.select.magnetic.contrast"),
+                        ws.magnetic_contrast,
+                        (0.0, 1.0, 0.01),
+                        false,
+                    ),
+                    scrubber(
+                        "magnetic_frequency",
+                        tr("painter.select.magnetic.frequency"),
+                        f32::from(ws.magnetic_frequency),
+                        (0.0, 100.0, 1.0),
+                        false,
+                    ),
+                ]);
+            }
+        }
         PainterTool::QuickSelect => {
             if ws.wand_mode == WandToolMode::QuickSelect {
                 out.push(super::brush_scrubber(

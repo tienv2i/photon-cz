@@ -236,7 +236,7 @@ pub struct PainterDocument {
     pub dirty: bool,
     pub revision: u64,
     #[serde(skip)]
-    pixel_revision: u64,
+    pub(crate) pixel_revision: u64,
     pub zoom_override: Option<f32>,
     pub pan: [f32; 2],
     /// Non-destructive canvas view rotation in degrees, normalized to `(-180, 180]`.

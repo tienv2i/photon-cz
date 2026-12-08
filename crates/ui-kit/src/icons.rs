@@ -134,6 +134,7 @@ pub const ALL_ICONS: &[IconId] = &[
     IconId::SelectAdd,
     IconId::SelectSubtract,
     IconId::SelectIntersect,
+    IconId::LassoMagnetic,
 ];
 
 /// Returns normalized `[0.0..1.0]` vector primitives describing `icon`.
@@ -374,6 +375,12 @@ fn studio_primitives(icon: IconId, w: f32) -> Vec<IconPrimitive> {
             IconPrimitive::Segment { a: [0.58, 0.80], b: [0.80, 0.80], width: w },
             IconPrimitive::Segment { a: [0.20, 0.20], b: [0.20, 0.44], width: w },
             IconPrimitive::Segment { a: [0.20, 0.58], b: [0.20, 0.80], width: w },
+        ],
+        IconId::LassoMagnetic => vec![
+            IconPrimitive::ArcStroke { center: [0.5, 0.46], radius: 0.27, start_deg: 0.0, end_deg: 180.0, width: w },
+            IconPrimitive::Segment { a: [0.23, 0.46], b: [0.23, 0.20], width: w },
+            IconPrimitive::Segment { a: [0.77, 0.46], b: [0.77, 0.20], width: w },
+            IconPrimitive::Segment { a: [0.50, 0.73], b: [0.40, 0.88], width: w },
         ],
         IconId::Lasso => vec![
             IconPrimitive::CircleStroke { center: [0.50, 0.43], radius: 0.26, width: w },

@@ -1058,6 +1058,7 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                             ("marquee_rect", "ellipse", "painter.tool.marquee_ellipse", "Shift+M"),
                             ("lasso", "freehand", "painter.tool.lasso", "L"),
                             ("lasso", "polygonal", "painter.tool.lasso_poly", "Shift+L"),
+                            ("lasso", "magnetic", "painter.tool.lasso_magnetic", "Shift+L"),
                             ("quick_select", "quick_select", "painter.tool.quick_select", "W"),
                             ("quick_select", "magic_wand", "painter.tool.magic_wand", "Shift+W"),
                         ]
@@ -1098,6 +1099,14 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         "painter.select.deselect",
                         json!({}),
                         has_doc && flags.has_selection,
+                    ),
+                    act(
+                        "select.color_range",
+                        "painter.menu.select.color_range",
+                        "",
+                        "painter.dialog.select.colorRange",
+                        json!({}),
+                        has_doc,
                     ),
                     act(
                         "select.reselect",

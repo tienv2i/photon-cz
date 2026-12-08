@@ -134,6 +134,15 @@ pub(crate) fn build_options_bar(
                     active: ws.lasso_mode == LassoMode::Polygonal,
                     enabled: true,
                 },
+                OptionControlSpec::IconAction {
+                    id: "lasso.magnetic".to_string(),
+                    icon: IconId::LassoMagnetic,
+                    tooltip: tr("painter.tool.lasso_magnetic"),
+                    command_id: "painter.select.options.set".to_string(),
+                    params: json!({ "lasso_mode": "magnetic" }),
+                    active: ws.lasso_mode == LassoMode::Magnetic,
+                    enabled: true,
+                },
                 OptionControlSpec::Divider,
                 OptionControlSpec::Action {
                     id: "sel.all".to_string(),

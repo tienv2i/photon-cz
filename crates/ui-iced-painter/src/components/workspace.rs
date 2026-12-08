@@ -9,8 +9,8 @@ use photon_cz_system_dialog::SystemDialogResult;
 use photon_cz_ui_iced_kit::{
     DebugScreenshotOutcome, ImageStage, InteractiveImageStage, KitEvent, LayerThumbMap, NewDocDraftInputs,
     StageAnchorMarker, StageLayerQuad, StageOverlay, StagePointerEvent, StageTransformQuad, StudioEvent, ThemeTokens,
-    TileQuad, inline_text_editor_card, kit::dialog_model_overlay, kit::divider, new_document_dialog_overlay, studio,
-    tool_flyout_overlay,
+    TileQuad, inline_text_editor_card, kit::dialog_model_overlay, kit::dialog_model_panel, kit::divider,
+    new_document_dialog_overlay, studio, tool_flyout_overlay,
 };
 
 use crate::snapshot::{ActiveDocSummary, PainterSnapshot};
@@ -162,6 +162,9 @@ pub fn view<'a>(
     }
 
     if let Some(model) = snap.ui_dialog.clone() {
+        if snap.color_range_active {
+            return dialog_model_panel(tokens, base, model, 1, PainterMsg::Kit, snap.color_range_thumbnail.clone());
+        }
         return dialog_model_overlay(tokens, base, model, 1, PainterMsg::Kit);
     }
 
@@ -187,7 +190,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let doc_owned = doc.clone();
             let sel_outline = snap.show_selection_edges.then(|| snap.selection_outline.clone()).flatten();
             let sel_edges_uv = if snap.show_selection_edges { snap.selection_edges_uv.clone() } else { Vec::new() };
-            let quick_mask_overlay = snap.quick_mask_overlay.clone();
+            let quick_mask_overlay = snap.color_range_overlay.clone().or_else(|| snap.quick_mask_overlay.clone());
             let clone_source_uv = snap.clone_source_uv;
             let transform_box = snap.transform_overlay.map(|t| t.overlay_uv).or_else(|| snap.move_transform_controls());
             let warp_overlay = snap.warp_overlay.clone();

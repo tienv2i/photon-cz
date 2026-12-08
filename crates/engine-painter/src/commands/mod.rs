@@ -6,6 +6,7 @@ mod layer;
 mod paint;
 mod selection;
 mod selection_edit;
+mod selection_smart;
 mod vector;
 
 use photon_cz_engine_core::Session;
@@ -57,6 +58,7 @@ pub(crate) fn build_painter_commands() -> Vec<CommandSpec> {
     cmds.extend(paint::commands());
     cmds.extend(selection::commands());
     cmds.extend(selection_edit::commands());
+    cmds.extend(selection_smart::commands());
     cmds.extend(filter::commands());
     cmds.extend(vector::commands());
     cmds.extend(retouch_handlers::build_retouch_commands());

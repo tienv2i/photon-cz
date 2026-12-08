@@ -10,6 +10,7 @@ use photon_cz_ui_kit::transform_overlay::hit_test_warp_handle;
 use crate::PainterApp;
 use crate::components::workspace::PainterMsg;
 
+pub(crate) mod magnetic;
 mod move_input;
 mod transform_input;
 
@@ -68,6 +69,25 @@ impl PainterApp {
                 self.open_menu_id = None;
                 self.hovered_submenu_id = None;
                 self.refresh_snapshot();
+            }
+            return Task::none();
+        }
+        if self.snapshot.color_range_active {
+            if ev.kind == StagePointerKind::Pressed(mouse::Button::Left) {
+                let mode = if self.modifiers.shift() {
+                    "add"
+                } else if self.modifiers.alt() {
+                    "subtract"
+                } else {
+                    "replace"
+                };
+                self.exec(
+                    "color_range.pick",
+                    CommandInvocation::new(
+                        "painter.select.colorRange.pick",
+                        serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1], "mode": mode }),
+                    ),
+                );
             }
             return Task::none();
         }
@@ -145,6 +165,10 @@ impl PainterApp {
             }
             self.brush_picker_anchor = Some(self.last_pointer.unwrap_or(ev.stage_pos));
             self.snapshot.brush_picker_anchor = self.brush_picker_anchor;
+            return Task::none();
+        }
+        if btn == mouse::Button::Right && self.magnetic_lasso.is_active() {
+            self.magnetic_lasso = Default::default();
             return Task::none();
         }
         if btn == mouse::Button::Right
@@ -320,6 +344,9 @@ impl PainterApp {
                         serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
                     ),
                 );
+            }
+            PainterTool::Lasso if self.snapshot.lasso_mode == LassoMode::Magnetic => {
+                self.magnetic_anchor(ev.doc_pos);
             }
             PainterTool::Lasso => {
                 if self.lasso_pts.is_empty()
@@ -522,6 +549,8 @@ impl PainterApp {
                     constrain_drag_end(*tool, *start, ev.doc_pos, self.modifiers.shift())
                 };
             }
+        } else if self.magnetic_lasso.is_active() {
+            self.magnetic_move(ev.doc_pos);
         } else if !self.lasso_pts.is_empty() && self.snapshot.lasso_mode == LassoMode::Freehand {
             let push = self
                 .lasso_pts

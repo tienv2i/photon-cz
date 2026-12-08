@@ -131,6 +131,7 @@ struct PainterApp {
     dragging_guide: Option<bool>,
     drag_box: Option<(PainterTool, [f64; 2], [f64; 2])>,
     lasso_pts: Vec<[f64; 2]>,
+    magnetic_lasso: input::magnetic::MagneticLasso,
     quick_select_pts: Vec<[f64; 2]>,
     crop_draft: Option<[f64; 4]>,
     pointer_bits: Arc<AtomicU64>,
@@ -208,6 +209,7 @@ impl PainterApp {
             dragging_guide: None,
             drag_box: None,
             lasso_pts: Vec::new(),
+            magnetic_lasso: Default::default(),
             quick_select_pts: Vec::new(),
             crop_draft: None,
             pointer_bits: Arc::new(AtomicU64::new(UNSET_POINTER_BITS)),
@@ -285,6 +287,8 @@ impl PainterApp {
         });
         let mut preview_poly_uv: Vec<[f32; 2]> = if let Some((_, a, b)) = ellipse_marquee {
             ellipse_preview_poly_uv(a, b, doc_w, doc_h)
+        } else if self.magnetic_lasso.is_active() {
+            self.magnetic_lasso.points().map(|[x, y]| [x as f32 / doc_w, y as f32 / doc_h]).collect()
         } else {
             let poly_src = if !self.lasso_pts.is_empty() {
                 &self.lasso_pts
@@ -1475,7 +1479,7 @@ mod tests {
 
         // 1. All 5 grouped tool slots expose >= 2 flyout items.
         assert_eq!(find_slot(&app.snapshot, "marquee_rect").map(|s| s.group_items.len()), Some(2));
-        assert_eq!(find_slot(&app.snapshot, "lasso").map(|s| s.group_items.len()), Some(2));
+        assert_eq!(find_slot(&app.snapshot, "lasso").map(|s| s.group_items.len()), Some(3));
         assert_eq!(find_slot(&app.snapshot, "blur").map(|s| s.group_items.len()), Some(3));
         assert_eq!(find_slot(&app.snapshot, "dodge").map(|s| s.group_items.len()), Some(3));
         assert_eq!(find_slot(&app.snapshot, "brush").map(|s| s.group_items.len()), Some(2));

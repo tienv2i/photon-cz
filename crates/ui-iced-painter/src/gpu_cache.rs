@@ -1335,3 +1335,16 @@ pub(crate) fn blend_checker_channel_region(
         }
     }
 }
+
+pub(crate) fn color_range_handles(
+    preview: Option<&photon_cz_engine::painter::ColorRangePreview>,
+    doc_id: Option<u64>,
+) -> (Option<Handle>, Option<Handle>) {
+    let Some(preview) = preview.filter(|p| Some(p.doc_id) == doc_id) else { return (None, None) };
+    let color: Vec<_> = preview.gray.iter().flat_map(|&v| [248, 32, 60, (255 - v) / 2]).collect();
+    let gray: Vec<_> = preview.gray.iter().flat_map(|&v| [v, v, v, 255]).collect();
+    (
+        Some(Handle::from_rgba(preview.size.width, preview.size.height, color)),
+        Some(Handle::from_rgba(preview.size.width, preview.size.height, gray)),
+    )
+}

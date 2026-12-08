@@ -648,7 +648,8 @@ fn cycle_selection_mode(ws: &mut PainterState, tool: PainterTool) {
         PainterTool::Lasso => {
             ws.lasso_mode = match ws.lasso_mode {
                 LassoMode::Freehand => LassoMode::Polygonal,
-                LassoMode::Polygonal => LassoMode::Freehand,
+                LassoMode::Polygonal => LassoMode::Magnetic,
+                LassoMode::Magnetic => LassoMode::Freehand,
             };
         }
         PainterTool::QuickSelect => {
