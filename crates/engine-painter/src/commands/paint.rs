@@ -133,9 +133,14 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "angle_deg": { "type": "number" },
                     "roundness": { "type": "number" },
                     "scatter": { "type": "number" },
+                    "scatter_count": { "type": "integer", "minimum": 1, "maximum": 16 },
                     "size_jitter": { "type": "number" },
                     "opacity_jitter": { "type": "number" },
-                    "angle_jitter": { "type": "number" }
+                    "angle_jitter": { "type": "number" },
+                    "roundness_jitter": { "type": "number" },
+                    "follow_direction": { "type": "boolean" },
+                    "hue_jitter": { "type": "number" },
+                    "fg_bg_jitter": { "type": "number" }
                 }
             }),
             always_enabled,
@@ -175,6 +180,14 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             "Save current brush settings as a custom preset",
             always_enabled,
             paint_handlers::handle_brushes_add,
+            false,
+        ),
+        cmd(
+            "painter.brushes.duplicate",
+            "Duplicate Brush Preset",
+            "Duplicate active or specified brush preset into a custom preset",
+            always_enabled,
+            paint_handlers::handle_brushes_duplicate,
             false,
         ),
         cmd(

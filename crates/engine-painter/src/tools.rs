@@ -365,12 +365,22 @@ pub struct BrushPreset {
     pub catch_up: bool,
     #[serde(default)]
     pub scatter: f32,
+    #[serde(default = "default_scatter_count")]
+    pub scatter_count: u8,
     #[serde(default)]
     pub size_jitter: f32,
     #[serde(default)]
     pub opacity_jitter: f32,
     #[serde(default)]
     pub angle_jitter: f32,
+    #[serde(default)]
+    pub roundness_jitter: f32,
+    #[serde(default)]
+    pub follow_direction: bool,
+    #[serde(default)]
+    pub hue_jitter: f32,
+    #[serde(default)]
+    pub fg_bg_jitter: f32,
     #[serde(default)]
     pub builtin: bool,
 }
@@ -392,9 +402,14 @@ impl BrushPreset {
         ws.brush_smoothing = self.smoothing;
         ws.brush_catch_up = self.catch_up;
         ws.brush_scatter = self.scatter;
+        ws.brush_scatter_count = self.scatter_count.clamp(1, 16);
         ws.brush_size_jitter = self.size_jitter;
         ws.brush_opacity_jitter = self.opacity_jitter;
         ws.brush_angle_jitter = self.angle_jitter;
+        ws.brush_roundness_jitter = self.roundness_jitter;
+        ws.brush_follow_direction = self.follow_direction;
+        ws.brush_hue_jitter = self.hue_jitter;
+        ws.brush_fg_bg_jitter = self.fg_bg_jitter;
         ws.active_brush_preset_id = Some(self.id.clone());
     }
 }
@@ -458,9 +473,14 @@ pub fn default_brush_presets() -> Vec<BrushPreset> {
                     smoothing,
                     catch_up: true,
                     scatter,
+                    scatter_count: 1,
                     size_jitter: 0.0,
                     opacity_jitter: 0.0,
                     angle_jitter: 0.0,
+                    roundness_jitter: 0.0,
+                    follow_direction: false,
+                    hue_jitter: 0.0,
+                    fg_bg_jitter: 0.0,
                     builtin: true,
                 }
             },
@@ -535,12 +555,22 @@ pub struct PainterState {
     pub brush_roundness: f32,
     #[serde(default)]
     pub brush_scatter: f32,
+    #[serde(default = "default_scatter_count")]
+    pub brush_scatter_count: u8,
     #[serde(default)]
     pub brush_size_jitter: f32,
     #[serde(default)]
     pub brush_opacity_jitter: f32,
     #[serde(default)]
     pub brush_angle_jitter: f32,
+    #[serde(default)]
+    pub brush_roundness_jitter: f32,
+    #[serde(default)]
+    pub brush_follow_direction: bool,
+    #[serde(default)]
+    pub brush_hue_jitter: f32,
+    #[serde(default)]
+    pub brush_fg_bg_jitter: f32,
     pub fg_color: Rgba8,
     pub bg_color: Rgba8,
     pub picker_hue_deg: f32,
@@ -670,6 +700,10 @@ const fn default_brush_roundness() -> f32 {
     1.0
 }
 
+const fn default_scatter_count() -> u8 {
+    1
+}
+
 impl Default for PainterState {
     fn default() -> Self {
         let mut group_tabs = BTreeMap::new();
@@ -695,9 +729,14 @@ impl Default for PainterState {
             brush_angle_deg: 0.0,
             brush_roundness: default_brush_roundness(),
             brush_scatter: 0.0,
+            brush_scatter_count: 1,
             brush_size_jitter: 0.0,
             brush_opacity_jitter: 0.0,
             brush_angle_jitter: 0.0,
+            brush_roundness_jitter: 0.0,
+            brush_follow_direction: false,
+            brush_hue_jitter: 0.0,
+            brush_fg_bg_jitter: 0.0,
             fg_color: Rgba8::rgb(24, 24, 28),
             bg_color: Rgba8::rgb(255, 255, 255),
             picker_hue_deg: 240.0,

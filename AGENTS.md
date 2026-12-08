@@ -52,7 +52,11 @@
 ## 4. UI, Brush & Toolbar Contract (Full spec: [docs/UI_GUIDELINES.md](docs/UI_GUIDELINES.md))
 
 1. **Engine-First & Parity**: Business logic/validation/i18n in `L0`–`L3`. Shared/Viewer features sync across `ui-iced`, `ui-egui`, `cli`; Painter features sync across `ui-iced-painter`, `cli`, `mcp`.
-2. **100% Menu & i18n Parity**: Every UI action/toggle must exist in Top Menu Bar (`File`..`Help`) and have non-empty static `En` + `Vi` translations (zero hardcoded UI strings).
+2. **100% Menu & i18n Parity (Strict Verification)**:
+   - Every UI action/toggle must exist in Top Menu Bar (`File`..`Help`).
+   - Zero hardcoded UI strings in `L5`/`L6` (including dropdown options, tooltips, tab labels, zoom labels).
+   - Every `tr("...")` key referenced in `L5`/`L6` MUST exist in static `i18n.rs` with non-empty `En` + `Vi` strings (never render raw `"painter.*"` keys); verify with unit tests.
+   - All compact controls (`CompactScrubber`, `pick_list`, buttons) MUST accommodate the longer `Vi` translation without clipping or value overlap (`Length::Fill` in panels, generous width on toolbars); verify visually in both `En` and `Vi`.
 3. **Icon-First, Tooltip-Only**: Use `IconId` only (ban raw ASCII/Unicode symbols like `"X"`, `"[]"`, `"_"`). Zero prose descriptions in main UI; put explanations + shortcuts in tooltips.
 4. **No Raw Widgets & Strict Button Taxonomy**: All `L6` components must build through `ui-iced-kit` / `ui-egui::kit` (`kit`, `pill`, `studio`, `layers_panel`). Strictly separate button tiers (never mix bulky dialog buttons into dense toolbars):
    - **Dialog / Card Action Buttons**: `ButtonSize::Standard` (`28–32 px`), bordered/filled (`Primary`/`Secondary`/`Danger`, `radius_md`).

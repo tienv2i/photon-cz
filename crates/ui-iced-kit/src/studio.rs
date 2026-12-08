@@ -1546,6 +1546,7 @@ pub fn brush_picker_overlay<'a, Message: Clone + 'a>(
 }
 
 fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) -> Element<'a, StudioEvent> {
+    let d = &brushes.dynamics;
     let header = row![
         text(brushes.active_summary.clone())
             .size(tokens.raw.font_size_sm)
@@ -1565,30 +1566,36 @@ fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) ->
         ),
         with_tip(
             tokens,
+            icon_button_enabled(
+                tokens,
+                IconId::Layers,
+                ButtonVariant::Ghost,
+                true,
+                StudioEvent::RunCommand { command_id: "painter.brushes.duplicate".to_string(), params: json!({}) },
+            ),
+            &d.duplicate_tooltip,
+        ),
+        with_tip(
+            tokens,
             icon_button_enabled(tokens, IconId::NewFile, ButtonVariant::Ghost, true, StudioEvent::AddBrushPreset),
             &brushes.add_tooltip,
         ),
     ]
-    .spacing(4)
+    .spacing(2)
     .align_y(Alignment::Center);
 
-    let d = &brushes.dynamics;
-    let tip_opts = [("round", "Round"), ("square", "Square"), ("soft_star", "Soft Star"), ("chalk", "Chalk")];
-    let tip_labels: Vec<String> = tip_opts.iter().map(|(_, l)| (*l).to_string()).collect();
+    let tip_opts = d.tip_options.clone();
+    let tip_labels: Vec<String> = tip_opts.iter().map(|(_, l)| l.clone()).collect();
     let cur_tip = tip_opts
         .iter()
-        .find(|(k, _)| *k == d.tip_shape.as_str())
-        .map_or_else(|| "Round".to_string(), |(_, l)| (*l).to_string());
-    let tip_pick = pick_list(tip_labels, Some(cur_tip), move |chosen| {
-        let key = match chosen.as_str() {
-            "Square" => "square",
-            "Soft Star" => "soft_star",
-            "Chalk" => "chalk",
-            _ => "round",
-        };
+        .find(|(k, _)| k == &d.tip_shape)
+        .map(|(_, l)| l.clone())
+        .or_else(|| tip_labels.first().cloned());
+    let tip_pick = pick_list(tip_labels, cur_tip, move |chosen| {
+        let key = tip_opts.iter().find(|(_, l)| l == &chosen).map_or_else(|| "round".to_string(), |(k, _)| k.clone());
         StudioEvent::RunCommand { command_id: "painter.brush.set".to_string(), params: json!({ "tip_shape": key }) }
     })
-    .width(Length::Fixed(104.0))
+    .width(Length::Fill)
     .text_size(11.5)
     .padding([3, 7])
     .style(move |_, st| tokens.pick_list_style(st))
@@ -1601,22 +1608,32 @@ fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) ->
             .align_y(iced::alignment::Vertical::Center),
     )
     .height(Length::Fixed(24.0))
-    .padding([0, 8])
+    .padding([0, 7])
     .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, catch_up_on))
     .on_press(StudioEvent::RunCommand {
         command_id: "painter.brush.set".to_string(),
         params: json!({ "catch_up": !catch_up_on }),
     });
 
+    let follow_on = d.follow_direction;
+    let follow_btn = button(
+        container(text(d.follow_dir_label.clone()).size(11.0).wrapping(text::Wrapping::None))
+            .height(Length::Fill)
+            .align_y(iced::alignment::Vertical::Center),
+    )
+    .height(Length::Fixed(24.0))
+    .padding([0, 7])
+    .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, follow_on))
+    .on_press(StudioEvent::RunCommand {
+        command_id: "painter.brush.set".to_string(),
+        params: json!({ "follow_direction": !follow_on }),
+    });
+
     let dynamics_box = column![
-        row![
-            text(d.tip_label.clone()).size(11.0).color(tokens.text_muted).wrapping(text::Wrapping::None),
-            tip_pick,
-            space::horizontal(),
-            catch_btn,
-        ]
-        .spacing(4)
-        .align_y(Alignment::Center),
+        row![text(d.tip_label.clone()).size(11.0).color(tokens.text_muted).wrapping(text::Wrapping::None), tip_pick,]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        row![follow_btn, catch_btn].spacing(4).align_y(Alignment::Center),
         row![
             brush_dyn_scrubber(
                 tokens,
@@ -1624,7 +1641,7 @@ fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) ->
                 format!("{:.0}%", d.spacing_pct),
                 d.spacing_pct,
                 (1.0, 200.0, 1.0),
-                104.0,
+                0.0,
                 ("spacing", 100.0),
             ),
             brush_dyn_scrubber(
@@ -1633,7 +1650,7 @@ fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) ->
                 format!("{:.0}%", d.scatter),
                 d.scatter,
                 (0.0, 100.0, 1.0),
-                104.0,
+                0.0,
                 ("scatter", 1.0),
             ),
         ]
@@ -1641,21 +1658,42 @@ fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) ->
         row![
             brush_dyn_scrubber(
                 tokens,
+                &d.scatter_count_label,
+                format!("{}", d.scatter_count.max(1)),
+                f32::from(d.scatter_count.max(1)),
+                (1.0, 16.0, 1.0),
+                0.0,
+                ("scatter_count", 1.0),
+            ),
+            brush_dyn_scrubber(
+                tokens,
                 &d.angle_label,
                 format!("{:.0}°", d.angle_deg),
                 d.angle_deg,
                 (-180.0, 180.0, 1.0),
-                104.0,
+                0.0,
                 ("angle_deg", 1.0),
             ),
+        ]
+        .spacing(4),
+        row![
             brush_dyn_scrubber(
                 tokens,
                 &d.roundness_label,
                 format!("{:.0}%", d.roundness_pct),
                 d.roundness_pct,
                 (10.0, 100.0, 1.0),
-                104.0,
+                0.0,
                 ("roundness", 100.0),
+            ),
+            brush_dyn_scrubber(
+                tokens,
+                &d.roundness_jitter_label,
+                format!("{:.0}%", d.roundness_jitter),
+                d.roundness_jitter,
+                (0.0, 100.0, 1.0),
+                0.0,
+                ("roundness_jitter", 1.0),
             ),
         ]
         .spacing(4),
@@ -1666,7 +1704,7 @@ fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) ->
                 format!("{:.0}%", d.size_jitter),
                 d.size_jitter,
                 (0.0, 100.0, 1.0),
-                104.0,
+                0.0,
                 ("size_jitter", 1.0),
             ),
             brush_dyn_scrubber(
@@ -1675,19 +1713,40 @@ fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) ->
                 format!("{:.0}%", d.opacity_jitter),
                 d.opacity_jitter,
                 (0.0, 100.0, 1.0),
-                104.0,
+                0.0,
                 ("opacity_jitter", 1.0),
+            ),
+        ]
+        .spacing(4),
+        row![
+            brush_dyn_scrubber(
+                tokens,
+                &d.angle_jitter_label,
+                format!("{:.0}%", d.angle_jitter),
+                d.angle_jitter,
+                (0.0, 100.0, 1.0),
+                0.0,
+                ("angle_jitter", 1.0),
+            ),
+            brush_dyn_scrubber(
+                tokens,
+                &d.hue_jitter_label,
+                format!("{:.0}%", d.hue_jitter),
+                d.hue_jitter,
+                (0.0, 100.0, 1.0),
+                0.0,
+                ("hue_jitter", 1.0),
             ),
         ]
         .spacing(4),
         row![brush_dyn_scrubber(
             tokens,
-            &d.angle_jitter_label,
-            format!("{:.0}%", d.angle_jitter),
-            d.angle_jitter,
+            &d.fg_bg_jitter_label,
+            format!("{:.0}%", d.fg_bg_jitter),
+            d.fg_bg_jitter,
             (0.0, 100.0, 1.0),
-            104.0,
-            ("angle_jitter", 1.0),
+            0.0,
+            ("fg_bg_jitter", 1.0),
         ),]
         .spacing(4),
     ]

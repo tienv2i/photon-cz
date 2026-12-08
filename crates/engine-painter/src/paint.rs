@@ -167,12 +167,24 @@ pub struct BrushParams {
     pub roundness: f32,
     #[serde(default)]
     pub scatter: f32,
+    #[serde(default = "default_scatter_count")]
+    pub scatter_count: u8,
     #[serde(default)]
     pub size_jitter: f32,
     #[serde(default)]
     pub opacity_jitter: f32,
     #[serde(default)]
     pub angle_jitter: f32,
+    #[serde(default)]
+    pub roundness_jitter: f32,
+    #[serde(default)]
+    pub follow_direction: bool,
+    #[serde(default)]
+    pub hue_jitter: f32,
+    #[serde(default)]
+    pub fg_bg_jitter: f32,
+    #[serde(default = "default_bg_color")]
+    pub bg_color: Rgba8,
     #[serde(default)]
     pub smoothing: f32,
     #[serde(default = "default_catch_up")]
@@ -183,6 +195,14 @@ pub struct BrushParams {
 
 fn default_roundness() -> f32 {
     1.0
+}
+
+fn default_scatter_count() -> u8 {
+    1
+}
+
+fn default_bg_color() -> Rgba8 {
+    Rgba8::rgb(255, 255, 255)
 }
 
 fn default_catch_up() -> bool {
@@ -208,9 +228,15 @@ impl Default for BrushParams {
             angle_deg: 0.0,
             roundness: 1.0,
             scatter: 0.0,
+            scatter_count: 1,
             size_jitter: 0.0,
             opacity_jitter: 0.0,
             angle_jitter: 0.0,
+            roundness_jitter: 0.0,
+            follow_direction: false,
+            hue_jitter: 0.0,
+            fg_bg_jitter: 0.0,
+            bg_color: Rgba8::rgb(255, 255, 255),
             smoothing: 0.0,
             catch_up: true,
             seed: DEFAULT_BRUSH_SEED,
@@ -233,9 +259,19 @@ impl BrushParams {
             angle_deg: if self.angle_deg.is_finite() { crate::doc::normalize_deg(self.angle_deg) } else { 0.0 },
             roundness: if self.roundness.is_finite() { self.roundness.clamp(0.1, 1.0) } else { 1.0 },
             scatter: if self.scatter.is_finite() { self.scatter.clamp(0.0, 100.0) } else { 0.0 },
+            scatter_count: self.scatter_count.clamp(1, 16),
             size_jitter: if self.size_jitter.is_finite() { self.size_jitter.clamp(0.0, 100.0) } else { 0.0 },
             opacity_jitter: if self.opacity_jitter.is_finite() { self.opacity_jitter.clamp(0.0, 100.0) } else { 0.0 },
             angle_jitter: if self.angle_jitter.is_finite() { self.angle_jitter.clamp(0.0, 100.0) } else { 0.0 },
+            roundness_jitter: if self.roundness_jitter.is_finite() {
+                self.roundness_jitter.clamp(0.0, 100.0)
+            } else {
+                0.0
+            },
+            follow_direction: self.follow_direction,
+            hue_jitter: if self.hue_jitter.is_finite() { self.hue_jitter.clamp(0.0, 100.0) } else { 0.0 },
+            fg_bg_jitter: if self.fg_bg_jitter.is_finite() { self.fg_bg_jitter.clamp(0.0, 100.0) } else { 0.0 },
+            bg_color: self.bg_color,
             smoothing: if self.smoothing.is_finite() { self.smoothing.clamp(0.0, 100.0) } else { 0.0 },
             catch_up: self.catch_up,
             seed: self.seed,
@@ -515,6 +551,7 @@ pub struct ActiveStrokeSession {
     stabilizer: StrokeStabilizer,
     walker: DabWalker,
     rng: BrushRng,
+    last_dab_pos: Option<[f64; 2]>,
     coverage: CoverageBuffer,
     pre_tiles: BTreeMap<(i32, i32), Option<Arc<Vec<u8>>>>,
     pub dab_count: u64,
@@ -530,7 +567,17 @@ impl ActiveStrokeSession {
         doc_size: PixelSize,
         selection: Option<SelectionMask>,
     ) -> Self {
-        let params = params.clamped();
+        let mut params = params.clamped();
+        let mut rng = BrushRng::new(params.seed);
+        if !params.erase && (params.fg_bg_jitter > 0.0 || params.hue_jitter > 0.0) {
+            params.color = apply_stroke_color_dynamics(
+                params.color,
+                params.bg_color,
+                params.fg_bg_jitter,
+                params.hue_jitter,
+                &mut rng,
+            );
+        }
         let step = (f64::from(params.size) * f64::from(params.spacing)).max(0.5);
         Self {
             doc_id,
@@ -544,7 +591,8 @@ impl ActiveStrokeSession {
             selection,
             stabilizer: StrokeStabilizer::new(params.smoothing, params.catch_up),
             walker: DabWalker::new(step),
-            rng: BrushRng::new(params.seed),
+            rng,
+            last_dab_pos: None,
             coverage: CoverageBuffer::default(),
             pre_tiles: BTreeMap::new(),
             dab_count: 0,
@@ -619,48 +667,70 @@ impl ActiveStrokeSession {
     }
 
     fn stamp_with_dynamics_and_symmetry(&mut self, pt: StrokePoint) -> PixelRect {
-        let press_scale = if pt.pressure_present { 0.25 + 0.75 * pt.pressure.clamp(0.0, 1.0) } else { 1.0 };
-        let size_jit = if self.params.size_jitter > 0.0 {
-            1.0 - (self.params.size_jitter / 100.0) * self.rng.next_f32()
+        let dir_deg = if self.params.follow_direction
+            && let Some([px, py]) = self.last_dab_pos
+        {
+            let dx = pt.x - px;
+            let dy = pt.y - py;
+            if dx * dx + dy * dy > 1e-4 { (dy.atan2(dx) as f32).to_degrees() } else { 0.0 }
         } else {
-            1.0
+            0.0
         };
-        let op_jit = if self.params.opacity_jitter > 0.0 {
-            1.0 - (self.params.opacity_jitter / 100.0) * self.rng.next_f32()
-        } else {
-            1.0
-        };
-        let angle_deg = if self.params.angle_jitter > 0.0 {
-            self.params.angle_deg + (self.params.angle_jitter / 100.0) * (self.rng.next_f32() * 360.0 - 180.0)
-        } else {
-            self.params.angle_deg
-        };
-        let (sx, sy) = if self.params.scatter > 0.0 {
-            let max_r = f64::from(self.params.size) * f64::from(self.params.scatter / 100.0);
-            let theta = f64::from(self.rng.next_f32()) * std::f64::consts::TAU;
-            let dist = f64::from(self.rng.next_f32()) * max_r;
-            (pt.x + dist * theta.cos(), pt.y + dist * theta.sin())
-        } else {
-            (pt.x, pt.y)
-        };
+        self.last_dab_pos = Some([pt.x, pt.y]);
 
-        let radius = (self.params.size * 0.5 * press_scale * size_jit).max(0.5);
-        let flow = (self.params.flow * op_jit).clamp(0.01, 1.0);
-        let instances = transform_dab(self.symmetry_mode, self.symmetry_center, sx, sy, angle_deg);
+        let press_scale = if pt.pressure_present { 0.25 + 0.75 * pt.pressure.clamp(0.0, 1.0) } else { 1.0 };
+        let count = self.params.scatter_count.clamp(1, 16);
         let mut rect = PixelRect::EMPTY;
-        for inst in instances {
-            self.dab_count = self.dab_count.saturating_add(1);
-            let stamp = DabStamp {
-                x: inst.x,
-                y: inst.y,
-                radius,
-                roundness: self.params.roundness,
-                angle_rad: inst.angle_deg.to_radians(),
-                hardness: self.params.hardness,
-                flow,
-                tip_shape: self.params.tip_shape,
+
+        for _ in 0..count {
+            let size_jit = if self.params.size_jitter > 0.0 {
+                1.0 - (self.params.size_jitter / 100.0) * self.rng.next_f32()
+            } else {
+                1.0
             };
-            rect = rect.union(&self.coverage.accumulate_stamp(stamp, self.doc_size));
+            let op_jit = if self.params.opacity_jitter > 0.0 {
+                1.0 - (self.params.opacity_jitter / 100.0) * self.rng.next_f32()
+            } else {
+                1.0
+            };
+            let round_jit = if self.params.roundness_jitter > 0.0 {
+                (1.0 - (self.params.roundness_jitter / 100.0) * self.rng.next_f32()).max(0.1)
+            } else {
+                1.0
+            };
+            let base_angle = self.params.angle_deg + dir_deg;
+            let angle_deg = if self.params.angle_jitter > 0.0 {
+                base_angle + (self.params.angle_jitter / 100.0) * (self.rng.next_f32() * 360.0 - 180.0)
+            } else {
+                base_angle
+            };
+            let (sx, sy) = if self.params.scatter > 0.0 {
+                let max_r = f64::from(self.params.size) * f64::from(self.params.scatter / 100.0);
+                let theta = f64::from(self.rng.next_f32()) * std::f64::consts::TAU;
+                let dist = f64::from(self.rng.next_f32()) * max_r;
+                (pt.x + dist * theta.cos(), pt.y + dist * theta.sin())
+            } else {
+                (pt.x, pt.y)
+            };
+
+            let radius = (self.params.size * 0.5 * press_scale * size_jit).max(0.5);
+            let roundness = (self.params.roundness * round_jit).clamp(0.1, 1.0);
+            let flow = (self.params.flow * op_jit).clamp(0.01, 1.0);
+            let instances = transform_dab(self.symmetry_mode, self.symmetry_center, sx, sy, angle_deg);
+            for inst in instances {
+                self.dab_count = self.dab_count.saturating_add(1);
+                let stamp = DabStamp {
+                    x: inst.x,
+                    y: inst.y,
+                    radius,
+                    roundness,
+                    angle_rad: inst.angle_deg.to_radians(),
+                    hardness: self.params.hardness,
+                    flow,
+                    tip_shape: self.params.tip_shape,
+                };
+                rect = rect.union(&self.coverage.accumulate_stamp(stamp, self.doc_size));
+            }
         }
         rect
     }
@@ -796,6 +866,57 @@ fn composite_single_tile(
         target.set_tile(tx, ty, Some(Arc::new(tile_buf)));
         target.prune_if_empty(tx, ty);
     }
+}
+
+/// Mixes `fg` toward `bg` by `fg_bg_jitter` and applies a random hue shift by `hue_jitter`.
+fn apply_stroke_color_dynamics(fg: Rgba8, bg: Rgba8, fg_bg_jitter: f32, hue_jitter: f32, rng: &mut BrushRng) -> Rgba8 {
+    let mut r = f32::from(fg.r) / 255.0;
+    let mut g = f32::from(fg.g) / 255.0;
+    let mut b = f32::from(fg.b) / 255.0;
+    if fg_bg_jitter > 0.0 {
+        let t = (fg_bg_jitter / 100.0) * rng.next_f32();
+        r += (f32::from(bg.r) / 255.0 - r) * t;
+        g += (f32::from(bg.g) / 255.0 - g) * t;
+        b += (f32::from(bg.b) / 255.0 - b) * t;
+    }
+    if hue_jitter > 0.0 {
+        let shift_deg = (hue_jitter / 100.0) * (rng.next_f32() * 360.0 - 180.0);
+        let max_c = r.max(g).max(b);
+        let min_c = r.min(g).min(b);
+        let d = max_c - min_c;
+        if d > 1e-4 {
+            let mut h = if (max_c - r).abs() < 1e-5 {
+                60.0 * (((g - b) / d) % 6.0)
+            } else if (max_c - g).abs() < 1e-5 {
+                60.0 * (((b - r) / d) + 2.0)
+            } else {
+                60.0 * (((r - g) / d) + 4.0)
+            };
+            h = (h + shift_deg).rem_euclid(360.0);
+            let s = d / max_c;
+            let v = max_c;
+            let c = v * s;
+            let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+            let m = v - c;
+            let (rr, gg, bb) = match (h / 60.0) as i32 {
+                0 => (c, x, 0.0),
+                1 => (x, c, 0.0),
+                2 => (0.0, c, x),
+                3 => (0.0, x, c),
+                4 => (x, 0.0, c),
+                _ => (c, 0.0, x),
+            };
+            r = rr + m;
+            g = gg + m;
+            b = bb + m;
+        }
+    }
+    Rgba8::rgba(
+        (r * 255.0).round().clamp(0.0, 255.0) as u8,
+        (g * 255.0).round().clamp(0.0, 255.0) as u8,
+        (b * 255.0).round().clamp(0.0, 255.0) as u8,
+        fg.a,
+    )
 }
 
 /// Porter-Duff Destination-Over (`Behind` brush mode): paints source strictly behind existing alpha.

@@ -29,13 +29,6 @@ impl PainterApp {
         if self.snapshot.new_doc_dialog.is_some() {
             if let keyboard::Key::Named(named) = key {
                 match named {
-                    keyboard::key::Named::F5 => {
-                        self.exec(
-                            "key.f5.brushes",
-                            CommandInvocation::new("painter.panel.focus", serde_json::json!({ "panel": "brushes" })),
-                        );
-                        return Task::none();
-                    }
                     keyboard::key::Named::Escape => {
                         self.exec(
                             "new_doc.esc",
@@ -56,13 +49,6 @@ impl PainterApp {
         if self.renaming_layer.is_some() {
             if let keyboard::Key::Named(named) = key {
                 match named {
-                    keyboard::key::Named::F5 => {
-                        self.exec(
-                            "key.f5.brushes",
-                            CommandInvocation::new("painter.panel.focus", serde_json::json!({ "panel": "brushes" })),
-                        );
-                        return Task::none();
-                    }
                     keyboard::key::Named::Escape => {
                         self.renaming_layer = None;
                         self.refresh_snapshot();
@@ -78,13 +64,6 @@ impl PainterApp {
         if self.snapshot.inline_text.is_some() {
             if let keyboard::Key::Named(named) = key {
                 match named {
-                    keyboard::key::Named::F5 => {
-                        self.exec(
-                            "key.f5.brushes",
-                            CommandInvocation::new("painter.panel.focus", serde_json::json!({ "panel": "brushes" })),
-                        );
-                        return Task::none();
-                    }
                     keyboard::key::Named::Escape => {
                         self.exec(
                             "inline_text.esc",
@@ -108,7 +87,10 @@ impl PainterApp {
                 keyboard::key::Named::F5 => {
                     self.exec(
                         "key.f5.brushes",
-                        CommandInvocation::new("painter.panel.focus", serde_json::json!({ "panel": "brushes" })),
+                        CommandInvocation::new(
+                            "painter.view.toggleSidebarFlyout",
+                            serde_json::json!({ "id": "brushes" }),
+                        ),
                     );
                     return Task::none();
                 }

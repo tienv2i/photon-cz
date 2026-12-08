@@ -8,7 +8,7 @@
 
 - **Tokens (`crates/engine-ui/src/tokens.rs`)**: All colors (`Dark`/`Light`/`HighContrast`) and geometry (`radius_sm`/`radius_md`, `border_width`, `button_padding`, `panel_padding`, `input_padding`, `chip_padding`, `font_size_*`) come strictly from `DesignTokens`. Keep soft `DesignTokens` radii (do not force `0 px` flat).
 - **Icons (`crates/engine-ui/src/lib.rs`, `crates/ui-kit/src/icons.rs`)**: 100% vector via `IconId` + `IconPrimitive` (`4×4` SSAA raster cache in `iced`, GPU painter in `egui`). Zero raw ASCII/Unicode symbols (`"X"`, `"[]"`, `"_"`, `"•"`, `"‹"`).
-- **i18n (`crates/engine-ui/src/i18n.rs`)**: Static embedded catalog (`En`, `Vi`), `0 ms` startup I/O. Every key must have non-empty `En` + `Vi` strings (enforced by unit tests). Zero hardcoded UI strings in `L5`/`L6`.
+- **i18n (`crates/engine-ui/src/i18n.rs`, `crates/engine-painter/src/i18n.rs`)**: Static embedded catalog (`En`, `Vi`), `0 ms` startup I/O. Every key must have non-empty `En` + `Vi` strings AND every `tr("...")` call in `L5`/`L6` must resolve (never leak raw key strings). Zero hardcoded English strings in dropdowns/tooltips/buttons. Controls must fit `Vi` translations without clipping (`Length::Fill` in panels, sized widths on toolbars).
 - **Shared Chrome (`L4`/`L5`)**:
   - `Seamless IDE`: single `1 px` hairline divider between adjacent regions; never stack double borders.
   - `System Font Scale & CSD`: `ui-kit::desktop` auto-scales Wayland fonts and enables `window_titlebar` (`36 px`, 8-edge resize) on GNOME Wayland only; native SSD elsewhere.

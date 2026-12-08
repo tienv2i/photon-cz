@@ -394,7 +394,14 @@ impl PainterSnapshot {
         let splash = build_splash_spec(&docs, &ws, &tr);
         let new_doc_dialog = build_new_doc_dialog_spec(&docs, &tr);
         let ui_dialog = DialogViewModel::from_active(&ui);
-        let options_bar = build_options_bar(&ws, &retouch, active_doc.as_ref(), &docs.fonts.active_family, &tr);
+        let options_bar = build_options_bar(
+            &ws,
+            &retouch,
+            active_doc.as_ref(),
+            &docs.fonts.active_family,
+            docs.right_flyout.as_deref(),
+            &tr,
+        );
         let clone_source_uv = if doc_visible && ws.active_tool == PainterTool::CloneStamp {
             match (active_doc.as_ref(), retouch.clone_source) {
                 (Some(d), Some([sx, sy])) => Some([sx / (d.width.max(1) as f32), sy / (d.height.max(1) as f32)]),

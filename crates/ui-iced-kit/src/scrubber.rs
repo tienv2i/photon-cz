@@ -51,6 +51,7 @@ impl<'a, Message: 'a> CompactScrubber<'a, Message> {
     ) -> Self {
         let lbl_col = if enabled { tokens.text_muted } else { Color { a: 0.45, ..tokens.text_muted } };
         let val_col = if enabled { tokens.text } else { Color { a: 0.55, ..tokens.text_muted } };
+        let w_len = if width > 0.0 { Length::Fixed(width) } else { Length::Fill };
         let content: Element<'a, Message> = container(
             row![
                 text(label.into()).size(11.0).color(lbl_col).wrapping(text::Wrapping::None),
@@ -62,7 +63,7 @@ impl<'a, Message: 'a> CompactScrubber<'a, Message> {
             .width(Length::Fill)
             .height(Length::Fill),
         )
-        .width(Length::Fixed(width))
+        .width(w_len)
         .height(Length::Fixed(24.0))
         .padding([0, 7])
         .clip(true)
@@ -106,13 +107,15 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for CompactScrubber
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Fixed(self.width), Length::Fixed(24.0))
+        let w = if self.width > 0.0 { Length::Fixed(self.width) } else { Length::Fill };
+        Size::new(w, Length::Fixed(24.0))
     }
 
     fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
-        let fixed = limits.width(self.width).height(24.0);
+        let w = if self.width > 0.0 { self.width } else { limits.max().width.max(72.0) };
+        let fixed = limits.width(w).height(24.0);
         let child = self.content.as_widget_mut().layout(&mut tree.children[0], renderer, &fixed);
-        layout::Node::with_children(Size::new(self.width, 24.0), vec![child])
+        layout::Node::with_children(Size::new(w, 24.0), vec![child])
     }
 
     fn update(
@@ -148,7 +151,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for CompactScrubber
                 if state.dragging {
                     let dx = position.x - state.drag_start_x;
                     let span = self.max - self.min;
-                    let drag_px = (self.width * 1.4).max(120.0);
+                    let drag_px = (bounds.width * 1.4).max(120.0);
                     let next = self.quantize(state.drag_start_val + (dx / drag_px) * span);
                     if (next - self.value).abs() >= self.step * 0.5 {
                         shell.publish((self.on_change)(next));

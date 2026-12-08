@@ -69,6 +69,13 @@
   - 100% Top Menu Bar parity + EN/VI i18n.
 - **DoD**: `cargo xtask ci` green → **Commit Wave 3**.
 
+## Wave 3.5 — i18n Audit Fix & `photon-painter` Brush Toolbar/Dynamics Parity (`L2`, `L4`–`L6`)
+
+- **Fix all i18n bugs**: add missing `painter.symmetry.radial`, localize all `BrushBlendMode` & `BrushTipShape` dropdown options + Zoom `Fit` + Reset Center tooltip; support `Length::Fill` in `CompactScrubber` and widen toolbar scrubbers so `Vi` labels never clip; add unit test verifying all `tr(...)` keys resolve in `En` + `Vi`.
+- **Toolbar & Preset parity**: add `Eraser Mode (E)` toggle and `Radial Segments N (2..16)` scrubber on Brush Options Bar; add `painter.brushes.duplicate` command + UI button.
+- **Engine Dynamics parity**: add `follow_direction`, `roundness_jitter`, `scatter_count` (`1..16`), `hue_jitter`, `fg_bg_jitter` to `BrushParams`, `PainterState`, `BrushPreset`, `ActiveStrokeSession`, and Brushes panel.
+- **DoD**: `cargo xtask ci` green + live CLI screenshots verified in both `En` and `Vi` → **Commit Wave 3.5**.
+
 ## Wave 4 — ToolRail Flyouts, Swatches & i18n Cleanup (`L4`–`L6`)
 
 - Activate `ToolSlotSpec.group_items` flyouts (corner triangle indicator + right-click/long-press flyout popover for Marquee, Lasso, Blur/Sharpen/Smudge, Dodge/Burn/Sponge, Brush/Eraser).

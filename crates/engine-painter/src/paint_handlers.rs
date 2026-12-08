@@ -104,12 +104,24 @@ fn resolve_brush_params(ws: &mut PainterState, args: &Value) -> BrushParams {
             .map_or(ws.brush_angle_deg, |v| v as f32),
         roundness: args.get("roundness").and_then(Value::as_f64).map_or(ws.brush_roundness, |v| v as f32),
         scatter: args.get("scatter").and_then(Value::as_f64).map_or(ws.brush_scatter, |v| v as f32),
+        scatter_count: args
+            .get("scatter_count")
+            .and_then(Value::as_u64)
+            .map_or(ws.brush_scatter_count, |v| v.clamp(1, 16) as u8),
         size_jitter: args.get("size_jitter").and_then(Value::as_f64).map_or(ws.brush_size_jitter, |v| v as f32),
         opacity_jitter: args
             .get("opacity_jitter")
             .and_then(Value::as_f64)
             .map_or(ws.brush_opacity_jitter, |v| v as f32),
         angle_jitter: args.get("angle_jitter").and_then(Value::as_f64).map_or(ws.brush_angle_jitter, |v| v as f32),
+        roundness_jitter: args
+            .get("roundness_jitter")
+            .and_then(Value::as_f64)
+            .map_or(ws.brush_roundness_jitter, |v| v as f32),
+        follow_direction: args.get("follow_direction").and_then(Value::as_bool).unwrap_or(ws.brush_follow_direction),
+        hue_jitter: args.get("hue_jitter").and_then(Value::as_f64).map_or(ws.brush_hue_jitter, |v| v as f32),
+        fg_bg_jitter: args.get("fg_bg_jitter").and_then(Value::as_f64).map_or(ws.brush_fg_bg_jitter, |v| v as f32),
+        bg_color: args.get("bg_color").and_then(parse_rgba).unwrap_or(ws.bg_color),
         smoothing: args.get("smoothing").and_then(Value::as_f64).map_or(ws.brush_smoothing, |v| v as f32),
         catch_up: args.get("catch_up").and_then(Value::as_bool).unwrap_or(ws.brush_catch_up),
         seed,
@@ -429,6 +441,48 @@ pub fn handle_tool_eyedrop(session: &mut Session, args: &Value) -> Result<Value>
     }))
 }
 
+fn apply_brush_dynamics_args(ws: &mut PainterState, args: &Value) {
+    if let Some(smoothing) = args.get("smoothing").and_then(Value::as_f64) {
+        ws.brush_smoothing = (smoothing as f32).clamp(0.0, 100.0);
+    }
+    if let Some(catch_up) = args.get("catch_up").and_then(Value::as_bool) {
+        ws.brush_catch_up = catch_up;
+    }
+    if let Some(angle) = args.get("angle_deg").or_else(|| args.get("angle")).and_then(Value::as_f64) {
+        ws.brush_angle_deg = crate::doc::normalize_deg(angle as f32);
+    }
+    if let Some(roundness) = args.get("roundness").and_then(Value::as_f64) {
+        ws.brush_roundness = (roundness as f32).clamp(0.1, 1.0);
+    }
+    if let Some(scatter) = args.get("scatter").and_then(Value::as_f64) {
+        ws.brush_scatter = (scatter as f32).clamp(0.0, 100.0);
+    }
+    if let Some(count) = args.get("scatter_count").and_then(Value::as_f64) {
+        ws.brush_scatter_count = (count.round() as u8).clamp(1, 16);
+    }
+    if let Some(size_jitter) = args.get("size_jitter").and_then(Value::as_f64) {
+        ws.brush_size_jitter = (size_jitter as f32).clamp(0.0, 100.0);
+    }
+    if let Some(opacity_jitter) = args.get("opacity_jitter").and_then(Value::as_f64) {
+        ws.brush_opacity_jitter = (opacity_jitter as f32).clamp(0.0, 100.0);
+    }
+    if let Some(angle_jitter) = args.get("angle_jitter").and_then(Value::as_f64) {
+        ws.brush_angle_jitter = (angle_jitter as f32).clamp(0.0, 100.0);
+    }
+    if let Some(round_jitter) = args.get("roundness_jitter").and_then(Value::as_f64) {
+        ws.brush_roundness_jitter = (round_jitter as f32).clamp(0.0, 100.0);
+    }
+    if let Some(follow) = args.get("follow_direction").and_then(Value::as_bool) {
+        ws.brush_follow_direction = follow;
+    }
+    if let Some(hue_j) = args.get("hue_jitter").and_then(Value::as_f64) {
+        ws.brush_hue_jitter = (hue_j as f32).clamp(0.0, 100.0);
+    }
+    if let Some(fg_bg_j) = args.get("fg_bg_jitter").and_then(Value::as_f64) {
+        ws.brush_fg_bg_jitter = (fg_bg_j as f32).clamp(0.0, 100.0);
+    }
+}
+
 pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
     let ws = session.slot_mut::<PainterState>()?;
     if let Some(size) = args.get("size").and_then(Value::as_f64) {
@@ -470,30 +524,7 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
         ws.brush_blend_mode = BrushBlendMode::from_id(raw_mode)
             .ok_or_else(|| invalid("painter.brush.set", format!("unknown blend_mode `{raw_mode}`")))?;
     }
-    if let Some(smoothing) = args.get("smoothing").and_then(Value::as_f64) {
-        ws.brush_smoothing = (smoothing as f32).clamp(0.0, 100.0);
-    }
-    if let Some(catch_up) = args.get("catch_up").and_then(Value::as_bool) {
-        ws.brush_catch_up = catch_up;
-    }
-    if let Some(angle) = args.get("angle_deg").or_else(|| args.get("angle")).and_then(Value::as_f64) {
-        ws.brush_angle_deg = crate::doc::normalize_deg(angle as f32);
-    }
-    if let Some(roundness) = args.get("roundness").and_then(Value::as_f64) {
-        ws.brush_roundness = (roundness as f32).clamp(0.1, 1.0);
-    }
-    if let Some(scatter) = args.get("scatter").and_then(Value::as_f64) {
-        ws.brush_scatter = (scatter as f32).clamp(0.0, 100.0);
-    }
-    if let Some(size_jitter) = args.get("size_jitter").and_then(Value::as_f64) {
-        ws.brush_size_jitter = (size_jitter as f32).clamp(0.0, 100.0);
-    }
-    if let Some(opacity_jitter) = args.get("opacity_jitter").and_then(Value::as_f64) {
-        ws.brush_opacity_jitter = (opacity_jitter as f32).clamp(0.0, 100.0);
-    }
-    if let Some(angle_jitter) = args.get("angle_jitter").and_then(Value::as_f64) {
-        ws.brush_angle_jitter = (angle_jitter as f32).clamp(0.0, 100.0);
-    }
+    apply_brush_dynamics_args(ws, args);
     if let Some(fg) = args.get("color").and_then(parse_rgba) {
         ws.fg_color = fg;
     }
@@ -710,13 +741,51 @@ pub fn handle_brushes_add(session: &mut Session, args: &Value) -> Result<Value> 
         smoothing: ws.brush_smoothing,
         catch_up: ws.brush_catch_up,
         scatter: ws.brush_scatter,
+        scatter_count: ws.brush_scatter_count,
         size_jitter: ws.brush_size_jitter,
         opacity_jitter: ws.brush_opacity_jitter,
         angle_jitter: ws.brush_angle_jitter,
+        roundness_jitter: ws.brush_roundness_jitter,
+        follow_direction: ws.brush_follow_direction,
+        hue_jitter: ws.brush_hue_jitter,
+        fg_bg_jitter: ws.brush_fg_bg_jitter,
         builtin: false,
     };
     ws.brush_presets.push(preset);
     ws.active_brush_preset_id = Some(id.clone());
+    Ok(json!({ "id": id, "name": name }))
+}
+
+pub fn handle_brushes_duplicate(session: &mut Session, args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    let src_id = args
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| ws.active_brush_preset_id.clone())
+        .or_else(|| ws.brush_presets.first().map(|p| p.id.clone()))
+        .ok_or_else(|| EngineError::Failed("no brush preset to duplicate".to_string()))?;
+    let src = ws
+        .brush_presets
+        .iter()
+        .find(|p| p.id == src_id)
+        .cloned()
+        .ok_or_else(|| EngineError::Failed(format!("brush preset `{src_id}` not found")))?;
+    let mut seq = ws.brush_presets.iter().filter(|p| !p.builtin).count() + 1;
+    let id = loop {
+        let cand = format!("custom_{seq}");
+        if ws.brush_presets.iter().all(|p| p.id != cand) {
+            break cand;
+        }
+        seq += 1;
+    };
+    let mut copy = src;
+    copy.id = id.clone();
+    copy.name = format!("{} Copy", copy.name);
+    copy.builtin = false;
+    let name = copy.name.clone();
+    copy.apply_to_state(ws, false);
+    ws.brush_presets.push(copy);
     Ok(json!({ "id": id, "name": name }))
 }
 

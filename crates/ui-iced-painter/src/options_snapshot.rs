@@ -15,6 +15,7 @@ pub(crate) fn build_options_bar(
     retouch: &RetouchState,
     doc: Option<&ActiveDocSummary>,
     active_font: &str,
+    right_flyout: Option<&str>,
     tr: &dyn Fn(&str) -> String,
 ) -> OptionsBarSpec {
     let has_doc = doc.is_some();
@@ -27,10 +28,10 @@ pub(crate) fn build_options_bar(
     let can_rasterize = doc.is_some_and(|d| d.can_rasterize);
     let zoom_label = match doc.and_then(|d| d.zoom_override) {
         Some(z) => format!("{:.0}%", z * 100.0),
-        None => "Fit".to_string(),
+        None => tr("painter.options.fit"),
     };
     let controls = match ws.active_tool {
-        PainterTool::Brush | PainterTool::Eraser => build_brush_options(ws, doc, tr),
+        PainterTool::Brush | PainterTool::Eraser => build_brush_options(ws, doc, right_flyout, tr),
         PainterTool::CloneStamp => build_clone_stamp_options(ws, retouch, tr),
         PainterTool::SpotHealing => build_spot_healing_options(ws, retouch, tr),
         PainterTool::Blur => build_blur_options(ws, retouch, tr),
@@ -175,7 +176,7 @@ fn build_zoom_options(
         OptionControlSpec::Divider,
         OptionControlSpec::Action {
             id: "zoom.fit".to_string(),
-            label: "Fit".to_string(),
+            label: tr("painter.menu.view.fit"),
             command_id: "painter.view.zoomReset".to_string(),
             params: json!({ "fit": true }),
             active: doc.is_some_and(|d| d.zoom_override.is_none()),
@@ -220,6 +221,7 @@ fn brush_scrubber(
 fn build_brush_options(
     ws: &PainterState,
     doc: Option<&ActiveDocSummary>,
+    right_flyout: Option<&str>,
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<OptionControlSpec> {
     let has_doc = doc.is_some();
@@ -230,12 +232,13 @@ fn build_brush_options(
         .clone()
         .unwrap_or_else(|| ws.brush_presets.first().map_or_else(String::new, |p| p.id.clone()));
 
+    let is_eraser = ws.active_tool == PainterTool::Eraser;
     let mut controls = vec![
         OptionControlSpec::Dropdown {
             id: "brush.preset".to_string(),
             selected: active_preset,
             options: preset_opts,
-            width: 118.0,
+            width: 122.0,
             command_id: "painter.brushes.select".to_string(),
             param_key: "id".to_string(),
             tooltip: tr("painter.panel.brushes"),
@@ -245,9 +248,18 @@ fn build_brush_options(
             id: "brush.settings".to_string(),
             icon: IconId::Settings,
             tooltip: tr("painter.panel.brushes"),
-            command_id: "painter.panel.focus".to_string(),
-            params: json!({ "panel": "brushes" }),
-            active: ws.active_flyout.as_deref() == Some("brushes"),
+            command_id: "painter.view.toggleSidebarFlyout".to_string(),
+            params: json!({ "id": "brushes" }),
+            active: right_flyout == Some("brushes"),
+            enabled: true,
+        },
+        OptionControlSpec::IconAction {
+            id: "brush.eraser_toggle".to_string(),
+            icon: IconId::Eraser,
+            tooltip: tr("painter.brush.eraser_mode"),
+            command_id: "painter.tool.select".to_string(),
+            params: json!({ "tool": if is_eraser { "brush" } else { "eraser" } }),
+            active: is_eraser,
             enabled: true,
         },
         OptionControlSpec::Divider,
@@ -257,28 +269,18 @@ fn build_brush_options(
         let mode_opts: Vec<(String, String)> = BrushBlendMode::ALL
             .iter()
             .map(|m| {
-                let lbl = match m {
-                    BrushBlendMode::Normal => "Normal",
-                    BrushBlendMode::Multiply => "Multiply",
-                    BrushBlendMode::Screen => "Screen",
-                    BrushBlendMode::Overlay => "Overlay",
-                    BrushBlendMode::Darken => "Darken",
-                    BrushBlendMode::Lighten => "Lighten",
-                    BrushBlendMode::SoftLight => "Soft Light",
-                    BrushBlendMode::Behind => "Behind",
-                    BrushBlendMode::Clear => "Clear",
-                };
-                (m.id().to_string(), lbl.to_string())
+                let key = format!("painter.brush.blend.{}", m.id());
+                (m.id().to_string(), tr(&key))
             })
             .collect();
         controls.push(OptionControlSpec::Dropdown {
             id: "brush.mode".to_string(),
             selected: ws.brush_blend_mode.id().to_string(),
             options: mode_opts,
-            width: 86.0,
+            width: 102.0,
             command_id: "painter.brush.set".to_string(),
             param_key: "blend_mode".to_string(),
-            tooltip: tr("painter.layers.blend_mode"),
+            tooltip: tr("painter.brush.blend_mode"),
             enabled: true,
         });
         controls.push(OptionControlSpec::Divider);
@@ -291,7 +293,7 @@ fn build_brush_options(
             format!("{:.0} px", ws.brush_size),
             ws.brush_size,
             (1.0, 1000.0, 1.0),
-            88.0,
+            92.0,
             "size",
         ),
         brush_scrubber(
@@ -300,7 +302,7 @@ fn build_brush_options(
             format!("{:.0}%", ws.brush_hardness),
             ws.brush_hardness,
             (0.0, 100.0, 1.0),
-            84.0,
+            92.0,
             "hardness",
         ),
         brush_scrubber(
@@ -309,7 +311,7 @@ fn build_brush_options(
             format!("{:.0}%", ws.brush_opacity),
             ws.brush_opacity,
             (0.0, 100.0, 1.0),
-            86.0,
+            98.0,
             "opacity",
         ),
         brush_scrubber(
@@ -318,7 +320,7 @@ fn build_brush_options(
             format!("{:.0}%", ws.brush_flow),
             ws.brush_flow,
             (1.0, 100.0, 1.0),
-            80.0,
+            106.0,
             "flow",
         ),
         brush_scrubber(
@@ -327,7 +329,7 @@ fn build_brush_options(
             format!("{:.0}%", ws.brush_smoothing),
             ws.brush_smoothing,
             (0.0, 100.0, 1.0),
-            92.0,
+            106.0,
             "smoothing",
         ),
         OptionControlSpec::Divider,
@@ -341,18 +343,34 @@ fn build_brush_options(
                 ("dual_axes".to_string(), tr("painter.symmetry.dual_axes")),
                 ("radial".to_string(), tr("painter.symmetry.radial")),
             ],
-            width: 92.0,
+            width: 102.0,
             command_id: "painter.symmetry.set".to_string(),
             param_key: "mode".to_string(),
             tooltip: tr("painter.options.symmetry"),
             enabled: has_doc,
         },
     ]);
+    if let SymmetryMode::Radial { segments } = sym {
+        controls.push(OptionControlSpec::Scrubber {
+            id: "brush.symmetry_segments".to_string(),
+            label: "N".to_string(),
+            value_text: format!("{segments}"),
+            value: f32::from(segments),
+            min: 2.0,
+            max: 16.0,
+            step: 1.0,
+            width: 56.0,
+            command_id: "painter.symmetry.set".to_string(),
+            param_key: "segments".to_string(),
+            tooltip: tr("painter.symmetry.radial"),
+            enabled: has_doc,
+        });
+    }
     if sym.is_active() {
         controls.push(OptionControlSpec::IconAction {
             id: "brush.symmetry_reset".to_string(),
             icon: IconId::ResetColors,
-            tooltip: tr("painter.options.symmetry"),
+            tooltip: tr("painter.symmetry.reset_center"),
             command_id: "painter.symmetry.set".to_string(),
             params: json!({ "reset_center": true }),
             active: false,

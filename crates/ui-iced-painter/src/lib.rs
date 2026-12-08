@@ -1176,4 +1176,53 @@ mod tests {
         app.modifiers = keyboard::Modifiers::empty();
         assert!(app.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).is_some_and(|z| z > 1.0));
     }
+
+    #[test]
+    fn snapshot_i18n_has_no_unresolved_keys_in_en_or_vi() {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
+        app.exec(
+            "test.new",
+            CommandInvocation::new("painter.doc.new", serde_json::json!({ "width": 64, "height": 64 })),
+        );
+        app.exec(
+            "test.sym",
+            CommandInvocation::new("painter.symmetry.set", serde_json::json!({ "mode": "radial", "segments": 6 })),
+        );
+
+        fn assert_no_raw_i18n(val: &serde_json::Value, locale: &str, path: &str) {
+            match val {
+                serde_json::Value::String(s) => {
+                    assert!(!s.starts_with("painter."), "unresolved i18n key at {path} ({locale}): {s}");
+                }
+                serde_json::Value::Array(arr) => {
+                    for (i, item) in arr.iter().enumerate() {
+                        assert_no_raw_i18n(item, locale, &format!("{path}[{i}]"));
+                    }
+                }
+                serde_json::Value::Object(map) => {
+                    for (k, v) in map {
+                        if matches!(k.as_str(), "command_id" | "dec_command" | "inc_command" | "id" | "param_key") {
+                            continue;
+                        }
+                        assert_no_raw_i18n(v, locale, &format!("{path}.{k}"));
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        for locale in ["en", "vi"] {
+            app.exec("test.locale", CommandInvocation::new("ui.locale.set", serde_json::json!({ "locale": locale })));
+            if let Ok(v) = serde_json::to_value(&app.snapshot.options_bar) {
+                assert_no_raw_i18n(&v, locale, "options_bar");
+            }
+            if let Ok(v) = serde_json::to_value(&app.snapshot.brushes_spec) {
+                assert_no_raw_i18n(&v, locale, "brushes_spec");
+            }
+            if let Ok(v) = serde_json::to_value(&app.snapshot.menu_bar) {
+                assert_no_raw_i18n(&v, locale, "menu_bar");
+            }
+        }
+    }
 }
