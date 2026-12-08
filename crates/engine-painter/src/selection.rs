@@ -1,6 +1,6 @@
 //! Sparse tile-backed 8-bit selection coverage mask & scanline polygon rasterizer (`L2`, zero GUI).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -215,6 +215,49 @@ impl SelectionMask {
         }
 
         Self { tiles, bounds: (!tight.is_empty()).then_some(tight) }
+    }
+
+    /// Translates this selection mask by `(dx, dy)` and clips to canvas `size`.
+    pub fn translated(&self, dx: i32, dy: i32, size: PixelSize) -> Self {
+        if self.is_empty() || size.width == 0 || size.height == 0 {
+            return Self::empty();
+        }
+        if dx == 0 && dy == 0 {
+            return self.clone();
+        }
+        let side = TILE_SIZE as i32;
+        let td_x = dx.div_euclid(side);
+        let td_y = dy.div_euclid(side);
+        let ox = dx.rem_euclid(side) as usize;
+        let oy = dy.rem_euclid(side) as usize;
+        let canvas = PixelRect::from_size(size);
+
+        let mut dst_coords = BTreeSet::new();
+        for &(tx, ty) in self.tiles.keys() {
+            for dy_t in 0..=usize::from(oy != 0) {
+                for dx_t in 0..=usize::from(ox != 0) {
+                    let dtx = tx + td_x + dx_t as i32;
+                    let dty = ty + td_y + dy_t as i32;
+                    let r = PixelRect::new(dtx * side, dty * side, (dtx + 1) * side, (dty + 1) * side);
+                    if !r.intersect(&canvas).is_empty() {
+                        dst_coords.insert((dtx, dty));
+                    }
+                }
+            }
+        }
+
+        let mut out = BTreeMap::new();
+        let mut tight = PixelRect::EMPTY;
+        for (dtx, dty) in dst_coords {
+            let mut buf = vec![0u8; MASK_TILE_LEN];
+            blit_shifted_sel_tile(&self.tiles, &mut buf, (dtx, dty), (td_x, td_y), (ox, oy));
+            let clipped = PixelRect::new(dtx * side, dty * side, (dtx + 1) * side, (dty + 1) * side).intersect(&canvas);
+            if let Some(tile_tight) = clip_sel_tile(&mut buf, dtx * side, dty * side, clipped) {
+                tight = tight.union(&tile_tight);
+                out.insert((dtx, dty), Arc::new(buf));
+            }
+        }
+        Self { tiles: out, bounds: (!tight.is_empty()).then_some(tight) }
     }
 
     /// Builds a coverage mask from normalized `0.0..=1.0` row-major canvas values (`size`).
@@ -463,6 +506,73 @@ fn combine_masks(a: &SelectionMask, b: &SelectionMask, size: PixelSize, subtract
         }
     }
     SelectionMask { tiles, bounds: (!tight.is_empty()).then_some(tight) }
+}
+
+fn blit_shifted_sel_tile(
+    tiles: &BTreeMap<(i32, i32), Arc<Vec<u8>>>,
+    dst: &mut [u8],
+    dst_tile: (i32, i32),
+    tile_delta: (i32, i32),
+    sub_off: (usize, usize),
+) {
+    let (dtx, dty) = dst_tile;
+    let (td_x, td_y) = tile_delta;
+    let (ox, oy) = sub_off;
+    let x_quads: [(i32, usize, usize, usize); 2] =
+        [(dtx - td_x - 1, TILE_SIZE - ox, 0, ox), (dtx - td_x, 0, ox, TILE_SIZE - ox)];
+    let y_quads: [(i32, usize, usize, usize); 2] =
+        [(dty - td_y - 1, TILE_SIZE - oy, 0, oy), (dty - td_y, 0, oy, TILE_SIZE - oy)];
+    for &(stx, sx, dx, w) in &x_quads {
+        if w == 0 {
+            continue;
+        }
+        for &(sty, sy, dy, h) in &y_quads {
+            if h == 0 {
+                continue;
+            }
+            let Some(st) = tiles.get(&(stx, sty)) else {
+                continue;
+            };
+            for r in 0..h {
+                let s_off = (sy + r) * TILE_SIZE + sx;
+                let d_off = (dy + r) * TILE_SIZE + dx;
+                dst[d_off..d_off + w].copy_from_slice(&st[s_off..s_off + w]);
+            }
+        }
+    }
+}
+
+fn clip_sel_tile(buf: &mut [u8], tile_left: i32, tile_top: i32, clip: PixelRect) -> Option<PixelRect> {
+    let side = TILE_SIZE as i32;
+    let ix0 = (clip.x0 - tile_left).clamp(0, side) as usize;
+    let iy0 = (clip.y0 - tile_top).clamp(0, side) as usize;
+    let ix1 = (clip.x1 - tile_left).clamp(0, side) as usize;
+    let iy1 = (clip.y1 - tile_top).clamp(0, side) as usize;
+    let mut tight = PixelRect::EMPTY;
+    for ly in 0..TILE_SIZE {
+        let row_off = ly * TILE_SIZE;
+        if ly < iy0 || ly >= iy1 {
+            buf[row_off..row_off + TILE_SIZE].fill(0);
+            continue;
+        }
+        if ix0 > 0 {
+            buf[row_off..row_off + ix0].fill(0);
+        }
+        if ix1 < TILE_SIZE {
+            buf[row_off + ix1..row_off + TILE_SIZE].fill(0);
+        }
+        let row = &buf[row_off + ix0..row_off + ix1];
+        if let (Some(a), Some(b)) = (row.iter().position(|&v| v > 0), row.iter().rposition(|&v| v > 0)) {
+            let wy = tile_top + ly as i32;
+            tight = tight.union(&PixelRect::new(
+                tile_left + (ix0 + a) as i32,
+                wy,
+                tile_left + (ix0 + b) as i32 + 1,
+                wy + 1,
+            ));
+        }
+    }
+    (!tight.is_empty()).then_some(tight)
 }
 
 fn ellipse_pixel_coverage(wx: i32, wy: i32, cx: f64, cy: f64, inv_rx: f64, inv_ry: f64) -> u8 {

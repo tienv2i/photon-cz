@@ -154,6 +154,22 @@ impl PainterApp {
                     self.exec("key.f7", CommandInvocation::new("painter.view.toggleSidebar", serde_json::json!({})));
                     return Task::none();
                 }
+                keyboard::key::Named::ArrowUp
+                | keyboard::key::Named::ArrowDown
+                | keyboard::key::Named::ArrowLeft
+                | keyboard::key::Named::ArrowRight
+                    if !self.snapshot.splash_open && self.snapshot.active_doc.is_some() =>
+                {
+                    let (ux, uy) = match named {
+                        keyboard::key::Named::ArrowLeft => (-1.0, 0.0),
+                        keyboard::key::Named::ArrowRight => (1.0, 0.0),
+                        keyboard::key::Named::ArrowUp => (0.0, -1.0),
+                        keyboard::key::Named::ArrowDown => (0.0, 1.0),
+                        _ => (0.0, 0.0),
+                    };
+                    self.handle_arrow_nudge(ux, uy, modifiers);
+                    return Task::none();
+                }
                 _ => {}
             }
         }
@@ -198,9 +214,23 @@ impl PainterApp {
                 "key.escape.path_node",
                 CommandInvocation::new("painter.path.moveNodeCancel", serde_json::json!({})),
             );
+        } else if self.moving_selection_float {
+            self.moving_selection_float = false;
+            self.move_start_doc_pos = None;
+            self.move_float_copy = false;
+            self.temp_move_cmd = false;
+            self.exec("key.escape.float", CommandInvocation::new("painter.select.floatCancel", serde_json::json!({})));
+        } else if self.moving_selection_outline || self.selection_outline_start_doc_pos.is_some() {
+            self.moving_selection_outline = false;
+            self.selection_outline_start_doc_pos = None;
+            self.exec(
+                "key.escape.outline",
+                CommandInvocation::new("painter.select.outlineMoveCancel", serde_json::json!({})),
+            );
         } else if self.moving_layer || self.move_start_doc_pos.is_some() {
             self.moving_layer = false;
             self.move_start_doc_pos = None;
+            self.temp_move_cmd = false;
             self.exec("key.escape.move", CommandInvocation::new("painter.layer.moveCancel", serde_json::json!({})));
         } else if !self.snapshot.pen_points.is_empty() {
             self.exec("key.escape.pen", CommandInvocation::new("painter.pen.cancel", serde_json::json!({})));
@@ -229,6 +259,40 @@ impl PainterApp {
             self.tab_context_menu = None;
             self.layer_context_menu = None;
             self.refresh_snapshot();
+        }
+    }
+
+    fn handle_arrow_nudge(&mut self, ux: f64, uy: f64, mods: keyboard::Modifiers) {
+        let zoom = f64::from(self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0)).max(0.05);
+        let step = if mods.shift() { 10.0 } else { (1.0 / zoom).floor().max(1.0) };
+        let dx = ux * step;
+        let dy = uy * step;
+        let is_move = self.snapshot.active_tool == PainterTool::Move || mods.command();
+        if is_move {
+            if self.active_doc_has_selection_float() {
+                self.exec(
+                    "key.nudge.float",
+                    CommandInvocation::new(
+                        "painter.select.float",
+                        serde_json::json!({ "dx": dx, "dy": dy, "copy": mods.alt() }),
+                    ),
+                );
+                self.exec("key.nudge.drop", CommandInvocation::new("painter.select.drop", serde_json::json!({})));
+            } else {
+                self.exec(
+                    "key.nudge.layer",
+                    CommandInvocation::new("painter.layer.move", serde_json::json!({ "dx": dx, "dy": dy })),
+                );
+            }
+        } else if matches!(
+            self.snapshot.active_tool,
+            PainterTool::MarqueeRect | PainterTool::Lasso | PainterTool::QuickSelect
+        ) && self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_selection)
+        {
+            self.exec(
+                "key.nudge.selection",
+                CommandInvocation::new("painter.select.translate", serde_json::json!({ "dx": dx, "dy": dy })),
+            );
         }
     }
 }

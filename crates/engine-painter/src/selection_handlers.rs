@@ -53,6 +53,7 @@ fn selection_summary(sel: Option<&SelectionMask>) -> Value {
 }
 
 pub fn handle_select_all(session: &mut Session, _args: &Value) -> Result<Value> {
+    crate::float_selection::drop_active_float_quietly(session);
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     doc.selection = Some(SelectionMask::select_all(doc.size));
@@ -61,6 +62,7 @@ pub fn handle_select_all(session: &mut Session, _args: &Value) -> Result<Value> 
 }
 
 pub fn handle_select_deselect(session: &mut Session, _args: &Value) -> Result<Value> {
+    crate::float_selection::drop_active_float_quietly(session);
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     doc.selection = None;

@@ -2,7 +2,7 @@ use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
 use serde_json::json;
 
 use super::{cmd, cmd_schema, has_active_doc};
-use crate::{handlers, selection_extra_handlers, selection_handlers};
+use crate::{float_selection, handlers, selection_extra_handlers, selection_handlers};
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     let radius_schema = |min: f64, max: f64, default: f64| {
@@ -261,6 +261,86 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             "Reset canvas view rotation to 0 degrees",
             has_active_doc,
             handlers::handle_view_rotate_reset,
+            false,
+        ),
+        cmd_schema(
+            "painter.select.float",
+            "Float Selection",
+            "Cut or copy selected pixels into a live floating offset",
+            json!({
+                "type": "object",
+                "properties": {
+                    "dx": { "type": "number" },
+                    "dy": { "type": "number" },
+                    "copy": { "type": "boolean" },
+                    "absolute": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            float_selection::handle_select_float,
+            false,
+        ),
+        cmd(
+            "painter.select.drop",
+            "Drop Floating Selection",
+            "Commit floating selection pixels into active layer as one Undo step",
+            has_active_doc,
+            float_selection::handle_select_drop,
+            true,
+        ),
+        cmd(
+            "painter.select.floatCancel",
+            "Cancel Floating Selection",
+            "Restore layer pixels and selection before floating drag",
+            has_active_doc,
+            float_selection::handle_select_float_cancel,
+            false,
+        ),
+        cmd_schema(
+            "painter.select.translate",
+            "Move Selection",
+            "Translate active selection outline without altering layer pixels",
+            json!({
+                "type": "object",
+                "properties": {
+                    "dx": { "type": "number" },
+                    "dy": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            float_selection::handle_select_translate,
+            true,
+        ),
+        cmd(
+            "painter.select.outlineMoveBegin",
+            "Begin Selection Outline Drag",
+            "Start dragging selection outline without touching layer pixels",
+            has_active_doc,
+            float_selection::handle_select_outline_move_begin,
+            false,
+        ),
+        cmd(
+            "painter.select.outlineMoveStep",
+            "Step Selection Outline Drag",
+            "Translate selection outline live during drag",
+            has_active_doc,
+            float_selection::handle_select_outline_move_step,
+            false,
+        ),
+        cmd(
+            "painter.select.outlineMoveEnd",
+            "Move Selection",
+            "Commit selection outline drag as one Undo step",
+            has_active_doc,
+            float_selection::handle_select_outline_move_end,
+            true,
+        ),
+        cmd(
+            "painter.select.outlineMoveCancel",
+            "Cancel Selection Outline Drag",
+            "Restore selection outline before drag",
+            has_active_doc,
+            float_selection::handle_select_outline_move_cancel,
             false,
         ),
     ]

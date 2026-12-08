@@ -13,6 +13,7 @@ pub mod effects;
 pub mod effects_handlers;
 pub mod filter_handlers;
 pub mod filters;
+pub mod float_selection;
 pub mod geom;
 pub mod gradient;
 pub mod handlers;
@@ -91,6 +92,7 @@ pub use doc::{
 };
 pub use effects::{ColorOverlayEffect, DropShadowEffect, LayerEffects, OuterGlowEffect, StrokeEffect, StrokePosition};
 pub use filters::RgbHistogram256;
+pub use float_selection::{ActiveSelectionMove, FloatingSelection};
 pub use geom::{PixelRect, PixelSize};
 pub use gradient::{GradientKind, GradientParams, GradientPreset};
 pub use inline_text::ActiveInlineTextSession;

@@ -116,6 +116,11 @@ struct PainterApp {
     rotating_view: bool,
     eyedropping: bool,
     moving_layer: bool,
+    moving_selection_float: bool,
+    move_float_copy: bool,
+    moving_selection_outline: bool,
+    selection_outline_start_doc_pos: Option<[f64; 2]>,
+    temp_move_cmd: bool,
     move_start_doc_pos: Option<[f64; 2]>,
     editing_path_node: bool,
     transform_drag: Option<input::TransformDragState>,
@@ -183,6 +188,11 @@ impl PainterApp {
             rotating_view: false,
             eyedropping: false,
             moving_layer: false,
+            moving_selection_float: false,
+            move_float_copy: false,
+            moving_selection_outline: false,
+            selection_outline_start_doc_pos: None,
+            temp_move_cmd: false,
             move_start_doc_pos: None,
             editing_path_node: false,
             transform_drag: None,
@@ -1383,5 +1393,93 @@ mod tests {
         });
         assert!(!app.moving_layer);
         assert_eq!(session.lock().ok().map_or(0, |g| g.history_entries().len()), hist_before + 1);
+    }
+
+    #[test]
+    fn move_phase2_selection_float_outline_drag_cmd_temp_move_and_nudge() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec(
+            "test.new",
+            CommandInvocation::new("painter.doc.new", serde_json::json!({ "width": 64, "height": 64 })),
+        );
+        app.exec(
+            "test.sel",
+            CommandInvocation::new("painter.select.rect", serde_json::json!({ "x0": 8, "y0": 8, "x1": 24, "y1": 24 })),
+        );
+
+        // 1. Marquee drag inside active selection translates selection outline without floating pixels.
+        app.exec(
+            "test.marquee",
+            CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "marquee_rect" })),
+        );
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [14.0, 14.0],
+            stage_pos: Point::new(400.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [24.0, 14.0],
+            stage_pos: Point::new(410.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert!(app.moving_selection_outline);
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [24.0, 14.0],
+            stage_pos: Point::new(410.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert!(!app.moving_selection_outline);
+        let sel_bounds = session.lock().ok().and_then(|g| {
+            g.slot::<photon_cz_engine::PainterDocumentSlot>()
+                .ok()
+                .and_then(|d| d.active_doc().and_then(|doc| doc.selection.as_ref().and_then(|s| s.bounds())))
+        });
+        assert_eq!(sel_bounds, Some(photon_cz_engine::PixelRect::new(18, 8, 34, 24)));
+
+        // 2. Shift+ArrowDown on Marquee nudges selection outline by +10 px.
+        let _ =
+            app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::ArrowDown), keyboard::Modifiers::SHIFT);
+        let sel_bounds2 = session.lock().ok().and_then(|g| {
+            g.slot::<photon_cz_engine::PainterDocumentSlot>()
+                .ok()
+                .and_then(|d| d.active_doc().and_then(|doc| doc.selection.as_ref().and_then(|s| s.bounds())))
+        });
+        assert_eq!(sel_bounds2, Some(photon_cz_engine::PixelRect::new(18, 18, 34, 34)));
+
+        // 3. Ctrl/Cmd + Drag from Brush tool temporarily floats & moves selected pixels.
+        app.exec("test.brush", CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "brush" })));
+        app.modifiers = keyboard::Modifiers::CTRL;
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [20.0, 20.0],
+            stage_pos: Point::new(400.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [30.0, 20.0],
+            stage_pos: Point::new(410.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert!(app.moving_selection_float);
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [30.0, 20.0],
+            stage_pos: Point::new(410.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        app.modifiers = keyboard::Modifiers::empty();
+        assert!(!app.moving_selection_float);
+        let cut_px = session.lock().ok().and_then(|mut g| {
+            g.execute(CommandInvocation::new("painter.tool.eyedrop", serde_json::json!({ "x": 20.0, "y": 20.0 }))).ok()
+        });
+        assert_eq!(cut_px.and_then(|o| o.data.get("color").cloned()), Some(serde_json::json!([0, 0, 0, 0])));
     }
 }

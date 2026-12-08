@@ -342,6 +342,67 @@ fn view_rotation_normalizes_and_resets_without_history() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn move_phase2_float_drop_copy_undo_and_selection_translate() -> Result<()> {
+    let mut s = boot();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64, "transparent": true })))?;
+    let layer_id =
+        s.slot::<PainterDocumentSlot>()?.active_doc().and_then(|d| d.active_layer_id).ok_or_else(unreachable_err)?;
+    {
+        let docs = s.slot_mut::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc_mut().ok_or_else(unreachable_err)?;
+        let surf = doc.raster_surface_mut(layer_id).map_err(photon_cz_engine_core::EngineError::Failed)?;
+        *surf = TiledSurface::solid_rect(PixelRect::new(4, 4, 24, 24), photon_cz_engine_ui::Rgba8::rgb(40, 180, 90));
+    }
+
+    // Select [10, 10)..(20, 20), float by (+20, +10), then drop (1 Undo step).
+    s.execute(CommandInvocation::new("painter.select.rect", json!({ "x0": 10, "y0": 10, "x1": 20, "y1": 20 })))?;
+    let hist_before = s.history_entries().len();
+    s.execute(CommandInvocation::new("painter.select.float", json!({ "dx": 20.0, "dy": 10.0 })))?;
+    s.execute(CommandInvocation::new("painter.select.drop", json!({})))?;
+    assert_eq!(s.history_entries().len(), hist_before + 1);
+    {
+        let doc = s.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(unreachable_err)?;
+        let crate::LayerKind::Raster(ref surf) = doc.layer(layer_id).ok_or_else(unreachable_err)?.kind else {
+            return Err(unreachable_err());
+        };
+        assert_eq!(surf.read_pixel(15, 15), [0, 0, 0, 0]);
+        assert_eq!(surf.read_pixel(6, 6), [40, 180, 90, 255]);
+        assert_eq!(surf.read_pixel(35, 25), [40, 180, 90, 255]);
+        assert_eq!(doc.selection.as_ref().and_then(SelectionMask::bounds), Some(PixelRect::new(30, 20, 40, 30)));
+    }
+
+    // 1 Undo restores both cut pixels and original selection!
+    s.undo()?;
+    {
+        let doc = s.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(unreachable_err)?;
+        let crate::LayerKind::Raster(ref surf) = doc.layer(layer_id).ok_or_else(unreachable_err)?.kind else {
+            return Err(unreachable_err());
+        };
+        assert_eq!(surf.read_pixel(15, 15), [40, 180, 90, 255]);
+        assert_eq!(surf.read_pixel(35, 25), [0, 0, 0, 0]);
+        assert_eq!(doc.selection.as_ref().and_then(SelectionMask::bounds), Some(PixelRect::new(10, 10, 20, 20)));
+    }
+
+    // Copy-float leaves original pixels intact and duplicates to (+30, 0).
+    s.execute(CommandInvocation::new("painter.select.float", json!({ "dx": 30.0, "dy": 0.0, "copy": true })))?;
+    s.execute(CommandInvocation::new("painter.select.drop", json!({})))?;
+    {
+        let doc = s.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(unreachable_err)?;
+        let crate::LayerKind::Raster(ref surf) = doc.layer(layer_id).ok_or_else(unreachable_err)?.kind else {
+            return Err(unreachable_err());
+        };
+        assert_eq!(surf.read_pixel(15, 15), [40, 180, 90, 255]);
+        assert_eq!(surf.read_pixel(45, 15), [40, 180, 90, 255]);
+    }
+
+    // Selection translate moves outline without touching pixels.
+    s.execute(CommandInvocation::new("painter.select.translate", json!({ "dx": 2, "dy": -5 })))?;
+    assert_eq!(mask_byte(&s, 45, 10), 255);
+    assert_eq!(mask_byte(&s, 45, 18), 0);
+    Ok(())
+}
+
 fn mask_byte(session: &Session, x: i32, y: i32) -> u8 {
     session
         .slot::<PainterDocumentSlot>()

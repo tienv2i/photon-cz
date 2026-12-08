@@ -515,6 +515,20 @@ impl PainterApp {
             );
         }
         self.move_start_doc_pos = None;
+        self.move_float_copy = false;
+        self.temp_move_cmd = false;
+        self.selection_outline_start_doc_pos = None;
+        if self.moving_selection_float {
+            self.moving_selection_float = false;
+            self.exec("tool_rail.float_drop", CommandInvocation::new("painter.select.drop", serde_json::json!({})));
+        }
+        if self.moving_selection_outline {
+            self.moving_selection_outline = false;
+            self.exec(
+                "tool_rail.outline_cancel",
+                CommandInvocation::new("painter.select.outlineMoveCancel", serde_json::json!({})),
+            );
+        }
         if self.moving_layer {
             self.moving_layer = false;
             self.exec(
