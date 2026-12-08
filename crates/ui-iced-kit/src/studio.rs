@@ -3,7 +3,8 @@
 //! Collapsible Left ToolRail (with Swatches & Quick Mask footer), and 2-Column Right Sidebar.
 
 use iced::widget::{
-    button, center, column, container, mouse_area, opaque, pin, row, scrollable, slider, space, stack, text, tooltip,
+    button, center, column, container, mouse_area, opaque, pick_list, pin, row, scrollable, slider, space, stack, text,
+    tooltip,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Shadow, Size, Theme};
 use photon_cz_engine_ui::{ButtonVariant, IconId, Rgba8};
@@ -19,6 +20,7 @@ use crate::kit::{divider, icon_button, icon_button_enabled};
 use crate::layers_panel::{LayerThumbMap, layers_panel_body};
 use crate::menu_pin::AnchoredMenuPin;
 use crate::pill::vector_icon_widget;
+use crate::scrubber::CompactScrubber;
 use crate::sidebar_panels::{channels_panel_body, history_panel_body, navigator_panel_body, paths_panel_body};
 use crate::theme::ThemeTokens;
 
@@ -127,12 +129,31 @@ fn swatch_chip_style(color: Rgba8, border_color: Color) -> button::Style {
     }
 }
 
+fn menubar_item_style(tokens: ThemeTokens, open: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let bg = if open {
+            rgba(tokens.raw.surface_selected)
+        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+            rgba(tokens.raw.surface_hover)
+        } else {
+            Color::TRANSPARENT
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: tokens.text,
+            border: Border { color: Color::TRANSPARENT, width: 0.0, radius: tokens.raw.radius_sm.into() },
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
 /// Renders the edge-to-edge top MenuBar (`File`, `Edit`, `Image`, ..., `Help`) with active highlighting.
 pub fn themed_menubar<'a>(
     tokens: ThemeTokens,
     model: &'a MenuBarModel,
     open_menu_id: Option<&'a str>,
-    app_title: &'a str,
+    _app_title: &'a str,
     window_id: u64,
     on_close_window: Option<StudioEvent>,
 ) -> Element<'a, StudioEvent> {
@@ -147,17 +168,12 @@ pub fn themed_menubar<'a>(
         let lbl = text(top.label.clone()).size(m.font_size).wrapping(text::Wrapping::None);
         let btn = button(lbl)
             .padding([m.item_pad_y as u16, m.item_pad_x as u16])
-            .style(flat_tab_style(tokens, is_open))
+            .style(menubar_item_style(tokens, is_open))
             .on_press(StudioEvent::ToggleMenu(press_id));
         items = items.push(mouse_area(btn).on_enter(StudioEvent::HoverMenu(hover_id)));
     }
 
-    let mut right_tail = row![
-        space::horizontal(),
-        text(app_title).size(m.font_size).color(tokens.text_muted).wrapping(text::Wrapping::None),
-    ]
-    .align_y(Alignment::Center)
-    .width(Length::Fill);
+    let mut right_tail = row![space::horizontal()].align_y(Alignment::Center).width(Length::Fill);
     if let Some(ev) = on_close_window {
         right_tail = right_tail.push(space::horizontal().width(8)).push(icon_button_enabled(
             tokens,
@@ -236,7 +252,7 @@ pub fn menubar_dropdown_overlay<'a, Message: 'a>(
     }
 
     let menu_card: Element<'a, StudioEvent> = opaque(
-        container(rows).padding([4, 4]).width(Length::Fixed(m.dropdown_width)).style(move |_| tokens.panel_style()),
+        container(rows).padding([4, 4]).width(Length::Fixed(m.dropdown_width)).style(move |_| tokens.popup_style()),
     );
     let dismiss_area = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
         .on_press(StudioEvent::CloseMenu)
@@ -274,15 +290,19 @@ fn menu_submenu_row<'a>(
 ) -> Element<'a, StudioEvent> {
     let fg = if enabled { tokens.text } else { tokens.text_muted };
     let r = row![
-        text(label.to_string()).size(m.font_size).color(fg),
+        space().width(Length::Fixed(14.0)),
+        text(label.to_string()).size(m.font_size).color(fg).wrapping(text::Wrapping::None),
         space::horizontal(),
         vector_icon_widget(IconId::ChevronRight, 11.0, fg),
     ]
+    .spacing(6)
+    .width(Length::Fill)
+    .height(Length::Fill)
     .align_y(Alignment::Center);
     let mut b = button(r)
         .width(Length::Fill)
         .height(Length::Fixed(m.row_height))
-        .padding([2, 10])
+        .padding([0, 8])
         .style(move |_, st| tokens.menu_item_style(st, enabled));
     if enabled {
         let press_id = id.to_string();
@@ -323,7 +343,7 @@ fn build_submenu_card<'a>(tokens: ThemeTokens, m: MenuBarMetrics, children: &[Me
         container(sub_col)
             .padding([4, 4])
             .width(Length::Fixed(m.dropdown_width - 12.0))
-            .style(move |_| tokens.panel_style()),
+            .style(move |_| tokens.popup_style()),
     )
 }
 
@@ -340,15 +360,15 @@ fn menu_action_row<'a>(
     clear_submenu_on_hover: bool,
 ) -> Element<'a, StudioEvent> {
     let fg = if enabled { tokens.text } else { tokens.text_muted };
-    let mark = match checked {
-        Some(true) => "●",
-        Some(false) => "○",
-        None => "",
+    let gutter: Element<'a, StudioEvent> = if checked == Some(true) {
+        container(vector_icon_widget(IconId::Check, 11.0, fg))
+            .width(Length::Fixed(14.0))
+            .align_x(iced::alignment::Horizontal::Center)
+            .into()
+    } else {
+        space().width(Length::Fixed(14.0)).into()
     };
-    let mut r = row![].spacing(6).align_y(Alignment::Center).width(Length::Fill);
-    if checked.is_some() {
-        r = r.push(text(mark).size(m.font_size - 1.0).color(tokens.accent));
-    }
+    let mut r = row![gutter].spacing(6).align_y(Alignment::Center).width(Length::Fill).height(Length::Fill);
     let label_el = container(text(label.to_string()).size(m.font_size).color(fg).wrapping(text::Wrapping::None))
         .width(Length::Fill)
         .clip(true);
@@ -361,7 +381,7 @@ fn menu_action_row<'a>(
     let mut b = button(r)
         .width(Length::Fill)
         .height(Length::Fixed(m.row_height))
-        .padding([2, 10])
+        .padding([0, 8])
         .style(move |_, st| tokens.menu_item_style(st, enabled));
     if enabled {
         b = b.on_press(StudioEvent::RunCommand { command_id: command_id.to_string(), params });
@@ -540,16 +560,19 @@ pub fn context_menu_overlay<'a, Message: Clone + 'a>(
                 let sid = id.clone();
                 let fg = if *enabled { tokens.text } else { tokens.text_muted };
                 let row_inner = row![
+                    space().width(Length::Fixed(14.0)),
                     text(label.clone()).size(m.font_size).color(fg).wrapping(text::Wrapping::None),
                     space::horizontal(),
                     vector_icon_widget(IconId::ChevronRight, 10.0, fg),
                 ]
+                .spacing(6)
                 .align_y(Alignment::Center)
-                .width(Length::Fill);
+                .width(Length::Fill)
+                .height(Length::Fill);
                 let sub_btn = button(row_inner)
                     .width(Length::Fill)
                     .height(Length::Fixed(m.row_height))
-                    .padding([2, 10])
+                    .padding([0, 8])
                     .style(flat_tab_style(tokens, is_open))
                     .on_press_maybe(enabled.then(|| StudioEvent::HoverSubmenu(Some(sid.clone()))));
                 rows = rows.push(mouse_area(sub_btn).on_enter(StudioEvent::HoverSubmenu(Some(sid))));
@@ -557,7 +580,7 @@ pub fn context_menu_overlay<'a, Message: Clone + 'a>(
             }
         }
     }
-    let card = container(rows).padding([4, 0]).style(move |_| tokens.panel_style());
+    let card = container(rows).padding([4, 4]).style(move |_| tokens.popup_style());
     let dismiss = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
         .on_press(map_event(StudioEvent::CloseTabContextMenu))
         .on_right_press(map_event(StudioEvent::CloseTabContextMenu));
@@ -589,7 +612,7 @@ pub fn context_menu_overlay<'a, Message: Clone + 'a>(
                 ));
             }
         }
-        let sub_card = container(sub_rows).padding([4, 0]).style(move |_| tokens.panel_style());
+        let sub_card = container(sub_rows).padding([4, 4]).style(move |_| tokens.popup_style());
         overlay_stack = overlay_stack.push(pin(opaque(sub_card).map(map_event)).x(sub_x).y(sub_y));
     }
 
@@ -619,32 +642,53 @@ fn doc_tab_style(tokens: ThemeTokens, active: bool) -> impl Fn(&Theme, button::S
 /// Renders the contextual horizontal Studio Options Toolbar (`32px`) below the Document Tab Bar.
 pub fn themed_options_bar<'a>(tokens: ThemeTokens, spec: &'a OptionsBarSpec) -> Element<'a, StudioEvent> {
     let m = StudioChromeMetrics::default();
-    let mut bar = row![
+    let mut ctrl_row = row![
         vector_icon_widget(spec.active_tool_icon, 14.0, tokens.accent),
-        text(spec.active_tool_label.clone()).size(tokens.raw.font_size_sm).color(tokens.text),
-        vertical_divider(tokens, 18.0),
+        text(spec.active_tool_label.clone())
+            .size(tokens.raw.font_size_sm)
+            .color(tokens.text)
+            .wrapping(text::Wrapping::None),
+        vertical_divider(tokens, 16.0),
     ]
-    .spacing(6)
+    .spacing(5)
     .align_y(Alignment::Center);
 
     for ctrl in &spec.controls {
-        bar = bar.push(option_control_widget(tokens, ctrl));
+        ctrl_row = ctrl_row.push(option_control_widget(tokens, ctrl));
     }
 
-    bar = bar.push(space::horizontal());
+    let scroll_strip =
+        scrollable(container(ctrl_row).height(Length::Fixed(m.options_bar_height)).align_y(Alignment::Center))
+            .direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::new().width(2).margin(0).scroller_width(2),
+            ))
+            .width(Length::Fill)
+            .height(Length::Fixed(m.options_bar_height));
+
+    let mut outer = row![scroll_strip].spacing(6).align_y(Alignment::Center).width(Length::Fill);
     if spec.show_commit_cancel {
-        let commit = button(text(spec.commit_label.clone()).size(tokens.raw.font_size_sm))
-            .padding([3, 10])
-            .style(move |_, st| tokens.button_style(st, ButtonVariant::Primary, false))
-            .on_press(StudioEvent::RunCommand { command_id: "painter.session.commit".to_string(), params: json!({}) });
-        let cancel = button(text(spec.cancel_label.clone()).size(tokens.raw.font_size_sm))
-            .padding([3, 10])
-            .style(move |_, st| tokens.button_style(st, ButtonVariant::Secondary, false))
-            .on_press(StudioEvent::RunCommand { command_id: "painter.session.cancel".to_string(), params: json!({}) });
-        bar = bar.push(cancel).push(commit);
+        let cancel =
+            button(text(spec.cancel_label.clone()).size(tokens.raw.font_size_sm).wrapping(text::Wrapping::None))
+                .height(Length::Fixed(24.0))
+                .padding([0, 10])
+                .style(move |_, st| tokens.button_style(st, ButtonVariant::Danger, false))
+                .on_press(StudioEvent::RunCommand {
+                    command_id: "painter.session.cancel".to_string(),
+                    params: json!({}),
+                });
+        let commit =
+            button(text(spec.commit_label.clone()).size(tokens.raw.font_size_sm).wrapping(text::Wrapping::None))
+                .height(Length::Fixed(24.0))
+                .padding([0, 10])
+                .style(move |_, st| tokens.button_style(st, ButtonVariant::Primary, false))
+                .on_press(StudioEvent::RunCommand {
+                    command_id: "painter.session.commit".to_string(),
+                    params: json!({}),
+                });
+        outer = outer.push(vertical_divider(tokens, 16.0)).push(cancel).push(commit);
     }
 
-    let strip = container(bar)
+    let strip = container(outer)
         .width(Length::Fill)
         .height(Length::Fixed(m.options_bar_height))
         .padding([0, 8])
@@ -657,45 +701,138 @@ fn option_control_widget<'a>(tokens: ThemeTokens, ctrl: &'a OptionControlSpec) -
     match ctrl {
         OptionControlSpec::Divider => vertical_divider(tokens, 16.0),
         OptionControlSpec::Label { text: s } => {
-            text(s.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted).into()
+            text(s.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted).wrapping(text::Wrapping::None).into()
         }
         OptionControlSpec::Action { label, command_id, params, active, enabled, .. } => {
-            let mut b =
-                button(text(label.clone()).size(tokens.raw.font_size_sm).wrapping(iced::widget::text::Wrapping::None))
-                    .padding([3, 8])
-                    .style(move |_, st| tokens.button_style(st, ButtonVariant::Secondary, *active));
+            let mut b = button(
+                container(text(label.clone()).size(tokens.raw.font_size_sm).wrapping(text::Wrapping::None))
+                    .height(Length::Fill)
+                    .align_y(iced::alignment::Vertical::Center),
+            )
+            .height(Length::Fixed(24.0))
+            .padding([0, 8])
+            .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, *active));
             if *enabled {
                 b = b.on_press(StudioEvent::RunCommand { command_id: command_id.clone(), params: params.clone() });
             }
             b.into()
         }
         OptionControlSpec::Toggle { label, command_id, params, checked, enabled, .. } => {
-            let mut b =
-                button(text(label.clone()).size(tokens.raw.font_size_sm).wrapping(iced::widget::text::Wrapping::None))
-                    .padding([3, 8])
-                    .style(move |_, st| tokens.button_style(st, ButtonVariant::Secondary, *checked));
+            let mut b = button(
+                container(text(label.clone()).size(tokens.raw.font_size_sm).wrapping(text::Wrapping::None))
+                    .height(Length::Fill)
+                    .align_y(iced::alignment::Vertical::Center),
+            )
+            .height(Length::Fixed(24.0))
+            .padding([0, 8])
+            .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, *checked));
             if *enabled {
                 b = b.on_press(StudioEvent::RunCommand { command_id: command_id.clone(), params: params.clone() });
             }
             b.into()
         }
+        OptionControlSpec::IconAction { icon, tooltip: tip, command_id, params, active, enabled, .. } => {
+            let fg = if !*enabled {
+                Color { a: 0.45, ..tokens.text_muted }
+            } else if *active {
+                tokens.accent
+            } else {
+                tokens.text
+            };
+            let mut b = button(center(vector_icon_widget(*icon, 13.0, fg)))
+                .width(Length::Fixed(24.0))
+                .height(Length::Fixed(24.0))
+                .padding(0)
+                .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, *active));
+            if *enabled {
+                b = b.on_press(StudioEvent::RunCommand { command_id: command_id.clone(), params: params.clone() });
+            }
+            with_tip(tokens, b, tip)
+        }
+        OptionControlSpec::Scrubber {
+            label,
+            value_text,
+            value,
+            min,
+            max,
+            step,
+            width,
+            command_id,
+            param_key,
+            tooltip: tip,
+            enabled,
+            ..
+        } => {
+            let cmd = command_id.clone();
+            let key = param_key.clone();
+            let scrub = CompactScrubber::new(
+                tokens,
+                label.clone(),
+                value_text.clone(),
+                *value,
+                *min,
+                *max,
+                *step,
+                *width,
+                *enabled,
+                move |next| StudioEvent::RunCommand { command_id: cmd.clone(), params: json!({ &key: next }) },
+            );
+            if tip.is_empty() { scrub.into() } else { with_tip(tokens, scrub, tip) }
+        }
+        OptionControlSpec::Dropdown {
+            selected, options, width, command_id, param_key, tooltip: tip, enabled, ..
+        } => {
+            let labels: Vec<String> = options.iter().map(|(_, lbl)| lbl.clone()).collect();
+            let sel_label = options
+                .iter()
+                .find(|(k, _)| k == selected)
+                .map(|(_, lbl)| lbl.clone())
+                .or_else(|| labels.first().cloned());
+            let opts_owned = options.clone();
+            let cmd = command_id.clone();
+            let key = param_key.clone();
+            let en = *enabled;
+            let pl = pick_list(labels, sel_label, move |chosen| {
+                if !en {
+                    return StudioEvent::CloseMenu;
+                }
+                let val_key = opts_owned.iter().find(|(_, lbl)| lbl == &chosen).map_or(chosen, |(k, _)| k.clone());
+                StudioEvent::RunCommand { command_id: cmd.clone(), params: json!({ &key: val_key }) }
+            })
+            .width(Length::Fixed(*width))
+            .text_size(11.5)
+            .padding([3, 7])
+            .style(move |_, st| tokens.pick_list_style(st))
+            .menu_style(move |_| tokens.pick_menu_style());
+            if tip.is_empty() { pl.into() } else { with_tip(tokens, pl, tip) }
+        }
         OptionControlSpec::Stepper { label, value_text, dec_command, inc_command, enabled, .. } => {
-            let mut dec = button(text("-").size(tokens.raw.font_size_sm))
-                .padding([2, 6])
+            let mut dec = button(text("-").size(tokens.raw.font_size_sm).wrapping(text::Wrapping::None))
+                .height(Length::Fixed(24.0))
+                .padding([0, 6])
                 .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false));
-            let mut inc = button(text("+").size(tokens.raw.font_size_sm))
-                .padding([2, 6])
+            let mut inc = button(text("+").size(tokens.raw.font_size_sm).wrapping(text::Wrapping::None))
+                .height(Length::Fixed(24.0))
+                .padding([0, 6])
                 .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false));
             if *enabled {
                 dec = dec.on_press(StudioEvent::RunCommand { command_id: dec_command.clone(), params: json!({}) });
                 inc = inc.on_press(StudioEvent::RunCommand { command_id: inc_command.clone(), params: json!({}) });
             }
             row![
-                text(label.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted),
+                text(label.clone())
+                    .size(tokens.raw.font_size_sm)
+                    .color(tokens.text_muted)
+                    .wrapping(text::Wrapping::None),
                 dec,
-                container(text(value_text.clone()).size(tokens.raw.font_size_sm).color(tokens.text))
-                    .padding([2, 6])
-                    .style(move |_| tokens.panel_style()),
+                container(
+                    text(value_text.clone())
+                        .size(tokens.raw.font_size_sm)
+                        .color(tokens.text)
+                        .wrapping(text::Wrapping::None)
+                )
+                .padding([2, 6])
+                .style(move |_| tokens.panel_style()),
                 inc,
             ]
             .spacing(3)
@@ -707,16 +844,22 @@ fn option_control_widget<'a>(tokens: ThemeTokens, ctrl: &'a OptionControlSpec) -
         } => {
             let cmd = command_id.clone();
             let key = param_key.clone();
+            let en = *enabled;
             let s = slider(*min..=*max, *value, move |next| {
-                let payload = if *enabled { json!({ &key: next }) } else { json!({}) };
-                StudioEvent::RunCommand { command_id: cmd.clone(), params: payload }
+                if !en {
+                    return StudioEvent::CloseMenu;
+                }
+                StudioEvent::RunCommand { command_id: cmd.clone(), params: json!({ &key: next }) }
             })
             .step(*step)
             .width(Length::Fixed(68.0));
             row![
-                text(label.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted),
+                text(label.clone())
+                    .size(tokens.raw.font_size_sm)
+                    .color(tokens.text_muted)
+                    .wrapping(text::Wrapping::None),
                 s,
-                container(text(value_text.clone()).size(11.0).color(tokens.text))
+                container(text(value_text.clone()).size(11.0).color(tokens.text).wrapping(text::Wrapping::None))
                     .padding([2, 5])
                     .style(move |_| tokens.panel_style()),
             ]
@@ -1204,6 +1347,11 @@ fn properties_controls_body<'a>(
                 .spacing(4)
                 .align_y(Alignment::Center);
                 col = col.push(step_row);
+            }
+            OptionControlSpec::Scrubber { .. }
+            | OptionControlSpec::Dropdown { .. }
+            | OptionControlSpec::IconAction { .. } => {
+                col = col.push(option_control_widget(tokens, ctrl));
             }
         }
     }

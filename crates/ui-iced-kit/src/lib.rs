@@ -11,6 +11,7 @@ pub mod layers_panel;
 pub(crate) mod menu_pin;
 pub mod new_document;
 pub mod pill;
+pub mod scrubber;
 pub mod sidebar_panels;
 pub mod studio;
 pub mod theme;

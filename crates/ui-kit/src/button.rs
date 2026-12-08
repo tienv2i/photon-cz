@@ -146,85 +146,140 @@ impl ButtonModel {
 }
 
 /// Resolves exact button colors, border, and corner radius identically across `ui-iced` and `ui-egui`.
+///
+/// Strictly separates `Primary`/`Secondary`/`Danger` dialog buttons from `Ghost`-first toolbar/chrome
+/// controls: `Ghost` never draws idle or disabled boxes/borders and uses calm `surface_hover` /
+/// `surface_selected` tints instead of popping blue borders.
 pub const fn resolve_button_style(
     tokens: &DesignTokens,
     variant: ButtonVariant,
     active: bool,
     state: ButtonInteractState,
 ) -> ButtonStyle {
-    let effective = if active { ButtonVariant::Primary } else { variant };
-    let base_bg = match effective {
+    let base_bg = match variant {
         ButtonVariant::Primary => tokens.accent,
-        ButtonVariant::Secondary => tokens.surface_alt,
-        ButtonVariant::Ghost => Rgba8::rgba(0, 0, 0, 0),
         ButtonVariant::Danger => tokens.danger,
+        ButtonVariant::Secondary => {
+            if active {
+                tokens.surface_selected
+            } else {
+                tokens.surface_alt
+            }
+        }
+        ButtonVariant::Ghost => {
+            if active {
+                tokens.surface_selected
+            } else {
+                Rgba8::rgba(0, 0, 0, 0)
+            }
+        }
     };
-    let text_active = match effective {
+    let text_active = match variant {
         ButtonVariant::Primary if matches!(tokens.mode, UiThemeMode::HighContrast) => Rgba8::rgb(0, 0, 0),
         ButtonVariant::Primary | ButtonVariant::Danger => Rgba8::rgb(255, 255, 255),
         ButtonVariant::Secondary | ButtonVariant::Ghost => tokens.text,
     };
-    let base_border = match effective {
+    let base_border = match variant {
         ButtonVariant::Primary => tokens.accent,
         ButtonVariant::Danger => tokens.danger,
         ButtonVariant::Ghost => Rgba8::rgba(0, 0, 0, 0),
-        ButtonVariant::Secondary => tokens.border,
+        ButtonVariant::Secondary => {
+            if active {
+                tokens.accent
+            } else {
+                tokens.border
+            }
+        }
+    };
+    let bw = match variant {
+        ButtonVariant::Ghost => 0.0,
+        _ => tokens.border_width,
     };
 
     match state {
-        ButtonInteractState::Disabled => ButtonStyle {
-            background: rgba_with_alpha(tokens.surface_alt, 90),
-            text_color: tokens.text_muted,
-            border_color: rgba_with_alpha(tokens.border, 120),
-            border_width: tokens.border_width,
-            radius: tokens.radius_sm,
+        ButtonInteractState::Disabled => match variant {
+            ButtonVariant::Ghost => ButtonStyle {
+                background: Rgba8::rgba(0, 0, 0, 0),
+                text_color: rgba_with_alpha(tokens.text_muted, 115),
+                border_color: Rgba8::rgba(0, 0, 0, 0),
+                border_width: 0.0,
+                radius: tokens.radius_sm,
+            },
+            _ => ButtonStyle {
+                background: rgba_with_alpha(tokens.surface_alt, 100),
+                text_color: rgba_with_alpha(tokens.text_muted, 145),
+                border_color: rgba_with_alpha(tokens.border, 95),
+                border_width: tokens.border_width,
+                radius: tokens.radius_sm,
+            },
         },
         ButtonInteractState::Normal => ButtonStyle {
             background: base_bg,
             text_color: text_active,
             border_color: base_border,
-            border_width: tokens.border_width,
+            border_width: bw,
             radius: tokens.radius_sm,
         },
         ButtonInteractState::Hovered => {
-            let background = match effective {
-                ButtonVariant::Ghost => tokens.surface_alt,
-                _ => rgba_with_alpha(base_bg, 224),
+            let background = match variant {
+                ButtonVariant::Ghost => {
+                    if active {
+                        tokens.surface_selected
+                    } else {
+                        tokens.surface_hover
+                    }
+                }
+                ButtonVariant::Secondary => {
+                    if active {
+                        tokens.surface_selected
+                    } else {
+                        tokens.surface_hover
+                    }
+                }
+                ButtonVariant::Primary | ButtonVariant::Danger => rgba_with_alpha(base_bg, 224),
             };
-            let border_color = match effective {
+            let border_color = match variant {
+                ButtonVariant::Ghost => Rgba8::rgba(0, 0, 0, 0),
                 ButtonVariant::Danger => tokens.danger,
-                ButtonVariant::Ghost => tokens.border,
-                ButtonVariant::Primary | ButtonVariant::Secondary => tokens.accent,
+                ButtonVariant::Primary => tokens.accent,
+                ButtonVariant::Secondary => {
+                    if active {
+                        tokens.accent
+                    } else {
+                        tokens.border
+                    }
+                }
             };
             ButtonStyle {
                 background,
                 text_color: text_active,
                 border_color,
-                border_width: tokens.border_width,
+                border_width: bw,
                 radius: tokens.radius_sm,
             }
         }
         ButtonInteractState::Pressed => {
-            let pressed_bg = match effective {
+            let pressed_bg = match variant {
                 ButtonVariant::Danger => rgba_with_alpha(tokens.danger, 190),
-                _ => rgba_with_alpha(tokens.accent, 195),
+                ButtonVariant::Primary => rgba_with_alpha(tokens.accent, 195),
+                ButtonVariant::Ghost | ButtonVariant::Secondary => tokens.surface_selected,
             };
-            let pressed_fg = if matches!(effective, ButtonVariant::Danger) {
-                Rgba8::rgb(255, 255, 255)
-            } else if matches!(tokens.mode, UiThemeMode::HighContrast) {
-                Rgba8::rgb(0, 0, 0)
-            } else {
-                Rgba8::rgb(255, 255, 255)
+            let pressed_fg = match variant {
+                ButtonVariant::Danger => Rgba8::rgb(255, 255, 255),
+                ButtonVariant::Primary if matches!(tokens.mode, UiThemeMode::HighContrast) => Rgba8::rgb(0, 0, 0),
+                ButtonVariant::Primary => Rgba8::rgb(255, 255, 255),
+                ButtonVariant::Ghost | ButtonVariant::Secondary => tokens.text,
             };
-            let border_color = match effective {
+            let border_color = match variant {
+                ButtonVariant::Ghost => Rgba8::rgba(0, 0, 0, 0),
                 ButtonVariant::Danger => tokens.danger,
-                _ => tokens.accent,
+                ButtonVariant::Primary | ButtonVariant::Secondary => tokens.accent,
             };
             ButtonStyle {
                 background: pressed_bg,
                 text_color: pressed_fg,
                 border_color,
-                border_width: tokens.border_width,
+                border_width: bw,
                 radius: tokens.radius_sm,
             }
         }
@@ -233,4 +288,24 @@ pub const fn resolve_button_style(
 
 const fn rgba_with_alpha(c: Rgba8, alpha: u8) -> Rgba8 {
     Rgba8 { r: c.r, g: c.g, b: c.b, a: alpha }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ghost_buttons_have_zero_border_when_idle_disabled_or_hovered() {
+        let tokens = DesignTokens::from_mode(UiThemeMode::Dark);
+        for st in [ButtonInteractState::Normal, ButtonInteractState::Hovered, ButtonInteractState::Disabled] {
+            let s = resolve_button_style(&tokens, ButtonVariant::Ghost, false, st);
+            assert_eq!(s.border_width, 0.0);
+            assert_eq!(s.border_color.a, 0);
+        }
+        let dis = resolve_button_style(&tokens, ButtonVariant::Ghost, false, ButtonInteractState::Disabled);
+        assert_eq!(dis.background.a, 0);
+        let act = resolve_button_style(&tokens, ButtonVariant::Ghost, true, ButtonInteractState::Normal);
+        assert_eq!(act.background, tokens.surface_selected);
+        assert_eq!(act.border_width, 0.0);
+    }
 }

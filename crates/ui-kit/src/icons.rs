@@ -100,6 +100,7 @@ pub const ALL_ICONS: &[IconId] = &[
     IconId::MirrorHorizontal,
     IconId::GroupAdd,
     IconId::Ungroup,
+    IconId::Check,
 ];
 
 /// Returns normalized `[0.0..1.0]` vector primitives describing `icon`.
@@ -602,6 +603,10 @@ fn studio_primitives(icon: IconId, w: f32) -> Vec<IconPrimitive> {
             IconPrimitive::Segment { a: [0.84, 0.78], b: [0.16, 0.78], width: w },
             IconPrimitive::Segment { a: [0.16, 0.78], b: [0.16, 0.26], width: w },
             IconPrimitive::Segment { a: [0.38, 0.58], b: [0.62, 0.58], width: 0.085 },
+        ],
+        IconId::Check => vec![
+            IconPrimitive::Segment { a: [0.20, 0.54], b: [0.42, 0.76], width: 0.11 },
+            IconPrimitive::Segment { a: [0.42, 0.76], b: [0.82, 0.26], width: 0.11 },
         ],
         _ => vec![IconPrimitive::CircleStroke { center: [0.50, 0.50], radius: 0.26, width: w }],
     }

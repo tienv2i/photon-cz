@@ -1,0 +1,269 @@
+//! Compact horizontal drag-to-scrub numeric control (`L5`, `photon-painter` Pattern A).
+//!
+//! Renders a `24 px`-tall `surface_alt` pill with `1 px` border, subtle bottom fill track,
+//! left-aligned muted label, and right-aligned value text. Dragging horizontally or scrolling
+//! the mouse wheel adjusts the value smoothly while respecting `enabled: false`.
+
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::renderer::{self, Quad};
+use iced::advanced::widget::{self, Tree};
+use iced::advanced::{Clipboard, Renderer as _, Shell, Widget};
+use iced::widget::{container, row, space, text};
+use iced::{
+    Alignment, Background, Border, Color, Element, Event, Length, Point, Rectangle, Shadow, Size, Theme, mouse,
+};
+
+use crate::theme::ThemeTokens;
+
+#[derive(Default)]
+struct ScrubberState {
+    dragging: bool,
+    drag_start_x: f32,
+    drag_start_val: f32,
+}
+
+/// Pure `iced` compact numeric scrubber (`24 px` tall, `82–96 px` wide).
+pub struct CompactScrubber<'a, Message> {
+    tokens: ThemeTokens,
+    value: f32,
+    min: f32,
+    max: f32,
+    step: f32,
+    width: f32,
+    enabled: bool,
+    on_change: Box<dyn Fn(f32) -> Message + 'a>,
+    content: Element<'a, Message>,
+}
+
+impl<'a, Message: 'a> CompactScrubber<'a, Message> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        tokens: ThemeTokens,
+        label: impl Into<String>,
+        value_text: impl Into<String>,
+        value: f32,
+        min: f32,
+        max: f32,
+        step: f32,
+        width: f32,
+        enabled: bool,
+        on_change: impl Fn(f32) -> Message + 'a,
+    ) -> Self {
+        let lbl_col = if enabled { tokens.text_muted } else { Color { a: 0.45, ..tokens.text_muted } };
+        let val_col = if enabled { tokens.text } else { Color { a: 0.55, ..tokens.text_muted } };
+        let content: Element<'a, Message> = container(
+            row![
+                text(label.into()).size(11.0).color(lbl_col).wrapping(text::Wrapping::None),
+                space::horizontal(),
+                text(value_text.into()).size(11.5).color(val_col).wrapping(text::Wrapping::None),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center)
+            .width(Length::Fill)
+            .height(Length::Fill),
+        )
+        .width(Length::Fixed(width))
+        .height(Length::Fixed(24.0))
+        .padding([0, 7])
+        .clip(true)
+        .into();
+
+        Self {
+            tokens,
+            value,
+            min,
+            max: max.max(min + 1e-4),
+            step: step.max(1e-4),
+            width,
+            enabled,
+            on_change: Box::new(on_change),
+            content,
+        }
+    }
+
+    fn quantize(&self, raw: f32) -> f32 {
+        let clamped = raw.clamp(self.min, self.max);
+        let steps = ((clamped - self.min) / self.step).round();
+        (self.min + steps * self.step).clamp(self.min, self.max)
+    }
+}
+
+impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for CompactScrubber<'a, Message> {
+    fn tag(&self) -> widget::tree::Tag {
+        widget::tree::Tag::of::<ScrubberState>()
+    }
+
+    fn state(&self) -> widget::tree::State {
+        widget::tree::State::new(ScrubberState::default())
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fixed(self.width), Length::Fixed(24.0))
+    }
+
+    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
+        let fixed = limits.width(self.width).height(24.0);
+        let child = self.content.as_widget_mut().layout(&mut tree.children[0], renderer, &fixed);
+        layout::Node::with_children(Size::new(self.width, 24.0), vec![child])
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _renderer: &iced::Renderer,
+        _clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        if !self.enabled {
+            return;
+        }
+        let state = tree.state.downcast_mut::<ScrubberState>();
+        let bounds = layout.bounds();
+
+        let Event::Mouse(mev) = event else {
+            return;
+        };
+        match mev {
+            mouse::Event::ButtonPressed(mouse::Button::Left) => {
+                if let Some(pos) = cursor.position_in(bounds) {
+                    state.dragging = true;
+                    state.drag_start_x = bounds.x + pos.x;
+                    state.drag_start_val = self.value;
+                    shell.capture_event();
+                }
+            }
+            mouse::Event::CursorMoved { position } => {
+                if state.dragging {
+                    let dx = position.x - state.drag_start_x;
+                    let span = self.max - self.min;
+                    let drag_px = (self.width * 1.4).max(120.0);
+                    let next = self.quantize(state.drag_start_val + (dx / drag_px) * span);
+                    if (next - self.value).abs() >= self.step * 0.5 {
+                        shell.publish((self.on_change)(next));
+                    }
+                    shell.capture_event();
+                }
+            }
+            mouse::Event::ButtonReleased(mouse::Button::Left) => {
+                if state.dragging {
+                    state.dragging = false;
+                    shell.capture_event();
+                }
+            }
+            mouse::Event::WheelScrolled { delta } if cursor.is_over(bounds) => {
+                let dy = match *delta {
+                    mouse::ScrollDelta::Lines { y, .. } => y,
+                    mouse::ScrollDelta::Pixels { y, .. } => y / 24.0,
+                };
+                if dy.abs() > 0.01 {
+                    let span = self.max - self.min;
+                    let mult = if span >= 200.0 { 5.0 } else { 1.0 };
+                    let next = self.quantize(self.value + dy.signum() * self.step * mult);
+                    if (next - self.value).abs() >= self.step * 0.5 {
+                        shell.publish((self.on_change)(next));
+                    }
+                    shell.capture_event();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        if !self.enabled {
+            return mouse::Interaction::default();
+        }
+        let state = tree.state.downcast_ref::<ScrubberState>();
+        if state.dragging || cursor.is_over(layout.bounds()) {
+            mouse::Interaction::ResizingHorizontally
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let state = tree.state.downcast_ref::<ScrubberState>();
+        let hovered = self.enabled && (state.dragging || cursor.is_over(bounds));
+
+        let bg = if !self.enabled { Color { a: 0.4, ..self.tokens.surface_alt } } else { self.tokens.surface_alt };
+        let border_col = if hovered {
+            self.tokens.accent
+        } else if !self.enabled {
+            Color { a: 0.4, ..self.tokens.border }
+        } else {
+            self.tokens.border
+        };
+
+        renderer.fill_quad(
+            Quad {
+                bounds,
+                border: Border { color: border_col, width: 1.0, radius: self.tokens.raw.radius_sm.into() },
+                shadow: Shadow::default(),
+                snap: true,
+            },
+            Background::Color(bg),
+        );
+
+        // Subtle proportional progress track along the bottom inner edge.
+        let frac = ((self.value - self.min) / (self.max - self.min)).clamp(0.0, 1.0);
+        let track_w = ((bounds.width - 2.0) * frac).max(0.0);
+        if track_w >= 1.0 {
+            let track_col = if self.enabled {
+                Color { a: 0.35, ..self.tokens.accent }
+            } else {
+                Color { a: 0.18, ..self.tokens.text_muted }
+            };
+            renderer.fill_quad(
+                Quad {
+                    bounds: Rectangle::new(
+                        Point::new(bounds.x + 1.0, bounds.y + bounds.height - 3.0),
+                        Size::new(track_w, 2.0),
+                    ),
+                    border: Border::default(),
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                Background::Color(track_col),
+            );
+        }
+
+        if let Some(child_layout) = layout.children().next() {
+            self.content.as_widget().draw(&tree.children[0], renderer, theme, style, child_layout, cursor, viewport);
+        }
+    }
+}
+
+impl<'a, Message: 'a> From<CompactScrubber<'a, Message>> for Element<'a, Message> {
+    fn from(s: CompactScrubber<'a, Message>) -> Self {
+        Self::new(s)
+    }
+}

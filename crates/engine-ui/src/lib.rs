@@ -130,6 +130,7 @@ pub enum IconId {
     MirrorHorizontal = 80,
     GroupAdd = 81,
     Ungroup = 82,
+    Check = 83,
 }
 
 impl IconId {

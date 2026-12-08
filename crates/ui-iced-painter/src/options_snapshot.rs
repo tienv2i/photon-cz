@@ -1,6 +1,6 @@
 //! Options bar snapshot builders (tool options & Free Transform options).
 
-use photon_cz_engine::painter::{BlurBrushMode, HealMode, RetouchState, ToneMode, ToneRange};
+use photon_cz_engine::painter::{BlurBrushMode, BrushBlendMode, HealMode, RetouchState, ToneMode, ToneRange};
 use photon_cz_engine::{
     ActiveTransformSession, GradientKind, GradientPreset, IconId, PainterState, PainterTool, PathOp, ShapeKind,
     SymmetryMode, TextAlign, TransformResample,
@@ -29,13 +29,14 @@ pub(crate) fn build_options_bar(
         Some(z) => format!("{:.0}%", z * 100.0),
         None => "Fit".to_string(),
     };
-    let mut controls = match ws.active_tool {
+    let controls = match ws.active_tool {
         PainterTool::Brush | PainterTool::Eraser => build_brush_options(ws, doc, tr),
         PainterTool::CloneStamp => build_clone_stamp_options(ws, retouch, tr),
         PainterTool::SpotHealing => build_spot_healing_options(ws, retouch, tr),
         PainterTool::Blur => build_blur_options(ws, retouch, tr),
         PainterTool::Dodge => build_dodge_options(ws, retouch, tr),
         PainterTool::QuickSelect => build_quick_select_options(ws, doc, tr),
+        PainterTool::Zoom | PainterTool::Hand => build_zoom_options(doc, &zoom_label, has_doc, tr),
         PainterTool::RotateView => {
             let deg = doc.map_or(0.0, |d| d.view_rotation_deg);
             vec![
@@ -50,12 +51,13 @@ pub(crate) fn build_options_bar(
                 },
             ]
         }
-        PainterTool::FillBucket => vec![brush_slider(
+        PainterTool::FillBucket => vec![brush_scrubber(
             "fill.opacity",
             tr("painter.options.opacity"),
             format!("{:.0}%", ws.brush_opacity),
             ws.brush_opacity,
             (1.0, 100.0, 1.0),
+            88.0,
             "opacity",
         )],
         PainterTool::Gradient => build_gradient_options(ws, tr),
@@ -128,51 +130,8 @@ pub(crate) fn build_options_bar(
             ]
         }
         PainterTool::Type => build_type_options(ws, active_font, has_doc, can_rasterize, tr),
-        _ => vec![OptionControlSpec::Label { text: tr(ws.active_tool.label_key()) }],
+        _ => Vec::new(),
     };
-    controls.push(OptionControlSpec::Divider);
-    controls.push(OptionControlSpec::Action {
-        id: "zoom.out".to_string(),
-        label: "-".to_string(),
-        command_id: "painter.view.zoomStep".to_string(),
-        params: json!({ "delta": -120.0 }),
-        active: false,
-        enabled: has_doc,
-    });
-    controls.push(OptionControlSpec::Label { text: zoom_label });
-    controls.push(OptionControlSpec::Action {
-        id: "zoom.in".to_string(),
-        label: "+".to_string(),
-        command_id: "painter.view.zoomStep".to_string(),
-        params: json!({ "delta": 120.0 }),
-        active: false,
-        enabled: has_doc,
-    });
-    controls.push(OptionControlSpec::Action {
-        id: "zoom.fit".to_string(),
-        label: "Fit".to_string(),
-        command_id: "painter.view.zoomReset".to_string(),
-        params: json!({ "fit": true }),
-        active: doc.is_some_and(|d| d.zoom_override.is_none()),
-        enabled: has_doc,
-    });
-    controls.push(OptionControlSpec::Action {
-        id: "zoom.100".to_string(),
-        label: "100%".to_string(),
-        command_id: "painter.view.zoomReset".to_string(),
-        params: json!({ "fit": false }),
-        active: doc.is_some_and(|d| d.zoom_override.is_some_and(|z| (z - 1.0).abs() < 0.01)),
-        enabled: has_doc,
-    });
-    controls.push(OptionControlSpec::Divider);
-    controls.push(OptionControlSpec::Action {
-        id: "doc.export".to_string(),
-        label: tr("painter.menu.file.export"),
-        command_id: "painter.dialog.export".to_string(),
-        params: json!({}),
-        active: false,
-        enabled: has_doc,
-    });
 
     OptionsBarSpec {
         home_tooltip: tr("painter.splash.home"),
@@ -187,6 +146,77 @@ pub(crate) fn build_options_bar(
     }
 }
 
+fn build_zoom_options(
+    doc: Option<&ActiveDocSummary>,
+    zoom_label: &str,
+    has_doc: bool,
+    tr: &dyn Fn(&str) -> String,
+) -> Vec<OptionControlSpec> {
+    vec![
+        OptionControlSpec::IconAction {
+            id: "zoom.out".to_string(),
+            icon: IconId::ZoomOut,
+            tooltip: tr("painter.menu.view.zoom_out"),
+            command_id: "painter.view.zoomStep".to_string(),
+            params: json!({ "delta": -120.0 }),
+            active: false,
+            enabled: has_doc,
+        },
+        OptionControlSpec::Label { text: zoom_label.to_string() },
+        OptionControlSpec::IconAction {
+            id: "zoom.in".to_string(),
+            icon: IconId::ZoomIn,
+            tooltip: tr("painter.menu.view.zoom_in"),
+            command_id: "painter.view.zoomStep".to_string(),
+            params: json!({ "delta": 120.0 }),
+            active: false,
+            enabled: has_doc,
+        },
+        OptionControlSpec::Divider,
+        OptionControlSpec::Action {
+            id: "zoom.fit".to_string(),
+            label: "Fit".to_string(),
+            command_id: "painter.view.zoomReset".to_string(),
+            params: json!({ "fit": true }),
+            active: doc.is_some_and(|d| d.zoom_override.is_none()),
+            enabled: has_doc,
+        },
+        OptionControlSpec::Action {
+            id: "zoom.100".to_string(),
+            label: "100%".to_string(),
+            command_id: "painter.view.zoomReset".to_string(),
+            params: json!({ "fit": false }),
+            active: doc.is_some_and(|d| d.zoom_override.is_some_and(|z| (z - 1.0).abs() < 0.01)),
+            enabled: has_doc,
+        },
+    ]
+}
+
+fn brush_scrubber(
+    id: &str,
+    label: String,
+    value_text: String,
+    value: f32,
+    range: (f32, f32, f32),
+    width: f32,
+    param_key: &str,
+) -> OptionControlSpec {
+    OptionControlSpec::Scrubber {
+        id: id.to_string(),
+        tooltip: label.clone(),
+        label,
+        value_text,
+        value,
+        min: range.0,
+        max: range.1,
+        step: range.2,
+        width,
+        command_id: "painter.brush.set".to_string(),
+        param_key: param_key.to_string(),
+        enabled: true,
+    }
+}
+
 fn build_brush_options(
     ws: &PainterState,
     doc: Option<&ActiveDocSummary>,
@@ -194,88 +224,142 @@ fn build_brush_options(
 ) -> Vec<OptionControlSpec> {
     let has_doc = doc.is_some();
     let sym = doc.map_or(SymmetryMode::Off, |d| d.symmetry_mode);
-    let sym_val = match sym {
-        SymmetryMode::Off => tr("painter.symmetry.off"),
-        SymmetryMode::Vertical => tr("painter.symmetry.vertical"),
-        SymmetryMode::Horizontal => tr("painter.symmetry.horizontal"),
-        SymmetryMode::DualAxes => tr("painter.symmetry.dual_axes"),
-        SymmetryMode::Radial { segments } => format!("×{segments}"),
-    };
-    vec![
-        brush_slider(
+    let preset_opts: Vec<(String, String)> = ws.brush_presets.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+    let active_preset = ws
+        .active_brush_preset_id
+        .clone()
+        .unwrap_or_else(|| ws.brush_presets.first().map_or_else(String::new, |p| p.id.clone()));
+
+    let mut controls = vec![
+        OptionControlSpec::Dropdown {
+            id: "brush.preset".to_string(),
+            selected: active_preset,
+            options: preset_opts,
+            width: 118.0,
+            command_id: "painter.brushes.select".to_string(),
+            param_key: "id".to_string(),
+            tooltip: tr("painter.panel.brushes"),
+            enabled: true,
+        },
+        OptionControlSpec::IconAction {
+            id: "brush.settings".to_string(),
+            icon: IconId::Settings,
+            tooltip: tr("painter.panel.brushes"),
+            command_id: "painter.panel.focus".to_string(),
+            params: json!({ "panel": "brushes" }),
+            active: ws.active_flyout.as_deref() == Some("brushes"),
+            enabled: true,
+        },
+        OptionControlSpec::Divider,
+    ];
+
+    if ws.active_tool == PainterTool::Brush {
+        let mode_opts: Vec<(String, String)> = BrushBlendMode::ALL
+            .iter()
+            .map(|m| {
+                let lbl = match m {
+                    BrushBlendMode::Normal => "Normal",
+                    BrushBlendMode::Multiply => "Multiply",
+                    BrushBlendMode::Screen => "Screen",
+                    BrushBlendMode::Overlay => "Overlay",
+                    BrushBlendMode::Darken => "Darken",
+                    BrushBlendMode::Lighten => "Lighten",
+                    BrushBlendMode::SoftLight => "Soft Light",
+                    BrushBlendMode::Behind => "Behind",
+                    BrushBlendMode::Clear => "Clear",
+                };
+                (m.id().to_string(), lbl.to_string())
+            })
+            .collect();
+        controls.push(OptionControlSpec::Dropdown {
+            id: "brush.mode".to_string(),
+            selected: ws.brush_blend_mode.id().to_string(),
+            options: mode_opts,
+            width: 86.0,
+            command_id: "painter.brush.set".to_string(),
+            param_key: "blend_mode".to_string(),
+            tooltip: tr("painter.layers.blend_mode"),
+            enabled: true,
+        });
+        controls.push(OptionControlSpec::Divider);
+    }
+
+    controls.extend([
+        brush_scrubber(
             "brush.size",
             tr("painter.options.size"),
             format!("{:.0} px", ws.brush_size),
             ws.brush_size,
-            (1.0, 200.0, 1.0),
+            (1.0, 1000.0, 1.0),
+            88.0,
             "size",
         ),
-        brush_slider(
+        brush_scrubber(
             "brush.hardness",
             tr("painter.options.hardness"),
             format!("{:.0}%", ws.brush_hardness),
             ws.brush_hardness,
             (0.0, 100.0, 1.0),
+            84.0,
             "hardness",
         ),
-        brush_slider(
+        brush_scrubber(
             "brush.opacity",
             tr("painter.options.opacity"),
             format!("{:.0}%", ws.brush_opacity),
             ws.brush_opacity,
-            (1.0, 100.0, 1.0),
+            (0.0, 100.0, 1.0),
+            86.0,
             "opacity",
         ),
-        brush_slider(
+        brush_scrubber(
             "brush.flow",
             tr("painter.options.flow"),
             format!("{:.0}%", ws.brush_flow),
             ws.brush_flow,
             (1.0, 100.0, 1.0),
+            80.0,
             "flow",
         ),
-        brush_slider(
+        brush_scrubber(
             "brush.smoothing",
             tr("painter.options.smoothing"),
             format!("{:.0}%", ws.brush_smoothing),
             ws.brush_smoothing,
             (0.0, 100.0, 1.0),
+            92.0,
             "smoothing",
         ),
-        brush_slider(
-            "brush.angle",
-            tr("painter.options.angle"),
-            format!("{:.0}°", ws.brush_angle_deg),
-            ws.brush_angle_deg,
-            (-180.0, 180.0, 1.0),
-            "angle_deg",
-        ),
-        brush_slider(
-            "brush.roundness",
-            tr("painter.options.roundness"),
-            format!("{:.0}%", ws.brush_roundness * 100.0),
-            ws.brush_roundness,
-            (0.1, 1.0, 0.05),
-            "roundness",
-        ),
-        brush_slider(
-            "brush.scatter",
-            tr("painter.options.scatter"),
-            format!("{:.0}%", ws.brush_scatter),
-            ws.brush_scatter,
-            (0.0, 100.0, 1.0),
-            "scatter",
-        ),
         OptionControlSpec::Divider,
-        OptionControlSpec::Action {
+        OptionControlSpec::Dropdown {
             id: "brush.symmetry".to_string(),
-            label: format!("{}: {sym_val}", tr("painter.options.symmetry")),
+            selected: sym.id().to_string(),
+            options: vec![
+                ("off".to_string(), tr("painter.symmetry.off")),
+                ("vertical".to_string(), tr("painter.symmetry.vertical")),
+                ("horizontal".to_string(), tr("painter.symmetry.horizontal")),
+                ("dual_axes".to_string(), tr("painter.symmetry.dual_axes")),
+                ("radial".to_string(), tr("painter.symmetry.radial")),
+            ],
+            width: 92.0,
             command_id: "painter.symmetry.set".to_string(),
-            params: json!({ "cycle": true }),
-            active: sym.is_active(),
+            param_key: "mode".to_string(),
+            tooltip: tr("painter.options.symmetry"),
             enabled: has_doc,
         },
-    ]
+    ]);
+    if sym.is_active() {
+        controls.push(OptionControlSpec::IconAction {
+            id: "brush.symmetry_reset".to_string(),
+            icon: IconId::ResetColors,
+            tooltip: tr("painter.options.symmetry"),
+            command_id: "painter.symmetry.set".to_string(),
+            params: json!({ "reset_center": true }),
+            active: false,
+            enabled: has_doc,
+        });
+    }
+    controls
 }
 
 fn build_transform_options_bar(sess: &ActiveTransformSession, tr: &dyn Fn(&str) -> String) -> OptionsBarSpec {

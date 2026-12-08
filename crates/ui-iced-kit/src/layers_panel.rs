@@ -78,20 +78,17 @@ fn mini_icon_btn<'a>(
     event: StudioEvent,
 ) -> Element<'a, StudioEvent> {
     let fg = if !enabled {
-        tokens.text_muted
+        Color { a: 0.45, ..tokens.text_muted }
     } else if active {
         tokens.accent
     } else {
         tokens.text
     };
-    button(center(vector_icon_widget(icon, 12.0, fg)))
+    button(center(vector_icon_widget(icon, 13.0, fg)))
         .width(Length::Fixed(24.0))
-        .height(Length::Fixed(22.0))
+        .height(Length::Fixed(24.0))
         .padding(0)
-        .style(move |_, st| {
-            let v = if active { ButtonVariant::Primary } else { ButtonVariant::Secondary };
-            tokens.button_style(st, v, active)
-        })
+        .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, active))
         .on_press_maybe(enabled.then_some(event))
         .into()
 }
@@ -422,10 +419,7 @@ fn layer_row_widget<'a>(
             .width(Length::Fixed(22.0))
             .height(Length::Fixed(22.0))
             .padding(0)
-            .style(move |_, st| {
-                let v = if mask_focused { ButtonVariant::Primary } else { ButtonVariant::Secondary };
-                tokens.button_style(st, v, mask_focused)
-            })
+            .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, mask_focused))
             .on_press(StudioEvent::RunCommand {
                 command_id: "painter.mask.setTarget".to_string(),
                 params: json!({ "id": lid, "target": "mask" }),
@@ -538,10 +532,10 @@ fn layers_footer<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Elemen
     let has_active = layers.active_layer_id.is_some();
     let fx_btn = with_tip(
         tokens,
-        icon_button_enabled(
+        mini_icon_btn(
             tokens,
             IconId::Effects,
-            ButtonVariant::Secondary,
+            false,
             has_active,
             StudioEvent::RunCommand { command_id: "painter.effectsDialog.open".to_string(), params: json!({}) },
         ),
@@ -549,10 +543,10 @@ fn layers_footer<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Elemen
     );
     let mask_btn = with_tip(
         tokens,
-        icon_button_enabled(
+        mini_icon_btn(
             tokens,
             IconId::LayerMask,
-            if layers.active_has_mask { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+            layers.active_has_mask,
             has_active,
             StudioEvent::RunCommand {
                 command_id: "painter.mask.add".to_string(),
@@ -563,10 +557,10 @@ fn layers_footer<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Elemen
     );
     let clip_btn = with_tip(
         tokens,
-        icon_button_enabled(
+        mini_icon_btn(
             tokens,
             IconId::ClippingMask,
-            if layers.active_clipped { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+            layers.active_clipped,
             has_active,
             StudioEvent::RunCommand { command_id: "painter.layer.toggleClippingMask".to_string(), params: json!({}) },
         ),
@@ -574,10 +568,10 @@ fn layers_footer<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Elemen
     );
     let adj_btn = with_tip(
         tokens,
-        icon_button_enabled(
+        mini_icon_btn(
             tokens,
             IconId::Adjustments,
-            ButtonVariant::Secondary,
+            false,
             has_active,
             StudioEvent::RunCommand {
                 command_id: "painter.layer.addAdjustment".to_string(),
@@ -588,10 +582,10 @@ fn layers_footer<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Elemen
     );
     let new_group_btn = with_tip(
         tokens,
-        icon_button_enabled(
+        mini_icon_btn(
             tokens,
             IconId::Folder,
-            ButtonVariant::Secondary,
+            false,
             has_active,
             StudioEvent::RunCommand { command_id: "painter.layer.addGroup".to_string(), params: json!({}) },
         ),
@@ -599,14 +593,14 @@ fn layers_footer<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Elemen
     );
     let add_btn = with_tip(
         tokens,
-        icon_button_enabled(tokens, IconId::NewFile, ButtonVariant::Secondary, true, StudioEvent::AddLayer),
+        mini_icon_btn(tokens, IconId::NewFile, false, has_active, StudioEvent::AddLayer),
         &layers.add_label,
     );
     let del_raw = match layers.active_layer_id {
         Some(id) if layers.can_delete => {
-            icon_button_enabled(tokens, IconId::Trash, ButtonVariant::Danger, true, StudioEvent::DeleteLayer(id))
+            mini_icon_btn(tokens, IconId::Trash, false, true, StudioEvent::DeleteLayer(id))
         }
-        _ => icon_button_enabled(tokens, IconId::Trash, ButtonVariant::Ghost, false, StudioEvent::AddLayer),
+        _ => mini_icon_btn(tokens, IconId::Trash, false, false, StudioEvent::AddLayer),
     };
     let del_btn = with_tip(tokens, del_raw, &layers.delete_label);
 

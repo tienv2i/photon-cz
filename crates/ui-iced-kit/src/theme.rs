@@ -98,6 +98,16 @@ impl ThemeTokens {
         }
     }
 
+    /// Dedicated elevated popup surface for dropdown menus, context menus, and popovers.
+    pub fn popup_style(self) -> container::Style {
+        container::Style {
+            background: Some(self.surface.into()),
+            text_color: Some(self.text),
+            border: Border { color: self.border, width: 1.0, radius: self.raw.radius_md.into() },
+            ..container::Style::default()
+        }
+    }
+
     pub fn divider_style(self) -> container::Style {
         container::Style { background: Some(self.border.into()), ..container::Style::default() }
     }
@@ -231,19 +241,11 @@ impl ThemeTokens {
 
     pub fn menu_item_style(self, status: button::Status, enabled: bool) -> button::Style {
         let hovered = enabled && matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let fg = if !enabled {
-            self.text_muted
-        } else if hovered && self.mode != UiThemeMode::HighContrast {
-            Color::WHITE
-        } else if hovered {
-            Color::BLACK
-        } else {
-            self.text
-        };
+        let fg = if !enabled { self.text_muted } else { self.text };
         button::Style {
-            background: hovered.then(|| self.accent.into()),
+            background: hovered.then(|| to_iced_color(self.raw.surface_hover).into()),
             text_color: fg,
-            border: Border { color: Color::TRANSPARENT, width: 0.0, radius: 4.0.into() },
+            border: Border { color: Color::TRANSPARENT, width: 0.0, radius: self.raw.radius_sm.into() },
             ..button::Style::default()
         }
     }
