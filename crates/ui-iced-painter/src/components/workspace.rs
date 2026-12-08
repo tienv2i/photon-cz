@@ -188,6 +188,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let quick_mask_overlay = snap.quick_mask_overlay.clone();
             let clone_source_uv = snap.clone_source_uv;
             let transform_box = snap.transform_overlay.map(|t| t.overlay_uv).or_else(|| snap.move_transform_controls());
+            let warp_overlay = snap.warp_overlay.clone();
             let brush_cursor = if gpu.cursor_override.is_some() { None } else { snap.brush_cursor };
             let symmetry_lines_uv = snap.symmetry_lines_uv.clone();
             let symmetry_center_uv = snap.symmetry_center_uv;
@@ -221,6 +222,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     quick_mask_overlay: quick_mask_overlay.clone(),
                     clone_source_uv,
                     transform_box,
+                    warp_overlay: warp_overlay.clone(),
                     brush_cursor,
                     symmetry_lines_uv: symmetry_lines_uv.clone(),
                     symmetry_center_uv,

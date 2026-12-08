@@ -8,14 +8,14 @@ use iced::widget::image::Handle;
 use photon_cz_engine::{
     ActiveTransformSession, BlendMode, ChannelMask, ChannelTarget, CompositeOutput, DIRTY_TILE_SIZE, DecodeBudget,
     LayerKind, LayerNode, MipLevel, PainterDocument, PainterDocumentSlot, PainterState, PixelRect, SelectionMask,
-    TileRect, TransformResample, TransformTarget, alpha_display_signature, build_document_composite,
+    TileRect, TransformMatrix, TransformResample, TransformTarget, alpha_display_signature, build_document_composite,
     compose_channel_display_pixel, flatten_slice, update_composite_dirty_tiles, update_document_composite_incremental,
 };
-use photon_cz_ui_iced_kit::{LayerThumbMap, StageAnchorMarker, StageLayerQuad, StageTransformQuad};
+use photon_cz_ui_iced_kit::{LayerThumbMap, StageAnchorMarker, StageLayerQuad, StageTransformQuad, StageWarpGrid};
 
 use crate::SharedSession;
 use crate::components::workspace::TileHandleMap;
-use crate::snapshot::{PainterSnapshot, build_transform_overlay_snapshot};
+use crate::snapshot::{PainterSnapshot, build_transform_overlay_snapshot, build_warp_overlay_spec};
 
 pub(crate) struct MoveGpuPreview {
     pub(crate) doc_id: u64,
@@ -39,6 +39,7 @@ pub(crate) struct TransformGpuPreview {
     pub(crate) tex_uv_rect: [f32; 4],
     pub(crate) above_quads: Vec<StageLayerQuad>,
     pub(crate) corners_uv: [[f32; 2]; 4],
+    pub(crate) warp_grid: Option<StageWarpGrid>,
     pub(crate) opacity: f32,
     pub(crate) nearest: bool,
 }
@@ -235,6 +236,7 @@ pub(crate) fn sync_stroke_canvas_only(
     if let Some(sess) = ws_state.and_then(|ws| ws.active_transform.as_ref().filter(|t| t.doc_id == doc.id)) {
         let zoom = doc.zoom_override.unwrap_or(snap.fit_zoom_hint).max(0.1);
         snap.transform_overlay = Some(build_transform_overlay_snapshot(sess, doc.size.width, doc.size.height, zoom));
+        snap.warp_overlay = build_warp_overlay_spec(sess, doc.size.width, doc.size.height);
         if sess.deferred && can_gpu_transform_preview(doc, sess) {
             let c = gpu_cache.get_or_insert_with(|| build_cached_gpu_doc(doc, quick_mask_active));
             sync_transform_gpu_preview(c, doc, sess, snap);
@@ -894,6 +896,7 @@ fn build_transform_gpu_preview(doc: &PainterDocument, sess: &ActiveTransformSess
         (1.0 + (sess.src_bounds[3] - f64::from(ry0)) as f32) / ph_f,
     ];
     let corners_uv = transform_corners_uv(doc, sess);
+    let warp_grid = build_warp_grid(doc, sess);
     Some(TransformGpuPreview {
         doc_id: doc.id,
         layer_id,
@@ -906,9 +909,40 @@ fn build_transform_gpu_preview(doc: &PainterDocument, sess: &ActiveTransformSess
         tex_uv_rect,
         above_quads,
         corners_uv,
+        warp_grid,
         opacity: if layer.visible { layer.opacity } else { 0.0 },
         nearest: sess.params.resample == TransformResample::Nearest,
     })
+}
+
+fn build_warp_grid(doc: &PainterDocument, sess: &ActiveTransformSession) -> Option<StageWarpGrid> {
+    if !sess.params.has_warp() {
+        return None;
+    }
+    const COLS: u32 = 24;
+    const ROWS: u32 = 24;
+    let mesh = sess.params.warp_mesh.unwrap_or_default();
+    let matrix = sess.effective_matrix().unwrap_or_else(|| TransformMatrix::Affine(sess.params.to_affine()));
+    let [sx0, sy0, sx1, sy1] = sess.src_bounds;
+    let sw = sx1 - sx0;
+    let sh = sy1 - sy0;
+    let dw = f64::from(doc.size.width.max(1));
+    let dh = f64::from(doc.size.height.max(1));
+    let count = ((COLS + 1) * (ROWS + 1)) as usize;
+    let mut pos_doc_uv = Vec::with_capacity(count);
+    let mut src_uv = Vec::with_capacity(count);
+    for r in 0..=ROWS {
+        let v = f64::from(r) / f64::from(ROWS);
+        for c in 0..=COLS {
+            let u = f64::from(c) / f64::from(COLS);
+            let wuv = mesh.eval_uv(u, v);
+            let src_pt = [sx0 + sw * wuv[0], sy0 + sh * wuv[1]];
+            let doc_pt = matrix.apply_point(src_pt).unwrap_or(src_pt);
+            pos_doc_uv.push([(doc_pt[0] / dw) as f32, (doc_pt[1] / dh) as f32]);
+            src_uv.push([u as f32, v as f32]);
+        }
+    }
+    Some(StageWarpGrid { cols: COLS, rows: ROWS, pos_doc_uv, src_uv })
 }
 
 fn transform_corners_uv(doc: &PainterDocument, sess: &ActiveTransformSession) -> [[f32; 2]; 4] {
@@ -930,6 +964,7 @@ fn sync_transform_gpu_preview(
     }
     if let Some(tp) = c.transform_preview.as_mut() {
         tp.corners_uv = transform_corners_uv(doc, sess);
+        tp.warp_grid = build_warp_grid(doc, sess);
         tp.nearest = sess.params.resample == TransformResample::Nearest;
         snap.overview_handle = Some(tp.below_overview.clone());
     }
@@ -949,6 +984,7 @@ impl CachedGpuDocument {
                 rgba: Arc::clone(&tp.moving_rgba),
                 tex_uv_rect: tp.tex_uv_rect,
                 corners_uv: tp.corners_uv,
+                warp_grid: tp.warp_grid.clone(),
                 opacity: tp.opacity,
                 nearest: tp.nearest,
             };

@@ -5,6 +5,7 @@ use photon_cz_engine::painter::PainterDocumentSlot;
 use photon_cz_engine::{CommandInvocation, LassoMode, MarqueeMode, PainterState, PainterTool};
 use photon_cz_ui_iced_kit::{RULER_THICKNESS_PX, StagePointerEvent, StagePointerKind};
 use photon_cz_ui_kit::hit_test_transform_handle;
+use photon_cz_ui_kit::transform_overlay::hit_test_warp_handle;
 
 use crate::PainterApp;
 use crate::components::workspace::PainterMsg;
@@ -146,20 +147,7 @@ impl PainterApp {
                 return Task::none();
             }
         }
-        if let Some(ov) = self.snapshot.transform_overlay {
-            let zoom = self
-                .snapshot
-                .active_doc
-                .as_ref()
-                .and_then(|d| d.zoom_override)
-                .unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size))
-                .max(0.05);
-            let tol = (12.0 / f64::from(zoom)).clamp(6.0, 48.0);
-            if let Some(handle) =
-                hit_test_transform_handle(ov.corners_doc, ov.handles_doc, ov.rotate_doc, ov.pivot_doc, ev.doc_pos, tol)
-            {
-                self.transform_drag = Some(TransformDragState::from_overlay(ov, handle, ev.doc_pos));
-            }
+        if self.try_press_transform_overlay(&ev) {
             return Task::none();
         }
         let krita_color_pick = krita && matches!(self.snapshot.active_tool, PainterTool::Brush | PainterTool::Eraser);
@@ -741,6 +729,29 @@ impl PainterApp {
                 ),
             );
         }
+    }
+
+    fn try_press_transform_overlay(&mut self, ev: &StagePointerEvent) -> bool {
+        let Some(ov) = self.snapshot.transform_overlay else {
+            return false;
+        };
+        let zoom = self
+            .snapshot
+            .active_doc
+            .as_ref()
+            .and_then(|d| d.zoom_override)
+            .unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size))
+            .max(0.05);
+        let tol = (12.0 / f64::from(zoom)).clamp(6.0, 48.0);
+        let handle = if let Some(warp_pts) = ov.warp_points_doc {
+            hit_test_warp_handle(warp_pts, ov.corners_doc, ev.doc_pos, tol)
+        } else {
+            hit_test_transform_handle(ov.corners_doc, ov.handles_doc, ov.rotate_doc, ov.pivot_doc, ev.doc_pos, tol)
+        };
+        if let Some(handle) = handle {
+            self.transform_drag = Some(TransformDragState::from_overlay(ov, handle, ev.doc_pos));
+        }
+        true
     }
 
     pub(crate) fn step_transform_drag(&mut self, drag: TransformDragState, cur_doc_pos: [f64; 2]) {

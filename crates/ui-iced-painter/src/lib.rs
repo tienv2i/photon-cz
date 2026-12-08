@@ -1999,6 +1999,99 @@ mod tests {
     }
 
     #[test]
+    fn warp_mode_options_gpu_grid_and_handle_drag_work_in_en_and_vi() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_engine::{PainterState, WarpStyle};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_cz_ui_kit::OptionControlSpec;
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 })));
+        app.exec(
+            "stroke.apply",
+            CommandInvocation::new(
+                "painter.stroke.apply",
+                json!({ "points": [{ "x": 32.0, "y": 32.0 }, { "x": 96.0, "y": 96.0 }] }),
+            ),
+        );
+        app.exec("tx.warp", CommandInvocation::new("painter.transform.begin", json!({ "mode": "warp" })));
+
+        assert!(app.snapshot.warp_overlay.as_ref().is_some_and(|w| w.grid_curves_uv.len() == 8));
+        for loc in ["en", "vi"] {
+            app.exec("loc", CommandInvocation::new("ui.locale.set", json!({ "locale": loc })));
+            let style_opt_count = app.snapshot.options_bar.controls.iter().find_map(|c| match c {
+                OptionControlSpec::Dropdown { id, options, tooltip, .. } if id == "transform.warp_style" => {
+                    assert!(!tooltip.starts_with("painter."));
+                    assert!(!options.iter().any(|(_, l)| l.starts_with("painter.")));
+                    Some(options.len())
+                }
+                _ => None,
+            });
+            assert_eq!(style_opt_count, Some(WarpStyle::ALL.len()));
+            assert!(app.snapshot.options_bar.controls.iter().any(|c| matches!(
+                c,
+                OptionControlSpec::Scrubber { id, label, enabled: false, .. }
+                    if id == "transform.warp_bend" && !label.starts_with("painter.")
+            )));
+        }
+
+        // Selecting a preset style enables Bend scrubber and renders a non-empty warp_overlay.
+        app.exec(
+            "tx.style",
+            CommandInvocation::new("painter.transform.update", json!({ "warp_style": "arc", "warp_bend": 35.0 })),
+        );
+        assert!(app.snapshot.options_bar.controls.iter().any(|c| matches!(
+            c,
+            OptionControlSpec::Scrubber { id, enabled: true, .. } if id == "transform.warp_bend"
+        )));
+
+        // Drag warp control point #5 slightly off-center -> deferred GPU StageWarpGrid + immediate overlay update.
+        let p5 =
+            app.snapshot.transform_overlay.and_then(|ov| ov.warp_points_doc.map(|pts| pts[5])).unwrap_or([0.0, 0.0]);
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [p5[0] + 2.0, p5[1] + 2.0],
+            stage_pos: Point::new(100.0, 100.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [p5[0] + 12.0, p5[1] - 4.0],
+            stage_pos: Point::new(110.0, 94.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let is_deferred = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterState>().ok().and_then(|ws| ws.active_transform.as_ref().map(|t| t.deferred)))
+            .unwrap_or(false);
+        assert!(is_deferred);
+        assert!(app.gpu_cache.as_ref().is_some_and(|c| {
+            c.transform_preview.as_ref().is_some_and(|tp| {
+                tp.warp_grid.as_ref().is_some_and(|g| g.pos_doc_uv.len() == 25 * 25 && g.src_uv.len() == 25 * 25)
+            })
+        }));
+        let p5_after =
+            app.snapshot.transform_overlay.and_then(|ov| ov.warp_points_doc.map(|pts| pts[5])).unwrap_or([0.0, 0.0]);
+        assert!((p5_after[0] - (p5[0] + 10.0)).abs() < 1e-4);
+        assert!((p5_after[1] - (p5[1] - 6.0)).abs() < 1e-4);
+
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [p5[0] + 12.0, p5[1] - 4.0],
+            stage_pos: Point::new(110.0, 94.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let still_deferred = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterState>().ok().and_then(|ws| ws.active_transform.as_ref().map(|t| t.deferred)))
+            .unwrap_or(true);
+        assert!(!still_deferred);
+    }
+
+    #[test]
     fn unsaved_dialog_guards_dirty_tab_close_and_completes_save_as_flow() {
         use photon_cz_system_dialog::{SystemDialogKind, SystemDialogResult};
         use photon_cz_ui_iced_kit::KitEvent;

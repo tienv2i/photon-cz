@@ -3,7 +3,7 @@
 use photon_cz_engine::painter::{BlurBrushMode, BrushBlendMode, HealMode, RetouchState, ToneMode, ToneRange};
 use photon_cz_engine::{
     ActiveTransformSession, GradientKind, GradientPreset, IconId, LassoMode, MarqueeMode, PainterState, PainterTool,
-    PathOp, ShapeKind, SymmetryMode, TextAlign, TransformAnchor, TransformMode,
+    PathOp, ShapeKind, SymmetryMode, TextAlign, TransformAnchor, TransformMode, TransformParams, WarpStyle,
 };
 use photon_cz_ui_kit::{OptionControlSpec, OptionsBarSpec};
 use serde_json::json;
@@ -604,15 +604,50 @@ fn transform_scrubber(
     }
 }
 
-fn build_transform_options_bar(sess: &ActiveTransformSession, tr: &dyn Fn(&str) -> String) -> OptionsBarSpec {
-    let p = sess.params;
-    let mode_buttons = [
-        (TransformMode::FreeTransform, IconId::FreeTransform, "painter.transform.mode.free_transform"),
-        (TransformMode::Skew, IconId::TransformSkew, "painter.transform.mode.skew"),
-        (TransformMode::Distort, IconId::TransformDistort, "painter.transform.mode.distort"),
-        (TransformMode::Perspective, IconId::TransformPerspective, "painter.transform.mode.perspective"),
-        (TransformMode::Warp, IconId::TransformWarp, "painter.transform.mode.warp"),
-    ];
+fn append_warp_transform_controls(
+    controls: &mut Vec<OptionControlSpec>,
+    p: TransformParams,
+    tr: &dyn Fn(&str) -> String,
+) {
+    let mesh = p.warp_mesh.unwrap_or_default();
+    let warp_style = mesh.style;
+    let warp_bend = mesh.bend;
+    let style_opts: Vec<(String, String)> = WarpStyle::ALL
+        .iter()
+        .map(|s| (s.id().to_string(), tr(&format!("painter.transform.warp.{}", s.id()))))
+        .collect();
+    controls.push(OptionControlSpec::Dropdown {
+        id: "transform.warp_style".to_string(),
+        selected: warp_style.id().to_string(),
+        options: style_opts,
+        width: 144.0,
+        command_id: "painter.transform.update".to_string(),
+        param_key: "warp_style".to_string(),
+        tooltip: tr("painter.transform.warp_style"),
+        enabled: true,
+    });
+    let bend_label = tr("painter.transform.warp_bend");
+    controls.push(OptionControlSpec::Scrubber {
+        id: "transform.warp_bend".to_string(),
+        tooltip: bend_label.clone(),
+        label: bend_label,
+        value_text: format!("{warp_bend:.0}%"),
+        value: warp_bend as f32,
+        min: -100.0,
+        max: 100.0,
+        step: 1.0,
+        width: 118.0,
+        command_id: "painter.transform.update".to_string(),
+        param_key: "warp_bend".to_string(),
+        enabled: warp_style != WarpStyle::Custom,
+    });
+}
+
+fn append_affine_transform_controls(
+    controls: &mut Vec<OptionControlSpec>,
+    p: TransformParams,
+    tr: &dyn Fn(&str) -> String,
+) {
     let anchor_opts = [
         (TransformAnchor::TopLeft, "painter.transform.anchor.top_left"),
         (TransformAnchor::Top, "painter.transform.anchor.top"),
@@ -627,28 +662,6 @@ fn build_transform_options_bar(sess: &ActiveTransformSession, tr: &dyn Fn(&str) 
     .into_iter()
     .map(|(a, key)| (a.id().to_string(), tr(key)))
     .collect();
-    let resample_opts = vec![
-        ("nearest".to_string(), tr("painter.transform.nearest")),
-        ("bilinear".to_string(), tr("painter.transform.bilinear")),
-        ("bicubic".to_string(), tr("painter.transform.bicubic")),
-    ];
-
-    let mut controls = Vec::with_capacity(24);
-    for (mode, icon, tip_key) in mode_buttons {
-        let is_active = p.mode == mode;
-        let next_mode =
-            if is_active && mode != TransformMode::FreeTransform { TransformMode::FreeTransform } else { mode };
-        controls.push(OptionControlSpec::IconAction {
-            id: format!("transform.mode.{}", mode.id()),
-            icon,
-            tooltip: tr(tip_key),
-            command_id: "painter.transform.update".to_string(),
-            params: json!({ "mode": next_mode.id() }),
-            active: is_active,
-            enabled: true,
-        });
-    }
-    controls.push(OptionControlSpec::Divider);
     controls.push(OptionControlSpec::Dropdown {
         id: "transform.anchor".to_string(),
         selected: p.anchor.id().to_string(),
@@ -725,6 +738,44 @@ fn build_transform_options_bar(sess: &ActiveTransformSession, tr: &dyn Fn(&str) 
         114.0,
         "skew_x_deg",
     ));
+}
+
+fn build_transform_options_bar(sess: &ActiveTransformSession, tr: &dyn Fn(&str) -> String) -> OptionsBarSpec {
+    let p = sess.params;
+    let mode_buttons = [
+        (TransformMode::FreeTransform, IconId::FreeTransform, "painter.transform.mode.free_transform"),
+        (TransformMode::Skew, IconId::TransformSkew, "painter.transform.mode.skew"),
+        (TransformMode::Distort, IconId::TransformDistort, "painter.transform.mode.distort"),
+        (TransformMode::Perspective, IconId::TransformPerspective, "painter.transform.mode.perspective"),
+        (TransformMode::Warp, IconId::TransformWarp, "painter.transform.mode.warp"),
+    ];
+    let resample_opts = vec![
+        ("nearest".to_string(), tr("painter.transform.nearest")),
+        ("bilinear".to_string(), tr("painter.transform.bilinear")),
+        ("bicubic".to_string(), tr("painter.transform.bicubic")),
+    ];
+
+    let mut controls = Vec::with_capacity(24);
+    for (mode, icon, tip_key) in mode_buttons {
+        let is_active = p.mode == mode;
+        let next_mode =
+            if is_active && mode != TransformMode::FreeTransform { TransformMode::FreeTransform } else { mode };
+        controls.push(OptionControlSpec::IconAction {
+            id: format!("transform.mode.{}", mode.id()),
+            icon,
+            tooltip: tr(tip_key),
+            command_id: "painter.transform.update".to_string(),
+            params: json!({ "mode": next_mode.id() }),
+            active: is_active,
+            enabled: true,
+        });
+    }
+    controls.push(OptionControlSpec::Divider);
+    if p.mode == TransformMode::Warp {
+        append_warp_transform_controls(&mut controls, p, tr);
+    } else {
+        append_affine_transform_controls(&mut controls, p, tr);
+    }
     controls.push(OptionControlSpec::Divider);
     controls.push(OptionControlSpec::Dropdown {
         id: "transform.resample".to_string(),
@@ -761,7 +812,7 @@ fn build_transform_options_bar(sess: &ActiveTransformSession, tr: &dyn Fn(&str) 
         command_id: "painter.transform.update".to_string(),
         params: json!({ "reset": true }),
         active: false,
-        enabled: !p.is_identity(),
+        enabled: !p.is_identity() || p.has_warp(),
     });
 
     let active_icon = match p.mode {

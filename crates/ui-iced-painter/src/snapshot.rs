@@ -5,9 +5,11 @@ use iced::widget::image::Handle;
 use photon_cz_engine::painter::RetouchState;
 use photon_cz_engine::{
     CoreSession, DesignTokens, IconId, LassoMode, LayerKind, MarqueeMode, PainterDocumentSlot, PainterState,
-    PainterTool, SelectedPathNode, SymmetryMode, TransformParams, UiState, UiThemeMode, symmetry_axis_segments_uv,
+    PainterTool, SelectedPathNode, SymmetryMode, TransformMode, TransformParams, UiState, UiThemeMode,
+    symmetry_axis_segments_uv,
 };
 use photon_cz_ui_iced_kit::StageGuide;
+use photon_cz_ui_kit::transform_overlay::WarpOverlaySpec;
 use photon_cz_ui_kit::{
     BrushCursorSpec, BrushesPanelSpec, DialogViewModel, DocumentTabBarSpec, DocumentTabSpec, InlineTextOverlaySpec,
     LayerContextLabels, MenuBarModel, MenuNode, NewDocumentDialogSpec, OptionsBarSpec, RightSidebarSpec, SplashSpec,
@@ -64,6 +66,7 @@ pub struct TransformOverlaySnapshot {
     pub pivot_doc: [f64; 2],
     pub params: TransformParams,
     pub overlay_uv: TransformOverlaySpec,
+    pub warp_points_doc: Option<[[f64; 2]; 16]>,
 }
 
 /// Complete view-model rendered each frame by `PainterApp`.
@@ -111,6 +114,7 @@ pub struct PainterSnapshot {
     pub quick_mask_overlay: Option<Handle>,
     pub clone_source_uv: Option<[f32; 2]>,
     pub transform_overlay: Option<TransformOverlaySnapshot>,
+    pub warp_overlay: Option<WarpOverlaySpec>,
     pub brush_cursor: Option<BrushCursorSpec>,
     pub symmetry_lines_uv: Vec<([f32; 2], [f32; 2])>,
     pub symmetry_center_uv: Option<[f32; 2]>,
@@ -232,6 +236,7 @@ impl Default for PainterSnapshot {
             quick_mask_overlay: None,
             clone_source_uv: None,
             transform_overlay: None,
+            warp_overlay: None,
             brush_cursor: None,
             symmetry_lines_uv: Vec::new(),
             symmetry_center_uv: None,
@@ -439,16 +444,19 @@ impl PainterSnapshot {
         } else {
             None
         };
-        let transform_overlay = if doc_visible {
+        let (transform_overlay, warp_overlay) = if doc_visible {
             match (active_doc.as_ref(), ws.active_transform.as_ref()) {
                 (Some(d), Some(sess)) if sess.doc_id == d.id => {
                     let zoom = d.zoom_override.unwrap_or(1.0).max(0.1);
-                    Some(build_transform_overlay_snapshot(sess, d.width, d.height, zoom))
+                    (
+                        Some(build_transform_overlay_snapshot(sess, d.width, d.height, zoom)),
+                        build_warp_overlay_spec(sess, d.width, d.height),
+                    )
                 }
-                _ => None,
+                _ => (None, None),
             }
         } else {
-            None
+            (None, None)
         };
         let brush_cursor = build_brush_cursor_spec(&ws, doc_visible, transform_overlay.is_some());
         let (symmetry_lines_uv, symmetry_center_uv) = if doc_visible
@@ -642,6 +650,7 @@ impl PainterSnapshot {
             quick_mask_overlay: None,
             clone_source_uv,
             transform_overlay,
+            warp_overlay,
             brush_cursor,
             symmetry_lines_uv,
             symmetry_center_uv,
@@ -835,6 +844,7 @@ pub(crate) fn build_transform_overlay_snapshot(
         rotate_handle_uv: to_uv(rotate_doc),
         pivot_uv: to_uv(pivot_doc),
     };
+    let warp_points_doc = (sess.params.mode == TransformMode::Warp).then(|| sess.warp_world_points());
     TransformOverlaySnapshot {
         src_bounds: sess.src_bounds,
         corners_doc,
@@ -843,5 +853,23 @@ pub(crate) fn build_transform_overlay_snapshot(
         pivot_doc,
         params: sess.params,
         overlay_uv,
+        warp_points_doc,
     }
+}
+
+pub(crate) fn build_warp_overlay_spec(
+    sess: &photon_cz_engine::ActiveTransformSession,
+    doc_width: u32,
+    doc_height: u32,
+) -> Option<WarpOverlaySpec> {
+    if sess.params.mode != TransformMode::Warp {
+        return None;
+    }
+    let dw = f64::from(doc_width.max(1));
+    let dh = f64::from(doc_height.max(1));
+    let to_uv = |p: [f64; 2]| [(p[0] / dw) as f32, (p[1] / dh) as f32];
+    let points_uv = sess.warp_world_points().map(to_uv);
+    let grid_curves_uv =
+        sess.warp_display_mesh_grid(16).into_iter().map(|curve| curve.into_iter().map(to_uv).collect()).collect();
+    Some(WarpOverlaySpec { points_uv, grid_curves_uv })
 }

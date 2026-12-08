@@ -82,7 +82,18 @@ pub struct StageLayerQuad {
     pub opacity: f32,
 }
 
-/// GPU-warped projective quad preview for an active Free Transform session (`[TL, TR, BR, BL]` in doc UVs).
+/// Tessellated GPU mesh grid for live `TransformMode::Warp` preview.
+#[derive(Clone, Debug)]
+pub struct StageWarpGrid {
+    pub cols: u32,
+    pub rows: u32,
+    /// `(cols + 1) * (rows + 1)` warped positions in normalized document UV coordinates `[0..1]`.
+    pub pos_doc_uv: Vec<[f32; 2]>,
+    /// `(cols + 1) * (rows + 1)` normalized source coordinates `[0..1]` inside `tex_uv_rect`.
+    pub src_uv: Vec<[f32; 2]>,
+}
+
+/// GPU-warped projective quad (or bicubic Bézier warp mesh) preview for an active Free Transform session.
 #[derive(Clone, Debug)]
 pub struct StageTransformQuad {
     /// Stable source texture key (only re-uploaded when this ID changes).
@@ -97,6 +108,8 @@ pub struct StageTransformQuad {
     pub tex_uv_rect: [f32; 4],
     /// Destination 4 corners `[TL, TR, BR, BL]` in normalized document UV coordinates `[0..1]`.
     pub corners_uv: [[f32; 2]; 4],
+    /// Optional tessellated warp mesh (`None` = exact 3x3 projective homography).
+    pub warp_grid: Option<StageWarpGrid>,
     /// Layer opacity `[0.0..1.0]`.
     pub opacity: f32,
     /// Use nearest-neighbor sampling instead of premultiplied bilinear.
@@ -316,6 +329,8 @@ pub struct StageOverlay {
     pub clone_source_uv: Option<[f32; 2]>,
     /// Free Transform (`Ctrl+T`) bounding box with 8 scale handles, rotation handle & pivot.
     pub transform_box: Option<photon_cz_ui_kit::TransformOverlaySpec>,
+    /// Bicubic 4x4 Bézier Warp cage overlay (curved grid + 16 control handles) when `Warp` mode is active.
+    pub warp_overlay: Option<photon_cz_ui_kit::transform_overlay::WarpOverlaySpec>,
     /// Real-time brush/eraser cursor preview outline scaled by zoom.
     pub brush_cursor: Option<photon_cz_ui_kit::BrushCursorSpec>,
     /// Symmetry painting axis segments in normalized image UVs `([u0, v0], [u1, v1])`.
@@ -677,7 +692,9 @@ fn draw_stage_overlay<Renderer>(
         if !overlay.symmetry_lines_uv.is_empty() {
             draw_symmetry_axes(renderer, &m, &overlay.symmetry_lines_uv, overlay.symmetry_center_uv);
         }
-        if let Some(tbox) = &overlay.transform_box {
+        if let Some(warp) = &overlay.warp_overlay {
+            draw_warp_overlay(renderer, &m, warp, border_col);
+        } else if let Some(tbox) = &overlay.transform_box {
             draw_transform_box(renderer, &m, tbox, border_col);
         }
         if let Some(brush_spec) = overlay.brush_cursor
@@ -1069,6 +1086,40 @@ fn draw_transform_box<Renderer: CoreRenderer>(
     }
 }
 
+fn draw_warp_overlay<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    m: &UvMap,
+    warp: &photon_cz_ui_kit::transform_overlay::WarpOverlaySpec,
+    accent: Color,
+) {
+    let curve_col = Color::from_rgba(accent.r, accent.g, accent.b, 0.92);
+    let arm_col = Color::from_rgba(accent.r, accent.g, accent.b, 0.55);
+    for curve in &warp.grid_curves_uv {
+        for pair in curve.windows(2) {
+            draw_uv_segment(renderer, m, pair[0], pair[1], curve_col);
+        }
+    }
+    const TANGENT_ARMS: [(usize, usize); 8] = [(0, 1), (0, 4), (3, 2), (3, 7), (12, 8), (12, 13), (15, 11), (15, 14)];
+    for (a, b) in TANGENT_ARMS {
+        draw_uv_segment(renderer, m, warp.points_uv[a], warp.points_uv[b], arm_col);
+    }
+    for (idx, &uv) in warp.points_uv.iter().enumerate() {
+        let is_corner = matches!(idx, 0 | 3 | 12 | 15);
+        let (px, py) = m.map(uv);
+        let size = if is_corner { 8.0_f32 } else { 7.0_f32 };
+        let half = size * 0.5;
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle::new(Point::new(px - half, py - half), Size::new(size, size)),
+                border: Border { color: accent, width: 1.5, radius: if is_corner { 1.0.into() } else { half.into() } },
+                shadow: Shadow::default(),
+                snap: !is_corner,
+            },
+            if is_corner { Color::WHITE } else { Color::from_rgba(0.95, 0.97, 1.0, 0.92) },
+        );
+    }
+}
+
 fn draw_symmetry_axes<Renderer: CoreRenderer>(
     renderer: &mut Renderer,
     m: &UvMap,
@@ -1230,9 +1281,50 @@ struct TransformQuadProgram {
 }
 
 #[derive(Clone, Debug)]
+struct WarpMeshBuffers {
+    vertex_bytes: Vec<u8>,
+    index_bytes: Vec<u8>,
+    index_count: u32,
+}
+
+#[derive(Clone, Debug)]
 struct TransformQuadPrimitive {
     quad: StageTransformQuad,
     dst_corners_local: [[f32; 2]; 4],
+    warp_mesh: Option<WarpMeshBuffers>,
+}
+
+fn build_warp_mesh_buffers(grid: &StageWarpGrid, m: &UvMap, bounds_origin: Point) -> Option<WarpMeshBuffers> {
+    let cols = grid.cols as usize;
+    let rows = grid.rows as usize;
+    let expected = (cols + 1).checked_mul(rows + 1)?;
+    if cols == 0 || rows == 0 || grid.pos_doc_uv.len() != expected || grid.src_uv.len() != expected {
+        return None;
+    }
+    let mut vertex_bytes = Vec::with_capacity(expected * 16);
+    for (p_uv, s_uv) in grid.pos_doc_uv.iter().zip(grid.src_uv.iter()) {
+        let (sx, sy) = m.map(*p_uv);
+        let lx = sx - bounds_origin.x;
+        let ly = sy - bounds_origin.y;
+        for f in [lx, ly, s_uv[0], s_uv[1]] {
+            vertex_bytes.extend_from_slice(&f.to_le_bytes());
+        }
+    }
+    let idx_count = cols * rows * 6;
+    let mut index_bytes = Vec::with_capacity(idx_count * 4);
+    let stride = (cols + 1) as u32;
+    for r in 0..rows as u32 {
+        for c in 0..cols as u32 {
+            let i00 = r * stride + c;
+            let i10 = i00 + 1;
+            let i01 = i00 + stride;
+            let i11 = i01 + 1;
+            for idx in [i00, i10, i11, i00, i11, i01] {
+                index_bytes.extend_from_slice(&idx.to_le_bytes());
+            }
+        }
+    }
+    Some(WarpMeshBuffers { vertex_bytes, index_bytes, index_count: idx_count as u32 })
 }
 
 impl<Message> shader::Program<Message> for TransformQuadProgram {
@@ -1254,12 +1346,14 @@ impl<Message> shader::Program<Message> for TransformQuadProgram {
             let (sx, sy) = m.map(uv);
             [sx - bounds.x, sy - bounds.y]
         });
-        TransformQuadPrimitive { quad: self.quad.clone(), dst_corners_local }
+        let warp_mesh = self.quad.warp_grid.as_ref().and_then(|g| build_warp_mesh_buffers(g, &m, bounds.position()));
+        TransformQuadPrimitive { quad: self.quad.clone(), dst_corners_local, warp_mesh }
     }
 }
 
 struct TransformQuadPipeline {
     pipeline: wgpu::RenderPipeline,
+    warp_pipeline: wgpu::RenderPipeline,
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
     texture_bind_group_layout: wgpu::BindGroupLayout,
@@ -1267,6 +1361,9 @@ struct TransformQuadPipeline {
     cached_source_id: Option<u64>,
     cached_texture_bind_group: Option<wgpu::BindGroup>,
     _cached_texture: Option<wgpu::Texture>,
+    warp_vertex_buffer: Option<(wgpu::Buffer, usize)>,
+    warp_index_buffer: Option<(wgpu::Buffer, usize)>,
+    warp_index_count: u32,
     active_draw: bool,
 }
 
@@ -1290,6 +1387,11 @@ struct VsOut {
     @location(0) local_pos: vec2<f32>,
 };
 
+struct WarpVsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) unit_uv: vec2<f32>,
+};
+
 @vertex
 fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
     let corners = array<vec2<f32>, 6>(
@@ -1311,13 +1413,17 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
     return out;
 }
 
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let q = u.h_col0.xyz * in.local_pos.x + u.h_col1.xyz * in.local_pos.y + u.h_col2.xyz;
-    if (q.z <= 1e-6) {
-        discard;
-    }
-    let unit_uv = q.xy / q.z;
+@vertex
+fn vs_warp_main(@location(0) local_pos: vec2<f32>, @location(1) unit_uv: vec2<f32>) -> WarpVsOut {
+    let nx = (local_pos.x / max(u.bounds_size.x, 1.0)) * 2.0 - 1.0;
+    let ny = 1.0 - (local_pos.y / max(u.bounds_size.y, 1.0)) * 2.0;
+    var out: WarpVsOut;
+    out.pos = vec4<f32>(nx, ny, 0.0, 1.0);
+    out.unit_uv = unit_uv;
+    return out;
+}
+
+fn sample_unit_uv(unit_uv: vec2<f32>) -> vec4<f32> {
     if (unit_uv.x < 0.0 || unit_uv.x > 1.0 || unit_uv.y < 0.0 || unit_uv.y > 1.0) {
         discard;
     }
@@ -1351,6 +1457,20 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         + c11.rgb * (c11.a * w11);
     let pa = c00.a * w00 + c10.a * w10 + c01.a * w01 + c11.a * w11;
     return vec4<f32>(prgb * u.opacity, pa * u.opacity);
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let q = u.h_col0.xyz * in.local_pos.x + u.h_col1.xyz * in.local_pos.y + u.h_col2.xyz;
+    if (q.z <= 1e-6) {
+        discard;
+    }
+    return sample_unit_uv(q.xy / q.z);
+}
+
+@fragment
+fn fs_warp_main(in: WarpVsOut) -> @location(0) vec4<f32> {
+    return sample_unit_uv(in.unit_uv);
 }
 "#;
 
@@ -1391,6 +1511,11 @@ impl shader::Pipeline for TransformQuadPipeline {
             label: Some("transform_quad_shader"),
             source: wgpu::ShaderSource::Wgsl(TRANSFORM_QUAD_WGSL.into()),
         });
+        let targets = [Some(wgpu::ColorTargetState {
+            format,
+            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("transform_quad_pipeline"),
             layout: Some(&layout),
@@ -1403,11 +1528,36 @@ impl shader::Pipeline for TransformQuadPipeline {
             fragment: Some(wgpu::FragmentState {
                 module: &module,
                 entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &targets,
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let warp_attrs = [
+            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 0, shader_location: 0 },
+            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 8, shader_location: 1 },
+        ];
+        let warp_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("transform_warp_pipeline"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_warp_main"),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: 16,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &warp_attrs,
+                }],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_warp_main"),
+                targets: &targets,
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             }),
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
@@ -1429,6 +1579,7 @@ impl shader::Pipeline for TransformQuadPipeline {
         });
         Self {
             pipeline,
+            warp_pipeline,
             uniform_buffer,
             uniform_bind_group,
             texture_bind_group_layout,
@@ -1436,12 +1587,16 @@ impl shader::Pipeline for TransformQuadPipeline {
             cached_source_id: None,
             cached_texture_bind_group: None,
             _cached_texture: None,
+            warp_vertex_buffer: None,
+            warp_index_buffer: None,
+            warp_index_count: 0,
             active_draw: false,
         }
     }
 
     fn trim(&mut self) {
         self.active_draw = false;
+        self.warp_index_count = 0;
     }
 }
 
@@ -1551,6 +1706,30 @@ fn pack_uniforms(
     bytes
 }
 
+fn ensure_gpu_buffer(
+    slot: &mut Option<(wgpu::Buffer, usize)>,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    usage: wgpu::BufferUsages,
+    label: &str,
+    data: &[u8],
+) {
+    let needed = data.len().max(16);
+    if slot.as_ref().is_none_or(|(_, cap)| *cap < needed) {
+        let cap = needed.next_power_of_two();
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: cap as u64,
+            usage: usage | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        *slot = Some((buf, cap));
+    }
+    if let Some((buf, _)) = slot.as_ref() {
+        queue.write_buffer(buf, 0, data);
+    }
+}
+
 impl shader::Primitive for TransformQuadPrimitive {
     type Pipeline = TransformQuadPipeline;
 
@@ -1563,15 +1742,13 @@ impl shader::Primitive for TransformQuadPrimitive {
         _viewport: &shader::Viewport,
     ) {
         pipeline.active_draw = false;
+        pipeline.warp_index_count = 0;
         let w = self.quad.width;
         let h = self.quad.height;
         let expected = (w as usize).saturating_mul(h as usize).saturating_mul(4);
         if w == 0 || h == 0 || self.quad.rgba.len() != expected || bounds.width <= 0.0 || bounds.height <= 0.0 {
             return;
         }
-        let Some(cols) = unit_square_to_quad_inverse(self.dst_corners_local) else {
-            return;
-        };
 
         if pipeline.cached_source_id != Some(self.quad.source_id) {
             let format =
@@ -1608,6 +1785,41 @@ impl shader::Primitive for TransformQuadPrimitive {
             pipeline._cached_texture = Some(tex);
         }
 
+        if let Some(warp) = &self.warp_mesh {
+            let identity_cols = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+            let uniform_bytes = pack_uniforms(
+                [0.0, 0.0, bounds.width, bounds.height],
+                self.quad.tex_uv_rect,
+                identity_cols,
+                bounds.size(),
+                self.quad.opacity,
+                self.quad.nearest,
+            );
+            queue.write_buffer(&pipeline.uniform_buffer, 0, &uniform_bytes);
+            ensure_gpu_buffer(
+                &mut pipeline.warp_vertex_buffer,
+                device,
+                queue,
+                wgpu::BufferUsages::VERTEX,
+                "transform_warp_vb",
+                &warp.vertex_bytes,
+            );
+            ensure_gpu_buffer(
+                &mut pipeline.warp_index_buffer,
+                device,
+                queue,
+                wgpu::BufferUsages::INDEX,
+                "transform_warp_ib",
+                &warp.index_bytes,
+            );
+            pipeline.warp_index_count = warp.index_count;
+            pipeline.active_draw = true;
+            return;
+        }
+
+        let Some(cols) = unit_square_to_quad_inverse(self.dst_corners_local) else {
+            return;
+        };
         let mut min_x = f32::INFINITY;
         let mut min_y = f32::INFINITY;
         let mut max_x = f32::NEG_INFINITY;
@@ -1637,10 +1849,21 @@ impl shader::Primitive for TransformQuadPrimitive {
         if pipeline.active_draw
             && let Some(tex_bg) = &pipeline.cached_texture_bind_group
         {
-            render_pass.set_pipeline(&pipeline.pipeline);
-            render_pass.set_bind_group(0, &pipeline.uniform_bind_group, &[]);
-            render_pass.set_bind_group(1, tex_bg, &[]);
-            render_pass.draw(0..6, 0..1);
+            if pipeline.warp_index_count > 0
+                && let (Some((vb, _)), Some((ib, _))) = (&pipeline.warp_vertex_buffer, &pipeline.warp_index_buffer)
+            {
+                render_pass.set_pipeline(&pipeline.warp_pipeline);
+                render_pass.set_bind_group(0, &pipeline.uniform_bind_group, &[]);
+                render_pass.set_bind_group(1, tex_bg, &[]);
+                render_pass.set_vertex_buffer(0, vb.slice(..));
+                render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                render_pass.draw_indexed(0..pipeline.warp_index_count, 0, 0..1);
+            } else {
+                render_pass.set_pipeline(&pipeline.pipeline);
+                render_pass.set_bind_group(0, &pipeline.uniform_bind_group, &[]);
+                render_pass.set_bind_group(1, tex_bg, &[]);
+                render_pass.draw(0..6, 0..1);
+            }
         }
         true
     }
