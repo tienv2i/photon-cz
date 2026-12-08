@@ -888,7 +888,7 @@ fn option_control_widget_with_tip<'a>(
                 .padding([0, 7])
                 .align_y(Alignment::Center)
                 .style(move |_| tokens.panel_style());
-                return with_tip_pos(tokens, disabled_box, tip, tip_pos);
+                return with_tip_pos(tokens, disabled_box, tip, tooltip::Position::Top);
             }
             let opts_owned = options.clone();
             let cmd = command_id.clone();
@@ -902,7 +902,7 @@ fn option_control_widget_with_tip<'a>(
             .padding([3, 7])
             .style(move |_, st| tokens.pick_list_style(st))
             .menu_style(move |_| tokens.pick_menu_style());
-            with_tip_pos(tokens, pl, tip, tip_pos)
+            with_tip_pos(tokens, pl, tip, tooltip::Position::Top)
         }
         OptionControlSpec::Stepper { label, value_text, dec_command, inc_command, enabled, .. } => {
             let dec = compact_icon_btn(

@@ -280,12 +280,8 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for CompactScrubber
         // Subtle proportional progress track along the bottom inner edge.
         let frac = ((self.value - self.min) / (self.max - self.min)).clamp(0.0, 1.0);
         let track_w = ((bounds.width - 2.0) * frac).max(0.0);
-        if track_w >= 1.0 {
-            let track_col = if self.enabled {
-                Color { a: 0.35, ..self.tokens.accent }
-            } else {
-                Color { a: 0.18, ..self.tokens.text_muted }
-            };
+        if self.enabled && track_w >= 1.0 {
+            let track_col = Color { a: 0.35, ..self.tokens.accent };
             renderer.fill_quad(
                 Quad {
                     bounds: Rectangle::new(

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use iced::advanced::image::{self, Handle, Image as RenderImage, Renderer as ImageRenderer};
 use iced::advanced::layout::{self, Layout, Limits, Node};
 use iced::advanced::renderer::{self, Quad, Renderer as CoreRenderer};
+use iced::advanced::text::{self, Paragraph as _, Renderer as TextRenderer};
 use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::wgpu;
@@ -333,6 +334,10 @@ pub struct StageOverlay {
     pub warp_overlay: Option<photon_cz_ui_kit::transform_overlay::WarpOverlaySpec>,
     /// Real-time brush/eraser cursor preview outline scaled by zoom.
     pub brush_cursor: Option<photon_cz_ui_kit::BrushCursorSpec>,
+    /// Stationary stage-local anchor `[x, y]` for Krita-style `Shift+drag` brush resize preview.
+    pub brush_resize_anchor_stage: Option<[f32; 2]>,
+    /// Compact dimension label (e.g. `"42 px"`) rendered beside the anchored brush resize preview.
+    pub brush_resize_label: Option<String>,
     /// Symmetry painting axis segments in normalized image UVs `([u0, v0], [u1, v1])`.
     pub symmetry_lines_uv: Vec<([f32; 2], [f32; 2])>,
     /// Optional symmetry axis center marker in normalized image UVs `[u, v]`.
@@ -352,6 +357,7 @@ pub struct StageOverlay {
 struct InteractiveState {
     pressed: Option<mouse::Button>,
     last_stage_pos: Point,
+    was_brush_hovered: bool,
 }
 
 /// Interactive wrapper around [`ImageStage`] translating mouse/wheel events into exact document coords.
@@ -513,6 +519,19 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
                 }
             }
             mouse::Event::CursorMoved { .. } => {
+                let has_brush = self.overlay.as_ref().is_some_and(|o| o.brush_cursor.is_some());
+                if state.pressed.is_none() && has_brush {
+                    if let Some(local) = cursor.position_in(bounds) {
+                        state.last_stage_pos = local;
+                        state.was_brush_hovered = true;
+                        shell.request_redraw();
+                        return;
+                    }
+                    if state.was_brush_hovered {
+                        state.was_brush_hovered = false;
+                        shell.request_redraw();
+                    }
+                }
                 let local = cursor.position_in(bounds).or_else(|| {
                     state.pressed.and(cursor.position()).map(|p| Point::new(p.x - bounds.x, p.y - bounds.y))
                 });
@@ -613,7 +632,7 @@ fn draw_stage_overlay<Renderer>(
     clip: Rectangle,
     cursor: mouse::Cursor,
 ) where
-    Renderer: ImageRenderer<Handle = Handle> + CoreRenderer,
+    Renderer: ImageRenderer<Handle = Handle> + CoreRenderer + TextRenderer<Font = iced::Font>,
 {
     let img_x = bounds.x + (bounds.width - stage.draw_w) * 0.5 + stage.pan[0];
     let img_y = bounds.y + (bounds.height - stage.draw_h) * 0.5 + stage.pan[1];
@@ -697,12 +716,23 @@ fn draw_stage_overlay<Renderer>(
         } else if let Some(tbox) = &overlay.transform_box {
             draw_transform_box(renderer, &m, tbox, border_col);
         }
-        if let Some(brush_spec) = overlay.brush_cursor
-            && let Some(local_pos) = cursor.position_in(bounds)
-        {
+        let brush_center = overlay
+            .brush_resize_anchor_stage
+            .map(|[ax, ay]| Point::new(bounds.x + ax, bounds.y + ay))
+            .or_else(|| cursor.position_in(bounds).map(|p| Point::new(bounds.x + p.x, bounds.y + p.y)));
+        if let (Some(brush_spec), Some(center)) = (overlay.brush_cursor, brush_center) {
             let px_per_doc = stage.draw_w / (overlay.doc_width.max(1) as f32);
-            let center = Point::new(bounds.x + local_pos.x, bounds.y + local_pos.y);
-            draw_brush_cursor(renderer, center, brush_spec, px_per_doc, stage.rad, stage.mirror_h);
+            draw_brush_cursor(renderer, center, brush_spec, px_per_doc, stage, clip);
+            if overlay.brush_resize_anchor_stage.is_some() {
+                draw_brush_resize_overlay(
+                    renderer,
+                    center,
+                    brush_spec,
+                    px_per_doc,
+                    overlay.brush_resize_label.as_deref(),
+                    clip,
+                );
+            }
         }
         if overlay.show_rulers {
             draw_rulers(renderer, stage, overlay, bounds);
@@ -1170,12 +1200,12 @@ fn draw_brush_cursor<Renderer: CoreRenderer>(
     center: Point,
     spec: photon_cz_ui_kit::BrushCursorSpec,
     px_per_doc: f32,
-    stage_rad: f32,
-    mirror_h: bool,
+    stage: &ImageStage,
+    clip: Rectangle,
 ) {
     let (rx, ry) = spec.screen_radii(px_per_doc);
-    let tip_angle = if mirror_h { -spec.angle_deg.to_radians() } else { spec.angle_deg.to_radians() };
-    let rot = tip_angle + stage_rad;
+    let tip_angle = if stage.mirror_h { -spec.angle_deg.to_radians() } else { spec.angle_deg.to_radians() };
+    let rot = tip_angle + stage.rad;
     let dark = Color::from_rgba8(16, 18, 24, 0.85);
     let light = Color::from_rgba8(255, 255, 255, 0.92);
 
@@ -1203,41 +1233,180 @@ fn draw_brush_cursor<Renderer: CoreRenderer>(
             },
             Color::TRANSPARENT,
         );
+    } else if spec.is_square && rot.abs() < 1e-4 {
+        let (ox, oy) = (rx + 0.75, ry + 0.75);
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle::new(Point::new(center.x - ox, center.y - oy), Size::new(ox * 2.0, oy * 2.0)),
+                border: Border { color: dark, width: 2.0, radius: 0.0.into() },
+                shadow: Shadow::default(),
+                snap: false,
+            },
+            Color::TRANSPARENT,
+        );
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle::new(Point::new(center.x - rx, center.y - ry), Size::new(rx * 2.0, ry * 2.0)),
+                border: Border { color: light, width: 1.0, radius: 0.0.into() },
+                shadow: Shadow::default(),
+                snap: false,
+            },
+            Color::TRANSPARENT,
+        );
     } else if spec.is_square {
-        let (sin_r, cos_r) = rot.sin_cos();
-        let corners = [(-rx, -ry), (rx, -ry), (rx, ry), (-rx, ry)]
-            .map(|(lx, ly)| (center.x + lx * cos_r - ly * sin_r, center.y + lx * sin_r + ly * cos_r));
+        draw_rotated_square_outline(renderer, center, rx, ry, rot, dark, light, clip);
+    } else {
+        draw_ellipse_outline(renderer, center, rx, ry, rot, dark, light, clip);
+    }
+    if rx >= 8.0 {
+        dot(renderer, center.x, center.y, 2.2, dark);
+        dot(renderer, center.x, center.y, 1.1, light);
+    }
+}
+
+fn in_clip_margin(px: f32, py: f32, clip: Rectangle) -> bool {
+    px >= clip.x - 4.0 && py >= clip.y - 4.0 && px <= clip.x + clip.width + 4.0 && py <= clip.y + clip.height + 4.0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_rotated_square_outline<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    center: Point,
+    rx: f32,
+    ry: f32,
+    rot: f32,
+    dark: Color,
+    light: Color,
+    clip: Rectangle,
+) {
+    let (sin_r, cos_r) = rot.sin_cos();
+    let corners = [(-rx, -ry), (rx, -ry), (rx, ry), (-rx, ry)]
+        .map(|(lx, ly)| (center.x + lx * cos_r - ly * sin_r, center.y + lx * sin_r + ly * cos_r));
+    for (size, col) in [(2.2, dark), (1.1, light)] {
         for i in 0..4 {
             let (x0, y0) = corners[i];
             let (x1, y1) = corners[(i + 1) % 4];
             let dist = (x1 - x0).hypot(y1 - y0);
-            let steps = (dist / 1.5).ceil().clamp(4.0, 128.0) as usize;
+            let steps = dist.ceil().clamp(4.0, 1024.0) as usize;
             for s in 0..=steps {
                 let t = s as f32 / steps as f32;
                 let px = x0 + (x1 - x0) * t;
                 let py = y0 + (y1 - y0) * t;
-                dot(renderer, px, py, 2.2, dark);
-                dot(renderer, px, py, 1.1, light);
+                if in_clip_margin(px, py, clip) {
+                    dot(renderer, px, py, size, col);
+                }
             }
         }
-    } else {
-        let (sin_r, cos_r) = rot.sin_cos();
-        let approx_perim = std::f32::consts::PI * (3.0 * (rx + ry) - ((3.0 * rx + ry) * (rx + 3.0 * ry)).sqrt());
-        let steps = (approx_perim / 1.5).ceil().clamp(36.0, 256.0) as usize;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_ellipse_outline<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    center: Point,
+    rx: f32,
+    ry: f32,
+    rot: f32,
+    dark: Color,
+    light: Color,
+    clip: Rectangle,
+) {
+    let (sin_r, cos_r) = rot.sin_cos();
+    let approx_perim = std::f32::consts::PI * (3.0 * (rx + ry) - ((3.0 * rx + ry) * (rx + 3.0 * ry)).sqrt());
+    let steps = approx_perim.ceil().clamp(36.0, 2048.0) as usize;
+    for (size, col) in [(2.2, dark), (1.1, light)] {
         for i in 0..steps {
             let theta = std::f32::consts::TAU * (i as f32) / (steps as f32);
             let lx = rx * theta.cos();
             let ly = ry * theta.sin();
             let px = center.x + lx * cos_r - ly * sin_r;
             let py = center.y + lx * sin_r + ly * cos_r;
-            dot(renderer, px, py, 2.2, dark);
-            dot(renderer, px, py, 1.1, light);
+            if in_clip_margin(px, py, clip) {
+                dot(renderer, px, py, size, col);
+            }
         }
     }
-    if rx >= 8.0 {
-        dot(renderer, center.x, center.y, 2.2, dark);
-        dot(renderer, center.x, center.y, 1.1, light);
+}
+
+fn draw_brush_resize_overlay<Renderer>(
+    renderer: &mut Renderer,
+    center: Point,
+    spec: photon_cz_ui_kit::BrushCursorSpec,
+    px_per_doc: f32,
+    label: Option<&str>,
+    clip: Rectangle,
+) where
+    Renderer: CoreRenderer + TextRenderer<Font = iced::Font>,
+{
+    let dark = Color::from_rgba8(16, 18, 24, 0.90);
+    let light = Color::from_rgba8(255, 255, 255, 0.96);
+    for (w, h, col) in [(9.0, 2.5, dark), (2.5, 9.0, dark), (7.0, 1.2, light), (1.2, 7.0, light)] {
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle::new(Point::new(center.x - w * 0.5, center.y - h * 0.5), Size::new(w, h)),
+                border: Border::default(),
+                shadow: Shadow::default(),
+                snap: false,
+            },
+            col,
+        );
     }
+
+    let Some(text_str) = label.filter(|s| !s.trim().is_empty()) else {
+        return;
+    };
+    let font_size = 11.5_f32;
+    let para = Renderer::Paragraph::with_text(text::Text {
+        content: text_str,
+        bounds: Size::INFINITE,
+        size: iced::Pixels(font_size),
+        line_height: text::LineHeight::default(),
+        font: renderer.default_font(),
+        align_x: text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: text::Shaping::default(),
+        wrapping: text::Wrapping::None,
+    });
+    let text_bounds = para.min_bounds();
+    let pad_x = 6.0_f32;
+    let pad_y = 3.0_f32;
+    let badge_w = (text_bounds.width + pad_x * 2.0).ceil();
+    let badge_h = (text_bounds.height + pad_y * 2.0).ceil();
+
+    let (rx, ry) = spec.screen_radii(px_per_doc);
+    let offset = rx.max(ry) * 0.72 + 8.0;
+    let min_x = clip.x + 4.0;
+    let max_x = (clip.x + clip.width - badge_w - 4.0).max(min_x);
+    let min_y = clip.y + 4.0;
+    let max_y = (clip.y + clip.height - badge_h - 4.0).max(min_y);
+    let bx = (center.x + offset).clamp(min_x, max_x).round();
+    let by = (center.y - offset - badge_h).clamp(min_y, max_y).round();
+
+    renderer.fill_quad(
+        Quad {
+            bounds: Rectangle::new(Point::new(bx, by), Size::new(badge_w, badge_h)),
+            border: Border { color: Color::from_rgba8(255, 255, 255, 0.22), width: 1.0, radius: 4.0.into() },
+            shadow: Shadow::default(),
+            snap: true,
+        },
+        Color::from_rgba8(20, 22, 28, 0.88),
+    );
+    renderer.fill_text(
+        text::Text {
+            content: text_str.to_string(),
+            bounds: Size::new(text_bounds.width + 2.0, text_bounds.height + 2.0),
+            size: iced::Pixels(font_size),
+            line_height: text::LineHeight::default(),
+            font: renderer.default_font(),
+            align_x: text::Alignment::Default,
+            align_y: iced::alignment::Vertical::Top,
+            shaping: text::Shaping::default(),
+            wrapping: text::Wrapping::None,
+        },
+        Point::new(bx + pad_x, by + pad_y),
+        Color::from_rgba8(245, 247, 250, 0.98),
+        clip,
+    );
 }
 
 fn draw_uv_segment<Renderer: CoreRenderer>(renderer: &mut Renderer, m: &UvMap, a: [f32; 2], b: [f32; 2], color: Color) {
