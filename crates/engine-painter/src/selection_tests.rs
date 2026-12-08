@@ -403,6 +403,92 @@ fn move_phase2_float_drop_copy_undo_and_selection_translate() -> Result<()> {
     Ok(())
 }
 
+fn layer_rgba(session: &Session, layer_id: u64) -> Result<Vec<u8>> {
+    let doc = session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(unreachable_err)?;
+    let crate::LayerKind::Raster(ref surf) = doc.layer(layer_id).ok_or_else(unreachable_err)?.kind else {
+        return Err(unreachable_err());
+    };
+    Ok(surf.to_rgba8(doc.size.width, doc.size.height))
+}
+
+fn selection_bounds(session: &Session) -> Option<PixelRect> {
+    session
+        .slot::<PainterDocumentSlot>()
+        .ok()
+        .and_then(|d| d.active_doc().and_then(|doc| doc.selection.as_ref().and_then(SelectionMask::bounds)))
+}
+
+#[test]
+fn deferred_float_matches_non_deferred_pixels_mask_and_undo() -> Result<()> {
+    let setup = || -> Result<(Session, u64)> {
+        let mut s = boot();
+        s.execute(CommandInvocation::new(
+            "painter.doc.new",
+            json!({ "width": 64, "height": 64, "transparent": true }),
+        ))?;
+        let layer_id = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .and_then(|d| d.active_layer_id)
+            .ok_or_else(unreachable_err)?;
+        {
+            let docs = s.slot_mut::<PainterDocumentSlot>()?;
+            let doc = docs.active_doc_mut().ok_or_else(unreachable_err)?;
+            let surf = doc.raster_surface_mut(layer_id).map_err(photon_cz_engine_core::EngineError::Failed)?;
+            *surf = TiledSurface::solid_rect(PixelRect::new(4, 4, 24, 24), Rgba8::rgb(40, 180, 90));
+        }
+        s.execute(CommandInvocation::new("painter.select.rect", json!({ "x0": 10, "y0": 10, "x1": 20, "y1": 20 })))?;
+        Ok((s, layer_id))
+    };
+
+    // Reference: non-deferred float + drop.
+    let (mut normal, normal_layer) = setup()?;
+    let original_px = layer_rgba(&normal, normal_layer)?;
+    normal.execute(CommandInvocation::new("painter.select.float", json!({ "dx": 20.0, "dy": 10.0 })))?;
+    normal.execute(CommandInvocation::new("painter.select.drop", json!({})))?;
+    let normal_px = layer_rgba(&normal, normal_layer)?;
+    let normal_sel = selection_bounds(&normal);
+    normal.undo()?;
+    assert_eq!(layer_rgba(&normal, normal_layer)?, original_px);
+    assert_eq!(selection_bounds(&normal), Some(PixelRect::new(10, 10, 20, 20)));
+
+    // Deferred: drag stays at the base position, then drop materializes identical output.
+    let (mut deferred, deferred_layer) = setup()?;
+    let hist_before = deferred.history_entries().len();
+    deferred
+        .execute(CommandInvocation::new("painter.select.float", json!({ "dx": 20.0, "dy": 10.0, "preview": true })))?;
+    assert_eq!(selection_bounds(&deferred), Some(PixelRect::new(10, 10, 20, 20)));
+    assert_eq!(layer_rgba(&deferred, deferred_layer)?, original_px);
+    deferred.execute(CommandInvocation::new(
+        "painter.select.float",
+        json!({ "dx": 20.0, "dy": 10.0, "absolute": true, "preview": true }),
+    ))?;
+    assert_eq!(selection_bounds(&deferred), Some(PixelRect::new(10, 10, 20, 20)));
+    deferred.execute(CommandInvocation::new("painter.select.drop", json!({})))?;
+    assert_eq!(layer_rgba(&deferred, deferred_layer)?, normal_px);
+    assert_eq!(selection_bounds(&deferred), normal_sel);
+    assert_eq!(deferred.history_entries().len(), hist_before + 1);
+
+    // Undo/redo parity with the non-deferred path.
+    deferred.undo()?;
+    assert_eq!(layer_rgba(&deferred, deferred_layer)?, original_px);
+    assert_eq!(selection_bounds(&deferred), Some(PixelRect::new(10, 10, 20, 20)));
+    deferred.redo()?;
+    assert_eq!(layer_rgba(&deferred, deferred_layer)?, normal_px);
+    assert_eq!(selection_bounds(&deferred), normal_sel);
+
+    // Cancel restores the pre-drag pixels and selection without history.
+    deferred.undo()?;
+    let hist_cancel = deferred.history_entries().len();
+    deferred
+        .execute(CommandInvocation::new("painter.select.float", json!({ "dx": 6.0, "dy": 3.0, "preview": true })))?;
+    deferred.execute(CommandInvocation::new("painter.select.floatCancel", json!({})))?;
+    assert_eq!(deferred.history_entries().len(), hist_cancel);
+    assert_eq!(layer_rgba(&deferred, deferred_layer)?, original_px);
+    assert_eq!(selection_bounds(&deferred), Some(PixelRect::new(10, 10, 20, 20)));
+    Ok(())
+}
+
 #[test]
 fn deferred_outline_move_keeps_mask_until_end_and_undoes_cleanly() -> Result<()> {
     let mut s = boot();

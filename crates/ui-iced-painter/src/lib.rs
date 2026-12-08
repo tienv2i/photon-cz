@@ -1752,6 +1752,8 @@ mod tests {
         });
         app.modifiers = keyboard::Modifiers::empty();
         assert!(!app.moving_selection_float);
+        // Deferred float stays live after release; drop materializes the cut before sampling.
+        app.exec("test.drop", CommandInvocation::new("painter.select.drop", serde_json::json!({})));
         let cut_px = session.lock().ok().and_then(|mut g| {
             g.execute(CommandInvocation::new("painter.tool.eyedrop", serde_json::json!({ "x": 20.0, "y": 20.0 }))).ok()
         });
@@ -1818,6 +1820,103 @@ mod tests {
                 .and_then(|d| d.active_doc().and_then(|doc| doc.selection.as_ref().and_then(|s| s.bounds())))
         });
         assert_eq!(final_bounds, Some(photon_cz_engine::PixelRect::new(28, 8, 60, 40)));
+    }
+
+    #[test]
+    fn deferred_float_drag_uses_gpu_preview_and_materializes_on_drop() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_engine::LayerKind;
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec(
+            "test.new",
+            CommandInvocation::new(
+                "painter.doc.new",
+                serde_json::json!({ "width": 64, "height": 64, "bg_preset": "white" }),
+            ),
+        );
+        app.exec(
+            "test.sel",
+            CommandInvocation::new("painter.select.rect", serde_json::json!({ "x0": 8, "y0": 8, "x1": 24, "y1": 24 })),
+        );
+        app.exec("test.move", CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "move" })));
+
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [12.0, 12.0],
+            stage_pos: Point::new(400.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [22.0, 12.0],
+            stage_pos: Point::new(410.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert!(app.moving_selection_float);
+        let preview = app.gpu_cache.as_ref().and_then(|c| c.move_preview.as_ref());
+        assert_eq!(preview.map(|p| p.float), Some(true));
+        assert_eq!(preview.map(|p| p.offset_px), Some([10, 0]));
+        assert!((app.snapshot.selection_offset_uv[0] - 10.0 / 64.0).abs() < 1e-6);
+        assert_eq!(app.snapshot.selection_offset_uv[1], 0.0);
+        assert!(app.snapshot.has_floating_selection);
+        let edges = Arc::clone(&app.snapshot.selection_edges_uv);
+        assert!(!edges.is_empty());
+
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [26.0, 16.0],
+            stage_pos: Point::new(414.0, 304.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        // Marching ants keep the same base contour Arc; only the UV offset changes.
+        assert!(Arc::ptr_eq(&edges, &app.snapshot.selection_edges_uv));
+        assert_eq!(app.gpu_cache.as_ref().and_then(|c| c.move_preview.as_ref()).map(|p| p.offset_px), Some([14, 4]));
+        // CPU layer pixels stay at the original location until the float is dropped.
+        let pixel_at_orig = session.lock().ok().and_then(|g| {
+            g.slot::<photon_cz_engine::PainterDocumentSlot>().ok().and_then(|d| {
+                d.active_doc().and_then(|doc| {
+                    doc.active_layer().and_then(|l| match &l.kind {
+                        LayerKind::Raster(s) => Some(s.read_pixel(10, 10)),
+                        _ => None,
+                    })
+                })
+            })
+        });
+        assert_eq!(pixel_at_orig, Some([255, 255, 255, 255]));
+
+        // Release keeps the float live (deferred) and the GPU preview mounted.
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [26.0, 16.0],
+            stage_pos: Point::new(414.0, 304.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        assert!(!app.moving_selection_float);
+        assert!(app.gpu_cache.as_ref().and_then(|c| c.move_preview.as_ref()).is_some_and(|p| p.float));
+
+        // Drop materializes the piece once and clears the preview.
+        app.exec("test.drop", CommandInvocation::new("painter.select.drop", serde_json::json!({})));
+        assert!(app.gpu_cache.as_ref().is_none_or(|c| c.move_preview.is_none()));
+        let pixels = session.lock().ok().and_then(|g| {
+            g.slot::<photon_cz_engine::PainterDocumentSlot>().ok().and_then(|d| {
+                d.active_doc().and_then(|doc| {
+                    doc.active_layer().and_then(|l| match &l.kind {
+                        LayerKind::Raster(s) => Some((s.read_pixel(10, 10), s.read_pixel(24, 20))),
+                        _ => None,
+                    })
+                })
+            })
+        });
+        assert_eq!(pixels, Some(([0, 0, 0, 0], [255, 255, 255, 255])));
+        let sel_bounds = session.lock().ok().and_then(|g| {
+            g.slot::<photon_cz_engine::PainterDocumentSlot>()
+                .ok()
+                .and_then(|d| d.active_doc().and_then(|doc| doc.selection.as_ref().and_then(|s| s.bounds())))
+        });
+        assert_eq!(sel_bounds, Some(photon_cz_engine::PixelRect::new(22, 12, 38, 28)));
     }
 
     #[test]

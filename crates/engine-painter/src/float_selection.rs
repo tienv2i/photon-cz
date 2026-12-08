@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::color::BlendMode;
 use crate::compose::composite_u8;
 use crate::doc::{LayerKind, LayerNode, PainterDocument, PainterDocumentSlot};
-use crate::geom::{PixelRect, PixelSize};
+use crate::geom::PixelRect;
 use crate::mask::{LayerEditTarget, LayerMask};
 use crate::selection::SelectionMask;
 use crate::sidebar_ops::{DEFAULT_SNAP_THRESHOLD_PX, snap_bbox_delta_to_guides};
@@ -35,6 +35,9 @@ pub struct FloatingSelection {
     pub start_revision: u64,
     pub start_dirty: bool,
     pub last_bounds: Option<PixelRect>,
+    /// When `true`, `place_at` only records the offset and the pixels/mask are materialized once
+    /// on `select.drop`, letting the UI render a GPU quad preview during the drag.
+    pub deferred: bool,
 }
 
 /// Live selection-outline drag session (without moving pixels).
@@ -109,14 +112,10 @@ fn split_raster_by_selection(
     surf: &TiledSurface,
     sel: &SelectionMask,
     bounds: PixelRect,
-    doc_size: PixelSize,
     copy: bool,
 ) -> Result<(TiledSurface, TiledSurface, SelectionMask)> {
     let mut rest = surf.clone();
     let mut piece = TiledSurface::empty();
-    let mut outline_cov = vec![0.0f32; (doc_size.width as usize).saturating_mul(doc_size.height as usize)];
-    let w = doc_size.width as i32;
-    let h = doc_size.height as i32;
 
     for wy in bounds.y0..bounds.y1 {
         for wx in bounds.x0..bounds.x1 {
@@ -133,9 +132,6 @@ fn split_raster_by_selection(
                 continue;
             }
             piece.write_pixel(wx, wy, [px[0], px[1], px[2], piece_a]);
-            if wx >= 0 && wy >= 0 && wx < w && wy < h {
-                outline_cov[wy as usize * w as usize + wx as usize] = f32::from(piece_a) / 255.0;
-            }
             if !copy {
                 let rest_a = px[3].saturating_sub(piece_a);
                 let next_px = if rest_a == 0 { [0, 0, 0, 0] } else { [px[0], px[1], px[2], rest_a] };
@@ -146,8 +142,50 @@ fn split_raster_by_selection(
     if piece.is_empty() {
         return Err(EngineError::Failed("selected area is empty".to_string()));
     }
-    let outline = SelectionMask::from_coverage(&outline_cov, doc_size);
+    let outline = selection_from_surface(&piece);
     Ok((rest, piece, outline))
+}
+
+/// Builds a sparse selection mask from a piece surface's alpha channel.
+///
+/// Equivalent to [`SelectionMask::from_coverage`] over the canvas, but only allocates the tiles
+/// that actually contain floating pixels (no full `width * height` `f32` buffer).
+fn selection_from_surface(piece: &TiledSurface) -> SelectionMask {
+    let side = TILE_SIZE as i32;
+    let mut tiles = BTreeMap::new();
+    let mut tight = PixelRect::EMPTY;
+    for (&(tx, ty), tile) in piece.tiles() {
+        let mut buf = vec![0u8; TILE_SIZE * TILE_SIZE];
+        let mut any = false;
+        let (mut lx0, mut ly0, mut lx1, mut ly1) = (TILE_SIZE, TILE_SIZE, 0usize, 0usize);
+        for ly in 0..TILE_SIZE {
+            for lx in 0..TILE_SIZE {
+                let a = tile[(ly * TILE_SIZE + lx) * 4 + 3];
+                if a == 0 {
+                    continue;
+                }
+                buf[ly * TILE_SIZE + lx] = a;
+                any = true;
+                lx0 = lx0.min(lx);
+                ly0 = ly0.min(ly);
+                lx1 = lx1.max(lx);
+                ly1 = ly1.max(ly);
+            }
+        }
+        if !any {
+            continue;
+        }
+        tiles.insert((tx, ty), std::sync::Arc::new(buf));
+        let left = tx * side;
+        let top = ty * side;
+        tight = tight.union(&PixelRect::new(
+            left + lx0 as i32,
+            top + ly0 as i32,
+            left + lx1 as i32 + 1,
+            top + ly1 as i32 + 1,
+        ));
+    }
+    SelectionMask { tiles, bounds: (!tight.is_empty()).then_some(tight), ..Default::default() }
 }
 
 fn split_mask_by_selection(
@@ -216,6 +254,7 @@ impl FloatingSelection {
                 start_revision: doc.revision,
                 start_dirty: doc.dirty,
                 last_bounds: sel.bounds(),
+                deferred: false,
             });
         }
 
@@ -231,7 +270,7 @@ impl FloatingSelection {
         if domain.is_empty() {
             return Err(EngineError::Failed("selected area is empty".to_string()));
         }
-        let (rest_surf, piece_surf, outline) = split_raster_by_selection(surf, sel, domain, doc.size, copy)?;
+        let (rest_surf, piece_surf, outline) = split_raster_by_selection(surf, sel, domain, copy)?;
         let start_bbox = outline.bounds().or(sel.bounds());
         Ok(Self {
             doc_id: doc.id,
@@ -251,20 +290,36 @@ impl FloatingSelection {
             start_revision: doc.revision,
             start_dirty: doc.dirty,
             last_bounds: start_bbox,
+            deferred: false,
         })
     }
 
     pub fn place_at(&mut self, doc: &mut PainterDocument, dx: i32, dy: i32) -> Result<Option<PixelRect>> {
         let canvas = PixelRect::from_size(doc.size);
-        let layer = doc.layer_mut(self.layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
-        if self.mask_only {
-            if let (Some(rest), Some(piece)) = (self.rest_mask.as_ref(), self.piece_mask.as_ref()) {
-                let shifted = piece.translated(dx, dy);
-                layer.mask = Some(composite_mask_over(rest, &shifted));
+        if self.deferred {
+            // Deferred drag: record the offset only; pixels/mask are materialized on drop.
+            self.offset_x = dx;
+            self.offset_y = dy;
+            let next_bounds = self.start_bbox.map(|b| b.translate(dx, dy));
+            let dirty = match (self.last_bounds, next_bounds) {
+                (Some(a), Some(b)) => Some(a.union(&b).inflate(2).intersect(&canvas)),
+                _ => None,
+            };
+            self.last_bounds = next_bounds;
+            doc.touch_selection();
+            return Ok(dirty);
+        }
+        {
+            let layer = doc.layer_mut(self.layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
+            if self.mask_only {
+                if let (Some(rest), Some(piece)) = (self.rest_mask.as_ref(), self.piece_mask.as_ref()) {
+                    let shifted = piece.translated(dx, dy);
+                    layer.mask = Some(composite_mask_over(rest, &shifted));
+                }
+            } else if let (Some(rest), Some(piece)) = (self.rest_surface.as_ref(), self.piece_surface.as_ref()) {
+                let shifted = piece.translated(dx, dy, None);
+                layer.kind = LayerKind::Raster(composite_surface_over(rest, &shifted));
             }
-        } else if let (Some(rest), Some(piece)) = (self.rest_surface.as_ref(), self.piece_surface.as_ref()) {
-            let shifted = piece.translated(dx, dy, None);
-            layer.kind = LayerKind::Raster(composite_surface_over(rest, &shifted));
         }
         let moved_sel = self.outline_selection.translated(dx, dy, doc.size);
         doc.selection = (!moved_sel.is_empty()).then_some(moved_sel);
@@ -278,6 +333,25 @@ impl FloatingSelection {
         self.last_bounds = next_bounds;
         doc.touch();
         Ok(dirty)
+    }
+
+    /// Applies the deferred drag once: composites the offset piece into the layer and moves the mask.
+    pub fn materialize(&self, doc: &mut PainterDocument) -> Result<()> {
+        {
+            let layer = doc.layer_mut(self.layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
+            if self.mask_only {
+                if let (Some(rest), Some(piece)) = (self.rest_mask.as_ref(), self.piece_mask.as_ref()) {
+                    let shifted = piece.translated(self.offset_x, self.offset_y);
+                    layer.mask = Some(composite_mask_over(rest, &shifted));
+                }
+            } else if let (Some(rest), Some(piece)) = (self.rest_surface.as_ref(), self.piece_surface.as_ref()) {
+                let shifted = piece.translated(self.offset_x, self.offset_y, None);
+                layer.kind = LayerKind::Raster(composite_surface_over(rest, &shifted));
+            }
+        }
+        let moved = self.outline_selection.translated(self.offset_x, self.offset_y, doc.size);
+        doc.selection = (!moved.is_empty()).then_some(moved);
+        Ok(())
     }
 
     fn rollback(&self, doc: &mut PainterDocument) {
@@ -325,6 +399,7 @@ pub fn handle_select_float(session: &mut Session, args: &Value) -> Result<Value>
     let dy = args.get("dy").and_then(Value::as_f64).unwrap_or(0.0);
     let copy = args.get("copy").and_then(Value::as_bool).unwrap_or(false);
     let absolute = args.get("absolute").and_then(Value::as_bool).unwrap_or(false);
+    let preview = args.get("preview").and_then(Value::as_bool).unwrap_or(false);
 
     let (snap_active, existing_float) = {
         let ws = session.slot_mut::<PainterState>()?;
@@ -340,6 +415,8 @@ pub fn handle_select_float(session: &mut Session, args: &Value) -> Result<Value>
             Some(cur) if cur.doc_id == doc.id && cur.layer_id == layer_id && !copy => cur,
             _ => FloatingSelection::begin_from_doc(doc, layer_id, copy)?,
         };
+        // Mask floats render through the CPU mask path, so only raster pieces can defer.
+        fl.deferred = preview && !fl.mask_only;
 
         let mut target_dx = if absolute { dx } else { f64::from(fl.offset_x) + dx };
         let mut target_dy = if absolute { dy } else { f64::from(fl.offset_y) + dy };
@@ -376,6 +453,28 @@ pub fn handle_select_drop(session: &mut Session, _args: &Value) -> Result<Value>
     let Some(fl) = session.slot_mut::<PainterState>()?.active_float.take() else {
         return Ok(json!({ "dropped": false }));
     };
+    if fl.deferred {
+        let (doc_id, revision, dirty) = {
+            let slot = session.slot_mut::<PainterDocumentSlot>()?;
+            let doc = slot
+                .documents
+                .iter_mut()
+                .find(|d| d.id == fl.doc_id)
+                .ok_or_else(|| EngineError::Failed("floating selection document closed".to_string()))?;
+            fl.materialize(doc)?;
+            let canvas = PixelRect::from_size(doc.size);
+            let dirty = match (fl.start_bbox, fl.last_bounds) {
+                (Some(a), Some(b)) => Some(a.union(&b).inflate(2).intersect(&canvas)),
+                _ => None,
+            };
+            doc.touch();
+            (doc.id, doc.revision, dirty)
+        };
+        let ws = session.slot_mut::<PainterState>()?;
+        ws.last_dirty_doc_id = doc_id;
+        ws.last_dirty_revision = revision;
+        ws.last_dirty_rect = dirty;
+    }
     Ok(json!({
         "dropped": true,
         "layer_id": fl.layer_id,

@@ -5,7 +5,7 @@ use iced::widget::image::Handle;
 use photon_cz_engine::painter::RetouchState;
 use photon_cz_engine::{
     CoreSession, DesignTokens, IconId, LassoMode, LayerKind, MarqueeMode, PainterDocumentSlot, PainterState,
-    PainterTool, SelectedPathNode, SymmetryMode, TransformMode, TransformParams, UiState, UiThemeMode,
+    PainterTool, PixelRect, SelectedPathNode, SymmetryMode, TransformMode, TransformParams, UiState, UiThemeMode,
     symmetry_axis_segments_uv,
 };
 use photon_cz_ui_iced_kit::StageGuide;
@@ -317,6 +317,24 @@ impl RefineImage {
         let thumbnail = Handle::from_rgba(w, h, preview.thumbnail.as_ref().clone());
         Some(Self { overlay, thumbnail, edges: preview.edges.clone() })
     }
+}
+
+/// Integer delta + start bounds for an in-flight deferred outline or float drag.
+fn deferred_move_offsets(
+    doc_visible: bool,
+    ws: &PainterState,
+    active_id: Option<u64>,
+) -> Option<(i32, i32, Option<PixelRect>)> {
+    if !doc_visible {
+        return None;
+    }
+    if let Some(mv) = ws.active_selection_move.as_ref().filter(|m| m.deferred && Some(m.doc_id) == active_id) {
+        return Some((mv.last_ix, mv.last_iy, mv.start_bbox));
+    }
+    ws.active_float
+        .as_ref()
+        .filter(|f| f.deferred && !f.mask_only && Some(f.doc_id) == active_id)
+        .map(|f| (f.offset_x, f.offset_y, f.start_bbox))
 }
 
 impl PainterSnapshot {
@@ -676,16 +694,15 @@ impl PainterSnapshot {
         } else {
             None
         };
-        // Deferred outline drags only record the integer delta, so expose it as a document-UV
-        // offset for the GPU marching ants (and keep guide snap flags live across full refreshes).
-        let deferred_outline = doc_visible
-            .then(|| ws.active_selection_move.as_ref().filter(|m| m.deferred && Some(m.doc_id) == docs.active_id))
-            .flatten();
-        let selection_offset_uv = deferred_outline.zip(docs.active_doc()).map_or([0.0, 0.0], |(mv, d)| {
-            [mv.last_ix as f32 / d.size.width.max(1) as f32, mv.last_iy as f32 / d.size.height.max(1) as f32]
+        // Deferred outline/float drags only record the integer delta, so expose it as a
+        // document-UV offset for the GPU marching ants (and keep guide snap flags live across
+        // full refreshes).
+        let deferred_offsets = deferred_move_offsets(doc_visible, &ws, docs.active_id);
+        let selection_offset_uv = deferred_offsets.zip(docs.active_doc()).map_or([0.0, 0.0], |((ix, iy, _), d)| {
+            [ix as f32 / d.size.width.max(1) as f32, iy as f32 / d.size.height.max(1) as f32]
         });
-        let snapped_bounds = deferred_outline.and_then(|mv| mv.start_bbox.map(|b| b.translate(mv.last_ix, mv.last_iy)));
-        let snap_active = deferred_outline.is_some() && ws.snap_enabled && ws.show_guides;
+        let snapped_bounds = deferred_offsets.and_then(|(ix, iy, bbox)| bbox.map(|b| b.translate(ix, iy)));
+        let snap_active = deferred_offsets.is_some() && ws.snap_enabled && ws.show_guides;
         let guides: Vec<StageGuide> = if doc_visible {
             docs.active_doc()
                 .map(|d| {

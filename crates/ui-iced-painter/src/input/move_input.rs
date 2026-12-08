@@ -105,11 +105,12 @@ impl PainterApp {
             }
             if self.active_doc_has_selection_float() {
                 let copy = self.move_float_copy;
+                let preview = self.can_preview_selection_float();
                 self.exec_stroke_move(
                     "canvas.select.float",
                     CommandInvocation::new(
                         "painter.select.float",
-                        serde_json::json!({ "dx": dx + f64::from(self.move_float_origin[0]), "dy": dy + f64::from(self.move_float_origin[1]), "copy": copy, "absolute": true }),
+                        serde_json::json!({ "dx": dx + f64::from(self.move_float_origin[0]), "dy": dy + f64::from(self.move_float_origin[1]), "copy": copy, "absolute": true, "preview": preview }),
                     ),
                 );
                 let started = self
@@ -152,11 +153,12 @@ impl PainterApp {
                 self.move_start_doc_pos = None;
             }
         } else if self.moving_selection_float {
+            let preview = self.can_preview_selection_float();
             self.exec_stroke_move(
                 "canvas.select.float",
                 CommandInvocation::new(
                     "painter.select.float",
-                    serde_json::json!({ "dx": dx + f64::from(self.move_float_origin[0]), "dy": dy + f64::from(self.move_float_origin[1]), "absolute": true }),
+                    serde_json::json!({ "dx": dx + f64::from(self.move_float_origin[0]), "dy": dy + f64::from(self.move_float_origin[1]), "absolute": true, "preview": preview }),
                 ),
             );
         } else {
@@ -185,5 +187,27 @@ impl PainterApp {
             return false;
         };
         mv.doc_id == doc.id && mv.layers.len() == 1 && crate::gpu_cache::can_gpu_move_preview(doc, mv.layer_id)
+    }
+
+    fn can_preview_selection_float(&self) -> bool {
+        let Ok(guard) = self.session.lock() else {
+            return false;
+        };
+        let Ok(docs) = guard.slot::<PainterDocumentSlot>() else {
+            return false;
+        };
+        let Ok(ws) = guard.slot::<PainterState>() else {
+            return false;
+        };
+        let Some(doc) = docs.active_doc() else {
+            return false;
+        };
+        if ws.quick_mask {
+            return false;
+        }
+        match ws.active_float.as_ref() {
+            Some(fl) => fl.doc_id == doc.id && fl.deferred && crate::gpu_cache::can_gpu_float_preview(doc, fl),
+            None => crate::gpu_cache::can_gpu_float_preview_doc(doc),
+        }
     }
 }

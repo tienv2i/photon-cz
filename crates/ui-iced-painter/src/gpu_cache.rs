@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use iced::widget::image::Handle;
 use photon_cz_engine::painter::RetouchState;
+use photon_cz_engine::painter::float_selection::FloatingSelection;
 use photon_cz_engine::painter::surface::TILE_SIZE;
 use photon_cz_engine::painter::transform::warp_src_point;
 use photon_cz_engine::{
@@ -39,6 +40,8 @@ pub(crate) struct MoveGpuPreview {
     pub(crate) moving_quads: Vec<(PixelRect, Handle)>,
     pub(crate) above_quads: Vec<StageLayerQuad>,
     pub(crate) offset_px: [i32; 2],
+    /// `true` when the moving quads come from a floating selection piece instead of a layer.
+    pub(crate) float: bool,
 }
 
 pub(crate) struct TransformGpuPreview {
@@ -119,8 +122,13 @@ pub(crate) fn sync_snapshot_with_cache(
         let live_preview = ws_state.is_none_or(|ws| ws.transform_live_preview);
         let alpha_sig = alpha_display_signature(doc);
         let has_active_move = ws_state.is_some_and(|ws| ws.active_move.as_ref().is_some_and(|m| m.doc_id == doc.id));
+        let active_float = ws_state.and_then(|ws| ws.active_float.as_ref().filter(|f| f.doc_id == doc.id));
+        let float_previewing = active_float.is_some_and(|fl| fl.deferred && can_gpu_float_preview(doc, fl));
         let active_transform = ws_state.and_then(|ws| ws.active_transform.as_ref().filter(|t| t.doc_id == doc.id));
-        if !has_active_move && let Some(c) = gpu_cache.as_mut() {
+        if !has_active_move
+            && !float_previewing
+            && let Some(c) = gpu_cache.as_mut()
+        {
             c.move_preview = None;
         }
         if (!live_preview || active_transform.is_none_or(|t| !t.deferred))
@@ -203,6 +211,15 @@ pub(crate) fn sync_snapshot_with_cache(
                 snap.overview_width = c.overview_width;
                 snap.overview_height = c.overview_height;
                 snap.quick_mask_tiles = c.quick_mask_tiles.clone();
+                return snap;
+            }
+            if let Some(fl) = active_float
+                && fl.deferred
+                && can_gpu_float_preview(doc, fl)
+            {
+                let snap_active = ws_state.is_some_and(|ws| ws.snap_enabled && ws.show_guides);
+                sync_float_gpu_preview(c, doc, fl, &mut snap, snap_active);
+                c.revision = doc.revision;
                 return snap;
             }
             let overview_handle = if doc.view_mirror_h {
@@ -293,6 +310,7 @@ pub(crate) fn sync_stroke_canvas_only(
         .and_then(|ws| ws.last_dirty_rect);
 
     let active_move = ws_state.and_then(|ws| ws.active_move.as_ref().filter(|mv| mv.doc_id == doc.id));
+    let active_float = ws_state.and_then(|ws| ws.active_float.as_ref().filter(|fl| fl.doc_id == doc.id));
     let active_transform = ws_state.and_then(|ws| ws.active_transform.as_ref().filter(|t| t.doc_id == doc.id));
     if (active_move.is_some() || active_transform.is_some())
         && let Some(ws) = ws_state
@@ -323,7 +341,8 @@ pub(crate) fn sync_stroke_canvas_only(
         && can_gpu_move_preview(doc, mv.layer_id)
     {
         let c = gpu_cache.get_or_insert_with(|| build_cached_gpu_doc(doc, quick_mask_active));
-        let needs_build = c.move_preview.as_ref().is_none_or(|mp| mp.doc_id != doc.id || mp.layer_id != mv.layer_id);
+        let needs_build =
+            c.move_preview.as_ref().is_none_or(|mp| mp.doc_id != doc.id || mp.layer_id != mv.layer_id || mp.float);
         if needs_build {
             c.move_preview = build_move_gpu_preview(doc, mv.layer_id);
         }
@@ -331,6 +350,17 @@ pub(crate) fn sync_stroke_canvas_only(
             mp.offset_px = [mv.last_ix, mv.last_iy];
             snap.overview_handle = Some(mp.below_overview.clone());
         }
+        c.revision = doc.revision;
+        return;
+    }
+
+    if let Some(fl) = active_float
+        && fl.deferred
+        && can_gpu_float_preview(doc, fl)
+    {
+        let snap_active = ws_state.is_some_and(|ws| ws.snap_enabled && ws.show_guides);
+        let c = gpu_cache.get_or_insert_with(|| build_cached_gpu_doc(doc, quick_mask_active));
+        sync_float_gpu_preview(c, doc, fl, snap, snap_active);
         c.revision = doc.revision;
         return;
     }
@@ -872,6 +902,25 @@ pub(crate) fn can_gpu_move_preview(doc: &PainterDocument, layer_id: u64) -> bool
     bounds.is_none_or(|b| b.x0 >= 0 && b.y0 >= 0 && b.x1 <= doc.size.width as i32 && b.y1 <= doc.size.height as i32)
 }
 
+/// Gates the GPU floating-selection preview (raster pieces only; masks keep the CPU path).
+pub(crate) fn can_gpu_float_preview(doc: &PainterDocument, fl: &FloatingSelection) -> bool {
+    !fl.mask_only
+        && fl.piece_surface.as_ref().is_some_and(|s| !s.is_empty())
+        && fl.rest_surface.is_some()
+        && can_gpu_layer_preview_base(doc, fl.layer_id).is_some()
+}
+
+/// Gates starting a deferred float drag before the [`FloatingSelection`] exists.
+pub(crate) fn can_gpu_float_preview_doc(doc: &PainterDocument) -> bool {
+    let Some(layer_id) = doc.active_layer_id else {
+        return false;
+    };
+    doc.selection.as_ref().is_some_and(|s| !s.is_empty())
+        && doc.active_layer().is_some_and(|l| matches!(l.kind, LayerKind::Raster(_)))
+        && !doc.is_editing_mask()
+        && can_gpu_layer_preview_base(doc, layer_id).is_some()
+}
+
 pub(crate) fn can_gpu_transform_preview(doc: &PainterDocument, sess: &ActiveTransformSession) -> bool {
     let layer_id = match sess.target {
         TransformTarget::RasterLayer { layer_id, .. }
@@ -1009,7 +1058,90 @@ fn build_move_gpu_preview(doc: &PainterDocument, layer_id: u64) -> Option<MoveGp
         moving_quads,
         above_quads,
         offset_px: [0, 0],
+        float: false,
     })
+}
+
+/// Builds the GPU preview for a deferred floating selection: the active layer rendered from the
+/// hole (`rest_surface`) below, the floating piece as offset quads, and layers above on top.
+fn build_float_gpu_preview(doc: &PainterDocument, fl: &FloatingSelection) -> Option<MoveGpuPreview> {
+    let idx = doc.layers.iter().position(|l| l.id == fl.layer_id)?;
+    let rest = fl.rest_surface.as_ref()?;
+    let piece = fl.piece_surface.as_ref()?;
+    let (below_overview, below_tiles, above_quads) = build_below_above_preview(doc, idx, Some(rest));
+    let bounds = piece.content_bounds()?;
+    let rw = bounds.width().max(1);
+    let rh = bounds.height().max(1);
+    let raw = piece.copy_rect_rgba8(bounds, None);
+    let (ds, dw, dh) = downsample_rgba_to_max_edge(raw, rw, rh, MAX_LIVE_PREVIEW_EDGE);
+    let (mut moving_quads, _) = slice_non_empty_quads(&ds, dw, dh, false);
+    if dw != rw || dh != rh {
+        let sx = f64::from(rw) / f64::from(dw.max(1));
+        let sy = f64::from(rh) / f64::from(dh.max(1));
+        let bx = f64::from(bounds.x0);
+        let by = f64::from(bounds.y0);
+        for (rect, _) in &mut moving_quads {
+            *rect = PixelRect::new(
+                (bx + f64::from(rect.x0) * sx).round() as i32,
+                (by + f64::from(rect.y0) * sy).round() as i32,
+                (bx + f64::from(rect.x1) * sx).round() as i32,
+                (by + f64::from(rect.y1) * sy).round() as i32,
+            );
+        }
+    } else {
+        for (rect, _) in &mut moving_quads {
+            *rect = rect.translate(bounds.x0, bounds.y0);
+        }
+    }
+    Some(MoveGpuPreview {
+        doc_id: doc.id,
+        layer_id: fl.layer_id,
+        below_overview,
+        below_tiles,
+        moving_quads,
+        above_quads,
+        offset_px: [fl.offset_x, fl.offset_y],
+        float: true,
+    })
+}
+
+/// Hot-path float drag sync: rebuilds the below/piece/above preview once per drag, then only moves
+/// the quad offset and marching-ants UV offset on subsequent steps.
+fn sync_float_gpu_preview(
+    c: &mut CachedGpuDocument,
+    doc: &PainterDocument,
+    fl: &FloatingSelection,
+    snap: &mut PainterSnapshot,
+    snap_active: bool,
+) {
+    let needs_build =
+        c.move_preview.as_ref().is_none_or(|mp| mp.doc_id != doc.id || mp.layer_id != fl.layer_id || !mp.float);
+    if needs_build {
+        c.move_preview = build_float_gpu_preview(doc, fl);
+    }
+    let w = doc.size.width.max(1) as f32;
+    let h = doc.size.height.max(1) as f32;
+    if let Some(mp) = c.move_preview.as_mut() {
+        mp.offset_px = [fl.offset_x, fl.offset_y];
+        snap.overview_handle = Some(mp.below_overview.clone());
+    }
+    snap.overview_width = c.overview_width;
+    snap.overview_height = c.overview_height;
+    snap.selection_offset_uv = [fl.offset_x as f32 / w, fl.offset_y as f32 / h];
+    snap.selection_edges_uv = fl.outline_selection.outline_uv(doc.size);
+    snap.selection_outline = None;
+    snap.quick_mask_tiles = c.quick_mask_tiles.clone();
+    snap.has_floating_selection = true;
+    let bounds = fl.start_bbox.map(|b| b.translate(fl.offset_x, fl.offset_y));
+    for guide in &mut snap.guides {
+        guide.snapped = snap_active
+            && bounds.is_some_and(|bounds| {
+                let (start, end) = if guide.horizontal { (bounds.y0, bounds.y1) } else { (bounds.x0, bounds.x1) };
+                let guide_pos = f64::from(guide.pos_px);
+                let edges = [f64::from(start), (f64::from(start) + f64::from(end)) * 0.5, f64::from(end)];
+                edges.into_iter().any(|edge| (edge - guide_pos).abs() <= 0.5)
+            });
+    }
 }
 
 fn bake_linked_mask_alpha(rgba: &mut [u8], rx0: i32, ry0: i32, rw: u32, rh: u32, mask: &LayerMask) {
