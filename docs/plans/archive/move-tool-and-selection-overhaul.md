@@ -1,6 +1,6 @@
 # Plan: Move Tool & Selection Overhaul (`photon-cz`)
 
-- **Status:** Active
+- **Status:** Completed (Archived)
 - **Reference:** `photocraft` (`v0.23.1-nightly`, `bb1eebce58` — `move_ui.rs`, `move_tool.rs`, `move_mods.rs`, `float_cmds.rs`, `selection.rs`, `pick_cmds.rs`, `options_bar/navigate.rs`)
 - **Rule:** Commit after each Phase passes `cargo xtask ci` (with `Based-on: photocraft v0.23.1-nightly (bb1eebce58)` trailer). Archive to `docs/plans/archive/` upon completion.
 

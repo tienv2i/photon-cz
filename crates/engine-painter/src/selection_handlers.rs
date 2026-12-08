@@ -247,7 +247,7 @@ fn any_descendant_locked(layer: &LayerNode) -> bool {
     }
 }
 
-fn layer_content_bounds(layer: &LayerNode, mask_only: bool) -> Option<PixelRect> {
+pub(crate) fn layer_content_bounds(layer: &LayerNode, mask_only: bool) -> Option<PixelRect> {
     if mask_only {
         return layer.mask.as_ref().and_then(LayerMask::content_bounds);
     }
@@ -323,7 +323,7 @@ fn translate_kind_from_base(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn translate_layer_from_base(
+pub(crate) fn translate_layer_from_base(
     layer: &mut LayerNode,
     start_kind: &LayerKind,
     start_mask: Option<&LayerMask>,
@@ -395,27 +395,40 @@ pub fn handle_layer_move(session: &mut Session, args: &Value) -> Result<Value> {
     Ok(json!({ "layer_id": layer_id, "dx": dx.round() as i32, "dy": dy.round() as i32 }))
 }
 
-pub fn handle_layer_move_begin(session: &mut Session, _args: &Value) -> Result<Value> {
+pub fn handle_layer_move_begin(session: &mut Session, args: &Value) -> Result<Value> {
     let _ = handle_layer_move_cancel(session, &json!({}));
+    let duplicate = args.get("duplicate").and_then(Value::as_bool).unwrap_or(false);
     let mv = {
-        let slot = session.slot::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-        let layer_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
-        let layer = doc.layer(layer_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
-        if any_descendant_locked(layer) {
-            return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let orig_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+        let orig_rev = doc.revision;
+        let orig_dirty = doc.dirty;
+        {
+            let orig = doc.layer(orig_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
+            if any_descendant_locked(orig) {
+                return Err(EngineError::Failed(format!("layer `{}` is locked", orig.name)));
+            }
         }
+        let (layer_id, duplicated_from_id) = if duplicate {
+            let new_id = crate::layer_ops::duplicate_layer(doc, orig_id).map_err(EngineError::Failed)?;
+            (new_id, Some(orig_id))
+        } else {
+            (orig_id, None)
+        };
+        let layer = doc.layer(layer_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
         let mask_only = doc.edit_target == LayerEditTarget::Mask && layer.mask.is_some();
         let start_bbox = layer_content_bounds(layer, mask_only);
         ActiveMoveSession {
             doc_id: doc.id,
             layer_id,
+            duplicated_from_id,
             start_kind: layer.kind.clone(),
             start_mask: layer.mask.clone(),
             mask_only,
             start_bbox,
-            start_revision: doc.revision,
-            start_dirty: doc.dirty,
+            start_revision: orig_rev,
+            start_dirty: orig_dirty,
             last_bounds: start_bbox,
             total_dx: 0.0,
             total_dy: 0.0,
@@ -530,13 +543,21 @@ pub fn handle_layer_move_cancel(session: &mut Session, _args: &Value) -> Result<
     };
     if let Ok(slot) = session.slot_mut::<PainterDocumentSlot>()
         && let Some(doc) = slot.active_doc_mut().filter(|d| d.id == mv.doc_id)
-        && let Some(layer) = doc.layer_mut(mv.layer_id)
     {
-        layer.kind = mv.start_kind;
-        layer.mask = mv.start_mask;
-        doc.revision = mv.start_revision;
-        doc.dirty = mv.start_dirty;
-        return Ok(json!({ "cancelled": true }));
+        if let Some(orig_id) = mv.duplicated_from_id {
+            doc.remove_layer(mv.layer_id);
+            doc.active_layer_id = Some(orig_id);
+            doc.revision = mv.start_revision;
+            doc.dirty = mv.start_dirty;
+            return Ok(json!({ "cancelled": true }));
+        }
+        if let Some(layer) = doc.layer_mut(mv.layer_id) {
+            layer.kind = mv.start_kind;
+            layer.mask = mv.start_mask;
+            doc.revision = mv.start_revision;
+            doc.dirty = mv.start_dirty;
+            return Ok(json!({ "cancelled": true }));
+        }
     }
     Ok(json!({ "cancelled": false }))
 }

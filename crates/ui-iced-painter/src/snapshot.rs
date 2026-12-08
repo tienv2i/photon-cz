@@ -117,6 +117,8 @@ pub struct PainterSnapshot {
     pub show_rulers: bool,
     pub show_guides: bool,
     pub krita_canvas_mode: bool,
+    pub move_auto_select: bool,
+    pub move_show_transform_box_uv: Option<[f32; 4]>,
     pub guides: Vec<StageGuide>,
 }
 
@@ -234,6 +236,8 @@ impl Default for PainterSnapshot {
             show_rulers: false,
             show_guides: true,
             krita_canvas_mode: false,
+            move_auto_select: true,
+            move_show_transform_box_uv: None,
             guides: Vec::new(),
         }
     }
@@ -572,6 +576,15 @@ impl PainterSnapshot {
                 }
             }
         }
+        let move_show_transform_box_uv = if doc_visible
+            && ws.move_show_transform
+            && ws.active_tool == PainterTool::Move
+            && ws.active_transform.is_none()
+        {
+            docs.active_doc().and_then(photon_cz_engine::painter::move_ops::active_layer_bounds_uv)
+        } else {
+            None
+        };
         let guides: Vec<StageGuide> = if doc_visible {
             docs.active_doc()
                 .map(|d| {
@@ -645,6 +658,8 @@ impl PainterSnapshot {
             show_rulers: ws.show_rulers,
             show_guides: ws.show_guides,
             krita_canvas_mode: ui.krita_canvas_mode,
+            move_auto_select: ws.move_auto_select,
+            move_show_transform_box_uv,
             guides,
         }
     }

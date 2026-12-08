@@ -31,6 +31,7 @@ pub(crate) fn build_options_bar(
         None => tr("painter.options.fit"),
     };
     let controls = match ws.active_tool {
+        PainterTool::Move => build_move_options(ws, has_doc, tr),
         PainterTool::Brush | PainterTool::Eraser => build_brush_options(ws, doc, right_flyout, tr),
         PainterTool::CloneStamp => build_clone_stamp_options(ws, retouch, tr),
         PainterTool::SpotHealing => build_spot_healing_options(ws, retouch, tr),
@@ -231,6 +232,61 @@ fn active_tool_header(ws: &PainterState, retouch: &RetouchState, tr: &dyn Fn(&st
         },
         t => (t.icon(), tr(t.label_key())),
     }
+}
+
+fn build_move_options(ws: &PainterState, has_doc: bool, tr: &dyn Fn(&str) -> String) -> Vec<OptionControlSpec> {
+    let target_opts = vec![
+        ("layer".to_string(), tr("painter.move.target.layer")),
+        ("group".to_string(), tr("painter.move.target.group")),
+    ];
+    let align_modes = [
+        ("left", "painter.move.align.left"),
+        ("center_x", "painter.move.align.center_x"),
+        ("right", "painter.move.align.right"),
+        ("top", "painter.move.align.top"),
+        ("center_y", "painter.move.align.center_y"),
+        ("bottom", "painter.move.align.bottom"),
+    ];
+    let mut controls = vec![
+        OptionControlSpec::Toggle {
+            id: "move.auto_select".to_string(),
+            label: tr("painter.move.auto_select"),
+            command_id: "painter.move.options.set".to_string(),
+            params: json!({ "auto_select": !ws.move_auto_select }),
+            checked: ws.move_auto_select,
+            enabled: true,
+        },
+        OptionControlSpec::Dropdown {
+            id: "move.target".to_string(),
+            selected: ws.move_auto_target.id().to_string(),
+            options: target_opts,
+            width: 92.0,
+            command_id: "painter.move.options.set".to_string(),
+            param_key: "target".to_string(),
+            tooltip: tr("painter.move.auto_select"),
+            enabled: ws.move_auto_select,
+        },
+        OptionControlSpec::Toggle {
+            id: "move.show_transform".to_string(),
+            label: tr("painter.move.show_transform"),
+            command_id: "painter.move.options.set".to_string(),
+            params: json!({ "show_transform": !ws.move_show_transform }),
+            checked: ws.move_show_transform,
+            enabled: true,
+        },
+        OptionControlSpec::Divider,
+    ];
+    for (mode, key) in align_modes {
+        controls.push(OptionControlSpec::Action {
+            id: format!("move.align.{mode}"),
+            label: tr(key),
+            command_id: "painter.layer.align".to_string(),
+            params: json!({ "mode": mode }),
+            active: false,
+            enabled: has_doc,
+        });
+    }
+    controls
 }
 
 fn build_zoom_options(

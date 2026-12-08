@@ -222,6 +222,17 @@ impl PainterApp {
                 );
             }
             PainterTool::Move => {
+                if !self.active_doc_has_selection_float()
+                    && (self.snapshot.move_auto_select != self.modifiers.command())
+                {
+                    self.exec(
+                        "canvas.move.pick",
+                        CommandInvocation::new(
+                            "painter.layer.pickAt",
+                            serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                        ),
+                    );
+                }
                 self.move_start_doc_pos = Some(ev.doc_pos);
                 self.move_float_copy = self.modifiers.alt();
             }
@@ -783,8 +794,11 @@ impl PainterApp {
     }
 
     fn handle_move_drag(&mut self, start: [f64; 2], doc_pos: [f64; 2]) {
-        let dx = doc_pos[0] - start[0];
-        let dy = doc_pos[1] - start[1];
+        let (dx, dy) = if self.modifiers.shift() {
+            constrain_move_delta(doc_pos[0] - start[0], doc_pos[1] - start[1])
+        } else {
+            (doc_pos[0] - start[0], doc_pos[1] - start[1])
+        };
         if !self.moving_layer && !self.moving_selection_float {
             if dx.hypot(dy) < 1.0 {
                 return;
@@ -812,7 +826,11 @@ impl PainterApp {
                 }
                 return;
             }
-            self.exec("canvas.move.begin", CommandInvocation::new("painter.layer.moveBegin", serde_json::json!({})));
+            let duplicate = self.move_float_copy;
+            self.exec(
+                "canvas.move.begin",
+                CommandInvocation::new("painter.layer.moveBegin", serde_json::json!({ "duplicate": duplicate })),
+            );
             let started = self
                 .session
                 .lock()
@@ -821,6 +839,7 @@ impl PainterApp {
                 .unwrap_or(false);
             if started {
                 self.moving_layer = true;
+                self.move_float_copy = false;
                 self.exec_stroke_move(
                     "canvas.move.step",
                     CommandInvocation::new(
@@ -967,6 +986,24 @@ impl PainterApp {
                 );
             }
         }
+    }
+}
+
+pub(crate) fn constrain_move_delta(dx: f64, dy: f64) -> (f64, f64) {
+    let ax = dx.abs();
+    let ay = dy.abs();
+    if ax < 1e-6 && ay < 1e-6 {
+        return (0.0, 0.0);
+    }
+    // Snap to nearest of 8 directions (0°, 45°, 90°) using tan(22.5°) = sqrt(2) - 1 ≈ 0.41421356.
+    const TAN_22_5: f64 = std::f64::consts::SQRT_2 - 1.0;
+    if ay <= ax * TAN_22_5 {
+        (dx, 0.0)
+    } else if ax <= ay * TAN_22_5 {
+        (0.0, dy)
+    } else {
+        let diag = ax.max(ay);
+        (diag * dx.signum(), diag * dy.signum())
     }
 }
 

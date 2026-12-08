@@ -396,11 +396,38 @@ pub struct ClipboardBuffer {
     pub rgba: Arc<Vec<u8>>,
 }
 
+/// Auto-Select target mode for the Move tool (`Layer` vs `Group`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveAutoTarget {
+    #[default]
+    Layer,
+    Group,
+}
+
+impl MoveAutoTarget {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Layer => "layer",
+            Self::Group => "group",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "layer" => Some(Self::Layer),
+            "group" => Some(Self::Group),
+            _ => None,
+        }
+    }
+}
+
 /// Live in-progress layer drag state committed as one atomic Undo step on release.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActiveMoveSession {
     pub doc_id: u64,
     pub layer_id: u64,
+    pub duplicated_from_id: Option<u64>,
     pub start_kind: LayerKind,
     pub start_mask: Option<LayerMask>,
     pub mask_only: bool,
@@ -730,6 +757,12 @@ pub struct PainterState {
     pub quick_select_anti_alias: bool,
     #[serde(default)]
     pub quick_select_sample_all: bool,
+    #[serde(default = "default_true")]
+    pub move_auto_select: bool,
+    #[serde(default)]
+    pub move_auto_target: MoveAutoTarget,
+    #[serde(default)]
+    pub move_show_transform: bool,
     #[serde(skip)]
     pub selected_path_node: Option<SelectedPathNode>,
     #[serde(skip)]
@@ -886,6 +919,9 @@ impl Default for PainterState {
             quick_select_contiguous: true,
             quick_select_anti_alias: true,
             quick_select_sample_all: false,
+            move_auto_select: true,
+            move_auto_target: MoveAutoTarget::Layer,
+            move_show_transform: false,
             selected_path_node: None,
             active_path_edit: None,
             active_stroke: None,

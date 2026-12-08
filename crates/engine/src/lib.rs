@@ -16,7 +16,7 @@ pub use photon_cz_engine_painter::{
     ChannelMask, ColorMode, CompositeOutput, DEFAULT_MAX_RAM_BYTES, DEFAULT_SNAP_THRESHOLD_PX, DIRTY_TILE_SIZE,
     DocBgMode, DocBgPreset, DocUnit, DocumentPreset, FillRule, GradientKind, GradientPreset, Guide, LassoMode,
     LayerEditTarget, LayerEffects, LayerKind, LayerLabelColor, LayerMask, LayerNode, LazyFontCatalog, MAX_RECENT_FILES,
-    MarqueeMode, MemoryStats, MovePosition, NewDocumentDraft, NewDocumentModalState, PainterDocument,
+    MarqueeMode, MemoryStats, MoveAutoTarget, MovePosition, NewDocumentDraft, NewDocumentModalState, PainterDocument,
     PainterDocumentSlot, PainterHistoryStore, PainterState, PainterTool, PathHandleKind, PathOp, PixelRect,
     PresetCategory, Rasterizer, RecentEntry, RgbHistogram256, SavedDocumentPreset, SavedPath, ScreenMode, SelectOp,
     SelectedPathNode, SelectionMask, ShapeKind, ShapeStroke, SpillStats, SpillTileId, StrokePosition, StrokeStabilizer,

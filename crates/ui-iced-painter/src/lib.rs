@@ -267,9 +267,11 @@ impl PainterApp {
             })
             .map(|(_, a, b)| [a[0], a[1], b[0], b[1]])
             .or(self.crop_draft);
-        let preview_rect_uv = active_box.map(|[x0, y0, x1, y1]| {
-            [(x0 as f32) / doc_w, (y0 as f32) / doc_h, (x1 as f32) / doc_w, (y1 as f32) / doc_h]
-        });
+        let preview_rect_uv = active_box
+            .map(|[x0, y0, x1, y1]| {
+                [(x0 as f32) / doc_w, (y0 as f32) / doc_h, (x1 as f32) / doc_w, (y1 as f32) / doc_h]
+            })
+            .or(self.snapshot.move_show_transform_box_uv);
         let preview_line_uv = self.drag_box.filter(|(t, _, _)| *t == PainterTool::Gradient).map(|(_, a, b)| {
             ([(a[0] as f32) / doc_w, (a[1] as f32) / doc_h], [(b[0] as f32) / doc_w, (b[1] as f32) / doc_h])
         });
@@ -289,7 +291,7 @@ impl PainterApp {
         let (vector_lines_uv, vector_markers_uv) =
             build_vector_overlay_uv(&self.snapshot.vector_knots, &self.snapshot.vector_wire_segments, doc_w, doc_h);
 
-        let cursor_override = if self.panning {
+        let cursor_override = if self.panning || self.moving_layer || self.moving_selection_float {
             Some(mouse::Interaction::Grabbing)
         } else if self.resizing_brush.is_some() {
             Some(mouse::Interaction::ResizingHorizontally)
@@ -1481,5 +1483,62 @@ mod tests {
             g.execute(CommandInvocation::new("painter.tool.eyedrop", serde_json::json!({ "x": 20.0, "y": 20.0 }))).ok()
         });
         assert_eq!(cut_px.and_then(|o| o.data.get("color").cloned()), Some(serde_json::json!([0, 0, 0, 0])));
+    }
+
+    #[test]
+    fn move_phase3_options_bar_shift_constrain_and_alt_duplicate() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec(
+            "test.new",
+            CommandInvocation::new("painter.doc.new", serde_json::json!({ "width": 64, "height": 64 })),
+        );
+        app.exec("test.tool", CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "move" })));
+        assert!(!app.snapshot.options_bar.controls.is_empty());
+
+        app.exec(
+            "test.opts",
+            CommandInvocation::new(
+                "painter.move.options.set",
+                serde_json::json!({ "auto_select": false, "show_transform": true }),
+            ),
+        );
+        assert!(app.snapshot.move_show_transform_box_uv.is_some());
+
+        // Shift+Alt+Drag duplicates layer and constrains move to 8 directions (+30, +4 -> +30, 0).
+        let layers_before = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc().map(|doc| doc.layers.len())))
+            .unwrap_or(0);
+        app.modifiers = keyboard::Modifiers::SHIFT | keyboard::Modifiers::ALT;
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [10.0, 10.0],
+            stage_pos: Point::new(400.0, 300.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [40.0, 14.0],
+            stage_pos: Point::new(430.0, 304.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [40.0, 14.0],
+            stage_pos: Point::new(430.0, 304.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        app.modifiers = keyboard::Modifiers::empty();
+        let layers_after = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc().map(|doc| doc.layers.len())))
+            .unwrap_or(0);
+        assert_eq!(layers_after, layers_before + 1);
     }
 }

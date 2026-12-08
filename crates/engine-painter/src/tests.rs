@@ -621,3 +621,63 @@ fn move_phase1_translates_group_mask_snaps_bbox_and_rolls_back_cleanly() -> Resu
     }
     Ok(())
 }
+
+#[test]
+fn move_phase3_auto_select_pick_align_and_alt_duplicate_drag() -> Result<()> {
+    let mut s = boot_painter_session();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 100, "height": 100, "transparent": true })))?;
+    let layer1 = s
+        .slot::<PainterDocumentSlot>()?
+        .active_doc()
+        .and_then(|d| d.active_layer_id)
+        .ok_or_else(|| EngineError::Failed("missing l1".into()))?;
+    s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "Layer 2" })))?;
+    let layer2 = s
+        .slot::<PainterDocumentSlot>()?
+        .active_doc()
+        .and_then(|d| d.active_layer_id)
+        .ok_or_else(|| EngineError::Failed("missing l2".into()))?;
+    {
+        let docs = s.slot_mut::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+        *doc.raster_surface_mut(layer1).map_err(EngineError::Failed)? = crate::TiledSurface::solid_rect(
+            crate::PixelRect::new(10, 10, 30, 30),
+            photon_cz_engine_ui::Rgba8::rgb(255, 0, 0),
+        );
+        *doc.raster_surface_mut(layer2).map_err(EngineError::Failed)? = crate::TiledSurface::solid_rect(
+            crate::PixelRect::new(50, 50, 70, 70),
+            photon_cz_engine_ui::Rgba8::rgb(0, 0, 255),
+        );
+    }
+
+    // 1. pickAt selects layer1 when clicking (15, 15).
+    let pick = s.execute(CommandInvocation::new("painter.layer.pickAt", json!({ "x": 15.0, "y": 15.0 })))?;
+    assert_eq!(pick.data.get("layer_id"), Some(&json!(layer1)));
+    assert_eq!(s.slot::<PainterDocumentSlot>()?.active_doc().and_then(|d| d.active_layer_id), Some(layer1));
+
+    // 2. Align right -> layer1 [10..30] aligns right edge to canvas 100 -> [80..100].
+    s.execute(CommandInvocation::new("painter.layer.align", json!({ "mode": "right" })))?;
+    {
+        let docs = s.slot::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+        let crate::LayerKind::Raster(ref surf) =
+            doc.layer(layer1).ok_or_else(|| EngineError::Failed("l1".into()))?.kind
+        else {
+            return Err(EngineError::Failed("expected raster".into()));
+        };
+        assert_eq!(surf.read_pixel(85, 15), [255, 0, 0, 255]);
+        assert_eq!(surf.read_pixel(15, 15), [0, 0, 0, 0]);
+    }
+
+    // 3. Duplicate + moveBegin -> moveEnd creates 1 extra layer and 1 Undo step removes it cleanly.
+    let hist = s.history_entries().len();
+    let count_before = s.slot::<PainterDocumentSlot>()?.active_doc().map_or(0, |d| d.layers.len());
+    s.execute(CommandInvocation::new("painter.layer.moveBegin", json!({ "duplicate": true })))?;
+    s.execute(CommandInvocation::new("painter.layer.moveStep", json!({ "dx": -20.0, "dy": 0.0, "absolute": true })))?;
+    s.execute(CommandInvocation::new("painter.layer.moveEnd", json!({})))?;
+    assert_eq!(s.history_entries().len(), hist + 1);
+    assert_eq!(s.slot::<PainterDocumentSlot>()?.active_doc().map_or(0, |d| d.layers.len()), count_before + 1);
+    s.undo()?;
+    assert_eq!(s.slot::<PainterDocumentSlot>()?.active_doc().map_or(0, |d| d.layers.len()), count_before);
+    Ok(())
+}

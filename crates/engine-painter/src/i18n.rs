@@ -526,6 +526,18 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.menu.view.rotate_right", "Rotate View Right 15°", "Xoay khung nhìn phải 15°"),
     ("painter.menu.view.mirror_h", "Mirror Canvas Horizontally", "Lật gương khung nhìn ngang"),
     ("painter.menu.view.reset_view", "Reset View", "Đặt lại toàn bộ khung nhìn"),
+    // Move Tool Options & Layer Align
+    ("painter.move.auto_select", "Auto-Select", "Tự chọn lớp"),
+    ("painter.move.target.layer", "Layer", "Lớp"),
+    ("painter.move.target.group", "Group", "Nhóm"),
+    ("painter.move.show_transform", "Show Transform", "Hiện khung biến đổi"),
+    ("painter.move.align", "Align", "Căn lề"),
+    ("painter.move.align.left", "Align Left", "Căn trái"),
+    ("painter.move.align.center_x", "Align Center H", "Căn giữa ngang"),
+    ("painter.move.align.right", "Align Right", "Căn phải"),
+    ("painter.move.align.top", "Align Top", "Căn trên"),
+    ("painter.move.align.center_y", "Align Middle V", "Căn giữa dọc"),
+    ("painter.move.align.bottom", "Align Bottom", "Căn dưới"),
 ];
 
 #[cfg(test)]

@@ -1,8 +1,10 @@
-use photon_cz_engine_core::registry::CommandSpec;
+use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
 use serde_json::json;
 
 use super::{cmd, cmd_schema, has_active_doc};
-use crate::{effects_handlers, handlers, layer_ops_handlers, mask_handlers, selection_handlers, vector_handlers};
+use crate::{
+    effects_handlers, handlers, layer_ops_handlers, mask_handlers, move_ops, selection_handlers, vector_handlers,
+};
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
@@ -456,6 +458,55 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             }),
             has_active_doc,
             layer_ops_handlers::handle_layer_move_to,
+            true,
+        ),
+        cmd_schema(
+            "painter.move.options.set",
+            "Move Options",
+            "Configure Move tool Auto-Select, target mode, and Show Transform Controls",
+            json!({
+                "type": "object",
+                "properties": {
+                    "auto_select": { "type": "boolean" },
+                    "target": { "type": "string", "enum": ["layer", "group"] },
+                    "show_transform": { "type": "boolean" }
+                }
+            }),
+            always_enabled,
+            move_ops::handle_move_options_set,
+            false,
+        ),
+        cmd_schema(
+            "painter.layer.pickAt",
+            "Auto-Select Layer at Point",
+            "Hit-test visible unlocked layers or groups at canvas coordinate",
+            json!({
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "target": { "type": "string", "enum": ["layer", "group"] },
+                    "select": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            move_ops::handle_layer_pick_at,
+            false,
+        ),
+        cmd_schema(
+            "painter.layer.align",
+            "Align Layer",
+            "Align active layer to selection or canvas bounds",
+            json!({
+                "type": "object",
+                "required": ["mode"],
+                "properties": {
+                    "mode": { "type": "string", "enum": ["left", "center_x", "right", "top", "center_y", "bottom"] }
+                }
+            }),
+            has_active_doc,
+            move_ops::handle_layer_align,
             true,
         ),
     ]
