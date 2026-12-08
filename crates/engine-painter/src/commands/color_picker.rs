@@ -102,5 +102,45 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             always_enabled,
             handlers::handle_sync_tool,
         ),
+        cmd_quiet_schema(
+            "painter.colorPicker.openSwatchName",
+            "Add Picker Color to Swatches",
+            "Open the child dialog that names a new swatch for the pending picker color",
+            json!({
+                "type": "object",
+                "properties": { "dialog_id": { "type": "integer", "minimum": 0 } }
+            }),
+            always_enabled,
+            handlers::handle_open_swatch_name,
+        ),
+        cmd_quiet_schema(
+            "painter.colorPicker.addSwatch",
+            "Create Picker Swatch",
+            "Add the pending picker color as a named swatch, refusing a blank name",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "minLength": 1 },
+                    "color": {},
+                    "dialog_id": { "type": "integer", "minimum": 0 }
+                }
+            }),
+            always_enabled,
+            handlers::handle_add_swatch,
+        ),
+        cmd_quiet_schema(
+            "painter.colorPicker.snapWarning",
+            "Snap Picker Warning",
+            "Apply the nearest web-safe or in-gamut color for a picker warning chip",
+            json!({
+                "type": "object",
+                "properties": {
+                    "dialog_id": { "type": "integer", "minimum": 0 },
+                    "which": { "type": "string", "enum": ["web", "gamut"] }
+                }
+            }),
+            always_enabled,
+            handlers::handle_snap_warning,
+        ),
     ]
 }

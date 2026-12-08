@@ -49,6 +49,7 @@ pub enum StudioEvent {
     TogglePickerOnlyWeb(bool),
     SelectPickerRecent(Rgba8),
     SelectPickerSwatch(Rgba8),
+    SnapPickerWarning { gamut: bool },
     ResetPicker,
     SelectSwatch(Rgba8),
     AddSwatch,

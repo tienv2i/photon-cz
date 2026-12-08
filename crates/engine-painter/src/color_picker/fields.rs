@@ -11,6 +11,7 @@ use crate::color_picker::model::{ColorModelId, ModelValues};
 use crate::paint_handlers::parse_rgba;
 
 pub const KIND: &str = "painter.colorPicker";
+pub const SWATCH_NAME_KIND: &str = "painter.colorPicker.swatchName";
 pub const FIELD_TARGET: &str = "target";
 pub const FIELD_COLOR: &str = "color";
 pub const FIELD_HUE: &str = "hue_deg";
@@ -87,10 +88,48 @@ pub fn picker_buttons() -> Vec<DialogButton> {
             slot: DialogButtonSlot::Left,
         },
         DialogButton {
+            id: "add_swatch".to_string(),
+            label: "Add to Swatches".to_string(),
+            label_key: Some("painter.colorPicker.add_swatch".to_string()),
+            command_id: "painter.colorPicker.openSwatchName".to_string(),
+            params: json!({}),
+            use_dialog_fields: false,
+            close_on_success: false,
+            variant: ButtonVariant::Secondary,
+            slot: DialogButtonSlot::Left,
+        },
+        DialogButton {
             id: "confirm".to_string(),
             label: "OK".to_string(),
             label_key: Some("ui.button.ok".to_string()),
             command_id: "painter.colorPicker.commit".to_string(),
+            params: Value::Null,
+            use_dialog_fields: true,
+            close_on_success: true,
+            variant: ButtonVariant::Primary,
+            slot: DialogButtonSlot::Right,
+        },
+        DialogButton {
+            id: "cancel".to_string(),
+            label: "Cancel".to_string(),
+            label_key: Some("ui.button.cancel".to_string()),
+            command_id: "ui.dialog.cancel".to_string(),
+            params: json!({}),
+            use_dialog_fields: false,
+            close_on_success: false,
+            variant: ButtonVariant::Secondary,
+            slot: DialogButtonSlot::Right,
+        },
+    ]
+}
+
+pub fn swatch_name_buttons() -> Vec<DialogButton> {
+    vec![
+        DialogButton {
+            id: "confirm".to_string(),
+            label: "OK".to_string(),
+            label_key: Some("ui.button.ok".to_string()),
+            command_id: "painter.colorPicker.addSwatch".to_string(),
             params: Value::Null,
             use_dialog_fields: true,
             close_on_success: true,

@@ -1,6 +1,6 @@
 //! Pattern C full Color Picker dialog card (`L5`).
 
-use iced::widget::{button, column, container, row, scrollable, slider, space, text, text_input, toggler};
+use iced::widget::{button, column, container, row, scrollable, slider, space, text, text_input, toggler, tooltip};
 use iced::{Alignment, Background, Border, Color, Element, Length, Shadow};
 use photon_cz_engine_ui::Rgba8;
 use photon_cz_ui_kit::{ColorPickerChannel, ColorPickerSpec, DialogMetrics, rgb_to_hsv, segment_edge};
@@ -110,21 +110,29 @@ fn preview_block<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSpec) -> Element<
     .into()
 }
 
+fn warning_chip<'a>(tokens: ThemeTokens, label: String, gamut: bool) -> Element<'a, StudioEvent> {
+    let color = if gamut { tokens.danger } else { tokens.accent };
+    button(text(label).size(tokens.raw.font_size_sm).color(color))
+        .padding([2, 6])
+        .style(move |_, status| button::Style {
+            background: (status == button::Status::Hovered)
+                .then_some(Background::Color(crate::theme::to_iced_color(tokens.raw.surface_hover))),
+            text_color: color,
+            border: Border { color, width: 1.0, radius: 3.0.into() },
+            shadow: Shadow::default(),
+            snap: true,
+        })
+        .on_press(StudioEvent::SnapPickerWarning { gamut })
+        .into()
+}
+
 fn warnings_block<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSpec) -> Option<Element<'a, StudioEvent>> {
     let mut items: Vec<Element<'a, StudioEvent>> = Vec::new();
     if spec.out_of_gamut {
-        items.push(
-            container(text(spec.labels.out_of_gamut.clone()).size(tokens.raw.font_size_sm).color(tokens.danger))
-                .padding([2, 6])
-                .into(),
-        );
+        items.push(warning_chip(tokens, spec.labels.out_of_gamut.clone(), true));
     }
     if spec.not_web_safe {
-        items.push(
-            container(text(spec.labels.not_web_safe.clone()).size(tokens.raw.font_size_sm).color(tokens.accent))
-                .padding([2, 6])
-                .into(),
-        );
+        items.push(warning_chip(tokens, spec.labels.not_web_safe.clone(), false));
     }
     if items.is_empty() {
         return None;
@@ -160,6 +168,43 @@ fn recent_block<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSpec) -> Option<El
     Some(
         column![
             text(spec.labels.recent.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted),
+            scrollable(grid)
+                .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default()))
+                .width(Length::Fill),
+        ]
+        .spacing(4)
+        .width(Length::Fill)
+        .into(),
+    )
+}
+
+fn swatch_chip<'a>(tokens: ThemeTokens, name: String, color: Rgba8) -> Element<'a, StudioEvent> {
+    let chip = button(space())
+        .width(Length::Fixed(18.0))
+        .height(Length::Fixed(18.0))
+        .padding(0)
+        .style(move |_, _| button::Style {
+            background: Some(Background::Color(rgba(color))),
+            text_color: Color::TRANSPARENT,
+            border: Border { color: tokens.border, width: 1.0, radius: 2.0.into() },
+            shadow: Shadow::default(),
+            snap: true,
+        })
+        .on_press(StudioEvent::SelectPickerSwatch(color));
+    tooltip(chip, text(name).size(tokens.raw.font_size_sm).color(tokens.text), tooltip::Position::Top).gap(4).into()
+}
+
+fn swatches_block<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSpec) -> Option<Element<'a, StudioEvent>> {
+    if spec.swatches.is_empty() {
+        return None;
+    }
+    let mut grid = row![].spacing(4).align_y(Alignment::Center);
+    for swatch in &spec.swatches {
+        grid = grid.push(swatch_chip(tokens, swatch.name.clone(), swatch.color));
+    }
+    Some(
+        column![
+            text(spec.labels.swatches.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted),
             scrollable(grid)
                 .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default()))
                 .width(Length::Fill),
@@ -252,6 +297,9 @@ pub fn color_picker_dialog_card<'a>(tokens: ThemeTokens, spec: &'a ColorPickerSp
     );
     if let Some(recent) = recent_block(tokens, spec) {
         right = right.push(recent);
+    }
+    if let Some(swatches) = swatches_block(tokens, spec) {
+        right = right.push(swatches);
     }
 
     let body: Element<'_, StudioEvent> =

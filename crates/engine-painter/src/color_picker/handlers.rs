@@ -5,7 +5,7 @@
 //! `PainterState`, so CLI/MCP/headless clients get the same behavior.
 
 use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::UiState;
+use photon_cz_engine_ui::{DialogFieldKind, DialogFieldSpec, UiState};
 use serde_json::{Value, json};
 
 use crate::PainterDocumentSlot;
@@ -17,7 +17,7 @@ use crate::paint_handlers::parse_rgba;
 use super::fields::{
     FIELD_COLOR, FIELD_HUE, FIELD_MODEL, FIELD_MODEL_VALUES, FIELD_ONLY_WEB, FIELD_TARGET, KIND, field_color,
     field_hue, field_model, field_model_values, find_dialog, hsva_hue, invalid, make_fields, only_web_colors,
-    parse_hsva, picker_buttons, raise_existing, resolve_color, target_bg,
+    parse_hsva, picker_buttons, raise_existing, resolve_color, swatch_name_buttons, target_bg,
 };
 
 pub fn handle_open(session: &mut Session, args: &Value) -> Result<Value> {
@@ -27,16 +27,17 @@ pub fn handle_open(session: &mut Session, args: &Value) -> Result<Value> {
         session.slot_mut::<PainterState>()?.picker_target_bg = target_bg;
         return Ok(json!({ "opened": false, "dialog_id": id, "target": target }));
     }
-    let (current, default_model, base_hue) = {
+    let (current, default_model, base_hue, remembered_web) = {
         let ws = session.slot::<PainterState>()?;
         (
             if target_bg { ws.bg_color } else { ws.fg_color },
             ws.picker_model.map(ModelValues::model).unwrap_or(ColorModelId::Hsb),
             ws.picker_hue_deg,
+            ws.picker_only_web,
         )
     };
     let requested = args.get(FIELD_COLOR).and_then(parse_rgba).unwrap_or(current);
-    let only_web = args.get(FIELD_ONLY_WEB).and_then(Value::as_bool).unwrap_or(false);
+    let only_web = args.get(FIELD_ONLY_WEB).and_then(Value::as_bool).unwrap_or(remembered_web);
     let color = if only_web { web_safe_snap(requested) } else { requested };
     let model = args.get(FIELD_MODEL).and_then(Value::as_str).and_then(ColorModelId::from_id).unwrap_or(default_model);
     let mut hue = base_hue;
@@ -62,6 +63,7 @@ pub fn handle_open(session: &mut Session, args: &Value) -> Result<Value> {
         let ws = session.slot_mut::<PainterState>()?;
         ws.picker_target_bg = target_bg;
         ws.picker_hue_deg = hue;
+        ws.picker_only_web = only_web;
     }
     let defer = args.get("defer_tool_switch").and_then(Value::as_bool).unwrap_or(false);
     let tool = crate::color_picker::tool::on_open(session, defer)?;
@@ -121,6 +123,7 @@ pub fn handle_set(session: &mut Session, args: &Value) -> Result<Value> {
     dialog.error = None;
     let fields = dialog.fields.clone();
     ui.bump_revision();
+    session.slot_mut::<PainterState>()?.picker_only_web = want_web;
     Ok(json!({
         "color": [color.r, color.g, color.b, color.a],
         "hue_deg": hue,
@@ -157,6 +160,7 @@ pub fn handle_commit(session: &mut Session, args: &Value) -> Result<Value> {
             crate::handlers::sync_chromatic_hue(color, &mut ws.picker_hue_deg);
         }
         ws.picker_model = Some(model_values);
+        ws.picker_only_web = only_web;
         remember_recent(&mut ws.recent_colors, color);
         (ws.picker_hue_deg, ws.recent_colors.len())
     };
@@ -235,4 +239,95 @@ pub fn handle_close(session: &mut Session, args: &Value) -> Result<Value> {
 pub fn handle_sync_tool(session: &mut Session, _args: &Value) -> Result<Value> {
     let switched = crate::color_picker::tool::sync(session)?;
     Ok(json!({ "switched": switched }))
+}
+
+/// Opens the child "Add to Swatches" name dialog for the pending picker color.
+pub fn handle_open_swatch_name(session: &mut Session, args: &Value) -> Result<Value> {
+    let dialog_id = args.get("dialog_id").and_then(Value::as_u64);
+    let color = {
+        let ui = session.slot::<UiState>()?;
+        let idx = find_dialog(ui, dialog_id).ok_or_else(|| invalid("no open color picker dialog"))?;
+        field_color(&ui.dialogs[idx].fields).ok_or_else(|| invalid("dialog has no color field"))?
+    };
+    let swatch_count = session.slot::<PainterState>()?.swatches.len();
+    let name = format!("Swatch {}", swatch_count + 1);
+    let fields = json!({
+        "name": name,
+        "color": [color.r, color.g, color.b, color.a],
+        "dialog_id": dialog_id,
+    });
+    let out = session.execute(CommandInvocation::new(
+        "ui.dialog.open",
+        json!({
+            "kind": crate::color_picker::fields::SWATCH_NAME_KIND,
+            "title": "Add to Swatches",
+            "title_key": "painter.colorPicker.add_swatch",
+            "confirm_command": "painter.colorPicker.addSwatch",
+            "fields": fields.clone(),
+            "reset_fields": fields,
+            "field_specs": [DialogFieldSpec {
+                key: "name".to_string(),
+                label: "Color Swatch Name".to_string(),
+                label_key: Some("painter.colorPicker.swatch_name".to_string()),
+                kind: DialogFieldKind::Text,
+                disabled: false,
+            }],
+            "buttons": swatch_name_buttons(),
+        }),
+    ))?;
+    let id = out.data.get("id").and_then(Value::as_u64).unwrap_or(0);
+    Ok(json!({ "dialog_id": id, "name": name }))
+}
+
+/// Adds the picker color under the child dialog's name, refusing a blank name.
+pub fn handle_add_swatch(session: &mut Session, args: &Value) -> Result<Value> {
+    let name = args.get("name").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    if name.is_empty() {
+        return Err(invalid("swatch name must not be blank"));
+    }
+    let color = args.get(FIELD_COLOR).and_then(parse_rgba).ok_or_else(|| invalid("missing `color` field"))?;
+    let out = session.execute(CommandInvocation::new(
+        "painter.swatches.add",
+        json!({
+            "name": name,
+            "color": [color.r, color.g, color.b, color.a],
+        }),
+    ))?;
+    Ok(json!({
+        "added": out.data.get("added").cloned().unwrap_or(Value::Bool(false)),
+        "count": out.data.get("count").cloned().unwrap_or(Value::Null),
+        "name": name,
+    }))
+}
+
+/// Applies the nearest representable color for a gamut or web-safe warning click.
+pub fn handle_snap_warning(session: &mut Session, args: &Value) -> Result<Value> {
+    let dialog_id = args.get("dialog_id").and_then(Value::as_u64);
+    let which = args.get("which").and_then(Value::as_str).unwrap_or("web");
+    let ui = session.slot_mut::<UiState>()?;
+    let idx = find_dialog(ui, dialog_id).ok_or_else(|| invalid("no open color picker dialog"))?;
+    let dialog = &mut ui.dialogs[idx];
+    let current = field_color(&dialog.fields).ok_or_else(|| invalid("dialog has no color field"))?;
+    let model = field_model(&dialog.fields);
+    let color = if which == "gamut" {
+        field_model_values(&dialog.fields).unwrap_or_else(|| ModelValues::from_rgb(model, current)).to_rgb(current.a)
+    } else {
+        web_safe_snap(current)
+    };
+    let model_values = ModelValues::from_rgb(model, color);
+    let mut hue = field_hue(&dialog.fields);
+    crate::handlers::sync_chromatic_hue(color, &mut hue);
+    dialog.fields.insert(FIELD_COLOR.to_string(), json!([color.r, color.g, color.b, color.a]));
+    dialog.fields.insert(FIELD_HUE.to_string(), json!(hue));
+    dialog.fields.insert(FIELD_MODEL.to_string(), json!(model_values.model().as_str()));
+    dialog.fields.insert(FIELD_MODEL_VALUES.to_string(), serde_json::to_value(model_values).unwrap_or(Value::Null));
+    dialog.error = None;
+    ui.bump_revision();
+    Ok(json!({
+        "which": which,
+        "color": [color.r, color.g, color.b, color.a],
+        "hue_deg": hue,
+        "not_web_safe": !crate::color_picker::model::is_web_safe(color),
+        "out_of_gamut": model_values.is_out_of_gamut(),
+    }))
 }

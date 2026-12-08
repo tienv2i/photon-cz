@@ -79,7 +79,7 @@
 ### Phase 4 — Eyedropper & picker interactions ✅
 - DoD: tool switch/restore (OK/Cancel/Escape/close, gesture/text edit exception), canvas sample composite/current layer, transparent/out-of-view ignored, Enter/Escape/Alt+Cancel, compare Old/New reset; UI tests.
 
-### Phase 5 — Swatches, recent, web-safe, warnings
+### Phase 5 — Swatches, recent, web-safe, warnings ✅
 - DoD: swatch-library view (named swatches), recent 15 dedup, `Add to Swatches` child dialog with `Swatch N`, blank name refused, web-safe snap + warning click-to-snap, out-of-gamut warning; headless + control-channel tests.
 
 ### Phase 6 — Live document preview (full parity)

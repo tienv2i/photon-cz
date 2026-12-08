@@ -16,4 +16,6 @@ mod dialog_tests;
 #[cfg(test)]
 mod interaction_tests;
 #[cfg(test)]
+mod swatch_tests;
+#[cfg(test)]
 mod tests;

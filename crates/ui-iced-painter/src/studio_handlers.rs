@@ -317,6 +317,20 @@ impl PainterApp {
                 );
                 Task::none()
             }
+            StudioEvent::SnapPickerWarning { gamut } => {
+                let dialog_id = self.snapshot.color_picker.as_ref().map(|p| p.dialog_id);
+                self.exec(
+                    "picker.snap_warning",
+                    CommandInvocation::new(
+                        "painter.colorPicker.snapWarning",
+                        serde_json::json!({
+                            "dialog_id": dialog_id,
+                            "which": if gamut { "gamut" } else { "web" },
+                        }),
+                    ),
+                );
+                Task::none()
+            }
             StudioEvent::SwapColors => {
                 self.exec("swatches.swap", CommandInvocation::new("painter.colors.swap", serde_json::json!({})));
                 Task::none()

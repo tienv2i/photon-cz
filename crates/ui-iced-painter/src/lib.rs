@@ -913,8 +913,11 @@ mod tests {
         assert_eq!(picker.channels[0].label, "H");
         assert!(picker.hex.starts_with('#'));
         assert!(picker.title.contains("Background"));
-        assert_eq!(picker.left_buttons.len(), 1);
+        assert_eq!(picker.left_buttons.len(), 2);
         assert_eq!(picker.right_buttons.len(), 2);
+        assert!(picker.left_buttons.iter().any(|b| b.id == "add_swatch"));
+        assert!(!picker.swatches.is_empty(), "the swatch library is shown in the picker");
+        assert!(!picker.labels.swatches.contains("painter."));
         for loc in [photon_cz_engine::Locale::En, photon_cz_engine::Locale::Vi] {
             s.execute(CommandInvocation::new("ui.locale.set", json!({ "locale": loc })))?;
             let loc_snap = PainterSnapshot::from_session(&s, None, None, None, None);
@@ -1037,6 +1040,56 @@ mod tests {
             .as_ref()
             .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected picker open".into()))?;
         assert_eq!(reset.color, photon_cz_engine::Rgba8::rgb(255, 0, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn picker_swatch_child_and_warning_chips_work_from_the_ui() -> photon_cz_engine::Result<()> {
+        use photon_cz_engine::EngineError;
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec("test.new", CommandInvocation::new("painter.doc.new", json!({ "width": 40, "height": 20 })));
+        let _ = app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::F6), keyboard::Modifiers::empty());
+        let picker_id =
+            app.snapshot.color_picker.as_ref().ok_or_else(|| EngineError::Failed("expected picker".into()))?.dialog_id;
+        app.exec("test.set", CommandInvocation::new("painter.colorPicker.set", json!({ "hex": "#0AF782" })));
+        assert!(app.snapshot.color_picker.as_ref().ok_or_else(|| EngineError::Failed("picker".into()))?.not_web_safe);
+
+        let _ = app.handle_studio_event(StudioEvent::SnapPickerWarning { gamut: false });
+        let snapped = app.snapshot.color_picker.as_ref().ok_or_else(|| EngineError::Failed("picker".into()))?;
+        assert!(!snapped.not_web_safe, "clicking Not Web Safe snaps to a web-safe color");
+        assert!([0, 51, 102, 153, 204, 255].contains(&snapped.color.r));
+        assert!([0, 51, 102, 153, 204, 255].contains(&snapped.color.g));
+        assert!([0, 51, 102, 153, 204, 255].contains(&snapped.color.b));
+
+        app.exec(
+            "test.add_swatch",
+            CommandInvocation::new(
+                "ui.dialog.pressButton",
+                json!({ "dialog_id": picker_id, "button_id": "add_swatch" }),
+            ),
+        );
+        assert!(app.snapshot.color_picker.is_none(), "the child dialog takes the foreground");
+        let child = app.snapshot.ui_dialog.as_ref().ok_or_else(|| EngineError::Failed("child dialog".into()))?;
+        assert_eq!(child.title, "Add to Swatches");
+        assert!(child.fields.iter().any(|f| f.key == "name" && f.label == "Color Swatch Name"));
+        let child_id = child.id;
+        app.exec(
+            "test.add_swatch_ok",
+            CommandInvocation::new("ui.dialog.pressButton", json!({ "dialog_id": child_id, "button_id": "confirm" })),
+        );
+        assert!(app.snapshot.color_picker.is_some(), "the picker returns when the child closes");
+        let count = session
+            .lock()
+            .map_err(|_| EngineError::Failed("session lock".into()))?
+            .slot::<photon_cz_engine::PainterState>()?
+            .swatches
+            .len();
+        assert!(count > 24, "the new swatch was added: {count}");
+
+        let _ =
+            app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Escape), keyboard::Modifiers::empty());
+        assert!(app.snapshot.color_picker.is_none(), "Escape still closes the picker");
         Ok(())
     }
 

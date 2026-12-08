@@ -48,7 +48,7 @@ fn opening_creates_dialog_and_raises_same_target() -> Result<()> {
         let dialog = ui.dialogs.last().ok_or_else(|| EngineError::Failed("no dialog".to_string()))?;
         assert_eq!(dialog.kind, "painter.colorPicker");
         assert_eq!(dialog.title_key.as_deref(), Some("painter.colorPicker.title_fg"));
-        assert_eq!(dialog.buttons.len(), 3);
+        assert_eq!(dialog.buttons.len(), 4);
         assert_eq!(dialog.fields.get("color"), Some(&json!([24, 24, 28, 255])));
         assert_eq!(dialog.fields.get("opening_color"), dialog.fields.get("color"));
     }
@@ -146,6 +146,9 @@ fn picker_commands_are_registered_for_cli_and_leave_no_history_step() -> Result<
         "painter.colorPicker.sample",
         "painter.colorPicker.close",
         "painter.colorPicker.syncTool",
+        "painter.colorPicker.openSwatchName",
+        "painter.colorPicker.addSwatch",
+        "painter.colorPicker.snapWarning",
     ] {
         let spec = session.registry().find(id).ok_or_else(|| EngineError::Failed(format!("missing {id}")))?;
         assert_eq!(spec.params_schema.get("type").and_then(Value::as_str), Some("object"));

@@ -737,6 +737,8 @@ pub struct PainterState {
     #[serde(default)]
     pub picker_model: Option<ModelValues>,
     #[serde(default)]
+    pub picker_only_web: bool,
+    #[serde(default)]
     pub recent_colors: Vec<Rgba8>,
     #[serde(skip)]
     pub color_picker_tool_restore: Option<PainterTool>,
@@ -954,6 +956,7 @@ impl Default for PainterState {
             picker_hue_deg: 240.0,
             picker_target_bg: false,
             picker_model: None,
+            picker_only_web: false,
             recent_colors: Vec::new(),
             color_picker_tool_restore: None,
             selection_op: crate::selection::SelectOp::Replace,
