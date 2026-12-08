@@ -87,10 +87,32 @@ pub fn handle_channels_toggle(session: &mut Session, args: &Value) -> Result<Val
     let channel = args
         .get("channel")
         .and_then(Value::as_str)
-        .ok_or_else(|| invalid("painter.channels.toggle", "missing `channel` (r|g|b|a|rgb|all)"))?;
+        .ok_or_else(|| invalid("painter.channels.toggle", "missing `channel` (r|g|b|a|rgb|all|alpha)"))?;
     let explicit = args.get("enabled").and_then(Value::as_bool);
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+
+    let normalized = channel.trim().to_ascii_lowercase();
+    if normalized == "alpha" || normalized.starts_with("alpha:") {
+        let idx = if let Some(rest) = normalized.strip_prefix("alpha:") {
+            let parsed = rest
+                .parse::<usize>()
+                .map_err(|_| invalid("painter.channels.toggle", format!("invalid alpha index `{rest}`")))?;
+            if parsed < doc.alpha_channels.len() {
+                parsed
+            } else {
+                return Err(EngineError::Failed(format!("alpha channel index {parsed} out of bounds")));
+            }
+        } else {
+            crate::alpha_channel_handlers::resolve_alpha_index(doc, args)?
+        };
+        let next_vis = explicit.unwrap_or(!doc.alpha_channels[idx].visible);
+        doc.alpha_channels[idx].visible = next_vis;
+        let ch_id = doc.alpha_channels[idx].id;
+        doc.touch();
+        return Ok(json!({ "alpha_id": ch_id, "index": idx, "visible": next_vis }));
+    }
+
     if !doc.channel_mask.set_or_toggle(channel, explicit) {
         return Err(invalid("painter.channels.toggle", format!("unknown channel `{channel}`")));
     }
@@ -106,6 +128,11 @@ pub fn handle_channels_reset(session: &mut Session, _args: &Value) -> Result<Val
         doc.channel_mask = ChannelMask::all();
         doc.channel_target = ChannelTarget::Composite;
         doc.edit_target = LayerEditTarget::Content;
+        for ch in &mut doc.alpha_channels {
+            if ch.spot.is_none() {
+                ch.visible = false;
+            }
+        }
         doc.touch();
     }
     if let Ok(ws) = session.slot_mut::<crate::tools::PainterState>() {

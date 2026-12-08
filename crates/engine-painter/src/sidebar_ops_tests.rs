@@ -365,3 +365,130 @@ fn snap_coord_to_guides_and_wired_selection_move_shape_operations() -> Result<()
     }
     Ok(())
 }
+
+#[test]
+fn alpha_channels_crud_save_load_selection_rubylith_and_spot_overlay() -> Result<()> {
+    let mut s = make_session();
+    new_doc(&mut s, 16, 16, [200, 200, 200, 255])?;
+
+    // 1. Save rect selection (2..6, 2..6) into a new Alpha channel
+    s.execute(CommandInvocation::new("painter.select.rect", json!({ "x0": 2, "y0": 2, "x1": 6, "y1": 6 })))?;
+    let saved =
+        s.execute(CommandInvocation::new("painter.select.save_to_channel", json!({ "name": "Subject Mask" })))?;
+    let ch1_id = saved.data["id"].as_u64().unwrap_or(0);
+    assert!(ch1_id >= 1);
+
+    // Deselect, then load back from Alpha channel and verify exact bounds
+    s.execute(CommandInvocation::new("painter.select.deselect", json!({})))?;
+    s.execute(CommandInvocation::new("painter.select.load_from_channel", json!({ "id": ch1_id })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        let sel = doc
+            .selection
+            .as_ref()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing reloaded sel".to_string()))?;
+        assert_eq!(sel.byte_at(3, 3), 255);
+        assert_eq!(sel.byte_at(10, 10), 0);
+    }
+
+    // Switch MaskedAreas -> SelectedAreas via Channel Options and confirm inverted load round-trip
+    s.execute(CommandInvocation::new(
+        "painter.channels.options",
+        json!({ "id": ch1_id, "indicates": "selected_areas", "color": [0, 120, 255, 255], "opacity": 0.5 }),
+    ))?;
+    s.execute(CommandInvocation::new("painter.select.load_from_channel", json!({ "id": ch1_id })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        let sel = doc
+            .selection
+            .as_ref()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing inverted sel".to_string()))?;
+        // MaskedAreas 2..6 (val=255) becomes unselected (0) under SelectedAreas, while outside (0) becomes 255
+        assert_eq!(sel.byte_at(3, 3), 0);
+        assert_eq!(sel.byte_at(10, 10), 255);
+    }
+
+    // Switch back to MaskedAreas, show alpha overlay over RGB, and verify rubylith display differs from untouched export
+    s.execute(CommandInvocation::new(
+        "painter.channels.options",
+        json!({ "id": ch1_id, "indicates": "masked_areas", "color": [255, 0, 0, 255], "opacity": 0.5 }),
+    ))?;
+    s.execute(CommandInvocation::new(
+        "painter.channels.toggle",
+        json!({ "channel": "alpha", "id": ch1_id, "enabled": true }),
+    ))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        // Export at (10,10) stays pure gray [200, 200, 200, 255], display shows red rubylith tint!
+        assert_eq!(sample_document_pixel(doc, 10, 10), [200, 200, 200, 255]);
+        let disp = sample_display_pixel(doc, 10, 10);
+        assert!(disp[0] > disp[1]);
+        // Selected white area (3,3) is unmasked -> clear [200, 200, 200, 255]
+        assert_eq!(sample_display_pixel(doc, 3, 3), [200, 200, 200, 255]);
+    }
+
+    // Target alpha channel -> solo grayscale + paint/invert works directly on alpha surface
+    s.execute(CommandInvocation::new("painter.channels.target", json!({ "target": "alpha", "id": ch1_id })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert_eq!(sample_display_pixel(doc, 3, 3), [255, 255, 255, 255]);
+        assert_eq!(sample_display_pixel(doc, 10, 10), [0, 0, 0, 255]);
+    }
+    s.execute(CommandInvocation::new("painter.adjust.invert", json!({})))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert_eq!(sample_display_pixel(doc, 3, 3), [0, 0, 0, 255]);
+        assert_eq!(sample_display_pixel(doc, 10, 10), [255, 255, 255, 255]);
+    }
+
+    // Duplicate, rename, reorder, and delete Alpha channels cleanly
+    s.execute(CommandInvocation::new(
+        "painter.channels.new",
+        json!({ "name": "Spot Teal", "spot": { "color": [0, 180, 180, 255], "solidity": 1.0 } }),
+    ))?;
+    s.execute(CommandInvocation::new("painter.channels.duplicate", json!({ "index": 0 })))?;
+    s.execute(CommandInvocation::new("painter.channels.rename", json!({ "index": 1, "name": "Renamed Copy" })))?;
+    s.execute(CommandInvocation::new("painter.channels.reorder", json!({ "index": 0, "to_index": 2 })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert_eq!(doc.alpha_channels.len(), 3);
+        assert_eq!(doc.alpha_channels[0].name, "Renamed Copy");
+        assert_eq!(doc.alpha_channels[2].name, "Subject Mask");
+    }
+    s.execute(CommandInvocation::new("painter.channels.delete", json!({ "index": 2 })))?;
+    s.execute(CommandInvocation::new("painter.channels.reset", json!({})))?;
+
+    // Load Luminosity from composite populates fractional selection (~200/255)
+    s.execute(CommandInvocation::new("painter.select.deselect", json!({})))?;
+    s.execute(CommandInvocation::new("painter.select.load_from_channel", json!({ "source": "composite" })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        let sel = doc
+            .selection
+            .as_ref()
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing luma sel".to_string()))?;
+        assert!(sel.byte_at(4, 4) >= 195 && sel.byte_at(4, 4) <= 205);
+    }
+    Ok(())
+}

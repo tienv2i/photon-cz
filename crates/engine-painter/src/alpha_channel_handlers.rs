@@ -1,0 +1,343 @@
+//! Command handlers for Alpha/Spot channels CRUD & Save/Load Selection (`L2`, zero GUI).
+
+use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_cz_engine_ui::Rgba8;
+use serde_json::{Value, json};
+
+use crate::alpha_channels::{AlphaChannel, ChannelIndicates, SpotInk, selection_from_composite_luminosity};
+use crate::channels::ChannelTarget;
+use crate::compose::flatten_document;
+use crate::doc::{PainterDocument, PainterDocumentSlot};
+use crate::mask::{LayerEditTarget, LayerMask};
+use crate::selection::{SelectOp, SelectionMask};
+use crate::sidebar_ops::ChannelMask;
+use crate::tools::PainterState;
+
+fn invalid(cmd: &str, msg: impl Into<String>) -> EngineError {
+    EngineError::InvalidParams { command: cmd.to_string(), message: msg.into() }
+}
+
+fn no_doc() -> EngineError {
+    EngineError::Failed("no active document".to_string())
+}
+
+fn parse_rgba_field(v: Option<&Value>) -> Option<Rgba8> {
+    let arr = v?.as_array()?;
+    if arr.len() < 3 {
+        return None;
+    }
+    let r = arr[0].as_u64()?.min(255) as u8;
+    let g = arr[1].as_u64()?.min(255) as u8;
+    let b = arr[2].as_u64()?.min(255) as u8;
+    let a = arr.get(3).and_then(Value::as_u64).unwrap_or(255).min(255) as u8;
+    Some(Rgba8::rgba(r, g, b, a))
+}
+
+/// Resolves an alpha channel index from `args` (`"id"`, `"index"`, or active `ChannelTarget::Alpha(idx)`).
+pub(crate) fn resolve_alpha_index(doc: &PainterDocument, args: &Value) -> Result<usize> {
+    if let Some(id) = args.get("id").and_then(Value::as_u64) {
+        return doc
+            .alpha_channels
+            .iter()
+            .position(|c| c.id == id)
+            .ok_or_else(|| EngineError::Failed(format!("alpha channel {id} not found")));
+    }
+    if let Some(idx) = args.get("index").and_then(Value::as_u64) {
+        let i = idx as usize;
+        if i < doc.alpha_channels.len() {
+            return Ok(i);
+        }
+        return Err(EngineError::Failed(format!("alpha channel index {i} out of bounds")));
+    }
+    if let ChannelTarget::Alpha(idx) = doc.channel_target
+        && idx < doc.alpha_channels.len()
+    {
+        return Ok(idx);
+    }
+    Err(EngineError::Failed("no alpha channel specified or selected".to_string()))
+}
+
+fn apply_channel_opts(ch: &mut AlphaChannel, args: &Value, cmd: &str) -> Result<()> {
+    if let Some(name) = args.get("name").and_then(Value::as_str) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(invalid(cmd, "`name` cannot be empty"));
+        }
+        ch.name = trimmed.to_string();
+    }
+    if let Some(color) = parse_rgba_field(args.get("color")) {
+        ch.color = color;
+    }
+    if let Some(op) = args.get("opacity").and_then(Value::as_f64) {
+        ch.opacity = (op as f32).clamp(0.0, 1.0);
+    }
+    if let Some(raw_ind) = args.get("indicates").and_then(Value::as_str) {
+        ch.indicates =
+            ChannelIndicates::parse(raw_ind).ok_or_else(|| invalid(cmd, format!("unknown indicates `{raw_ind}`")))?;
+    }
+    if let Some(spot_val) = args.get("spot") {
+        if spot_val.is_null() {
+            ch.spot = None;
+        } else {
+            let color = parse_rgba_field(spot_val.get("color")).unwrap_or(ch.color);
+            let solidity = spot_val.get("solidity").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.0, 1.0) as f32;
+            ch.spot = Some(SpotInk { color, solidity });
+        }
+    }
+    Ok(())
+}
+
+/// Targets an alpha channel as solo grayscale preview and disables Quick Mask.
+pub fn focus_alpha_channel(doc: &mut PainterDocument, idx: usize) {
+    for (i, ch) in doc.alpha_channels.iter_mut().enumerate() {
+        ch.visible = i == idx;
+    }
+    doc.channel_target = ChannelTarget::Alpha(idx);
+    doc.channel_mask = ChannelMask { r: false, g: false, b: false, a: false };
+    doc.edit_target = LayerEditTarget::Content;
+}
+
+fn clear_quick_mask_flag(session: &mut Session) {
+    if let Ok(ws) = session.slot_mut::<PainterState>() {
+        ws.quick_mask = false;
+    }
+}
+
+pub fn handle_channels_new(session: &mut Session, args: &Value) -> Result<Value> {
+    const CMD: &str = "painter.channels.new";
+    let from_sel = args.get("from_selection").and_then(Value::as_bool).unwrap_or(false);
+    let focus = args.get("target").and_then(Value::as_bool).unwrap_or(true);
+    let is_spot = args.get("spot").is_some_and(|v| !v.is_null());
+
+    let (id, index, name) = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
+        let default_name = doc.next_alpha_channel_name(is_spot);
+        let id = doc.alloc_alpha_channel_id();
+        let indicates = args
+            .get("indicates")
+            .and_then(Value::as_str)
+            .and_then(ChannelIndicates::parse)
+            .unwrap_or(ChannelIndicates::MaskedAreas);
+        let surface = if from_sel {
+            AlphaChannel::mask_from_selection(doc.selection.as_ref(), doc.size, indicates)
+        } else {
+            LayerMask::hide_all()
+        };
+        let mut ch = AlphaChannel::new(id, default_name, surface);
+        ch.indicates = indicates;
+        apply_channel_opts(&mut ch, args, CMD)?;
+        let out_name = ch.name.clone();
+        doc.alpha_channels.push(ch);
+        let idx = doc.alpha_channels.len() - 1;
+        if focus {
+            focus_alpha_channel(doc, idx);
+        }
+        doc.touch();
+        (id, idx, out_name)
+    };
+    if focus {
+        clear_quick_mask_flag(session);
+    }
+    Ok(json!({ "id": id, "index": index, "name": name }))
+}
+
+pub fn handle_channels_duplicate(session: &mut Session, args: &Value) -> Result<Value> {
+    let (id, index, name) = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
+        let src_idx = resolve_alpha_index(doc, args)?;
+        let new_id = doc.alloc_alpha_channel_id();
+        let mut copy = doc.alpha_channels[src_idx].clone();
+        copy.id = new_id;
+        copy.name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| format!("{} copy", copy.name), ToString::to_string);
+        let name = copy.name.clone();
+        let dst_idx = src_idx + 1;
+        doc.alpha_channels.insert(dst_idx, copy);
+        doc.touch();
+        (new_id, dst_idx, name)
+    };
+    Ok(json!({ "id": id, "index": index, "name": name }))
+}
+
+pub fn handle_channels_delete(session: &mut Session, args: &Value) -> Result<Value> {
+    let (removed_id, count) = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
+        let idx = resolve_alpha_index(doc, args)?;
+        let removed = doc.alpha_channels.remove(idx);
+        match doc.channel_target {
+            ChannelTarget::Alpha(cur) if cur == idx => {
+                doc.channel_target = ChannelTarget::Composite;
+                doc.channel_mask = ChannelMask::all();
+            }
+            ChannelTarget::Alpha(cur) if cur > idx => {
+                doc.channel_target = ChannelTarget::Alpha(cur - 1);
+            }
+            _ => {}
+        }
+        doc.touch();
+        (removed.id, doc.alpha_channels.len())
+    };
+    Ok(json!({ "deleted_id": removed_id, "remaining": count }))
+}
+
+pub fn handle_channels_rename(session: &mut Session, args: &Value) -> Result<Value> {
+    const CMD: &str = "painter.channels.rename";
+    let name = args.get("name").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    if name.is_empty() {
+        return Err(invalid(CMD, "missing non-empty `name`"));
+    }
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
+    let idx = resolve_alpha_index(doc, args)?;
+    doc.alpha_channels[idx].name = name.to_string();
+    let id = doc.alpha_channels[idx].id;
+    doc.touch();
+    Ok(json!({ "id": id, "index": idx, "name": name }))
+}
+
+pub fn handle_channels_reorder(session: &mut Session, args: &Value) -> Result<Value> {
+    const CMD: &str = "painter.channels.reorder";
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
+    let from = resolve_alpha_index(doc, args)?;
+    let to = args.get("to_index").and_then(Value::as_u64).ok_or_else(|| invalid(CMD, "missing `to_index`"))? as usize;
+    let clamped_to = to.min(doc.alpha_channels.len().saturating_sub(1));
+    if from != clamped_to {
+        let ch = doc.alpha_channels.remove(from);
+        doc.alpha_channels.insert(clamped_to, ch);
+        if let ChannelTarget::Alpha(cur) = doc.channel_target {
+            doc.channel_target = if cur == from {
+                ChannelTarget::Alpha(clamped_to)
+            } else if from < cur && cur <= clamped_to {
+                ChannelTarget::Alpha(cur - 1)
+            } else if clamped_to <= cur && cur < from {
+                ChannelTarget::Alpha(cur + 1)
+            } else {
+                ChannelTarget::Alpha(cur)
+            };
+        }
+        doc.touch();
+    }
+    Ok(json!({ "from": from, "to": clamped_to }))
+}
+
+pub fn handle_channels_options(session: &mut Session, args: &Value) -> Result<Value> {
+    const CMD: &str = "painter.channels.options";
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
+    let idx = resolve_alpha_index(doc, args)?;
+    apply_channel_opts(&mut doc.alpha_channels[idx], args, CMD)?;
+    let ch = &doc.alpha_channels[idx];
+    let id = ch.id;
+    let name = ch.name.clone();
+    let indicates = ch.indicates.key();
+    let opacity = ch.opacity;
+    doc.touch();
+    Ok(json!({ "id": id, "index": idx, "name": name, "indicates": indicates, "opacity": opacity }))
+}
+
+fn combine_selection_into_alpha(
+    existing: &mut AlphaChannel,
+    sel: Option<&SelectionMask>,
+    doc_size: crate::geom::PixelSize,
+    op: SelectOp,
+) {
+    if matches!(op, SelectOp::Replace) {
+        existing.surface = AlphaChannel::mask_from_selection(sel, doc_size, existing.indicates);
+        return;
+    }
+    let incoming = AlphaChannel::mask_from_selection(sel, doc_size, ChannelIndicates::MaskedAreas);
+    let w = doc_size.width as i32;
+    let h = doc_size.height as i32;
+    for y in 0..h {
+        for x in 0..w {
+            let cur_s = existing.selection_strength(f32::from(existing.surface.raw_byte_at(x, y)) / 255.0);
+            let inc_s = f32::from(incoming.raw_byte_at(x, y)) / 255.0;
+            let next_s = match op {
+                SelectOp::Add => (cur_s + inc_s).clamp(0.0, 1.0),
+                SelectOp::Subtract => (cur_s - inc_s).clamp(0.0, 1.0),
+                SelectOp::Intersect => cur_s.min(inc_s),
+                SelectOp::Replace => inc_s,
+            };
+            let stored = existing.selection_strength(next_s);
+            existing.surface.write_raw_byte(x, y, (stored * 255.0).round().clamp(0.0, 255.0) as u8);
+        }
+    }
+}
+
+pub fn handle_select_save_to_channel(session: &mut Session, args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
+    let raw_op = args.get("op").and_then(Value::as_str).unwrap_or("new");
+    let has_target = args.get("id").is_some() || args.get("index").is_some();
+
+    let (id, index, name) = if raw_op == "new" || !has_target {
+        let indicates = args
+            .get("indicates")
+            .and_then(Value::as_str)
+            .and_then(ChannelIndicates::parse)
+            .unwrap_or(ChannelIndicates::MaskedAreas);
+        let id = doc.alloc_alpha_channel_id();
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| doc.next_alpha_channel_name(false), ToString::to_string);
+        let surface = AlphaChannel::mask_from_selection(doc.selection.as_ref(), doc.size, indicates);
+        let mut ch = AlphaChannel::new(id, name.clone(), surface);
+        ch.indicates = indicates;
+        doc.alpha_channels.push(ch);
+        (id, doc.alpha_channels.len() - 1, name)
+    } else {
+        let idx = resolve_alpha_index(doc, args)?;
+        let op = SelectOp::parse(Some(raw_op));
+        let sel = doc.selection.clone();
+        let doc_size = doc.size;
+        combine_selection_into_alpha(&mut doc.alpha_channels[idx], sel.as_ref(), doc_size, op);
+        (doc.alpha_channels[idx].id, idx, doc.alpha_channels[idx].name.clone())
+    };
+    doc.touch();
+    Ok(json!({ "id": id, "index": index, "name": name }))
+}
+
+pub fn handle_select_load_from_channel(session: &mut Session, args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
+    let op = SelectOp::parse(args.get("op").and_then(Value::as_str));
+    let invert = args.get("invert").and_then(Value::as_bool).unwrap_or(false);
+    let is_composite = args
+        .get("source")
+        .and_then(Value::as_str)
+        .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "composite" | "rgb" | "gray" | "luminosity"));
+
+    let loaded = if is_composite {
+        let flat = flatten_document(doc);
+        selection_from_composite_luminosity(&flat, doc.size, invert)
+    } else {
+        let idx = resolve_alpha_index(doc, args)?;
+        doc.alpha_channels[idx].to_selection(doc.size, invert)
+    };
+
+    doc.selection = match (doc.selection.take(), loaded) {
+        (_, None) if matches!(op, SelectOp::Replace | SelectOp::Intersect) => None,
+        (cur, None) => cur,
+        (None, Some(new_mask)) => match op {
+            SelectOp::Replace | SelectOp::Add => Some(new_mask),
+            SelectOp::Subtract | SelectOp::Intersect => None,
+        },
+        (Some(cur), Some(new_mask)) => {
+            let combined = cur.combine(&new_mask, op, doc.size);
+            (!combined.is_empty()).then_some(combined)
+        }
+    };
+    doc.touch();
+    Ok(json!({ "has_selection": doc.selection.is_some() }))
+}

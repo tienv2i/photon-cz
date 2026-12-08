@@ -368,11 +368,13 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.channels.toggle",
             "Toggle Color Channel",
-            "Toggle visibility/editing of a color channel (r, g, b, a, rgb, all)",
+            "Toggle visibility/editing of a color or alpha channel (r, g, b, a, rgb, all, alpha)",
             json!({
                 "type": "object",
                 "properties": {
-                    "channel": { "type": "string", "enum": ["r", "g", "b", "a", "rgb", "all"] },
+                    "channel": { "type": "string" },
+                    "id": { "type": "integer", "minimum": 1 },
+                    "index": { "type": "integer", "minimum": 0 },
                     "enabled": { "type": "boolean" }
                 },
                 "required": ["channel"]
@@ -392,17 +394,124 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.channels.target",
             "Target Channel",
-            "Select the active color channel(s), composite, layer mask, or quick mask target",
+            "Select the active color channel(s), composite, layer mask, quick mask, or alpha channel",
             json!({
                 "type": "object",
                 "properties": {
-                    "target": { "type": "string", "enum": ["composite", "rgb", "gray", "r", "g", "b", "mask", "quick_mask"] },
+                    "target": { "type": "string", "enum": ["composite", "rgb", "gray", "r", "g", "b", "mask", "quick_mask", "alpha"] },
+                    "id": { "type": "integer", "minimum": 1 },
+                    "index": { "type": "integer", "minimum": 0 },
                     "extend": { "type": "boolean" }
                 },
                 "required": ["target"]
             }),
             has_active_doc,
             crate::channels::handle_channels_target,
+            true,
+        ),
+        cmd_schema(
+            "painter.channels.new",
+            "New Alpha Channel",
+            "Create a new persistent 8-bit Alpha or Spot channel on the active document",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "from_selection": { "type": "boolean" },
+                    "target": { "type": "boolean" },
+                    "color": { "type": "array", "items": { "type": "integer" } },
+                    "opacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "indicates": { "type": "string", "enum": ["masked_areas", "selected_areas"] },
+                    "spot": { "type": ["object", "null"] }
+                }
+            }),
+            has_active_doc,
+            crate::alpha_channel_handlers::handle_channels_new,
+            true,
+        ),
+        cmd_schema(
+            "painter.channels.duplicate",
+            "Duplicate Alpha Channel",
+            "Duplicate an Alpha or Spot channel",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "index": { "type": "integer", "minimum": 0 },
+                    "name": { "type": "string" }
+                }
+            }),
+            has_active_doc,
+            crate::alpha_channel_handlers::handle_channels_duplicate,
+            true,
+        ),
+        cmd_schema(
+            "painter.channels.delete",
+            "Delete Alpha Channel",
+            "Delete an Alpha or Spot channel by id, index, or active target",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "index": { "type": "integer", "minimum": 0 }
+                }
+            }),
+            has_active_doc,
+            crate::alpha_channel_handlers::handle_channels_delete,
+            true,
+        ),
+        cmd_schema(
+            "painter.channels.rename",
+            "Rename Alpha Channel",
+            "Rename an Alpha or Spot channel",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "index": { "type": "integer", "minimum": 0 },
+                    "name": { "type": "string" }
+                },
+                "required": ["name"]
+            }),
+            has_active_doc,
+            crate::alpha_channel_handlers::handle_channels_rename,
+            true,
+        ),
+        cmd_schema(
+            "painter.channels.reorder",
+            "Reorder Alpha Channel",
+            "Move an Alpha or Spot channel to a new position",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "index": { "type": "integer", "minimum": 0 },
+                    "to_index": { "type": "integer", "minimum": 0 }
+                },
+                "required": ["to_index"]
+            }),
+            has_active_doc,
+            crate::alpha_channel_handlers::handle_channels_reorder,
+            true,
+        ),
+        cmd_schema(
+            "painter.channels.options",
+            "Channel Options",
+            "Configure name, display color, opacity, masked/selected mode, or spot ink",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "index": { "type": "integer", "minimum": 0 },
+                    "name": { "type": "string" },
+                    "color": { "type": "array", "items": { "type": "integer" } },
+                    "opacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "indicates": { "type": "string", "enum": ["masked_areas", "selected_areas"] },
+                    "spot": { "type": ["object", "null"] }
+                }
+            }),
+            has_active_doc,
+            crate::alpha_channel_handlers::handle_channels_options,
             true,
         ),
         cmd_schema(

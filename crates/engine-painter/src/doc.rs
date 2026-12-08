@@ -9,6 +9,7 @@ use photon_cz_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
 use crate::adjustment_layer::AdjustmentData;
+use crate::alpha_channels::AlphaChannel;
 use crate::channels::{ChannelTarget, ChannelWriteMask};
 use crate::color::BlendMode;
 use crate::effects::LayerEffects;
@@ -243,6 +244,8 @@ pub struct PainterDocument {
     #[serde(default)]
     pub channel_target: ChannelTarget,
     #[serde(default)]
+    pub alpha_channels: Vec<AlphaChannel>,
+    #[serde(default)]
     pub saved_paths: Vec<SavedPath>,
     #[serde(default)]
     pub active_path_id: Option<u64>,
@@ -259,6 +262,12 @@ pub struct PainterDocument {
     next_path_id: u64,
     #[serde(default)]
     next_guide_id: u64,
+    #[serde(default = "default_next_alpha_id")]
+    next_alpha_channel_id: u64,
+}
+
+const fn default_next_alpha_id() -> u64 {
+    1
 }
 
 impl PainterDocument {
@@ -293,6 +302,7 @@ impl PainterDocument {
             view_mirror_h: false,
             channel_mask: ChannelMask::all(),
             channel_target: ChannelTarget::Composite,
+            alpha_channels: Vec::new(),
             saved_paths: Vec::new(),
             active_path_id: None,
             guides: Vec::new(),
@@ -302,6 +312,7 @@ impl PainterDocument {
             next_layer_id: 2,
             next_path_id: 1,
             next_guide_id: 1,
+            next_alpha_channel_id: 1,
         }
     }
 
@@ -357,6 +368,7 @@ impl PainterDocument {
             view_mirror_h: false,
             channel_mask: ChannelMask::all(),
             channel_target: ChannelTarget::Composite,
+            alpha_channels: Vec::new(),
             saved_paths: Vec::new(),
             active_path_id: None,
             guides: Vec::new(),
@@ -366,6 +378,7 @@ impl PainterDocument {
             next_layer_id: next_id.max(1),
             next_path_id: 1,
             next_guide_id: 1,
+            next_alpha_channel_id: 1,
         }
     }
 
@@ -437,6 +450,45 @@ impl PainterDocument {
     /// Active RGB channel write mask derived from [`Self::channel_target`].
     pub const fn channel_write_mask(&self) -> ChannelWriteMask {
         self.channel_target.write_mask()
+    }
+
+    /// Allocates a monotonically increasing unique identifier for a new [`AlphaChannel`].
+    pub fn alloc_alpha_channel_id(&mut self) -> u64 {
+        let id = self.next_alpha_channel_id.max(1);
+        self.next_alpha_channel_id = id.saturating_add(1);
+        id
+    }
+
+    /// Returns the next non-colliding `"Alpha N"` (or `"Spot Color N"`) default channel name.
+    pub fn next_alpha_channel_name(&self, spot: bool) -> String {
+        let prefix = if spot { "Spot Color" } else { "Alpha" };
+        let mut n = self.alpha_channels.len() + 1;
+        loop {
+            let candidate = format!("{prefix} {n}");
+            if !self.alpha_channels.iter().any(|c| c.name == candidate) {
+                return candidate;
+            }
+            n = n.saturating_add(1);
+        }
+    }
+
+    /// Returns active targeted alpha channel index (`ChannelTarget::Alpha(idx)`) if valid.
+    pub fn active_alpha_index(&self) -> Option<usize> {
+        match self.channel_target {
+            ChannelTarget::Alpha(idx) if idx < self.alpha_channels.len() => Some(idx),
+            _ => None,
+        }
+    }
+
+    /// Returns mutable reference to the currently targeted [`AlphaChannel`], if any.
+    pub fn active_alpha_channel_mut(&mut self) -> Option<&mut AlphaChannel> {
+        let idx = self.active_alpha_index()?;
+        self.alpha_channels.get_mut(idx)
+    }
+
+    /// Looks up a mutable [`AlphaChannel`] by `id`.
+    pub fn alpha_channel_by_id_mut(&mut self, id: u64) -> Option<&mut AlphaChannel> {
+        self.alpha_channels.iter_mut().find(|c| c.id == id)
     }
 
     pub fn active_layer(&self) -> Option<&LayerNode> {

@@ -156,6 +156,42 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             false,
         ),
         cmd_schema(
+            "painter.select.save_to_channel",
+            "Save Selection",
+            "Save current selection to a new or existing Alpha channel",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "index": { "type": "integer", "minimum": 0 },
+                    "name": { "type": "string" },
+                    "op": { "type": "string", "enum": ["new", "replace", "add", "subtract", "intersect"] },
+                    "indicates": { "type": "string", "enum": ["masked_areas", "selected_areas"] }
+                }
+            }),
+            has_active_doc,
+            crate::alpha_channel_handlers::handle_select_save_to_channel,
+            true,
+        ),
+        cmd_schema(
+            "painter.select.load_from_channel",
+            "Load Selection",
+            "Load selection from an Alpha channel or composite luminosity",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "index": { "type": "integer", "minimum": 0 },
+                    "source": { "type": "string", "enum": ["channel", "composite", "luminosity"] },
+                    "op": { "type": "string", "enum": ["replace", "add", "subtract", "intersect"] },
+                    "invert": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            crate::alpha_channel_handlers::handle_select_load_from_channel,
+            true,
+        ),
+        cmd_schema(
             "painter.select.modify.feather",
             "Feather Selection",
             "Soften selection edges with a Gaussian blur",

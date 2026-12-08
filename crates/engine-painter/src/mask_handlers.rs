@@ -225,6 +225,74 @@ pub fn handle_layer_toggle_clipping_mask(session: &mut Session, args: &Value) ->
 
 // ── Layer Mask interactive stroke helpers (invoked by paint_handlers when editing a LayerMask) ──
 
+pub(crate) fn begin_alpha_channel_stroke(
+    session: &mut Session,
+    pt: StrokePoint,
+    params: &BrushParams,
+) -> Result<Value> {
+    let (doc_id, alpha_id, pre_mask, size, sym, sym_c) = {
+        let docs = session.slot::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(no_doc)?;
+        let idx = doc.active_alpha_index().ok_or_else(|| EngineError::Failed("no active alpha channel".to_string()))?;
+        let ch = &doc.alpha_channels[idx];
+        (doc.id, ch.id, ch.surface.clone(), doc.size, doc.symmetry_mode, doc.symmetry_center_px())
+    };
+    let mut stroke = ActiveLayerMaskStroke::new(doc_id, 0, pre_mask, params, size, sym, sym_c).for_alpha(alpha_id);
+    let (dirty, revision) = apply_layer_mask_points(session, &mut stroke, &[pt])?;
+    let dabs = stroke.dab_count;
+    let ws = session.slot_mut::<PainterState>()?;
+    ws.last_dirty_doc_id = doc_id;
+    ws.last_dirty_revision = revision;
+    ws.last_dirty_rect = (!dirty.is_empty()).then_some(dirty);
+    ws.active_layer_mask_stroke = Some(stroke);
+    Ok(json!({
+        "alpha_channel_id": alpha_id,
+        "layer_mask": false,
+        "dabs": dabs,
+        "width": size.width,
+        "dirty": { "x0": dirty.x0, "y0": dirty.y0, "x1": dirty.x1, "y1": dirty.y1 },
+    }))
+}
+
+pub(crate) fn apply_alpha_channel_stroke_oneshot(
+    session: &mut Session,
+    pts: &[StrokePoint],
+    params: &BrushParams,
+) -> Result<Value> {
+    let (doc_id, alpha_id, pre_mask, size, sym, sym_c) = {
+        let docs = session.slot::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(no_doc)?;
+        let idx = doc.active_alpha_index().ok_or_else(|| EngineError::Failed("no active alpha channel".to_string()))?;
+        let ch = &doc.alpha_channels[idx];
+        (doc.id, ch.id, ch.surface.clone(), doc.size, doc.symmetry_mode, doc.symmetry_center_px())
+    };
+    let mut stroke = ActiveLayerMaskStroke::new(doc_id, 0, pre_mask, params, size, sym, sym_c).for_alpha(alpha_id);
+    let (mut dirty, mut revision) = apply_layer_mask_points(session, &mut stroke, pts)?;
+    {
+        let docs = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc_mut().filter(|d| d.id == doc_id).ok_or_else(no_doc)?;
+        let selection = doc.selection.clone();
+        if let Some(ch) = doc.alpha_channel_by_id_mut(alpha_id) {
+            let tail = stroke.finish(&mut ch.surface, size, selection.as_ref());
+            if !tail.is_empty() {
+                doc.touch();
+                dirty = dirty.union(&tail);
+                revision = doc.revision;
+            }
+        }
+    }
+    let ws = session.slot_mut::<PainterState>()?;
+    ws.last_dirty_doc_id = doc_id;
+    ws.last_dirty_revision = revision;
+    ws.last_dirty_rect = (!dirty.is_empty()).then_some(dirty);
+    Ok(json!({
+        "doc_id": doc_id,
+        "alpha_channel_id": alpha_id,
+        "dabs": stroke.dab_count,
+        "dirty": { "x0": dirty.x0, "y0": dirty.y0, "x1": dirty.x1, "y1": dirty.y1 },
+    }))
+}
+
 pub(crate) fn begin_layer_mask_stroke(session: &mut Session, pt: StrokePoint, params: &BrushParams) -> Result<Value> {
     let (doc_id, layer_id, pre_mask, size, sym, sym_c) = {
         let docs = session.slot::<PainterDocumentSlot>()?;
@@ -292,7 +360,10 @@ pub(crate) fn end_layer_mask_stroke(session: &mut Session, mut stroke: ActiveLay
     {
         let size = doc.size;
         let selection = doc.selection.clone();
-        let tail = if let Some(layer) = doc.layer_mut(stroke.layer_id)
+        let tail = if let Some(alpha_id) = stroke.alpha_channel_id {
+            doc.alpha_channel_by_id_mut(alpha_id)
+                .map_or(PixelRect::EMPTY, |ch| stroke.finish(&mut ch.surface, size, selection.as_ref()))
+        } else if let Some(layer) = doc.layer_mut(stroke.layer_id)
             && let Some(mask) = layer.mask.as_mut()
         {
             stroke.finish(mask, size, selection.as_ref())
@@ -375,10 +446,16 @@ pub(crate) fn cancel_layer_mask_stroke(session: &mut Session) -> bool {
     };
     if let Ok(docs) = session.slot_mut::<PainterDocumentSlot>()
         && let Some(doc) = docs.active_doc_mut().filter(|d| d.id == stroke.doc_id)
-        && let Some(layer) = doc.layer_mut(stroke.layer_id)
     {
-        layer.mask = Some(stroke.pre_mask);
-        doc.touch();
+        if let Some(alpha_id) = stroke.alpha_channel_id {
+            if let Some(ch) = doc.alpha_channel_by_id_mut(alpha_id) {
+                ch.surface = stroke.pre_mask;
+                doc.touch();
+            }
+        } else if let Some(layer) = doc.layer_mut(stroke.layer_id) {
+            layer.mask = Some(stroke.pre_mask);
+            doc.touch();
+        }
     }
     true
 }
@@ -392,7 +469,12 @@ fn apply_layer_mask_points(
     let doc = docs.active_doc_mut().filter(|d| d.id == stroke.doc_id).ok_or_else(no_doc)?;
     let size = doc.size;
     let selection = doc.selection.clone();
-    let dirty = {
+    let dirty = if let Some(alpha_id) = stroke.alpha_channel_id {
+        let ch = doc
+            .alpha_channel_by_id_mut(alpha_id)
+            .ok_or_else(|| EngineError::Failed(format!("alpha channel {alpha_id} not found")))?;
+        stroke.push_points(&mut ch.surface, pts, size, selection.as_ref())
+    } else {
         let layer = doc
             .layer_mut(stroke.layer_id)
             .ok_or_else(|| EngineError::Failed(format!("layer {} not found", stroke.layer_id)))?;

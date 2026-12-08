@@ -2,6 +2,8 @@
 
 pub mod adjustment_layer;
 pub mod adjustments;
+pub mod alpha_channel_handlers;
+pub mod alpha_channels;
 #[cfg(test)]
 mod brush_step4_tests;
 pub mod channels;
@@ -82,9 +84,10 @@ use photon_cz_engine_ui::{ButtonVariant, ControlSpec, IconId, UiState};
 use serde_json::json;
 
 pub use adjustment_layer::{AdjustmentData, CompiledAdjustment};
+pub use alpha_channels::{AlphaChannel, ChannelIndicates, SpotInk, selection_from_composite_luminosity};
 pub use channels::{
-    ChannelTarget, ChannelWriteMask, apply_channel_view_pixel, apply_channel_view_region, apply_channel_view_to_rgba,
-    flatten_display_rgba, sample_display_pixel,
+    ChannelTarget, ChannelWriteMask, alpha_display_signature, apply_channel_view_pixel, apply_channel_view_region,
+    apply_channel_view_to_rgba, compose_channel_display_pixel, flatten_display_rgba, sample_display_pixel,
 };
 pub use color::BlendMode;
 pub use compose::{CompositeOutput, build_document_composite, flatten_document, flatten_document_region};

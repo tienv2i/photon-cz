@@ -354,6 +354,16 @@ pub fn handle_adjust_desaturate(session: &mut Session, _args: &Value) -> Result<
 }
 
 pub fn handle_adjust_invert(session: &mut Session, _args: &Value) -> Result<Value> {
+    {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        if let Some(ch) = doc.active_alpha_channel_mut() {
+            ch.surface.invert_pixels();
+            let id = ch.id;
+            doc.touch();
+            return Ok(json!({ "doc_id": doc.id, "alpha_channel_id": id }));
+        }
+    }
     let (doc_id, lid) = apply_direct_raster(session, invert)?;
     Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
 }

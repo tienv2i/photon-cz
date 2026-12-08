@@ -462,6 +462,7 @@ fn blit_shifted_mask_tile(
 pub struct ActiveLayerMaskStroke {
     pub doc_id: u64,
     pub layer_id: u64,
+    pub alpha_channel_id: Option<u64>,
     pub pre_mask: LayerMask,
     pub target_gray: u8,
     pub dab_count: u32,
@@ -482,7 +483,13 @@ impl ActiveLayerMaskStroke {
         let tool = if params.erase { PainterTool::Eraser } else { PainterTool::Brush };
         let stroke =
             ActiveStrokeSession::begin(doc_id, layer_id, tool, *params, size, None).with_symmetry(symmetry, sym_center);
-        Self { doc_id, layer_id, pre_mask, target_gray, dab_count: 0, stroke }
+        Self { doc_id, layer_id, alpha_channel_id: None, pre_mask, target_gray, dab_count: 0, stroke }
+    }
+
+    /// Binds this mask stroke to a document `AlphaChannel` instead of a layer's mask.
+    pub const fn for_alpha(mut self, alpha_id: u64) -> Self {
+        self.alpha_channel_id = Some(alpha_id);
+        self
     }
 
     fn composite_dirty(

@@ -8,6 +8,8 @@ use photon_cz_engine_core::{EngineError, Result, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::alpha_channel_handlers::{focus_alpha_channel, resolve_alpha_index};
+use crate::alpha_channels::blend_alpha_overlay_pixel;
 use crate::compose::{flatten_document, sample_document_pixel};
 use crate::doc::{ColorMode, PainterDocument, PainterDocumentSlot};
 use crate::geom::{PixelRect, PixelSize};
@@ -231,20 +233,115 @@ pub fn apply_channel_view_to_rgba(mask: ChannelMask, rgba: &mut [u8]) {
     }
 }
 
-/// Flattens `doc` and applies display channel preview rules (grayscale solo / hidden channels).
+/// Computes a lightweight display signature capturing `channel_mask`, `channel_target`,
+/// and all [`AlphaChannel`] display attributes so GPU display cache refreshes immediately.
+pub fn alpha_display_signature(doc: &PainterDocument) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |v: u64| {
+        h ^= v;
+        h = h.wrapping_mul(0x100_0000_01b3);
+    };
+    let bits = u64::from(doc.channel_mask.r)
+        | (u64::from(doc.channel_mask.g) << 1)
+        | (u64::from(doc.channel_mask.b) << 2)
+        | (u64::from(doc.channel_mask.a) << 3);
+    mix(bits);
+    mix(doc.alpha_channels.len() as u64);
+    for ch in &doc.alpha_channels {
+        mix(ch.id);
+        mix(u64::from(ch.visible));
+        mix(u64::from(ch.color.r)
+            | (u64::from(ch.color.g) << 8)
+            | (u64::from(ch.color.b) << 16)
+            | (u64::from(ch.color.a) << 24));
+        mix(u64::from(ch.opacity.to_bits()));
+        mix(match ch.indicates {
+            crate::alpha_channels::ChannelIndicates::MaskedAreas => 1,
+            crate::alpha_channels::ChannelIndicates::SelectedAreas => 2,
+        });
+        mix(ch.spot.map_or(0, |s| {
+            u64::from(s.color.r)
+                | (u64::from(s.color.g) << 8)
+                | (u64::from(s.color.b) << 16)
+                | (u64::from(s.solidity.to_bits()) << 32)
+        }));
+    }
+    h
+}
+
+/// Evaluates final display pixel `(x, y)` from true composited `composite_px` by applying
+/// non-destructive [`ChannelMask`] solo grayscale, Spot overprints, and Alpha rubylith overlays.
+#[inline]
+pub fn compose_channel_display_pixel(doc: &PainterDocument, x: i32, y: i32, composite_px: [u8; 4]) -> [u8; 4] {
+    let any_alpha_visible = doc.alpha_channels.iter().any(|c| c.visible);
+    let mask = doc.channel_mask;
+    let vis_colors = (mask.r as u8) + (mask.g as u8) + (mask.b as u8);
+    if !any_alpha_visible && (vis_colors > 0 || mask.a) {
+        return apply_channel_view_pixel(mask, composite_px);
+    }
+
+    if vis_colors == 0 {
+        let primary_idx = match doc.channel_target {
+            ChannelTarget::Alpha(idx) if doc.alpha_channels.get(idx).is_some_and(|c| c.visible) => Some(idx),
+            _ => doc.alpha_channels.iter().position(|c| c.visible),
+        };
+        if let Some(pidx) = primary_idx {
+            let v = doc.alpha_channels[pidx].surface.raw_byte_at(x, y);
+            let mut out = [v, v, v, 255];
+            for (i, ch) in doc.alpha_channels.iter().enumerate() {
+                if i != pidx && ch.visible {
+                    out = blend_alpha_overlay_pixel(ch, x, y, out);
+                }
+            }
+            return out;
+        }
+        return apply_channel_view_pixel(mask, composite_px);
+    }
+
+    let mut out = apply_channel_view_pixel(mask, composite_px);
+    // Spot inks overprint before non-spot Alpha rubylith overlays.
+    for ch in &doc.alpha_channels {
+        if ch.visible && ch.spot.is_some() {
+            out = blend_alpha_overlay_pixel(ch, x, y, out);
+        }
+    }
+    for ch in &doc.alpha_channels {
+        if ch.visible && ch.spot.is_none() {
+            out = blend_alpha_overlay_pixel(ch, x, y, out);
+        }
+    }
+    out
+}
+
+/// Flattens `doc` and applies display channel preview rules (grayscale solo / hidden channels / alpha overlays).
 pub fn flatten_display_rgba(doc: &PainterDocument) -> Vec<u8> {
     let mut canvas = flatten_document(doc);
-    apply_channel_view_to_rgba(doc.channel_mask, &mut canvas);
+    let has_alpha_vis = doc.alpha_channels.iter().any(|c| c.visible);
+    if !has_alpha_vis {
+        apply_channel_view_to_rgba(doc.channel_mask, &mut canvas);
+        return canvas;
+    }
+    let w = doc.size.width as usize;
+    let h = doc.size.height as usize;
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let i = (row + x) * 4;
+            let px = [canvas[i], canvas[i + 1], canvas[i + 2], canvas[i + 3]];
+            let next = compose_channel_display_pixel(doc, x as i32, y as i32, px);
+            canvas[i..i + 4].copy_from_slice(&next);
+        }
+    }
     canvas
 }
 
-/// Samples display pixel `(x, y)` after applying `doc.channel_mask` preview rules (used by tests & display probes).
+/// Samples display pixel `(x, y)` after applying `doc.channel_mask` and visible Alpha overlays.
 pub fn sample_display_pixel(doc: &PainterDocument, x: i32, y: i32) -> [u8; 4] {
     let px = sample_document_pixel(doc, x, y);
     if x < 0 || y < 0 || x >= doc.size.width as i32 || y >= doc.size.height as i32 {
         return px;
     }
-    apply_channel_view_pixel(doc.channel_mask, px)
+    compose_channel_display_pixel(doc, x, y, px)
 }
 
 /// Updates `rgba` in-place within `region` using `channel_view` rules.
@@ -298,12 +395,22 @@ pub fn handle_channels_target(session: &mut Session, args: &Value) -> Result<Val
             doc.channel_target = next_target;
             doc.channel_mask = ChannelMask { r: (bits & 1) != 0, g: (bits & 2) != 0, b: (bits & 4) != 0, a: true };
             doc.edit_target = LayerEditTarget::Content;
+            for ch in &mut doc.alpha_channels {
+                if ch.spot.is_none() {
+                    ch.visible = false;
+                }
+            }
         } else {
             match key.as_str() {
                 "composite" | "rgb" => {
                     doc.channel_target = ChannelTarget::Composite;
                     doc.channel_mask = ChannelMask::all();
                     doc.edit_target = LayerEditTarget::Content;
+                    for ch in &mut doc.alpha_channels {
+                        if ch.spot.is_none() {
+                            ch.visible = false;
+                        }
+                    }
                 }
                 "mask" | "layer_mask" => {
                     let has_mask = doc.active_layer().is_some_and(|l| l.mask.is_some());
@@ -317,6 +424,10 @@ pub fn handle_channels_target(session: &mut Session, args: &Value) -> Result<Val
                     doc.channel_target = ChannelTarget::QuickMask;
                     doc.edit_target = LayerEditTarget::Content;
                     quick_mask_next = true;
+                }
+                "alpha" => {
+                    let idx = resolve_alpha_index(doc, args)?;
+                    focus_alpha_channel(doc, idx);
                 }
                 _ => return Err(invalid(CMD, format!("unknown channel target `{raw}`"))),
             }

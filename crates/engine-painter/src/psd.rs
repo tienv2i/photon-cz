@@ -10,6 +10,7 @@ use flate2::read::ZlibDecoder;
 use photon_cz_engine_core::{EngineError, Result};
 
 use crate::adjustment_layer::AdjustmentData;
+use crate::alpha_channels::{AlphaChannel, ChannelIndicates, SpotInk};
 use crate::color::BlendMode;
 use crate::compose::flatten_document;
 use crate::doc::{ColorMode, LayerKind, LayerNode, PainterDocument};
@@ -61,7 +62,7 @@ pub fn open_psd_file(path: &Path, doc_id: u64) -> Result<ImportDocumentReport> {
 
     let res_len = r.read_u32()? as usize;
     let res_end = r.pos.checked_add(res_len).ok_or_else(|| EngineError::Failed("PSD resource overflow".to_string()))?;
-    let dpi = parse_image_resources(&bytes[r.pos..res_end.min(bytes.len())]).unwrap_or(72);
+    let res_info = parse_image_resources(&bytes[r.pos..res_end.min(bytes.len())]);
     r.seek(res_end)?;
 
     let layer_mask_len = r.read_u32()? as usize;
@@ -78,10 +79,19 @@ pub fn open_psd_file(path: &Path, doc_id: u64) -> Result<ImportDocumentReport> {
         Vec::new()
     };
 
-    if layers.is_empty() {
-        let merged = decode_merged_image(&mut r, width, height, channels, depth, color_mode)?;
-        let surf = TiledSurface::from_rgba8(width, height, &merged);
-        layers.push(LayerNode::new(1, "Background", LayerKind::Raster(surf)));
+    let base_planes = psd_base_channel_count(color_mode, channels, &res_info);
+    let has_extra = (channels as usize) > base_planes;
+    let mut alpha_channels = Vec::new();
+    if layers.is_empty() || (has_extra && r.remaining() >= 2) {
+        let planes = decode_merged_planes(&mut r, width, height, channels, depth)?;
+        if layers.is_empty() {
+            let base = assemble_merged_rgba(width, height, color_mode, &planes[..base_planes.min(planes.len())]);
+            let surf = TiledSurface::from_rgba8(width, height, &base);
+            layers.push(LayerNode::new(1, "Background", LayerKind::Raster(surf)));
+        }
+        if planes.len() > base_planes {
+            alpha_channels = build_alpha_channels_from_psd(&planes[base_planes..], width, height, &res_info);
+        }
     }
 
     let layer_count = count_all_layers(&layers);
@@ -93,7 +103,13 @@ pub fn open_psd_file(path: &Path, doc_id: u64) -> Result<ImportDocumentReport> {
         PixelSize { width, height },
         layers,
     );
-    doc.dpi = dpi;
+    doc.dpi = res_info.dpi;
+    for ch in alpha_channels {
+        let id = doc.alloc_alpha_channel_id();
+        let mut ch = ch;
+        ch.id = id;
+        doc.alpha_channels.push(ch);
+    }
     doc.color_mode = if color_mode == 1 {
         ColorMode::Grayscale8
     } else if color_mode == 4 {
@@ -118,7 +134,8 @@ pub fn write_psd_file(doc: &PainterDocument, path: &Path) -> Result<ExportDocume
     out.extend_from_slice(b"8BPS");
     push_u16(&mut out, 1); // version 1
     out.extend_from_slice(&[0u8; 6]);
-    push_u16(&mut out, 4); // RGBA
+    let total_channels = 4usize.saturating_add(doc.alpha_channels.len()).min(u16::MAX as usize) as u16;
+    push_u16(&mut out, total_channels); // RGBA + persistent Alpha/Spot channels
     push_u32(&mut out, h);
     push_u32(&mut out, w);
     push_u16(&mut out, 8); // 8-bit
@@ -127,8 +144,8 @@ pub fn write_psd_file(doc: &PainterDocument, path: &Path) -> Result<ExportDocume
     // Color Mode Data (empty)
     push_u32(&mut out, 0);
 
-    // Image Resources (ResolutionInfo 1005)
-    let res_block = build_resolution_resource(doc.dpi);
+    // Image Resources (ResolutionInfo 1005 + Alpha Unicode Names 1045 + DisplayInfo 1077)
+    let res_block = build_image_resources(doc.dpi, &doc.alpha_channels);
     push_u32(&mut out, res_block.len() as u32);
     out.extend_from_slice(&res_block);
 
@@ -142,9 +159,9 @@ pub fn write_psd_file(doc: &PainterDocument, path: &Path) -> Result<ExportDocume
     out.extend_from_slice(&layer_info);
     push_u32(&mut out, 0); // Global layer mask info
 
-    // Merged composite image (PackBits RLE)
+    // Merged composite image + extra alpha planes (PackBits RLE)
     let merged = flatten_document(doc);
-    write_merged_rle(&mut out, &merged, w, h);
+    write_merged_rle(&mut out, &merged, &doc.alpha_channels, w, h);
 
     write_bytes_atomic(path, &out)?;
     Ok(ExportDocumentReport {
@@ -219,29 +236,153 @@ impl<'a> PsdCursor<'a> {
     }
 }
 
-fn parse_image_resources(buf: &[u8]) -> Option<u16> {
+#[derive(Clone, Copy)]
+struct PsdDisplayInfo {
+    color: photon_cz_engine_ui::Rgba8,
+    opacity: f32,
+    kind: u8,
+}
+
+struct PsdImageResources {
+    dpi: u16,
+    alpha_names: Vec<String>,
+    display_info: Vec<PsdDisplayInfo>,
+}
+
+fn parse_image_resources(buf: &[u8]) -> PsdImageResources {
+    let mut out = PsdImageResources { dpi: 72, alpha_names: Vec::new(), display_info: Vec::new() };
+    let mut ascii_names = Vec::new();
     let mut r = PsdCursor::new(buf);
     while r.remaining() >= 12 {
-        let sig = r.read_bytes(4).ok()?;
+        let Ok(sig) = r.read_bytes(4) else { break };
         if sig != b"8BIM" {
             break;
         }
-        let id = r.read_u16().ok()?;
-        let name_len = r.read_u8().ok()? as usize;
-        let pad_name = (1 + name_len).div_ceil(2) * 2 - 1;
-        r.skip(pad_name).ok()?;
-        let size = r.read_u32().ok()? as usize;
-        let data = r.read_bytes(size).ok()?;
-        if size % 2 == 1 && r.remaining() > 0 {
+        let Ok(id) = r.read_u16() else { break };
+        let Ok(name_len) = r.read_u8() else { break };
+        let pad_name = (1 + name_len as usize).div_ceil(2) * 2 - 1;
+        if r.skip(pad_name).is_err() {
+            break;
+        }
+        let Ok(size) = r.read_u32() else { break };
+        let Ok(data) = r.read_bytes(size as usize) else { break };
+        if (size as usize) % 2 == 1 && r.remaining() > 0 {
             let _ = r.skip(1);
         }
-        if id == 1005 && data.len() >= 4 {
-            let fixed = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
-            let dpi = (fixed >> 16).clamp(1, 2400) as u16;
-            return Some(dpi);
+        match id {
+            1005 if data.len() >= 4 => {
+                let fixed = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+                out.dpi = (fixed >> 16).clamp(1, 2400) as u16;
+            }
+            1006 => parse_pascal_alpha_names(data, &mut ascii_names),
+            1045 => parse_unicode_alpha_names(data, &mut out.alpha_names),
+            1077 => parse_display_info_resource(data, &mut out.display_info),
+            _ => {}
         }
     }
-    None
+    if out.alpha_names.is_empty() {
+        out.alpha_names = ascii_names;
+    }
+    out
+}
+
+fn parse_pascal_alpha_names(data: &[u8], out: &mut Vec<String>) {
+    let mut pos = 0usize;
+    while pos < data.len() {
+        let n = data[pos] as usize;
+        pos += 1;
+        if pos + n > data.len() {
+            break;
+        }
+        out.push(String::from_utf8_lossy(&data[pos..pos + n]).into_owned());
+        pos += n;
+    }
+}
+
+fn parse_unicode_alpha_names(data: &[u8], out: &mut Vec<String>) {
+    let mut pos = 0usize;
+    while pos + 4 <= data.len() {
+        let count = u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
+        pos += 4;
+        let bytes_len = count.saturating_mul(2);
+        if pos + bytes_len > data.len() {
+            break;
+        }
+        let mut units = Vec::with_capacity(count);
+        for pair in data[pos..pos + bytes_len].as_chunks::<2>().0 {
+            let u = u16::from_be_bytes([pair[0], pair[1]]);
+            if u != 0 {
+                units.push(u);
+            }
+        }
+        if let Ok(name) = String::from_utf16(&units) {
+            out.push(name);
+        }
+        pos += bytes_len;
+    }
+}
+
+fn parse_display_info_resource(data: &[u8], out: &mut Vec<PsdDisplayInfo>) {
+    let mut pos =
+        if data.len() >= 4 && u32::from_be_bytes([data[0], data[1], data[2], data[3]]) == 1 { 4usize } else { 0usize };
+    while pos + 13 <= data.len() {
+        let cs = u16::from_be_bytes([data[pos], data[pos + 1]]);
+        let c0 = u16::from_be_bytes([data[pos + 2], data[pos + 3]]);
+        let c1 = u16::from_be_bytes([data[pos + 4], data[pos + 5]]);
+        let c2 = u16::from_be_bytes([data[pos + 6], data[pos + 7]]);
+        let op = u16::from_be_bytes([data[pos + 10], data[pos + 11]]);
+        let kind = data[pos + 12];
+        pos += 13;
+        let color = if cs == 0 {
+            photon_cz_engine_ui::Rgba8::rgb((c0 >> 8) as u8, (c1 >> 8) as u8, (c2 >> 8) as u8)
+        } else {
+            AlphaChannel::default_color()
+        };
+        out.push(PsdDisplayInfo { color, opacity: (f32::from(op) / 100.0).clamp(0.0, 1.0), kind });
+    }
+}
+
+fn psd_base_channel_count(color_mode: u16, channels: u16, res: &PsdImageResources) -> usize {
+    let alpha_hint = res.alpha_names.len().max(res.display_info.len());
+    let mode_base = match color_mode {
+        1 => 1usize,
+        4 => 4usize,
+        _ => 3usize,
+    };
+    if alpha_hint > 0 && (channels as usize) >= mode_base + alpha_hint {
+        return (channels as usize) - alpha_hint;
+    }
+    match color_mode {
+        1 => (channels as usize).min(2),
+        4 => (channels as usize).min(5),
+        _ => (channels as usize).min(4),
+    }
+}
+
+fn build_alpha_channels_from_psd(
+    extra_planes: &[Vec<u8>],
+    w: u32,
+    h: u32,
+    res: &PsdImageResources,
+) -> Vec<AlphaChannel> {
+    let mut channels = Vec::with_capacity(extra_planes.len());
+    for (idx, plane) in extra_planes.iter().enumerate() {
+        let name =
+            res.alpha_names.get(idx).filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| format!("Alpha {}", idx + 1));
+        let mask = LayerMask::from_gray_offset(0, 0, w, h, plane, 0);
+        let mut ch = AlphaChannel::new(0, name, mask);
+        if let Some(info) = res.display_info.get(idx) {
+            ch.color = info.color;
+            ch.opacity = info.opacity;
+            match info.kind {
+                0 => ch.indicates = ChannelIndicates::SelectedAreas,
+                2 => ch.spot = Some(SpotInk { color: info.color, solidity: info.opacity }),
+                _ => ch.indicates = ChannelIndicates::MaskedAreas,
+            }
+        }
+        channels.push(ch);
+    }
+    channels
 }
 
 struct ParsedChannelInfo {
@@ -807,14 +948,7 @@ fn encode_psd_adjustment_block(adj: &AdjustmentData) -> (&'static [u8; 4], Vec<u
     }
 }
 
-fn decode_merged_image(
-    r: &mut PsdCursor<'_>,
-    w: u32,
-    h: u32,
-    channels: u16,
-    depth: u16,
-    color_mode: u16,
-) -> Result<Vec<u8>> {
+fn decode_merged_planes(r: &mut PsdCursor<'_>, w: u32, h: u32, channels: u16, depth: u16) -> Result<Vec<Vec<u8>>> {
     let ch_count = channels.max(1) as usize;
     let plane_px = (w as usize).saturating_mul(h as usize);
     if plane_px.saturating_mul(ch_count) > MAX_TOTAL_PIXEL_BYTES {
@@ -857,17 +991,20 @@ fn decode_merged_image(
         }
         other => return Err(EngineError::Failed(format!("unsupported PSD merged compression {other}"))),
     }
+    Ok(planes)
+}
 
-    let mut indexed = Vec::with_capacity(ch_count);
-    for (i, p) in planes.into_iter().enumerate() {
+fn assemble_merged_rgba(w: u32, h: u32, color_mode: u16, base_planes: &[Vec<u8>]) -> Vec<u8> {
+    let mut indexed = Vec::with_capacity(base_planes.len());
+    for (i, p) in base_planes.iter().enumerate() {
         let cid = if (color_mode == 1 && i == 1) || (color_mode == 3 && i == 3) || (color_mode == 4 && i == 4) {
             -1
         } else {
             i as i16
         };
-        indexed.push((cid, p));
+        indexed.push((cid, p.clone()));
     }
-    Ok(assemble_layer_rgba(w, h, color_mode, &indexed))
+    assemble_layer_rgba(w, h, color_mode, &indexed)
 }
 
 struct FlatPsdMask {
@@ -1191,8 +1328,8 @@ fn push_tagged_block(dst: &mut Vec<u8>, key: &[u8; 4], data: &[u8]) {
     }
 }
 
-fn build_resolution_resource(dpi: u16) -> Vec<u8> {
-    let mut res = Vec::with_capacity(28);
+fn build_image_resources(dpi: u16, alphas: &[AlphaChannel]) -> Vec<u8> {
+    let mut res = Vec::with_capacity(64);
     res.extend_from_slice(b"8BIM");
     push_u16(&mut res, 1005);
     push_u16(&mut res, 0); // empty Pascal name + even pad
@@ -1204,20 +1341,73 @@ fn build_resolution_resource(dpi: u16) -> Vec<u8> {
     push_u32(&mut res, fixed);
     push_u16(&mut res, 1);
     push_u16(&mut res, 1);
+
+    if !alphas.is_empty() {
+        let mut names_data = Vec::new();
+        for ch in alphas {
+            let utf16: Vec<u16> = ch.name.encode_utf16().chain(std::iter::once(0)).collect();
+            push_u32(&mut names_data, utf16.len() as u32);
+            for u in utf16 {
+                push_u16(&mut names_data, u);
+            }
+        }
+        push_image_resource_block(&mut res, 1045, &names_data);
+
+        let mut disp_data = Vec::with_capacity(4 + alphas.len() * 13);
+        push_u32(&mut disp_data, 1); // DisplayInfo version 1
+        for ch in alphas {
+            push_u16(&mut disp_data, 0); // RGB
+            let col = ch.spot.map_or(ch.color, |s| s.color);
+            push_u16(&mut disp_data, u16::from(col.r) * 257);
+            push_u16(&mut disp_data, u16::from(col.g) * 257);
+            push_u16(&mut disp_data, u16::from(col.b) * 257);
+            push_u16(&mut disp_data, 0);
+            let op_pct = if let Some(s) = ch.spot { s.solidity } else { ch.opacity };
+            push_u16(&mut disp_data, (op_pct.clamp(0.0, 1.0) * 100.0).round() as u16);
+            let kind = if ch.spot.is_some() {
+                2u8
+            } else if matches!(ch.indicates, ChannelIndicates::SelectedAreas) {
+                0u8
+            } else {
+                1u8
+            };
+            disp_data.push(kind);
+        }
+        push_image_resource_block(&mut res, 1077, &disp_data);
+    }
     res
 }
 
-fn write_merged_rle(out: &mut Vec<u8>, rgba: &[u8], w: u32, h: u32) {
+fn push_image_resource_block(dst: &mut Vec<u8>, id: u16, data: &[u8]) {
+    dst.extend_from_slice(b"8BIM");
+    push_u16(dst, id);
+    push_u16(dst, 0); // empty Pascal name + pad
+    push_u32(dst, data.len() as u32);
+    dst.extend_from_slice(data);
+    if !data.len().is_multiple_of(2) {
+        dst.push(0);
+    }
+}
+
+fn write_merged_rle(out: &mut Vec<u8>, rgba: &[u8], alphas: &[AlphaChannel], w: u32, h: u32) {
     let wu = w as usize;
     let hu = h as usize;
+    let total_ch = 4usize + alphas.len();
     push_u16(out, 1); // PackBits RLE
     let counts_pos = out.len();
-    out.resize(counts_pos + 4 * hu * 2, 0);
+    out.resize(counts_pos + total_ch * hu * 2, 0);
     let mut row_buf = vec![0u8; wu];
-    for ch in 0..4usize {
+    for ch in 0..total_ch {
         for y in 0..hu {
-            for x in 0..wu {
-                row_buf[x] = rgba[(y * wu + x) * 4 + ch];
+            if ch < 4 {
+                for x in 0..wu {
+                    row_buf[x] = rgba[(y * wu + x) * 4 + ch];
+                }
+            } else {
+                let alpha = &alphas[ch - 4];
+                for (x, dst_b) in row_buf.iter_mut().enumerate() {
+                    *dst_b = alpha.surface.raw_byte_at(x as i32, y as i32);
+                }
             }
             let before = out.len();
             packbits_encode_row(&row_buf, out);
@@ -1439,6 +1629,48 @@ mod tests {
         assert_eq!(children[1].blend, BlendMode::Screen);
 
         assert_eq!(flatten_document(&doc), flatten_document(&reopened.document));
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn psd_alpha_and_spot_channels_roundtrip() -> Result<()> {
+        let size = PixelSize { width: 12, height: 12 };
+        let mut doc = PainterDocument::new(1, "Alpha PSD", size, 72, Rgba8::rgb(255, 255, 255));
+        let mut m1 = LayerMask::hide_all();
+        m1.write_raw_byte(2, 2, 200);
+        m1.write_raw_byte(5, 5, 255);
+        let mut alpha = AlphaChannel::new(1, "Kênh Mặt Nạ", m1);
+        alpha.color = Rgba8::rgb(10, 140, 255);
+        alpha.opacity = 0.65;
+        alpha.indicates = ChannelIndicates::SelectedAreas;
+
+        let mut m2 = LayerMask::hide_all();
+        m2.write_raw_byte(7, 8, 180);
+        let mut spot = AlphaChannel::new(2, "Pantone Cyan", m2);
+        spot.spot = Some(SpotInk { color: Rgba8::rgb(0, 180, 220), solidity: 0.8 });
+
+        doc.alpha_channels.push(alpha);
+        doc.alpha_channels.push(spot);
+
+        let dir = std::env::temp_dir().join(format!("photon_cz_psd_alpha_test_{}", std::process::id()));
+        let psd_path = dir.join("alpha.psd");
+        write_psd_file(&doc, &psd_path)?;
+
+        let reopened = open_psd_file(&psd_path, 2)?;
+        assert_eq!(reopened.document.alpha_channels.len(), 2);
+        let c0 = &reopened.document.alpha_channels[0];
+        assert_eq!(c0.name, "Kênh Mặt Nạ");
+        assert_eq!(c0.indicates, ChannelIndicates::SelectedAreas);
+        assert_eq!(c0.surface.raw_byte_at(2, 2), 200);
+        assert_eq!(c0.surface.raw_byte_at(5, 5), 255);
+        assert!((c0.opacity - 0.65).abs() < 0.02);
+
+        let c1 = &reopened.document.alpha_channels[1];
+        assert_eq!(c1.name, "Pantone Cyan");
+        assert!(c1.spot.is_some());
+        assert_eq!(c1.surface.raw_byte_at(7, 8), 180);
+
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }

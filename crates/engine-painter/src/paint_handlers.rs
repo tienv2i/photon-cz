@@ -158,6 +158,9 @@ pub fn handle_stroke_begin(session: &mut Session, args: &Value) -> Result<Value>
     if quick_mask {
         return crate::quick_mask::begin(session, pt, &params);
     }
+    if session.slot::<PainterDocumentSlot>()?.active_doc().is_some_and(|d| d.active_alpha_index().is_some()) {
+        return crate::mask_handlers::begin_alpha_channel_stroke(session, pt, &params);
+    }
     if session.slot::<PainterDocumentSlot>()?.active_doc().is_some_and(crate::doc::PainterDocument::is_editing_mask) {
         return crate::mask_handlers::begin_layer_mask_stroke(session, pt, &params);
     }
@@ -329,6 +332,9 @@ pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value>
     if quick_mask {
         return crate::quick_mask::apply_stroke(session, &pts, &params);
     }
+    if session.slot::<PainterDocumentSlot>()?.active_doc().is_some_and(|d| d.active_alpha_index().is_some()) {
+        return crate::mask_handlers::apply_alpha_channel_stroke_oneshot(session, &pts, &params);
+    }
     if session.slot::<PainterDocumentSlot>()?.active_doc().is_some_and(crate::doc::PainterDocument::is_editing_mask) {
         return crate::mask_handlers::apply_layer_mask_stroke_oneshot(session, &pts, &params);
     }
@@ -384,7 +390,14 @@ pub fn handle_tool_fill(session: &mut Session, args: &Value) -> Result<Value> {
         let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let doc_size = doc.size;
         let sel = doc.selection.clone();
-        if doc.is_editing_mask() {
+        if let Some(ch) = doc.active_alpha_channel_mut() {
+            let rect = ch.surface.fill_rect(doc_size, color, opacity, sel.as_ref());
+            let count = (rect.width() as u64).saturating_mul(rect.height() as u64);
+            if count > 0 {
+                doc.touch();
+            }
+            (count, rect, doc.revision)
+        } else if doc.is_editing_mask() {
             let layer =
                 doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed(format!("layer {layer_id} not found")))?;
             if layer.locked {
@@ -666,7 +679,9 @@ pub fn handle_tool_gradient(session: &mut Session, args: &Value) -> Result<Value
         let channel_mask = doc.channel_write_mask();
         let grad_params =
             GradientParams { x0, y0, x1, y1, kind, start, end, reverse, opacity, lock_alpha, channel_mask };
-        let rect = if doc.is_editing_mask() {
+        let rect = if let Some(ch) = doc.active_alpha_channel_mut() {
+            ch.surface.apply_gradient(doc_size, &grad_params, mask.as_ref())
+        } else if doc.is_editing_mask() {
             let layer =
                 doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed(format!("layer {layer_id} not found")))?;
             if layer.locked {
