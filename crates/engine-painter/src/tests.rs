@@ -681,3 +681,37 @@ fn move_phase3_auto_select_pick_align_and_alt_duplicate_drag() -> Result<()> {
     assert_eq!(s.slot::<PainterDocumentSlot>()?.active_doc().map_or(0, |d| d.layers.len()), count_before);
     Ok(())
 }
+
+#[test]
+fn move_cancel_restores_origin_after_document_switch_and_rejects_zero_distance() -> Result<()> {
+    let mut s = boot_painter_session();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })))?;
+    let before = s.history_entries().len();
+    s.execute(CommandInvocation::new("painter.layer.moveBegin", json!({ "duplicate": true })))?;
+    assert!(s.execute(CommandInvocation::new("painter.layer.moveEnd", json!({}))).is_err());
+    assert_eq!(s.history_entries().len(), before);
+    assert_eq!(s.slot::<PainterDocumentSlot>()?.documents[0].layers.len(), 1);
+
+    s.execute(CommandInvocation::new("painter.layer.moveBegin", json!({ "duplicate": true })))?;
+    s.execute(CommandInvocation::new("painter.layer.moveStep", json!({ "dx": 10 })))?;
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })))?;
+    assert!(s.execute(CommandInvocation::new("painter.layer.moveStep", json!({ "dx": 20 }))).is_err());
+    let cancel = s.execute(CommandInvocation::new("painter.layer.moveCancel", json!({})))?;
+    assert_eq!(cancel.data["cancelled"], true);
+    assert_eq!(s.slot::<PainterDocumentSlot>()?.documents[0].layers.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn move_pick_ignores_zero_opacity_groups() -> Result<()> {
+    let mut s = boot_painter_session();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })))?;
+    s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "Ink" })))?;
+    s.execute(CommandInvocation::new("painter.stroke.apply", json!({ "points": [{ "x": 20, "y": 20 }] })))?;
+    let group = s.execute(CommandInvocation::new("painter.layer.group", json!({ "id": 2 })))?;
+    let group_id = &group.data["group_id"];
+    s.execute(CommandInvocation::new("painter.layer.setOpacity", json!({ "id": group_id, "opacity": 0 })))?;
+    let pick = s.execute(CommandInvocation::new("painter.layer.pickAt", json!({ "x": 20, "y": 20 })))?;
+    assert_eq!(pick.data["layer_id"], 1);
+    Ok(())
+}

@@ -7,7 +7,7 @@ use crate::doc::{LayerKind, LayerNode, PainterDocument, PainterDocumentSlot};
 use crate::geom::PixelRect;
 use crate::mask::LayerEditTarget;
 use crate::selection::SelectionMask;
-use crate::selection_handlers::{layer_content_bounds, translate_layer_from_base};
+use crate::selection_handlers::{any_descendant_locked, layer_content_bounds, translate_layer_from_base};
 use crate::tools::{MoveAutoTarget, PainterState};
 
 fn invalid(cmd: &str, msg: impl Into<String>) -> EngineError {
@@ -61,22 +61,21 @@ pub fn handle_move_options_set(session: &mut Session, args: &Value) -> Result<Va
     }))
 }
 
-fn layer_hits_point(layer: &LayerNode, x: i32, y: i32, doc_bounds: PixelRect) -> bool {
+fn layer_covers_point(layer: &LayerNode, x: i32, y: i32) -> bool {
     if !layer.visible || layer.opacity <= 0.0 {
         return false;
     }
-    if let Some(mask) = layer.mask.as_ref().filter(|m| m.enabled)
-        && mask.effective_alpha(x, y) == 0
-    {
-        return false;
-    }
+    layer.mask.as_ref().filter(|m| m.enabled).is_none_or(|mask| mask.effective_alpha(x, y) != 0)
+}
+
+fn layer_hits_point(layer: &LayerNode, x: i32, y: i32, doc_bounds: PixelRect) -> bool {
     match &layer.kind {
         LayerKind::Raster(surf) => surf.read_pixel(x, y)[3] > 0,
         LayerKind::Vector(vec_data) => vec_data.cache.read_pixel(x, y)[3] > 0,
         LayerKind::Text(text_data) => text_data.cache.read_pixel(x, y)[3] > 0,
         LayerKind::SolidFill { color } => color.a > 0 && doc_bounds.contains_point(x, y),
         LayerKind::Adjustment(_) => false,
-        LayerKind::Group { children, .. } => children.iter().rev().any(|c| layer_hits_point(c, x, y, doc_bounds)),
+        LayerKind::Group { .. } => false,
     }
 }
 
@@ -89,10 +88,13 @@ fn pick_in_stack(
     top_group_id: Option<u64>,
 ) -> Option<u64> {
     for layer in layers.iter().rev() {
-        if !layer.visible || layer.locked {
+        if layer.locked || !layer_covers_point(layer, x, y) {
             continue;
         }
         if let LayerKind::Group { children, .. } = &layer.kind {
+            if group_mode && any_descendant_locked(layer) {
+                continue;
+            }
             let group_id = top_group_id.unwrap_or(layer.id);
             if let Some(hit) = pick_in_stack(children, x, y, doc_bounds, group_mode, Some(group_id)) {
                 return Some(if group_mode { group_id } else { hit });
@@ -122,9 +124,16 @@ pub fn handle_layer_pick_at(session: &mut Session, args: &Value) -> Result<Value
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
     let bounds = PixelRect::from_size(doc.size);
-    let hit = pick_in_stack(&doc.layers, x, y, bounds, target == MoveAutoTarget::Group, None);
-    if select && let Some(id) = hit {
+    let hit = bounds
+        .contains_point(x, y)
+        .then(|| pick_in_stack(&doc.layers, x, y, bounds, target == MoveAutoTarget::Group, None))
+        .flatten();
+    if select
+        && let Some(id) = hit
+        && doc.active_layer_id != Some(id)
+    {
         doc.active_layer_id = Some(id);
+        doc.set_edit_target(LayerEditTarget::Content);
     }
     Ok(json!({ "layer_id": hit, "selected": select && hit.is_some() }))
 }
@@ -146,7 +155,7 @@ pub fn handle_layer_align(session: &mut Session, args: &Value) -> Result<Value> 
     let dpi = doc.dpi;
     let layer_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
     let layer = doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
-    if layer.locked {
+    if any_descendant_locked(layer) {
         return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
     }
     let mask_only = edit_target == LayerEditTarget::Mask && layer.mask.is_some();
@@ -186,7 +195,11 @@ pub fn active_layer_bounds_uv(doc: &PainterDocument) -> Option<[f32; 4]> {
     let layer = doc.active_layer()?;
     let mask_only = doc.edit_target == LayerEditTarget::Mask && layer.mask.is_some();
     let bbox = layer_content_bounds(layer, mask_only)?;
+    Some(layer_bounds_uv(doc, bbox))
+}
+
+pub fn layer_bounds_uv(doc: &PainterDocument, bbox: PixelRect) -> [f32; 4] {
     let w = doc.size.width.max(1) as f32;
     let h = doc.size.height.max(1) as f32;
-    Some([bbox.x0 as f32 / w, bbox.y0 as f32 / h, bbox.x1 as f32 / w, bbox.y1 as f32 / h])
+    [bbox.x0 as f32 / w, bbox.y0 as f32 / h, bbox.x1 as f32 / w, bbox.y1 as f32 / h]
 }

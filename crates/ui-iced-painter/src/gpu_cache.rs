@@ -139,6 +139,15 @@ pub(crate) fn sync_stroke_canvas_only(
         .filter(|ws| ws.last_dirty_doc_id == doc.id && ws.last_dirty_revision == doc.revision)
         .and_then(|ws| ws.last_dirty_rect);
 
+    if let Some(mv) = ws_state
+        .filter(|ws| ws.move_show_transform && ws.active_tool == photon_cz_engine::PainterTool::Move)
+        .and_then(|ws| ws.active_move.as_ref())
+        .filter(|mv| mv.doc_id == doc.id)
+    {
+        snap.move_show_transform_box_uv =
+            mv.last_bounds.map(|bounds| photon_cz_engine::painter::move_ops::layer_bounds_uv(doc, bounds));
+    }
+
     let expected_len = (doc.size.width as usize).saturating_mul(doc.size.height as usize).saturating_mul(4);
     let can_patch = matches!(
         (gpu_cache.as_ref(), ws_dirty),

@@ -237,7 +237,7 @@ pub fn handle_edit_paste(session: &mut Session, _args: &Value) -> Result<Value> 
     Ok(json!({ "layer_id": id, "width": clip.width, "height": clip.height, "layer_count": doc.layers.len() }))
 }
 
-fn any_descendant_locked(layer: &LayerNode) -> bool {
+pub(crate) fn any_descendant_locked(layer: &LayerNode) -> bool {
     if layer.locked {
         return true;
     }
@@ -462,13 +462,13 @@ pub fn handle_layer_move_step(session: &mut Session, args: &Value) -> Result<Val
     let mut eff_dy = mv.total_dy;
     let mut dirty_info: Option<(u64, u64, Option<PixelRect>)> = None;
 
-    let res = {
+    let res = (|| {
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
         let fonts_loaded = slot.fonts.system_loaded;
         let doc = slot
             .active_doc_mut()
             .filter(|d| d.id == mv.doc_id)
-            .ok_or_else(|| EngineError::Failed("move document closed".to_string()))?;
+            .ok_or_else(|| EngineError::Failed("move document is not active".to_string()))?;
         if snap_active && !doc.guides.is_empty() {
             if let Some(bbox) = mv.start_bbox {
                 (eff_dx, eff_dy) =
@@ -508,7 +508,7 @@ pub fn handle_layer_move_step(session: &mut Session, args: &Value) -> Result<Val
             dirty_info = Some((doc.id, doc.revision, dirty));
         }
         Ok(())
-    };
+    })();
     let ix = mv.last_ix;
     let iy = mv.last_iy;
     {
@@ -526,15 +526,20 @@ pub fn handle_layer_move_step(session: &mut Session, args: &Value) -> Result<Val
 
 pub fn handle_layer_move_end(session: &mut Session, _args: &Value) -> Result<Value> {
     let mv = session
-        .slot_mut::<PainterState>()?
+        .slot::<PainterState>()?
         .active_move
-        .take()
+        .as_ref()
         .ok_or_else(|| EngineError::Failed("no active layer move to commit".to_string()))?;
-    Ok(json!({
-        "layer_id": mv.layer_id,
-        "dx": mv.last_ix,
-        "dy": mv.last_iy,
-    }))
+    if session.slot::<PainterDocumentSlot>()?.active_id != Some(mv.doc_id) {
+        return Err(EngineError::Failed("move document is not active".to_string()));
+    }
+    if mv.last_ix == 0 && mv.last_iy == 0 {
+        handle_layer_move_cancel(session, &json!({}))?;
+        return Err(EngineError::Failed("no layer displacement to commit".to_string()));
+    }
+    let out = json!({ "layer_id": mv.layer_id, "dx": mv.last_ix, "dy": mv.last_iy });
+    session.slot_mut::<PainterState>()?.active_move = None;
+    Ok(out)
 }
 
 pub fn handle_layer_move_cancel(session: &mut Session, _args: &Value) -> Result<Value> {
@@ -542,7 +547,7 @@ pub fn handle_layer_move_cancel(session: &mut Session, _args: &Value) -> Result<
         return Ok(json!({ "cancelled": false }));
     };
     if let Ok(slot) = session.slot_mut::<PainterDocumentSlot>()
-        && let Some(doc) = slot.active_doc_mut().filter(|d| d.id == mv.doc_id)
+        && let Some(doc) = slot.documents.iter_mut().find(|d| d.id == mv.doc_id)
     {
         if let Some(orig_id) = mv.duplicated_from_id {
             doc.remove_layer(mv.layer_id);
