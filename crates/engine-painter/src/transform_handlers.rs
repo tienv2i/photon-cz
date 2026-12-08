@@ -51,9 +51,8 @@ fn touch_transform_doc(session: &mut Session, doc_id: u64) -> Result<()> {
 }
 
 fn apply_transform_to_doc(session: &mut Session, sess: &ActiveTransformSession) -> Result<()> {
-    let matrix = sess
-        .effective_matrix()
-        .ok_or_else(|| invalid("painter.transform", "degenerate or concave transform quad"))?;
+    let matrix =
+        sess.effective_matrix().ok_or_else(|| invalid("painter.transform", "degenerate or concave transform quad"))?;
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     let fonts_loaded = docs.fonts.system_loaded;
     let doc = docs
@@ -172,14 +171,17 @@ fn build_transform_session(session: &Session, args: &Value) -> Result<ActiveTran
     let mode = args
         .get("mode")
         .and_then(Value::as_str)
-        .map(|s| TransformMode::from_id(s).ok_or_else(|| invalid("painter.transform.begin", format!("unknown mode `{s}`"))))
+        .map(|s| {
+            TransformMode::from_id(s).ok_or_else(|| invalid("painter.transform.begin", format!("unknown mode `{s}`")))
+        })
         .transpose()?
         .unwrap_or(TransformMode::FreeTransform);
     let anchor = args
         .get("anchor")
         .and_then(Value::as_str)
         .map(|s| {
-            TransformAnchor::from_id(s).ok_or_else(|| invalid("painter.transform.begin", format!("unknown anchor `{s}`")))
+            TransformAnchor::from_id(s)
+                .ok_or_else(|| invalid("painter.transform.begin", format!("unknown anchor `{s}`")))
         })
         .transpose()?
         .unwrap_or(TransformAnchor::Center);
@@ -299,9 +301,7 @@ pub fn handle_transform_update(session: &mut Session, args: &Value) -> Result<Va
 }
 
 fn parse_corner_offsets(val: &Value) -> Result<[[f64; 2]; 4]> {
-    let arr = val
-        .as_array()
-        .ok_or_else(|| invalid("painter.transform.update", "`corner_offsets` must be an array"))?;
+    let arr = val.as_array().ok_or_else(|| invalid("painter.transform.update", "`corner_offsets` must be an array"))?;
     if arr.len() == 4 && arr[0].is_array() {
         let mut out = [[0.0; 2]; 4];
         for (i, item) in arr.iter().enumerate() {

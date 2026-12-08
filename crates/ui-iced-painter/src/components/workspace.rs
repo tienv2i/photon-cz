@@ -8,8 +8,8 @@ use photon_cz_engine::{MipLevel, PainterTool, TILE_CONTENT_PX, choose_lod};
 use photon_cz_system_dialog::SystemDialogResult;
 use photon_cz_ui_iced_kit::{
     DebugScreenshotOutcome, ImageStage, InteractiveImageStage, KitEvent, LayerThumbMap, NewDocDraftInputs,
-    StageAnchorMarker, StageLayerQuad, StageOverlay, StagePointerEvent, StudioEvent, ThemeTokens, TileQuad,
-    inline_text_editor_card, kit::dialog_model_overlay, kit::divider, new_document_dialog_overlay, studio,
+    StageAnchorMarker, StageLayerQuad, StageOverlay, StagePointerEvent, StageTransformQuad, StudioEvent, ThemeTokens,
+    TileQuad, inline_text_editor_card, kit::dialog_model_overlay, kit::divider, new_document_dialog_overlay, studio,
     tool_flyout_overlay,
 };
 
@@ -48,6 +48,7 @@ pub struct CanvasGpuView<'a> {
     pub tile_handles: Option<&'a TileHandleMap>,
     pub move_quads: Vec<StageLayerQuad>,
     pub above_quads: Vec<StageLayerQuad>,
+    pub transform_quad: Option<StageTransformQuad>,
     pub layer_thumbs: Option<&'a LayerThumbMap>,
     pub channel_thumbs: Option<&'a LayerThumbMap>,
     pub preview_rect_uv: Option<[f32; 4]>,
@@ -202,6 +203,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let tiles_map = gpu.tile_handles;
             let move_quads = gpu.move_quads;
             let above_quads = gpu.above_quads;
+            let transform_quad = gpu.transform_quad;
             let inline_spec = snap.inline_text.clone();
             let inline_content = gpu.inline_text_content;
             let cursor_override = gpu.cursor_override;
@@ -238,6 +240,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     tiles_map,
                     move_quads.clone(),
                     above_quads.clone(),
+                    transform_quad.clone(),
                     bounds,
                 );
                 if let Some(spec) = inline_spec.as_ref() {
@@ -318,6 +321,7 @@ fn render_pixel_stage<'a>(
     tile_handles: Option<&TileHandleMap>,
     move_quads: Vec<StageLayerQuad>,
     above_quads: Vec<StageLayerQuad>,
+    transform_quad: Option<StageTransformQuad>,
     bounds: Size,
 ) -> Element<'a, PainterMsg> {
     let w = doc.width.max(1) as f32;
@@ -416,6 +420,7 @@ fn render_pixel_stage<'a>(
         doc_height: doc.height,
         interaction,
         overlay,
+        transform_quad,
         on_pointer: Box::new(PainterMsg::StagePointer),
     }
     .into()

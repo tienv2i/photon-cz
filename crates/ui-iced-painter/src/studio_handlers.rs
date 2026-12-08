@@ -51,6 +51,8 @@ impl PainterApp {
             StudioEvent::RunCommand { command_id, params } => {
                 self.open_menu_id = None;
                 self.hovered_submenu_id = None;
+                self.open_tool_flyout_id = None;
+                self.open_tool_flyout_anchor_y = None;
                 self.tab_context_menu = None;
                 self.layer_context_menu = None;
                 if command_id == "painter.layer.startRename" {

@@ -375,10 +375,8 @@ fn folded_concave_quad_rejected_safely_in_math_and_command() {
         json!({ "corner_offsets": [[25.0, 25.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]] }),
     ));
     assert!(bad.is_err());
-    let offsets = s
-        .slot::<PainterState>()
-        .ok()
-        .and_then(|ws| ws.active_transform.as_ref().map(|t| t.params.corner_offsets));
+    let offsets =
+        s.slot::<PainterState>().ok().and_then(|ws| ws.active_transform.as_ref().map(|t| t.params.corner_offsets));
     assert_eq!(offsets, Some([[2.0, 2.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]));
 }
 
@@ -407,10 +405,9 @@ fn anchor_presets_link_scale_and_corner_handles_stay_consistent() {
 
     // Switching anchor to top_left preserves transformed corners (zero jump) and rotates around top_left
     assert!(s.execute(CommandInvocation::new("painter.transform.update", json!({ "anchor": "top_left" }))).is_ok());
-    let after_anchor = s
-        .slot::<PainterState>()
-        .ok()
-        .and_then(|ws| ws.active_transform.as_ref().map(|t| (t.params.anchor, t.params.pivot, t.transformed_corners())));
+    let after_anchor = s.slot::<PainterState>().ok().and_then(|ws| {
+        ws.active_transform.as_ref().map(|t| (t.params.anchor, t.params.pivot, t.transformed_corners()))
+    });
     assert!(after_anchor.is_some());
     if let Some((anchor, pivot, after_corners)) = after_anchor {
         assert_eq!(anchor, TransformAnchor::TopLeft);
@@ -477,8 +474,7 @@ fn deferred_preview_skips_cpu_resample_until_flush_or_commit() {
     // Begin + preview + cancel restores instantly
     assert!(s.execute(CommandInvocation::new("painter.transform.begin", json!({}))).is_ok());
     assert!(
-        s.execute(CommandInvocation::new("painter.transform.update", json!({ "tx": -20.0, "preview": true })))
-            .is_ok()
+        s.execute(CommandInvocation::new("painter.transform.update", json!({ "tx": -20.0, "preview": true }))).is_ok()
     );
     assert!(s.execute(CommandInvocation::new("painter.transform.cancel", json!({}))).is_ok());
     assert_eq!(read_active_pixel(&s, 40, 25), [220, 40, 40, 255]);

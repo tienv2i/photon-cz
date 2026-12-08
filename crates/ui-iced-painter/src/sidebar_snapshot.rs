@@ -74,6 +74,52 @@ fn build_tool_slot(
             };
             ToolSlotSpec { active: ws.active_tool == t, active_item: items[idx].clone(), group_items: items }
         }
+        PainterTool::Move => {
+            let items = vec![
+                tool_item("move", None, IconId::Move, tr("painter.tool.move"), "V"),
+                ToolItemSpec::command_action(
+                    "move.free_transform",
+                    tr("painter.menu.edit.free_transform"),
+                    "Ctrl+T",
+                    IconId::FreeTransform,
+                    "painter.transform.begin",
+                    json!({ "mode": "free_transform" }),
+                ),
+                ToolItemSpec::command_action(
+                    "move.transform.skew",
+                    tr("painter.transform.mode.skew"),
+                    "",
+                    IconId::TransformSkew,
+                    "painter.transform.begin",
+                    json!({ "mode": "skew" }),
+                ),
+                ToolItemSpec::command_action(
+                    "move.transform.distort",
+                    tr("painter.transform.mode.distort"),
+                    "",
+                    IconId::TransformDistort,
+                    "painter.transform.begin",
+                    json!({ "mode": "distort" }),
+                ),
+                ToolItemSpec::command_action(
+                    "move.transform.perspective",
+                    tr("painter.transform.mode.perspective"),
+                    "",
+                    IconId::TransformPerspective,
+                    "painter.transform.begin",
+                    json!({ "mode": "perspective" }),
+                ),
+                ToolItemSpec::command_action(
+                    "move.transform.warp",
+                    tr("painter.transform.mode.warp"),
+                    "",
+                    IconId::TransformWarp,
+                    "painter.transform.begin",
+                    json!({ "mode": "warp" }),
+                ),
+            ];
+            ToolSlotSpec { active: ws.active_tool == t, active_item: items[0].clone(), group_items: items }
+        }
         PainterTool::Brush => {
             let items = vec![
                 tool_item("brush", None, IconId::Brush, tr("painter.tool.brush"), "B"),

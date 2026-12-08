@@ -236,7 +236,8 @@ fn flyout_item_row<'a>(
     slot: &'a ToolSlotSpec,
     item: &'a ToolItemSpec,
 ) -> Element<'a, StudioEvent> {
-    let selected = !item.is_command_action() && item.id == slot.active_item.id && item.sub_mode == slot.active_item.sub_mode;
+    let selected =
+        !item.is_command_action() && item.id == slot.active_item.id && item.sub_mode == slot.active_item.sub_mode;
     let fg = if selected { tokens.text } else { tokens.text_muted };
     let check_el: Element<'a, StudioEvent> = if selected {
         container(vector_icon_widget(IconId::Check, 10.0, tokens.text))
@@ -251,11 +252,13 @@ fn flyout_item_row<'a>(
     let mut row_items = row![
         check_el,
         vector_icon_widget(item.icon, 14.0, fg),
-        container(text(item.label.clone()).size(tokens.raw.font_size_sm).color(tokens.text).wrapping(text::Wrapping::None))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_y(Alignment::Center)
-            .clip(true),
+        container(
+            text(item.label.clone()).size(tokens.raw.font_size_sm).color(tokens.text).wrapping(text::Wrapping::None)
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_y(Alignment::Center)
+        .clip(true),
     ]
     .spacing(6)
     .width(Length::Fill)

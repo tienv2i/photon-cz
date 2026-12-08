@@ -3,7 +3,7 @@
 use photon_cz_engine::painter::{BlurBrushMode, BrushBlendMode, HealMode, RetouchState, ToneMode, ToneRange};
 use photon_cz_engine::{
     ActiveTransformSession, GradientKind, GradientPreset, IconId, LassoMode, MarqueeMode, PainterState, PainterTool,
-    PathOp, ShapeKind, SymmetryMode, TextAlign,
+    PathOp, ShapeKind, SymmetryMode, TextAlign, TransformAnchor, TransformMode,
 };
 use photon_cz_ui_kit::{OptionControlSpec, OptionsBarSpec};
 use serde_json::json;
@@ -243,6 +243,18 @@ fn build_move_options(
         ("layer".to_string(), tr("painter.move.target.layer")),
         ("group".to_string(), tr("painter.move.target.group")),
     ];
+    let transform_modes = [
+        ("move.free_transform", TransformMode::FreeTransform, IconId::FreeTransform, "painter.move.free_transform_tip"),
+        ("move.transform.skew", TransformMode::Skew, IconId::TransformSkew, "painter.transform.mode.skew"),
+        ("move.transform.distort", TransformMode::Distort, IconId::TransformDistort, "painter.transform.mode.distort"),
+        (
+            "move.transform.perspective",
+            TransformMode::Perspective,
+            IconId::TransformPerspective,
+            "painter.transform.mode.perspective",
+        ),
+        ("move.transform.warp", TransformMode::Warp, IconId::TransformWarp, "painter.transform.mode.warp"),
+    ];
     let align_modes = [
         ("left", IconId::AlignLeft, "painter.move.align.left"),
         ("center_x", IconId::AlignCenterH, "painter.move.align.center_x"),
@@ -278,25 +290,19 @@ fn build_move_options(
             enabled: ws.move_auto_select,
         },
         OptionControlSpec::Divider,
-        OptionControlSpec::Toggle {
-            id: "move.show_transform".to_string(),
-            label: tr("painter.move.show_transform"),
-            command_id: "painter.move.options.set".to_string(),
-            params: json!({ "show_transform": !ws.move_show_transform }),
-            checked: ws.move_show_transform,
-            enabled: true,
-        },
-        OptionControlSpec::IconAction {
-            id: "move.free_transform".to_string(),
-            icon: IconId::FreeTransform,
-            tooltip: tr("painter.move.free_transform_tip"),
+    ];
+    for (id, mode, icon, tip_key) in transform_modes {
+        controls.push(OptionControlSpec::IconAction {
+            id: id.to_string(),
+            icon,
+            tooltip: tr(tip_key),
             command_id: "painter.transform.begin".to_string(),
-            params: json!({}),
+            params: json!({ "mode": mode.id() }),
             active: false,
             enabled: can_transform,
-        },
-        OptionControlSpec::Divider,
-    ];
+        });
+    }
+    controls.push(OptionControlSpec::Divider);
     for (mode, icon, key) in align_modes {
         controls.push(OptionControlSpec::IconAction {
             id: format!("move.align.{mode}"),
@@ -320,6 +326,23 @@ fn build_move_options(
             enabled: can_distribute,
         });
     }
+    controls.push(OptionControlSpec::Divider);
+    controls.push(OptionControlSpec::Toggle {
+        id: "move.show_transform".to_string(),
+        label: tr("painter.move.show_transform"),
+        command_id: "painter.move.options.set".to_string(),
+        params: json!({ "show_transform": !ws.move_show_transform }),
+        checked: ws.move_show_transform,
+        enabled: true,
+    });
+    controls.push(OptionControlSpec::Toggle {
+        id: "move.snap".to_string(),
+        label: tr("painter.move.snap"),
+        command_id: "painter.view.toggleSnap".to_string(),
+        params: json!({}),
+        checked: ws.snap_enabled,
+        enabled: true,
+    });
     controls
 }
 
@@ -583,90 +606,174 @@ fn transform_scrubber(
 
 fn build_transform_options_bar(sess: &ActiveTransformSession, tr: &dyn Fn(&str) -> String) -> OptionsBarSpec {
     let p = sess.params;
+    let mode_buttons = [
+        (TransformMode::FreeTransform, IconId::FreeTransform, "painter.transform.mode.free_transform"),
+        (TransformMode::Skew, IconId::TransformSkew, "painter.transform.mode.skew"),
+        (TransformMode::Distort, IconId::TransformDistort, "painter.transform.mode.distort"),
+        (TransformMode::Perspective, IconId::TransformPerspective, "painter.transform.mode.perspective"),
+        (TransformMode::Warp, IconId::TransformWarp, "painter.transform.mode.warp"),
+    ];
+    let anchor_opts = [
+        (TransformAnchor::TopLeft, "painter.transform.anchor.top_left"),
+        (TransformAnchor::Top, "painter.transform.anchor.top"),
+        (TransformAnchor::TopRight, "painter.transform.anchor.top_right"),
+        (TransformAnchor::Left, "painter.transform.anchor.left"),
+        (TransformAnchor::Center, "painter.transform.anchor.center"),
+        (TransformAnchor::Right, "painter.transform.anchor.right"),
+        (TransformAnchor::BottomLeft, "painter.transform.anchor.bottom_left"),
+        (TransformAnchor::Bottom, "painter.transform.anchor.bottom"),
+        (TransformAnchor::BottomRight, "painter.transform.anchor.bottom_right"),
+    ]
+    .into_iter()
+    .map(|(a, key)| (a.id().to_string(), tr(key)))
+    .collect();
     let resample_opts = vec![
+        ("nearest".to_string(), tr("painter.transform.nearest")),
         ("bilinear".to_string(), tr("painter.transform.bilinear")),
         ("bicubic".to_string(), tr("painter.transform.bicubic")),
     ];
-    let controls = vec![
-        transform_scrubber(
-            "transform.scale_x",
-            tr("painter.transform.scale_x"),
-            format!("{:.0}%", p.scale_x * 100.0),
-            p.scale_x as f32,
-            (0.1, 4.0, 0.05),
-            92.0,
-            "scale_x",
-        ),
-        transform_scrubber(
-            "transform.scale_y",
-            tr("painter.transform.scale_y"),
-            format!("{:.0}%", p.scale_y * 100.0),
-            p.scale_y as f32,
-            (0.1, 4.0, 0.05),
-            92.0,
-            "scale_y",
-        ),
-        transform_scrubber(
-            "transform.rotate",
-            tr("painter.transform.rotate"),
-            format!("{:.0}°", p.rotation_deg),
-            p.rotation_deg as f32,
-            (-180.0, 180.0, 1.0),
-            92.0,
-            "rotation_deg",
-        ),
-        transform_scrubber(
-            "transform.skew_x",
-            tr("painter.transform.skew_x"),
-            format!("{:.0}°", p.skew_x_deg),
-            p.skew_x_deg as f32,
-            (-60.0, 60.0, 1.0),
-            98.0,
-            "skew_x_deg",
-        ),
-        OptionControlSpec::Divider,
-        OptionControlSpec::IconAction {
-            id: "transform.flip_h".to_string(),
-            icon: IconId::MirrorHorizontal,
-            tooltip: tr("painter.transform.flip_h"),
-            command_id: "painter.transform.flip".to_string(),
-            params: json!({ "axis": "horizontal" }),
-            active: p.flip_h,
-            enabled: true,
-        },
-        OptionControlSpec::IconAction {
-            id: "transform.flip_v".to_string(),
-            icon: IconId::FlipV,
-            tooltip: tr("painter.transform.flip_v"),
-            command_id: "painter.transform.flip".to_string(),
-            params: json!({ "axis": "vertical" }),
-            active: p.flip_v,
-            enabled: true,
-        },
-        OptionControlSpec::Divider,
-        OptionControlSpec::Dropdown {
-            id: "transform.resample".to_string(),
-            selected: p.resample.id().to_string(),
-            options: resample_opts,
-            width: 92.0,
+
+    let mut controls = Vec::with_capacity(24);
+    for (mode, icon, tip_key) in mode_buttons {
+        let is_active = p.mode == mode;
+        let next_mode =
+            if is_active && mode != TransformMode::FreeTransform { TransformMode::FreeTransform } else { mode };
+        controls.push(OptionControlSpec::IconAction {
+            id: format!("transform.mode.{}", mode.id()),
+            icon,
+            tooltip: tr(tip_key),
             command_id: "painter.transform.update".to_string(),
-            param_key: "resample".to_string(),
-            tooltip: tr("painter.transform.resample"),
+            params: json!({ "mode": next_mode.id() }),
+            active: is_active,
             enabled: true,
-        },
-        OptionControlSpec::IconAction {
-            id: "transform.reset".to_string(),
-            icon: IconId::RotateReset,
-            tooltip: tr("painter.transform.reset"),
-            command_id: "painter.transform.update".to_string(),
-            params: json!({ "reset": true }),
-            active: false,
-            enabled: !p.is_identity(),
-        },
-    ];
+        });
+    }
+    controls.push(OptionControlSpec::Divider);
+    controls.push(OptionControlSpec::Dropdown {
+        id: "transform.anchor".to_string(),
+        selected: p.anchor.id().to_string(),
+        options: anchor_opts,
+        width: 108.0,
+        command_id: "painter.transform.update".to_string(),
+        param_key: "anchor".to_string(),
+        tooltip: tr("painter.transform.anchor"),
+        enabled: true,
+    });
+    controls.push(OptionControlSpec::Divider);
+    controls.push(transform_scrubber(
+        "transform.tx",
+        tr("painter.transform.x"),
+        format!("{:.0} px", p.tx),
+        p.tx as f32,
+        (-8192.0, 8192.0, 1.0),
+        84.0,
+        "tx",
+    ));
+    controls.push(transform_scrubber(
+        "transform.ty",
+        tr("painter.transform.y"),
+        format!("{:.0} px", p.ty),
+        p.ty as f32,
+        (-8192.0, 8192.0, 1.0),
+        84.0,
+        "ty",
+    ));
+    controls.push(OptionControlSpec::Divider);
+    controls.push(transform_scrubber(
+        "transform.scale_x",
+        tr("painter.transform.scale_x"),
+        format!("{:.0}%", p.scale_x * 100.0),
+        p.scale_x as f32,
+        (0.05, 8.0, 0.05),
+        96.0,
+        "scale_x",
+    ));
+    controls.push(OptionControlSpec::IconAction {
+        id: "transform.link_scale".to_string(),
+        icon: IconId::LinkChain,
+        tooltip: tr("painter.transform.link_scale"),
+        command_id: "painter.transform.update".to_string(),
+        params: json!({ "link_scale": !p.link_scale }),
+        active: p.link_scale,
+        enabled: true,
+    });
+    controls.push(transform_scrubber(
+        "transform.scale_y",
+        tr("painter.transform.scale_y"),
+        format!("{:.0}%", p.scale_y * 100.0),
+        p.scale_y as f32,
+        (0.05, 8.0, 0.05),
+        92.0,
+        "scale_y",
+    ));
+    controls.push(OptionControlSpec::Divider);
+    controls.push(transform_scrubber(
+        "transform.rotate",
+        tr("painter.transform.rotate"),
+        format!("{:.0}°", p.rotation_deg),
+        p.rotation_deg as f32,
+        (-180.0, 180.0, 1.0),
+        94.0,
+        "rotation_deg",
+    ));
+    controls.push(transform_scrubber(
+        "transform.skew_x",
+        tr("painter.transform.skew_x"),
+        format!("{:.0}°", p.skew_x_deg),
+        p.skew_x_deg as f32,
+        (-60.0, 60.0, 1.0),
+        114.0,
+        "skew_x_deg",
+    ));
+    controls.push(OptionControlSpec::Divider);
+    controls.push(OptionControlSpec::Dropdown {
+        id: "transform.resample".to_string(),
+        selected: p.resample.id().to_string(),
+        options: resample_opts,
+        width: 128.0,
+        command_id: "painter.transform.update".to_string(),
+        param_key: "resample".to_string(),
+        tooltip: tr("painter.transform.resample"),
+        enabled: true,
+    });
+    controls.push(OptionControlSpec::IconAction {
+        id: "transform.flip_h".to_string(),
+        icon: IconId::MirrorHorizontal,
+        tooltip: tr("painter.transform.flip_h"),
+        command_id: "painter.transform.flip".to_string(),
+        params: json!({ "axis": "horizontal" }),
+        active: p.flip_h,
+        enabled: true,
+    });
+    controls.push(OptionControlSpec::IconAction {
+        id: "transform.flip_v".to_string(),
+        icon: IconId::FlipV,
+        tooltip: tr("painter.transform.flip_v"),
+        command_id: "painter.transform.flip".to_string(),
+        params: json!({ "axis": "vertical" }),
+        active: p.flip_v,
+        enabled: true,
+    });
+    controls.push(OptionControlSpec::IconAction {
+        id: "transform.reset".to_string(),
+        icon: IconId::RotateReset,
+        tooltip: tr("painter.transform.reset"),
+        command_id: "painter.transform.update".to_string(),
+        params: json!({ "reset": true }),
+        active: false,
+        enabled: !p.is_identity(),
+    });
+
+    let active_icon = match p.mode {
+        TransformMode::Skew => IconId::TransformSkew,
+        TransformMode::Distort => IconId::TransformDistort,
+        TransformMode::Perspective => IconId::TransformPerspective,
+        TransformMode::Warp => IconId::TransformWarp,
+        _ => IconId::FreeTransform,
+    };
     OptionsBarSpec {
         home_tooltip: tr("painter.splash.home"),
-        active_tool_icon: IconId::FreeTransform,
+        active_tool_icon: active_icon,
         active_tool_label: tr("painter.transform.label"),
         controls,
         show_commit_cancel: true,

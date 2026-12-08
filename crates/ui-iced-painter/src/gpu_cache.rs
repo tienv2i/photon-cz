@@ -2,19 +2,20 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use iced::widget::image::Handle;
 use photon_cz_engine::{
-    BlendMode, ChannelMask, ChannelTarget, CompositeOutput, DIRTY_TILE_SIZE, DecodeBudget, LayerKind, LayerNode,
-    MipLevel, PainterDocument, PainterDocumentSlot, PainterState, PixelRect, SelectionMask, TileRect,
-    alpha_display_signature, build_document_composite, compose_channel_display_pixel, flatten_slice,
-    update_composite_dirty_tiles, update_document_composite_incremental,
+    ActiveTransformSession, BlendMode, ChannelMask, ChannelTarget, CompositeOutput, DIRTY_TILE_SIZE, DecodeBudget,
+    LayerKind, LayerNode, MipLevel, PainterDocument, PainterDocumentSlot, PainterState, PixelRect, SelectionMask,
+    TileRect, TransformResample, TransformTarget, alpha_display_signature, build_document_composite,
+    compose_channel_display_pixel, flatten_slice, update_composite_dirty_tiles, update_document_composite_incremental,
 };
-use photon_cz_ui_iced_kit::{LayerThumbMap, StageAnchorMarker, StageLayerQuad};
+use photon_cz_ui_iced_kit::{LayerThumbMap, StageAnchorMarker, StageLayerQuad, StageTransformQuad};
 
 use crate::SharedSession;
 use crate::components::workspace::TileHandleMap;
-use crate::snapshot::PainterSnapshot;
+use crate::snapshot::{PainterSnapshot, build_transform_overlay_snapshot};
 
 pub(crate) struct MoveGpuPreview {
     pub(crate) doc_id: u64,
@@ -24,6 +25,22 @@ pub(crate) struct MoveGpuPreview {
     pub(crate) moving_quads: Vec<(PixelRect, Handle)>,
     pub(crate) above_quads: Vec<StageLayerQuad>,
     pub(crate) offset_px: [i32; 2],
+}
+
+pub(crate) struct TransformGpuPreview {
+    pub(crate) doc_id: u64,
+    pub(crate) layer_id: u64,
+    pub(crate) source_id: u64,
+    pub(crate) below_overview: Handle,
+    pub(crate) below_tiles: TileHandleMap,
+    pub(crate) moving_width: u32,
+    pub(crate) moving_height: u32,
+    pub(crate) moving_rgba: Arc<Vec<u8>>,
+    pub(crate) tex_uv_rect: [f32; 4],
+    pub(crate) above_quads: Vec<StageLayerQuad>,
+    pub(crate) corners_uv: [[f32; 2]; 4],
+    pub(crate) opacity: f32,
+    pub(crate) nearest: bool,
 }
 
 pub(crate) struct CachedGpuDocument {
@@ -48,6 +65,7 @@ pub(crate) struct CachedGpuDocument {
     pub(crate) layer_thumbs: LayerThumbMap,
     pub(crate) channel_thumbs: LayerThumbMap,
     pub(crate) move_preview: Option<MoveGpuPreview>,
+    pub(crate) transform_preview: Option<TransformGpuPreview>,
     mip_dirty: bool,
     thumbs_dirty: bool,
 }
@@ -80,8 +98,14 @@ pub(crate) fn sync_snapshot_with_cache(
 
         let alpha_sig = alpha_display_signature(doc);
         let has_active_move = ws_state.is_some_and(|ws| ws.active_move.as_ref().is_some_and(|m| m.doc_id == doc.id));
+        let active_transform = ws_state.and_then(|ws| ws.active_transform.as_ref().filter(|t| t.doc_id == doc.id));
         if !has_active_move && let Some(c) = gpu_cache.as_mut() {
             c.move_preview = None;
+        }
+        if active_transform.is_none_or(|t| !t.deferred)
+            && let Some(c) = gpu_cache.as_mut()
+        {
+            c.transform_preview = None;
         }
         let cache_hit = gpu_cache.as_ref().is_some_and(|c| {
             c.doc_id == doc.id
@@ -115,6 +139,13 @@ pub(crate) fn sync_snapshot_with_cache(
         if let Some(c) = gpu_cache.as_mut() {
             if c.thumbs_dirty {
                 update_thumbs(c, doc);
+            }
+            if let Some(sess) = active_transform
+                && sess.deferred
+                && can_gpu_transform_preview(doc, sess)
+            {
+                sync_transform_gpu_preview(c, doc, sess, &mut snap);
+                return snap;
             }
             let overview_handle = if doc.view_mirror_h {
                 if !c.mirrored_overview.as_ref().is_some_and(|(rev, _)| *rev == c.revision) {
@@ -200,6 +231,19 @@ pub(crate) fn sync_stroke_canvas_only(
 
     if let Some(c) = gpu_cache.as_mut() {
         c.move_preview = None;
+    }
+    if let Some(sess) = ws_state.and_then(|ws| ws.active_transform.as_ref().filter(|t| t.doc_id == doc.id)) {
+        let zoom = doc.zoom_override.unwrap_or(snap.fit_zoom_hint).max(0.1);
+        snap.transform_overlay = Some(build_transform_overlay_snapshot(sess, doc.size.width, doc.size.height, zoom));
+        if sess.deferred && can_gpu_transform_preview(doc, sess) {
+            let c = gpu_cache.get_or_insert_with(|| build_cached_gpu_doc(doc, quick_mask_active));
+            sync_transform_gpu_preview(c, doc, sess, snap);
+            c.revision = doc.revision;
+            return;
+        }
+    }
+    if let Some(c) = gpu_cache.as_mut() {
+        c.transform_preview = None;
     }
     let alpha_sig = alpha_display_signature(doc);
     let already_fresh = gpu_cache.as_ref().is_some_and(|c| {
@@ -477,6 +521,7 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
         layer_thumbs: build_layer_thumbs(doc),
         channel_thumbs,
         move_preview: None,
+        transform_preview: None,
         mip_dirty: false,
         thumbs_dirty: false,
     }
@@ -656,14 +701,14 @@ pub(crate) fn build_vector_overlay_uv(
     (lines, markers)
 }
 
-pub(crate) fn can_gpu_move_preview(doc: &PainterDocument, layer_id: u64) -> bool {
+fn can_gpu_layer_preview_base(doc: &PainterDocument, layer_id: u64) -> Option<usize> {
     if doc.view_mirror_h
         || doc.channel_mask != ChannelMask::all()
         || doc.is_editing_mask()
         || doc.channel_target != ChannelTarget::Composite
         || doc.alpha_channels.iter().any(|c| c.visible && c.spot.is_some())
     {
-        return false;
+        return None;
     }
     let budget = DecodeBudget::default();
     let total_bytes = u64::from(doc.size.width).saturating_mul(u64::from(doc.size.height)).saturating_mul(4);
@@ -671,11 +716,9 @@ pub(crate) fn can_gpu_move_preview(doc: &PainterDocument, layer_id: u64) -> bool
         || doc.size.height > budget.single_tex_max_edge
         || total_bytes > budget.single_tex_max_bytes
     {
-        return false;
+        return None;
     }
-    let Some(idx) = doc.layers.iter().position(|l| l.id == layer_id) else {
-        return false;
-    };
+    let idx = doc.layers.iter().position(|l| l.id == layer_id)?;
     let layer = &doc.layers[idx];
     if layer.clip_to_below
         || doc.layers.get(idx + 1).is_some_and(|n| n.clip_to_below)
@@ -684,10 +727,36 @@ pub(crate) fn can_gpu_move_preview(doc: &PainterDocument, layer_id: u64) -> bool
         || matches!(layer.kind, LayerKind::SolidFill { .. } | LayerKind::Adjustment(_))
         || doc.layers[idx + 1..].iter().any(|l| l.visible && matches!(l.kind, LayerKind::Adjustment(_)))
     {
+        return None;
+    }
+    Some(idx)
+}
+
+pub(crate) fn can_gpu_move_preview(doc: &PainterDocument, layer_id: u64) -> bool {
+    let Some(idx) = can_gpu_layer_preview_base(doc, layer_id) else {
+        return false;
+    };
+    let bounds = photon_cz_engine::painter::selection_handlers::layer_content_bounds(&doc.layers[idx], false);
+    bounds.is_none_or(|b| b.x0 >= 0 && b.y0 >= 0 && b.x1 <= doc.size.width as i32 && b.y1 <= doc.size.height as i32)
+}
+
+pub(crate) fn can_gpu_transform_preview(doc: &PainterDocument, sess: &ActiveTransformSession) -> bool {
+    let layer_id = match sess.target {
+        TransformTarget::RasterLayer { layer_id, .. }
+        | TransformTarget::VectorLayer { layer_id, .. }
+        | TransformTarget::TextLayer { layer_id, .. } => layer_id,
+        TransformTarget::RasterSelection { .. } | TransformTarget::SelectionOnly { .. } => return false,
+    };
+    let Some(idx) = can_gpu_layer_preview_base(doc, layer_id) else {
+        return false;
+    };
+    if doc.layers[idx].mask.as_ref().is_some_and(|m| m.enabled) {
         return false;
     }
-    let bounds = photon_cz_engine::painter::selection_handlers::layer_content_bounds(layer, false);
-    bounds.is_none_or(|b| b.x0 >= 0 && b.y0 >= 0 && b.x1 <= doc.size.width as i32 && b.y1 <= doc.size.height as i32)
+    let budget = DecodeBudget::default();
+    let rw = (sess.src_bounds[2].ceil() - sess.src_bounds[0].floor()).max(1.0) as u32;
+    let rh = (sess.src_bounds[3].ceil() - sess.src_bounds[1].floor()).max(1.0) as u32;
+    rw.saturating_add(2) <= budget.single_tex_max_edge && rh.saturating_add(2) <= budget.single_tex_max_edge
 }
 
 fn slice_non_empty_quads(
@@ -740,8 +809,7 @@ fn slice_non_empty_quads(
     (rects, uvs)
 }
 
-fn build_move_gpu_preview(doc: &PainterDocument, layer_id: u64) -> Option<MoveGpuPreview> {
-    let idx = doc.layers.iter().position(|l| l.id == layer_id)?;
+fn build_below_above_preview(doc: &PainterDocument, idx: usize) -> (Handle, TileHandleMap, Vec<StageLayerQuad>) {
     let w = doc.size.width.max(1);
     let h = doc.size.height.max(1);
     let below_rgba = flatten_slice(doc.size, &doc.layers[..idx]);
@@ -760,14 +828,22 @@ fn build_move_gpu_preview(doc: &PainterDocument, layer_id: u64) -> Option<MoveGp
             }
         }
     }
-    let moving_rgba = flatten_slice(doc.size, &doc.layers[idx..=idx]);
-    let (moving_quads, _) = slice_non_empty_quads(&moving_rgba, w, h, false);
     let above_quads = if doc.layers[idx + 1..].iter().any(|l| l.visible && l.opacity > 0.0) {
         let above_rgba = flatten_slice(doc.size, &doc.layers[idx + 1..]);
         slice_non_empty_quads(&above_rgba, w, h, true).1
     } else {
         Vec::new()
     };
+    (below_overview, below_tiles, above_quads)
+}
+
+fn build_move_gpu_preview(doc: &PainterDocument, layer_id: u64) -> Option<MoveGpuPreview> {
+    let idx = doc.layers.iter().position(|l| l.id == layer_id)?;
+    let w = doc.size.width.max(1);
+    let h = doc.size.height.max(1);
+    let (below_overview, below_tiles, above_quads) = build_below_above_preview(doc, idx);
+    let moving_rgba = flatten_slice(doc.size, &doc.layers[idx..=idx]);
+    let (moving_quads, _) = slice_non_empty_quads(&moving_rgba, w, h, false);
     Some(MoveGpuPreview {
         doc_id: doc.id,
         layer_id,
@@ -779,14 +855,107 @@ fn build_move_gpu_preview(doc: &PainterDocument, layer_id: u64) -> Option<MoveGp
     })
 }
 
+static NEXT_TRANSFORM_SOURCE_ID: AtomicU64 = AtomicU64::new(1);
+
+fn build_transform_gpu_preview(doc: &PainterDocument, sess: &ActiveTransformSession) -> Option<TransformGpuPreview> {
+    let (layer_id, surf) = match &sess.target {
+        TransformTarget::RasterLayer { layer_id, base } => (*layer_id, base),
+        TransformTarget::VectorLayer { layer_id, base } => (*layer_id, &base.cache),
+        TransformTarget::TextLayer { layer_id, base } => (*layer_id, &base.cache),
+        TransformTarget::RasterSelection { .. } | TransformTarget::SelectionOnly { .. } => return None,
+    };
+    let idx = doc.layers.iter().position(|l| l.id == layer_id)?;
+    let layer = &doc.layers[idx];
+    let (below_overview, below_tiles, above_quads) = build_below_above_preview(doc, idx);
+
+    let rx0 = sess.src_bounds[0].floor() as i32;
+    let ry0 = sess.src_bounds[1].floor() as i32;
+    let rx1 = sess.src_bounds[2].ceil().max(f64::from(rx0 + 1)) as i32;
+    let ry1 = sess.src_bounds[3].ceil().max(f64::from(ry0 + 1)) as i32;
+    let rw = (rx1 - rx0).max(1) as u32;
+    let rh = (ry1 - ry0).max(1) as u32;
+    let raw = surf.copy_rect_rgba8(PixelRect::new(rx0, ry0, rx1, ry1), None);
+    let pw = rw + 2;
+    let ph = rh + 2;
+    let mut padded = vec![0u8; (pw as usize).saturating_mul(ph as usize).saturating_mul(4)];
+    let src_row_bytes = (rw as usize) * 4;
+    let dst_stride = (pw as usize) * 4;
+    for y in 0..rh as usize {
+        let src_off = y * src_row_bytes;
+        let dst_off = (y + 1) * dst_stride + 4;
+        padded[dst_off..dst_off + src_row_bytes].copy_from_slice(&raw[src_off..src_off + src_row_bytes]);
+    }
+    let pw_f = pw as f32;
+    let ph_f = ph as f32;
+    let tex_uv_rect = [
+        (1.0 + (sess.src_bounds[0] - f64::from(rx0)) as f32) / pw_f,
+        (1.0 + (sess.src_bounds[1] - f64::from(ry0)) as f32) / ph_f,
+        (1.0 + (sess.src_bounds[2] - f64::from(rx0)) as f32) / pw_f,
+        (1.0 + (sess.src_bounds[3] - f64::from(ry0)) as f32) / ph_f,
+    ];
+    let corners_uv = transform_corners_uv(doc, sess);
+    Some(TransformGpuPreview {
+        doc_id: doc.id,
+        layer_id,
+        source_id: NEXT_TRANSFORM_SOURCE_ID.fetch_add(1, Ordering::Relaxed),
+        below_overview,
+        below_tiles,
+        moving_width: pw,
+        moving_height: ph,
+        moving_rgba: Arc::new(padded),
+        tex_uv_rect,
+        above_quads,
+        corners_uv,
+        opacity: if layer.visible { layer.opacity } else { 0.0 },
+        nearest: sess.params.resample == TransformResample::Nearest,
+    })
+}
+
+fn transform_corners_uv(doc: &PainterDocument, sess: &ActiveTransformSession) -> [[f32; 2]; 4] {
+    let dw = f64::from(doc.size.width.max(1));
+    let dh = f64::from(doc.size.height.max(1));
+    sess.transformed_corners().map(|[x, y]| [(x / dw) as f32, (y / dh) as f32])
+}
+
+fn sync_transform_gpu_preview(
+    c: &mut CachedGpuDocument,
+    doc: &PainterDocument,
+    sess: &ActiveTransformSession,
+    snap: &mut PainterSnapshot,
+) {
+    let layer_id = sess.target.layer_id().unwrap_or(0);
+    let needs_build = c.transform_preview.as_ref().is_none_or(|tp| tp.doc_id != doc.id || tp.layer_id != layer_id);
+    if needs_build {
+        c.transform_preview = build_transform_gpu_preview(doc, sess);
+    }
+    if let Some(tp) = c.transform_preview.as_mut() {
+        tp.corners_uv = transform_corners_uv(doc, sess);
+        tp.nearest = sess.params.resample == TransformResample::Nearest;
+        snap.overview_handle = Some(tp.below_overview.clone());
+    }
+}
+
 impl CachedGpuDocument {
-    pub(crate) fn active_move_view(
+    pub(crate) fn active_stage_view(
         &self,
         doc_w: u32,
         doc_h: u32,
-    ) -> (&TileHandleMap, Vec<StageLayerQuad>, Vec<StageLayerQuad>) {
+    ) -> (&TileHandleMap, Vec<StageLayerQuad>, Vec<StageLayerQuad>, Option<StageTransformQuad>) {
+        if let Some(tp) = &self.transform_preview {
+            let quad = StageTransformQuad {
+                source_id: tp.source_id,
+                width: tp.moving_width,
+                height: tp.moving_height,
+                rgba: Arc::clone(&tp.moving_rgba),
+                tex_uv_rect: tp.tex_uv_rect,
+                corners_uv: tp.corners_uv,
+                opacity: tp.opacity,
+                nearest: tp.nearest,
+            };
+            return (&tp.below_tiles, Vec::new(), tp.above_quads.clone(), Some(quad));
+        }
         let Some(mp) = &self.move_preview else {
-            return (&self.tile_handles, Vec::new(), Vec::new());
+            return (&self.tile_handles, Vec::new(), Vec::new(), None);
         };
         let dw = doc_w.max(1) as f32;
         let dh = doc_h.max(1) as f32;
@@ -805,7 +974,7 @@ impl CachedGpuDocument {
                 opacity: 1.0,
             })
             .collect();
-        (&mp.below_tiles, move_quads, mp.above_quads.clone())
+        (&mp.below_tiles, move_quads, mp.above_quads.clone(), None)
     }
 }
 

@@ -2,22 +2,18 @@
 
 use iced::{Task, mouse};
 use photon_cz_engine::painter::PainterDocumentSlot;
-use photon_cz_engine::{CommandInvocation, LassoMode, MarqueeMode, PainterState, PainterTool, TransformParams};
+use photon_cz_engine::{CommandInvocation, LassoMode, MarqueeMode, PainterState, PainterTool};
 use photon_cz_ui_iced_kit::{RULER_THICKNESS_PX, StagePointerEvent, StagePointerKind};
-use photon_cz_ui_kit::{TransformHandle, hit_test_transform_handle};
+use photon_cz_ui_kit::hit_test_transform_handle;
 
 use crate::PainterApp;
 use crate::components::workspace::PainterMsg;
 
 mod move_input;
+mod transform_input;
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct TransformDragState {
-    pub handle: TransformHandle,
-    pub start_doc_pos: [f64; 2],
-    pub start_params: TransformParams,
-    pub src_bounds: [f64; 4],
-}
+pub(crate) use transform_input::TransformDragState;
+use transform_input::compute_transform_drag_params;
 
 /// Krita-style smooth zoom drag state (`Ctrl+Middle-drag` or `Ctrl+Space+Left-drag`).
 #[derive(Clone, Copy, Debug)]
@@ -57,6 +53,7 @@ impl PainterApp {
                 if btn == mouse::Button::Left
                     && self.last_doc_pointer != Some(ev.doc_pos)
                     && (self.move_start_doc_pos.is_some()
+                        || self.transform_drag.is_some()
                         || self.drag_box.is_some_and(|(tool, _, _)| tool == PainterTool::Move))
                 {
                     let _ = self.on_stage_move(ev);
@@ -161,12 +158,7 @@ impl PainterApp {
             if let Some(handle) =
                 hit_test_transform_handle(ov.corners_doc, ov.handles_doc, ov.rotate_doc, ov.pivot_doc, ev.doc_pos, tol)
             {
-                self.transform_drag = Some(TransformDragState {
-                    handle,
-                    start_doc_pos: ev.doc_pos,
-                    start_params: ov.params,
-                    src_bounds: ov.src_bounds,
-                });
+                self.transform_drag = Some(TransformDragState::from_overlay(ov, handle, ev.doc_pos));
             }
             return Task::none();
         }
@@ -538,8 +530,21 @@ impl PainterApp {
         self.resizing_brush = None;
         self.rotating_view = false;
         self.eyedropping = false;
-        if btn == mouse::Button::Left {
-            self.transform_drag = None;
+        if btn == mouse::Button::Left && self.transform_drag.take().is_some() {
+            let needs_flush = self
+                .session
+                .lock()
+                .ok()
+                .and_then(|g| {
+                    g.slot::<PainterState>().ok().and_then(|ws| ws.active_transform.as_ref().map(|t| t.deferred))
+                })
+                .unwrap_or(false);
+            if needs_flush {
+                self.exec(
+                    "canvas.transform.flush",
+                    CommandInvocation::new("painter.transform.update", serde_json::json!({ "preview": false })),
+                );
+            }
         }
         if btn == mouse::Button::Left && self.painting {
             self.painting = false;
@@ -739,8 +744,21 @@ impl PainterApp {
     }
 
     pub(crate) fn step_transform_drag(&mut self, drag: TransformDragState, cur_doc_pos: [f64; 2]) {
-        let params = compute_transform_drag_params(drag, cur_doc_pos, self.modifiers.shift());
-        self.exec("canvas.transform.update", CommandInvocation::new("painter.transform.update", params));
+        if let Some(mut params) = compute_transform_drag_params(
+            drag,
+            cur_doc_pos,
+            self.modifiers.shift(),
+            self.modifiers.alt(),
+            self.modifiers.command(),
+        ) {
+            if let Some(obj) = params.as_object_mut() {
+                obj.insert("preview".to_string(), serde_json::json!(true));
+            }
+            self.exec_stroke_move(
+                "canvas.transform.update",
+                CommandInvocation::new("painter.transform.update", params),
+            );
+        }
     }
 
     pub(crate) fn handle_canvas_scroll(
@@ -953,75 +971,5 @@ pub(crate) fn constrain_drag_end(tool: PainterTool, start: [f64; 2], pos: [f64; 
             [start[0] + side * dx.signum(), start[1] + side * dy.signum()]
         }
         _ => pos,
-    }
-}
-
-pub(crate) fn compute_transform_drag_params(
-    drag: TransformDragState,
-    cur_doc_pos: [f64; 2],
-    shift: bool,
-) -> serde_json::Value {
-    let sp = drag.start_params;
-    match drag.handle {
-        TransformHandle::Body => {
-            let mut dx = cur_doc_pos[0] - drag.start_doc_pos[0];
-            let mut dy = cur_doc_pos[1] - drag.start_doc_pos[1];
-            if shift {
-                if dx.abs() >= dy.abs() {
-                    dy = 0.0;
-                } else {
-                    dx = 0.0;
-                }
-            }
-            serde_json::json!({ "tx": sp.tx + dx, "ty": sp.ty + dy })
-        }
-        TransformHandle::Pivot => {
-            let px = cur_doc_pos[0] - sp.tx;
-            let py = cur_doc_pos[1] - sp.ty;
-            serde_json::json!({ "pivot_x": px, "pivot_y": py })
-        }
-        TransformHandle::Rotate => {
-            let pw = sp.pivot_world();
-            let a0 = (drag.start_doc_pos[1] - pw[1]).atan2(drag.start_doc_pos[0] - pw[0]);
-            let a1 = (cur_doc_pos[1] - pw[1]).atan2(cur_doc_pos[0] - pw[0]);
-            let mut deg = sp.rotation_deg + (a1 - a0).to_degrees();
-            if shift {
-                deg = (deg / 15.0).round() * 15.0;
-            }
-            serde_json::json!({ "rotation_deg": deg })
-        }
-        handle => {
-            let pw = sp.pivot_world();
-            let inv_rad = -sp.rotation_deg.to_radians();
-            let (sin, cos) = inv_rad.sin_cos();
-            let to_local = |p: [f64; 2]| -> [f64; 2] {
-                let rx = p[0] - pw[0];
-                let ry = p[1] - pw[1];
-                [rx * cos - ry * sin, rx * sin + ry * cos]
-            };
-            let s_loc = to_local(drag.start_doc_pos);
-            let c_loc = to_local(cur_doc_pos);
-            let half_w = ((drag.src_bounds[2] - drag.src_bounds[0]) * 0.5).max(1.0);
-            let half_h = ((drag.src_bounds[3] - drag.src_bounds[1]) * 0.5).max(1.0);
-            let rx = if handle.scales_x() {
-                let denom = if s_loc[0].abs() > 1.0 { s_loc[0].abs() } else { half_w };
-                (c_loc[0].abs() / denom).clamp(0.05, 20.0)
-            } else {
-                1.0
-            };
-            let ry = if handle.scales_y() {
-                let denom = if s_loc[1].abs() > 1.0 { s_loc[1].abs() } else { half_h };
-                (c_loc[1].abs() / denom).clamp(0.05, 20.0)
-            } else {
-                1.0
-            };
-            let (sx, sy) = if shift && handle.is_corner() {
-                let uniform = (rx + ry) * 0.5;
-                (sp.scale_x * uniform, sp.scale_y * uniform)
-            } else {
-                (sp.scale_x * rx, sp.scale_y * ry)
-            };
-            serde_json::json!({ "scale_x": sx, "scale_y": sy })
-        }
     }
 }

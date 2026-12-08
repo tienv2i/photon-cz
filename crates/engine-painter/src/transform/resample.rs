@@ -133,12 +133,9 @@ impl InverseMapper {
     #[inline]
     fn row_cursor(&self, dx0: f64, dy: f64) -> RowCursor {
         match *self {
-            Self::Affine { a, b, c, d, tx, ty } => RowCursor::Affine {
-                sx: a * dx0 + c * dy + tx,
-                sy: b * dx0 + d * dy + ty,
-                step_x: a,
-                step_y: b,
-            },
+            Self::Affine { a, b, c, d, tx, ty } => {
+                RowCursor::Affine { sx: a * dx0 + c * dy + tx, sy: b * dx0 + d * dy + ty, step_x: a, step_y: b }
+            }
             Self::Projective(h) => {
                 let m = h.m;
                 RowCursor::Projective {
@@ -434,10 +431,8 @@ fn translate_selection_mask_fast(src: &SelectionMask, dx: i32, dy: i32, clip: Pi
     let mut min_y = i32::MAX;
     let mut max_x = i32::MIN;
     let mut max_y = i32::MIN;
-    let x_quads: [(i32, usize, usize, usize); 2] =
-        [(td_x + 1, TILE_SIZE - ox, 0, ox), (td_x, 0, ox, TILE_SIZE - ox)];
-    let y_quads: [(i32, usize, usize, usize); 2] =
-        [(td_y + 1, TILE_SIZE - oy, 0, oy), (td_y, 0, oy, TILE_SIZE - oy)];
+    let x_quads: [(i32, usize, usize, usize); 2] = [(td_x + 1, TILE_SIZE - ox, 0, ox), (td_x, 0, ox, TILE_SIZE - ox)];
+    let y_quads: [(i32, usize, usize, usize); 2] = [(td_y + 1, TILE_SIZE - oy, 0, oy), (td_y, 0, oy, TILE_SIZE - oy)];
 
     for (dtx, dty) in dst_coords {
         let mut buf = vec![0u8; MASK_TILE_LEN];
@@ -546,12 +541,7 @@ fn sample_rgba_bilinear(grid: &TileLookup<'_>, sx: f64, sy: f64) -> [u8; 4] {
             read_tile_rgba(tile, off1 + 4),
         )
     } else {
-        (
-            grid.rgba_at(x0, y0),
-            grid.rgba_at(x0 + 1, y0),
-            grid.rgba_at(x0, y0 + 1),
-            grid.rgba_at(x0 + 1, y0 + 1),
-        )
+        (grid.rgba_at(x0, y0), grid.rgba_at(x0 + 1, y0), grid.rgba_at(x0, y0 + 1), grid.rgba_at(x0 + 1, y0 + 1))
     };
     if (c00[3] | c10[3] | c01[3] | c11[3]) == 0 {
         return [0, 0, 0, 0];

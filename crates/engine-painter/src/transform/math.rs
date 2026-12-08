@@ -58,15 +58,8 @@ pub enum TransformMode {
 }
 
 impl TransformMode {
-    pub const ALL: &'static [Self] = &[
-        Self::FreeTransform,
-        Self::Scale,
-        Self::Rotate,
-        Self::Skew,
-        Self::Distort,
-        Self::Perspective,
-        Self::Warp,
-    ];
+    pub const ALL: &'static [Self] =
+        &[Self::FreeTransform, Self::Scale, Self::Rotate, Self::Skew, Self::Distort, Self::Perspective, Self::Warp];
 
     pub const fn id(self) -> &'static str {
         match self {
@@ -467,11 +460,7 @@ impl TransformMatrix {
         }
         let dx = c[4].round();
         let dy = c[5].round();
-        if (c[4] - dx).abs() < 1e-6 && (c[5] - dy).abs() < 1e-6 {
-            Some((dx as i32, dy as i32))
-        } else {
-            None
-        }
+        if (c[4] - dx).abs() < 1e-6 && (c[5] - dy).abs() < 1e-6 { Some((dx as i32, dy as i32)) } else { None }
     }
 }
 

@@ -4,11 +4,15 @@
 //! canvas bounds (`renderer.with_layer` + `clip_bounds`), preventing zoomed images from ever
 //! bleeding over toolbars or being shrunk by `Pin` layout limits while panning.
 
+use std::sync::Arc;
+
 use iced::advanced::image::{self, Handle, Image as RenderImage, Renderer as ImageRenderer};
 use iced::advanced::layout::{self, Layout, Limits, Node};
 use iced::advanced::renderer::{self, Quad, Renderer as CoreRenderer};
 use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::{Clipboard, Shell, Widget};
+use iced::wgpu;
+use iced::widget::shader::{self, Shader};
 use iced::{Border, Color, Element, Length, Point, Radians, Rectangle, Shadow, Size, Theme, mouse};
 
 /// Coordinate mapping parameters between widget-local pixels and canvas document pixels.
@@ -78,6 +82,27 @@ pub struct StageLayerQuad {
     pub opacity: f32,
 }
 
+/// GPU-warped projective quad preview for an active Free Transform session (`[TL, TR, BR, BL]` in doc UVs).
+#[derive(Clone, Debug)]
+pub struct StageTransformQuad {
+    /// Stable source texture key (only re-uploaded when this ID changes).
+    pub source_id: u64,
+    /// Texture width in pixels (including 1 px transparent border if padded).
+    pub width: u32,
+    /// Texture height in pixels (including 1 px transparent border if padded).
+    pub height: u32,
+    /// Straight RGBA8 pixels (`width * height * 4`).
+    pub rgba: Arc<Vec<u8>>,
+    /// Normalized UV rect inside `rgba` representing the `src_bounds` content (`[u0, v0, u1, v1]`).
+    pub tex_uv_rect: [f32; 4],
+    /// Destination 4 corners `[TL, TR, BR, BL]` in normalized document UV coordinates `[0..1]`.
+    pub corners_uv: [[f32; 2]; 4],
+    /// Layer opacity `[0.0..1.0]`.
+    pub opacity: f32,
+    /// Use nearest-neighbor sampling instead of premultiplied bilinear.
+    pub nearest: bool,
+}
+
 pub struct ImageStage {
     pub overview: Handle,
     pub draw_w: f32,
@@ -88,6 +113,73 @@ pub struct ImageStage {
     pub tiles: Vec<TileQuad>,
     pub move_quads: Vec<StageLayerQuad>,
     pub above_quads: Vec<StageLayerQuad>,
+}
+
+fn draw_stage_base<Renderer>(
+    stage: &ImageStage,
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    clip: Rectangle,
+    include_above: bool,
+) where
+    Renderer: ImageRenderer<Handle = Handle> + CoreRenderer,
+{
+    let img_x = bounds.x + (bounds.width - stage.draw_w) * 0.5 + stage.pan[0];
+    let img_y = bounds.y + (bounds.height - stage.draw_h) * 0.5 + stage.pan[1];
+
+    renderer.with_layer(clip, |renderer| {
+        let ov_bounds = Rectangle::new(Point::new(img_x, img_y), Size::new(stage.draw_w, stage.draw_h));
+        renderer.draw_image(
+            RenderImage {
+                handle: stage.overview.clone(),
+                border_radius: Default::default(),
+                filter_method: image::FilterMethod::Linear,
+                rotation: Radians(stage.rad),
+                opacity: 1.0,
+                snap: true,
+            },
+            ov_bounds,
+            clip,
+        );
+
+        for tile in &stage.tiles {
+            let tb = Rectangle::new(
+                Point::new(bounds.x + tile.rel_x, bounds.y + tile.rel_y),
+                Size::new(tile.width, tile.height),
+            );
+            if tb.x + tb.width < clip.x - 64.0
+                || tb.y + tb.height < clip.y - 64.0
+                || tb.x > clip.x + clip.width + 64.0
+                || tb.y > clip.y + clip.height + 64.0
+            {
+                continue;
+            }
+            renderer.draw_image(
+                RenderImage {
+                    handle: tile.handle.clone(),
+                    border_radius: Default::default(),
+                    filter_method: image::FilterMethod::Linear,
+                    rotation: Radians(stage.rad),
+                    opacity: 1.0,
+                    snap: true,
+                },
+                tb,
+                clip,
+            );
+        }
+
+        if !stage.move_quads.is_empty() {
+            let mv_clip = if stage.rad.abs() <= 1e-6 { ov_bounds.intersection(&clip) } else { Some(clip) };
+            if let Some(mv_clip) = mv_clip {
+                let m = UvMap::new(stage, bounds);
+                draw_layer_quads(renderer, stage, &m, &stage.move_quads, mv_clip);
+            }
+        }
+        if include_above && !stage.above_quads.is_empty() {
+            let m = UvMap::new(stage, bounds);
+            draw_layer_quads(renderer, stage, &m, &stage.above_quads, clip);
+        }
+    });
 }
 
 impl<Message, Renderer> Widget<Message, Theme, Renderer> for ImageStage
@@ -116,62 +208,7 @@ where
         let Some(clip) = bounds.intersection(viewport) else {
             return;
         };
-        let img_x = bounds.x + (bounds.width - self.draw_w) * 0.5 + self.pan[0];
-        let img_y = bounds.y + (bounds.height - self.draw_h) * 0.5 + self.pan[1];
-
-        renderer.with_layer(clip, |renderer| {
-            let ov_bounds = Rectangle::new(Point::new(img_x, img_y), Size::new(self.draw_w, self.draw_h));
-            renderer.draw_image(
-                RenderImage {
-                    handle: self.overview.clone(),
-                    border_radius: Default::default(),
-                    filter_method: image::FilterMethod::Linear,
-                    rotation: Radians(self.rad),
-                    opacity: 1.0,
-                    snap: true,
-                },
-                ov_bounds,
-                clip,
-            );
-
-            for tile in &self.tiles {
-                let tb = Rectangle::new(
-                    Point::new(bounds.x + tile.rel_x, bounds.y + tile.rel_y),
-                    Size::new(tile.width, tile.height),
-                );
-                if tb.x + tb.width < clip.x - 64.0
-                    || tb.y + tb.height < clip.y - 64.0
-                    || tb.x > clip.x + clip.width + 64.0
-                    || tb.y > clip.y + clip.height + 64.0
-                {
-                    continue;
-                }
-                renderer.draw_image(
-                    RenderImage {
-                        handle: tile.handle.clone(),
-                        border_radius: Default::default(),
-                        filter_method: image::FilterMethod::Linear,
-                        rotation: Radians(self.rad),
-                        opacity: 1.0,
-                        snap: true,
-                    },
-                    tb,
-                    clip,
-                );
-            }
-
-            if !self.move_quads.is_empty() {
-                let mv_clip = if self.rad.abs() <= 1e-6 { ov_bounds.intersection(&clip) } else { Some(clip) };
-                if let Some(mv_clip) = mv_clip {
-                    let m = UvMap::new(self, bounds);
-                    draw_layer_quads(renderer, self, &m, &self.move_quads, mv_clip);
-                }
-            }
-            if !self.above_quads.is_empty() {
-                let m = UvMap::new(self, bounds);
-                draw_layer_quads(renderer, self, &m, &self.above_quads, clip);
-            }
-        });
+        draw_stage_base(self, renderer, bounds, clip, true);
     }
 
     fn update(
@@ -309,6 +346,7 @@ pub struct InteractiveImageStage<'a, Message> {
     pub doc_height: u32,
     pub interaction: mouse::Interaction,
     pub overlay: Option<StageOverlay>,
+    pub transform_quad: Option<StageTransformQuad>,
     pub on_pointer: Box<dyn Fn(StagePointerEvent) -> Message + 'a>,
 }
 
@@ -326,12 +364,25 @@ impl<Message> InteractiveImageStage<'_, Message> {
         }
         .to_doc(local)
     }
+
+    fn make_shader(&self) -> Option<Shader<Message, TransformQuadProgram>> {
+        let quad = self.transform_quad.as_ref()?.clone();
+        Some(
+            Shader::new(TransformQuadProgram {
+                quad,
+                draw_w: self.stage.draw_w,
+                draw_h: self.stage.draw_h,
+                pan: self.stage.pan,
+                rad: self.stage.rad,
+                mirror_h: self.stage.mirror_h,
+            })
+            .width(Length::Fill)
+            .height(Length::Fill),
+        )
+    }
 }
 
-impl<Message, Renderer> Widget<Message, Theme, Renderer> for InteractiveImageStage<'_, Message>
-where
-    Renderer: ImageRenderer<Handle = Handle> + CoreRenderer,
-{
+impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'_, Message> {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<InteractiveState>()
     }
@@ -340,39 +391,63 @@ where
         tree::State::new(InteractiveState::default())
     }
 
+    fn children(&self) -> Vec<Tree> {
+        self.make_shader().map_or_else(Vec::new, |sh| {
+            let w: &dyn Widget<Message, Theme, iced::Renderer> = &sh;
+            vec![Tree::new(w)]
+        })
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        if let Some(sh) = self.make_shader() {
+            let w: &dyn Widget<Message, Theme, iced::Renderer> = &sh;
+            tree.diff_children(&[w]);
+        } else {
+            tree.children.clear();
+        }
+    }
+
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fill, Length::Fill)
     }
 
-    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &Limits) -> Node {
-        <ImageStage as Widget<Message, Theme, Renderer>>::layout(&mut self.stage, tree, renderer, limits)
+    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &Limits) -> Node {
+        <ImageStage as Widget<Message, Theme, iced::Renderer>>::layout(&mut self.stage, tree, renderer, limits)
     }
 
     fn draw(
         &self,
         tree: &Tree,
-        renderer: &mut Renderer,
+        renderer: &mut iced::Renderer,
         theme: &Theme,
         style: &renderer::Style,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        <ImageStage as Widget<Message, Theme, Renderer>>::draw(
-            &self.stage,
-            tree,
-            renderer,
-            theme,
-            style,
-            layout,
-            cursor,
-            viewport,
-        );
+        let bounds = layout.bounds();
+        let Some(clip) = bounds.intersection(viewport) else {
+            return;
+        };
+        if let Some(sh) = self.make_shader() {
+            draw_stage_base(&self.stage, renderer, bounds, clip, false);
+            if let Some(child_tree) = tree.children.first() {
+                renderer.with_layer(clip, |renderer| {
+                    <Shader<Message, TransformQuadProgram> as Widget<Message, Theme, iced::Renderer>>::draw(
+                        &sh, child_tree, renderer, theme, style, layout, cursor, viewport,
+                    );
+                });
+            }
+            if !self.stage.above_quads.is_empty() {
+                renderer.with_layer(clip, |renderer| {
+                    let m = UvMap::new(&self.stage, bounds);
+                    draw_layer_quads(renderer, &self.stage, &m, &self.stage.above_quads, clip);
+                });
+            }
+        } else {
+            draw_stage_base(&self.stage, renderer, bounds, clip, true);
+        }
         if let Some(overlay) = &self.overlay {
-            let bounds = layout.bounds();
-            let Some(clip) = bounds.intersection(viewport) else {
-                return;
-            };
             draw_stage_overlay(renderer, &self.stage, overlay, bounds, clip, cursor);
         }
     }
@@ -383,7 +458,7 @@ where
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         _viewport: &Rectangle,
-        _renderer: &Renderer,
+        _renderer: &iced::Renderer,
     ) -> mouse::Interaction {
         if cursor.is_over(layout.bounds()) { self.interaction } else { mouse::Interaction::default() }
     }
@@ -394,7 +469,7 @@ where
         event: &iced::Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
-        _renderer: &Renderer,
+        _renderer: &iced::Renderer,
         _clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
@@ -1112,7 +1187,7 @@ fn draw_uv_segment<Renderer: CoreRenderer>(renderer: &mut Renderer, m: &UvMap, a
     let (x0, y0) = m.map(a);
     let (x1, y1) = m.map(b);
     let dist = (x1 - x0).hypot(y1 - y0);
-    let steps = (dist / 3.0).ceil().clamp(1.0, 96.0) as usize;
+    let steps = (dist / 1.2).ceil().clamp(1.0, 512.0) as usize;
     for i in 0..=steps {
         let t = (i as f32) / (steps as f32);
         dot(renderer, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 1.5, color);
@@ -1144,12 +1219,457 @@ fn draw_uv_marker<Renderer: CoreRenderer>(
     );
 }
 
+#[derive(Clone, Debug)]
+struct TransformQuadProgram {
+    quad: StageTransformQuad,
+    draw_w: f32,
+    draw_h: f32,
+    pan: [f32; 2],
+    rad: f32,
+    mirror_h: bool,
+}
+
+#[derive(Clone, Debug)]
+struct TransformQuadPrimitive {
+    quad: StageTransformQuad,
+    dst_corners_local: [[f32; 2]; 4],
+}
+
+impl<Message> shader::Program<Message> for TransformQuadProgram {
+    type State = ();
+    type Primitive = TransformQuadPrimitive;
+
+    fn draw(&self, _state: &(), _cursor: mouse::Cursor, bounds: Rectangle) -> Self::Primitive {
+        let (sin, cos) = self.rad.sin_cos();
+        let m = UvMap {
+            cx: bounds.x + bounds.width * 0.5 + self.pan[0],
+            cy: bounds.y + bounds.height * 0.5 + self.pan[1],
+            draw_w: self.draw_w,
+            draw_h: self.draw_h,
+            cos,
+            sin,
+            mirror_h: self.mirror_h,
+        };
+        let dst_corners_local = self.quad.corners_uv.map(|uv| {
+            let (sx, sy) = m.map(uv);
+            [sx - bounds.x, sy - bounds.y]
+        });
+        TransformQuadPrimitive { quad: self.quad.clone(), dst_corners_local }
+    }
+}
+
+struct TransformQuadPipeline {
+    pipeline: wgpu::RenderPipeline,
+    uniform_buffer: wgpu::Buffer,
+    uniform_bind_group: wgpu::BindGroup,
+    texture_bind_group_layout: wgpu::BindGroupLayout,
+    is_srgb: bool,
+    cached_source_id: Option<u64>,
+    cached_texture_bind_group: Option<wgpu::BindGroup>,
+    _cached_texture: Option<wgpu::Texture>,
+    active_draw: bool,
+}
+
+const TRANSFORM_QUAD_WGSL: &str = r#"
+struct Uniforms {
+    aabb_min_max: vec4<f32>,
+    tex_uv_rect: vec4<f32>,
+    h_col0: vec4<f32>,
+    h_col1: vec4<f32>,
+    h_col2: vec4<f32>,
+    bounds_size: vec2<f32>,
+    opacity: f32,
+    nearest: u32,
+};
+
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(1) @binding(0) var u_tex: texture_2d<f32>;
+
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) local_pos: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
+    let corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 1.0),
+    );
+    let c = corners[vid];
+    let px = mix(u.aabb_min_max.x, u.aabb_min_max.z, c.x);
+    let py = mix(u.aabb_min_max.y, u.aabb_min_max.w, c.y);
+    let nx = (px / max(u.bounds_size.x, 1.0)) * 2.0 - 1.0;
+    let ny = 1.0 - (py / max(u.bounds_size.y, 1.0)) * 2.0;
+    var out: VsOut;
+    out.pos = vec4<f32>(nx, ny, 0.0, 1.0);
+    out.local_pos = vec2<f32>(px, py);
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let q = u.h_col0.xyz * in.local_pos.x + u.h_col1.xyz * in.local_pos.y + u.h_col2.xyz;
+    if (q.z <= 1e-6) {
+        discard;
+    }
+    let unit_uv = q.xy / q.z;
+    if (unit_uv.x < 0.0 || unit_uv.x > 1.0 || unit_uv.y < 0.0 || unit_uv.y > 1.0) {
+        discard;
+    }
+    let tex_uv = mix(u.tex_uv_rect.xy, u.tex_uv_rect.zw, unit_uv);
+    let dims_i = vec2<i32>(textureDimensions(u_tex));
+    let max_i = dims_i - vec2<i32>(1, 1);
+    let px = tex_uv * vec2<f32>(dims_i) - vec2<f32>(0.5, 0.5);
+
+    if (u.nearest != 0u) {
+        let coord = clamp(vec2<i32>(round(px)), vec2<i32>(0, 0), max_i);
+        let c = textureLoad(u_tex, coord, 0);
+        let a = c.a * u.opacity;
+        return vec4<f32>(c.rgb * a, a);
+    }
+
+    let p0 = vec2<i32>(floor(px));
+    let f = px - vec2<f32>(p0);
+    let c00 = textureLoad(u_tex, clamp(p0, vec2<i32>(0, 0), max_i), 0);
+    let c10 = textureLoad(u_tex, clamp(p0 + vec2<i32>(1, 0), vec2<i32>(0, 0), max_i), 0);
+    let c01 = textureLoad(u_tex, clamp(p0 + vec2<i32>(0, 1), vec2<i32>(0, 0), max_i), 0);
+    let c11 = textureLoad(u_tex, clamp(p0 + vec2<i32>(1, 1), vec2<i32>(0, 0), max_i), 0);
+
+    let w00 = (1.0 - f.x) * (1.0 - f.y);
+    let w10 = f.x * (1.0 - f.y);
+    let w01 = (1.0 - f.x) * f.y;
+    let w11 = f.x * f.y;
+
+    let prgb = c00.rgb * (c00.a * w00)
+        + c10.rgb * (c10.a * w10)
+        + c01.rgb * (c01.a * w01)
+        + c11.rgb * (c11.a * w11);
+    let pa = c00.a * w00 + c10.a * w10 + c01.a * w01 + c11.a * w11;
+    return vec4<f32>(prgb * u.opacity, pa * u.opacity);
+}
+"#;
+
+impl shader::Pipeline for TransformQuadPipeline {
+    fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("transform_quad_uniform_layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(96),
+                },
+                count: None,
+            }],
+        });
+        let texture_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("transform_quad_tex_layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("transform_quad_pipeline_layout"),
+            bind_group_layouts: &[&uniform_layout, &texture_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("transform_quad_shader"),
+            source: wgpu::ShaderSource::Wgsl(TRANSFORM_QUAD_WGSL.into()),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("transform_quad_pipeline"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("transform_quad_uniforms"),
+            size: 96,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("transform_quad_uniform_bg"),
+            layout: &uniform_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() }],
+        });
+        Self {
+            pipeline,
+            uniform_buffer,
+            uniform_bind_group,
+            texture_bind_group_layout,
+            is_srgb: format.is_srgb(),
+            cached_source_id: None,
+            cached_texture_bind_group: None,
+            _cached_texture: None,
+            active_draw: false,
+        }
+    }
+
+    fn trim(&mut self) {
+        self.active_draw = false;
+    }
+}
+
+/// Computes the 3x3 inverse homography (column-major `[col0, col1, col2]` as `[f32; 4]` with `.w = 0`)
+/// mapping widget-local `(x, y, 1)` to unit-square homogeneous `(u*w, v*w, w)` for `corners` `[TL, TR, BR, BL]`.
+fn unit_square_to_quad_inverse(corners: [[f32; 2]; 4]) -> Option<[[f32; 4]; 3]> {
+    let [p0, p1, p2, p3] = corners;
+    let dx1 = f64::from(p1[0] - p2[0]);
+    let dx2 = f64::from(p3[0] - p2[0]);
+    let sx = f64::from(p0[0] - p1[0] + p2[0] - p3[0]);
+    let dy1 = f64::from(p1[1] - p2[1]);
+    let dy2 = f64::from(p3[1] - p2[1]);
+    let sy = f64::from(p0[1] - p1[1] + p2[1] - p3[1]);
+
+    let (a, b, c, d, e, f, g, h) = if sx.abs() < 1e-6 && sy.abs() < 1e-6 {
+        (
+            f64::from(p1[0] - p0[0]),
+            f64::from(p3[0] - p0[0]),
+            f64::from(p0[0]),
+            f64::from(p1[1] - p0[1]),
+            f64::from(p3[1] - p0[1]),
+            f64::from(p0[1]),
+            0.0,
+            0.0,
+        )
+    } else {
+        let denom = dx1 * dy2 - dx2 * dy1;
+        if denom.abs() < 1e-8 {
+            return None;
+        }
+        let g = (sx * dy2 - sy * dx2) / denom;
+        let h = (dx1 * sy - dy1 * sx) / denom;
+        let a = f64::from(p1[0] - p0[0]) + g * f64::from(p1[0]);
+        let b = f64::from(p3[0] - p0[0]) + h * f64::from(p3[0]);
+        let c = f64::from(p0[0]);
+        let d = f64::from(p1[1] - p0[1]) + g * f64::from(p1[1]);
+        let e = f64::from(p3[1] - p0[1]) + h * f64::from(p3[1]);
+        let f = f64::from(p0[1]);
+        (a, b, c, d, e, f, g, h)
+    };
+    if 1.0 + g + h <= 1e-5 {
+        return None;
+    }
+
+    // Invert row-major 3x3 M = [[a, b, c], [d, e, f], [g, h, 1.0]].
+    let c00 = e - f * h;
+    let c01 = f * g - d;
+    let c02 = d * h - e * g;
+    let c10 = c * h - b;
+    let c11 = a - c * g;
+    let c12 = b * g - a * h;
+    let c20 = b * f - c * e;
+    let c21 = c * d - a * f;
+    let c22 = a * e - b * d;
+    let det = a * c00 + b * c01 + c * c02;
+    if det.abs() < 1e-10 {
+        return None;
+    }
+    let inv_det = 1.0 / det;
+    // Column 0 of inv(M), Column 1 of inv(M), Column 2 of inv(M)
+    Some([
+        [(c00 * inv_det) as f32, (c01 * inv_det) as f32, (c02 * inv_det) as f32, 0.0],
+        [(c10 * inv_det) as f32, (c11 * inv_det) as f32, (c12 * inv_det) as f32, 0.0],
+        [(c20 * inv_det) as f32, (c21 * inv_det) as f32, (c22 * inv_det) as f32, 0.0],
+    ])
+}
+
+fn pack_uniforms(
+    aabb: [f32; 4],
+    tex_uv_rect: [f32; 4],
+    cols: [[f32; 4]; 3],
+    bounds: Size,
+    opacity: f32,
+    nearest: bool,
+) -> [u8; 96] {
+    let mut bytes = [0u8; 96];
+    let floats = [
+        aabb[0],
+        aabb[1],
+        aabb[2],
+        aabb[3],
+        tex_uv_rect[0],
+        tex_uv_rect[1],
+        tex_uv_rect[2],
+        tex_uv_rect[3],
+        cols[0][0],
+        cols[0][1],
+        cols[0][2],
+        cols[0][3],
+        cols[1][0],
+        cols[1][1],
+        cols[1][2],
+        cols[1][3],
+        cols[2][0],
+        cols[2][1],
+        cols[2][2],
+        cols[2][3],
+        bounds.width,
+        bounds.height,
+        opacity,
+    ];
+    for (i, val) in floats.iter().enumerate() {
+        bytes[i * 4..i * 4 + 4].copy_from_slice(&val.to_le_bytes());
+    }
+    let nearest_u32: u32 = u32::from(nearest);
+    bytes[92..96].copy_from_slice(&nearest_u32.to_le_bytes());
+    bytes
+}
+
+impl shader::Primitive for TransformQuadPrimitive {
+    type Pipeline = TransformQuadPipeline;
+
+    fn prepare(
+        &self,
+        pipeline: &mut Self::Pipeline,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        bounds: &Rectangle,
+        _viewport: &shader::Viewport,
+    ) {
+        pipeline.active_draw = false;
+        let w = self.quad.width;
+        let h = self.quad.height;
+        let expected = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+        if w == 0 || h == 0 || self.quad.rgba.len() != expected || bounds.width <= 0.0 || bounds.height <= 0.0 {
+            return;
+        }
+        let Some(cols) = unit_square_to_quad_inverse(self.dst_corners_local) else {
+            return;
+        };
+
+        if pipeline.cached_source_id != Some(self.quad.source_id) {
+            let format =
+                if pipeline.is_srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm };
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("transform_quad_source"),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &self.quad.rgba,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(h) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("transform_quad_tex_bg"),
+                layout: &pipeline.texture_bind_group_layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }],
+            });
+            pipeline.cached_source_id = Some(self.quad.source_id);
+            pipeline.cached_texture_bind_group = Some(bg);
+            pipeline._cached_texture = Some(tex);
+        }
+
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for [cx, cy] in self.dst_corners_local {
+            min_x = min_x.min(cx);
+            min_y = min_y.min(cy);
+            max_x = max_x.max(cx);
+            max_y = max_y.max(cy);
+        }
+        let aabb = [
+            (min_x - 2.0).clamp(0.0, bounds.width),
+            (min_y - 2.0).clamp(0.0, bounds.height),
+            (max_x + 2.0).clamp(0.0, bounds.width),
+            (max_y + 2.0).clamp(0.0, bounds.height),
+        ];
+        if aabb[2] <= aabb[0] || aabb[3] <= aabb[1] {
+            return;
+        }
+        let uniform_bytes =
+            pack_uniforms(aabb, self.quad.tex_uv_rect, cols, bounds.size(), self.quad.opacity, self.quad.nearest);
+        queue.write_buffer(&pipeline.uniform_buffer, 0, &uniform_bytes);
+        pipeline.active_draw = true;
+    }
+
+    fn draw(&self, pipeline: &Self::Pipeline, render_pass: &mut wgpu::RenderPass<'_>) -> bool {
+        if pipeline.active_draw
+            && let Some(tex_bg) = &pipeline.cached_texture_bind_group
+        {
+            render_pass.set_pipeline(&pipeline.pipeline);
+            render_pass.set_bind_group(0, &pipeline.uniform_bind_group, &[]);
+            render_pass.set_bind_group(1, tex_bg, &[]);
+            render_pass.draw(0..6, 0..1);
+        }
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use iced::{Point, Size};
 
-    use super::{ImageStage, StageCoordSpace, UvMap};
+    use super::{ImageStage, StageCoordSpace, UvMap, unit_square_to_quad_inverse};
     use iced::Rectangle;
+
+    #[test]
+    fn unit_square_homography_inverts_quad_corners() {
+        let corners = [[20.0, 30.0], [140.0, 45.0], [150.0, 170.0], [10.0, 155.0]];
+        let cols_opt = unit_square_to_quad_inverse(corners);
+        assert!(cols_opt.is_some());
+        if let Some(cols) = cols_opt {
+            let expected_uvs = [[0.0_f32, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+            for (corner, exp) in corners.iter().zip(expected_uvs.iter()) {
+                let qx = cols[0][0] * corner[0] + cols[1][0] * corner[1] + cols[2][0];
+                let qy = cols[0][1] * corner[0] + cols[1][1] * corner[1] + cols[2][1];
+                let qz = cols[0][2] * corner[0] + cols[1][2] * corner[1] + cols[2][2];
+                assert!(qz > 0.0);
+                assert!((qx / qz - exp[0]).abs() < 1e-4);
+                assert!((qy / qz - exp[1]).abs() < 1e-4);
+            }
+        }
+    }
 
     #[test]
     fn uv_round_trips_through_rotation_and_to_doc() {

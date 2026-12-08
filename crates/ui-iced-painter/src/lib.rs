@@ -321,20 +321,21 @@ impl PainterApp {
             None
         };
 
-        let (tile_handles, move_quads, above_quads) = match (self.gpu_cache.as_ref(), self.snapshot.active_doc.as_ref())
-        {
-            (Some(c), Some(doc)) => {
-                let (tiles, mq, aq) = c.active_move_view(doc.width, doc.height);
-                (Some(tiles), mq, aq)
-            }
-            (Some(c), None) => (Some(&c.tile_handles), Vec::new(), Vec::new()),
-            (None, _) => (None, Vec::new(), Vec::new()),
-        };
+        let (tile_handles, move_quads, above_quads, transform_quad) =
+            match (self.gpu_cache.as_ref(), self.snapshot.active_doc.as_ref()) {
+                (Some(c), Some(doc)) => {
+                    let (tiles, mq, aq, tq) = c.active_stage_view(doc.width, doc.height);
+                    (Some(tiles), mq, aq, tq)
+                }
+                (Some(c), None) => (Some(&c.tile_handles), Vec::new(), Vec::new(), None),
+                (None, _) => (None, Vec::new(), Vec::new(), None),
+            };
         let gpu = CanvasGpuView {
             mip_levels: self.gpu_cache.as_ref().and_then(|c| c.mip_levels.as_deref()).map(Vec::as_slice),
             tile_handles,
             move_quads,
             above_quads,
+            transform_quad,
             layer_thumbs: self.gpu_cache.as_ref().map(|c| &c.layer_thumbs),
             channel_thumbs: self.gpu_cache.as_ref().map(|c| &c.channel_thumbs),
             preview_rect_uv,
@@ -1908,8 +1909,93 @@ mod tests {
         }
         assert!(app.snapshot.transform_overlay.is_some());
         let tx_controls = &app.snapshot.options_bar.controls;
-        assert_eq!(tx_controls.iter().filter(|c| matches!(c, OptionControlSpec::Scrubber { .. })).count(), 4);
+        assert_eq!(tx_controls.iter().filter(|c| matches!(c, OptionControlSpec::Scrubber { .. })).count(), 6);
         assert!(!tx_controls.iter().any(|c| matches!(c, OptionControlSpec::Slider { .. })));
+
+        // Verify Move tool rail flyout exposes Move + 5 Transform mode quick actions (En + Vi with zero raw keys).
+        let move_slot =
+            app.snapshot.tool_rail.sections.iter().flat_map(|s| &s.slots).find(|slot| slot.active_item.id == "move");
+        assert!(move_slot.is_some_and(|slot| {
+            slot.group_items.len() == 6
+                && slot.group_items[1..].iter().all(|item| item.is_command_action())
+                && !slot.group_items.iter().any(|item| item.label.starts_with("painter."))
+        }));
+        assert!(!tx_controls.iter().any(|c| match c {
+            OptionControlSpec::Scrubber { label, tooltip, .. } => {
+                label.starts_with("painter.") || tooltip.starts_with("painter.")
+            }
+            OptionControlSpec::IconAction { tooltip, .. } => tooltip.starts_with("painter."),
+            OptionControlSpec::Dropdown { tooltip, options, .. } => {
+                tooltip.starts_with("painter.") || options.iter().any(|(_, l)| l.starts_with("painter."))
+            }
+            _ => false,
+        }));
+    }
+
+    #[test]
+    fn gpu_transform_preview_runs_deferred_during_drag_and_flushes_on_release() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_engine::PainterState;
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 })));
+        app.exec(
+            "stroke.apply",
+            CommandInvocation::new(
+                "painter.stroke.apply",
+                json!({ "points": [{ "x": 40.0, "y": 40.0 }, { "x": 88.0, "y": 88.0 }] }),
+            ),
+        );
+        app.exec("tx.begin", CommandInvocation::new("painter.transform.begin", json!({})));
+        let ov = app.snapshot.transform_overlay;
+        assert!(ov.is_some());
+        let right_handle = ov.map(|o| o.handles_doc[3]).unwrap_or([0.0, 0.0]);
+        let left_handle = ov.map(|o| o.handles_doc[7]).unwrap_or([0.0, 0.0]);
+
+        // Press slightly offset from Right handle (within hit tolerance) -> zero jump on press/drag start.
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [right_handle[0] + 4.0, right_handle[1] + 2.0],
+            stage_pos: Point::new(100.0, 100.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [right_handle[0] + 24.0, right_handle[1] + 2.0],
+            stage_pos: Point::new(120.0, 100.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+
+        // During drag: deferred == true, TransformGpuPreview active, and overlay updated immediately!
+        let is_deferred = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterState>().ok().and_then(|ws| ws.active_transform.as_ref().map(|t| t.deferred)))
+            .unwrap_or(false);
+        assert!(is_deferred);
+        assert!(app.gpu_cache.as_ref().is_some_and(|c| c.transform_preview.is_some()));
+        let dragged_ov = app.snapshot.transform_overlay;
+        assert!(dragged_ov.is_some_and(|o| {
+            (o.handles_doc[3][0] - (right_handle[0] + 20.0)).abs() < 1e-4
+                && (o.handles_doc[7][0] - left_handle[0]).abs() < 1e-4
+        }));
+
+        // Release flushes CPU resample and clears transform_preview.
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [right_handle[0] + 24.0, right_handle[1] + 2.0],
+            stage_pos: Point::new(120.0, 100.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let still_deferred = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterState>().ok().and_then(|ws| ws.active_transform.as_ref().map(|t| t.deferred)))
+            .unwrap_or(true);
+        assert!(!still_deferred);
+        assert!(app.gpu_cache.as_ref().is_some_and(|c| c.transform_preview.is_none()));
     }
 
     #[test]

@@ -39,6 +39,111 @@ impl TransformHandle {
     pub const fn scales_y(self) -> bool {
         matches!(self, Self::TopLeft | Self::Top | Self::TopRight | Self::BottomRight | Self::Bottom | Self::BottomLeft)
     }
+
+    /// Corner index in `[TL, TR, BR, BL]` if this handle is a corner.
+    pub const fn corner_index(self) -> Option<usize> {
+        match self {
+            Self::TopLeft => Some(0),
+            Self::TopRight => Some(1),
+            Self::BottomRight => Some(2),
+            Self::BottomLeft => Some(3),
+            _ => None,
+        }
+    }
+
+    /// Corner index pair `[first, second]` in `[TL, TR, BR, BL]` if this handle is an edge midpoint.
+    pub const fn edge_corners(self) -> Option<[usize; 2]> {
+        match self {
+            Self::Top => Some([0, 1]),
+            Self::Right => Some([1, 2]),
+            Self::Bottom => Some([2, 3]),
+            Self::Left => Some([3, 0]),
+            _ => None,
+        }
+    }
+}
+
+/// Returns the document-space position of `handle` from the current overlay geometry.
+pub fn transform_handle_doc_pos(
+    corners: [[f64; 2]; 4],
+    handles: [[f64; 2]; 8],
+    rotate_pos: [f64; 2],
+    pivot_pos: [f64; 2],
+    handle: TransformHandle,
+) -> Option<[f64; 2]> {
+    match handle {
+        TransformHandle::TopLeft => Some(handles[0]),
+        TransformHandle::Top => Some(handles[1]),
+        TransformHandle::TopRight => Some(handles[2]),
+        TransformHandle::Right => Some(handles[3]),
+        TransformHandle::BottomRight => Some(handles[4]),
+        TransformHandle::Bottom => Some(handles[5]),
+        TransformHandle::BottomLeft => Some(handles[6]),
+        TransformHandle::Left => Some(handles[7]),
+        TransformHandle::Rotate => Some(rotate_pos),
+        TransformHandle::Pivot => Some(pivot_pos),
+        TransformHandle::Body => {
+            let cx = (corners[0][0] + corners[1][0] + corners[2][0] + corners[3][0]) * 0.25;
+            let cy = (corners[0][1] + corners[1][1] + corners[2][1] + corners[3][1]) * 0.25;
+            Some([cx, cy])
+        }
+    }
+}
+
+/// Source-space `[x, y]` of `handle` on axis-aligned `src_bounds = [x0, y0, x1, y1]`.
+pub fn handle_src_pos([x0, y0, x1, y1]: [f64; 4], handle: TransformHandle) -> Option<[f64; 2]> {
+    let xm = (x0 + x1) * 0.5;
+    let ym = (y0 + y1) * 0.5;
+    match handle {
+        TransformHandle::TopLeft => Some([x0, y0]),
+        TransformHandle::Top => Some([xm, y0]),
+        TransformHandle::TopRight => Some([x1, y0]),
+        TransformHandle::Right => Some([x1, ym]),
+        TransformHandle::BottomRight => Some([x1, y1]),
+        TransformHandle::Bottom => Some([xm, y1]),
+        TransformHandle::BottomLeft => Some([x0, y1]),
+        TransformHandle::Left => Some([x0, ym]),
+        _ => None,
+    }
+}
+
+/// Opposite corner/edge anchor in source space `[x, y]` on `src_bounds = [x0, y0, x1, y1]`.
+pub fn opposite_handle_src_pos([x0, y0, x1, y1]: [f64; 4], handle: TransformHandle) -> Option<[f64; 2]> {
+    let xm = (x0 + x1) * 0.5;
+    let ym = (y0 + y1) * 0.5;
+    match handle {
+        TransformHandle::TopLeft => Some([x1, y1]),
+        TransformHandle::Top => Some([xm, y1]),
+        TransformHandle::TopRight => Some([x0, y1]),
+        TransformHandle::Right => Some([x0, ym]),
+        TransformHandle::BottomRight => Some([x0, y0]),
+        TransformHandle::Bottom => Some([xm, y0]),
+        TransformHandle::BottomLeft => Some([x1, y0]),
+        TransformHandle::Left => Some([x1, ym]),
+        _ => None,
+    }
+}
+
+/// Returns `+1` (CCW), `-1` (CW) if `corners` (`[TL, TR, BR, BL]`) form a strictly convex non-degenerate quad,
+/// or `0` if collapsed, concave, or self-intersecting (matching Patchy's `convex_quad_winding`).
+pub fn convex_quad_winding(corners: [[f64; 2]; 4]) -> i8 {
+    let mut sign: i8 = 0;
+    for i in 0..4 {
+        let a = corners[i];
+        let b = corners[(i + 1) % 4];
+        let c = corners[(i + 2) % 4];
+        let cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+        if cross.abs() <= 1e-4 {
+            return 0;
+        }
+        let s: i8 = if cross > 0.0 { 1 } else { -1 };
+        if sign == 0 {
+            sign = s;
+        } else if sign != s {
+            return 0;
+        }
+    }
+    sign
 }
 
 /// Pure normalized-UV overlay geometry for rendering a Free Transform bounding box.
@@ -122,7 +227,10 @@ fn point_in_quad(p: [f64; 2], q: [[f64; 2]; 4]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{TransformHandle, hit_test_transform_handle};
+    use super::{
+        TransformHandle, convex_quad_winding, handle_src_pos, hit_test_transform_handle, opposite_handle_src_pos,
+        transform_handle_doc_pos,
+    };
 
     #[test]
     fn hit_test_detects_pivot_rotate_handles_and_body() {
@@ -157,5 +265,30 @@ mod tests {
             Some(TransformHandle::Body)
         );
         assert_eq!(hit_test_transform_handle(corners, handles, rotate, pivot, [200.0, 200.0], 8.0), None);
+        assert_eq!(
+            transform_handle_doc_pos(corners, handles, rotate, pivot, TransformHandle::Right),
+            Some([110.0, 70.0])
+        );
+    }
+
+    #[test]
+    fn convex_quad_winding_accepts_convex_and_rejects_concave_or_crossed() {
+        assert_eq!(convex_quad_winding([[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]]), 1);
+        assert_eq!(convex_quad_winding([[100.0, 0.0], [0.0, 0.0], [0.0, 100.0], [100.0, 100.0]]), -1);
+        // Bowtie / self-intersecting
+        assert_eq!(convex_quad_winding([[0.0, 0.0], [100.0, 100.0], [100.0, 0.0], [0.0, 100.0]]), 0);
+        // Concave dart
+        assert_eq!(convex_quad_winding([[0.0, 0.0], [100.0, 0.0], [30.0, 30.0], [0.0, 100.0]]), 0);
+        // Collapsed line
+        assert_eq!(convex_quad_winding([[0.0, 0.0], [100.0, 0.0], [100.0, 0.0], [0.0, 0.0]]), 0);
+    }
+
+    #[test]
+    fn opposite_anchors_match_opposite_sides() {
+        let b = [10.0, 20.0, 110.0, 220.0];
+        assert_eq!(handle_src_pos(b, TransformHandle::TopLeft), Some([10.0, 20.0]));
+        assert_eq!(opposite_handle_src_pos(b, TransformHandle::TopLeft), Some([110.0, 220.0]));
+        assert_eq!(handle_src_pos(b, TransformHandle::Right), Some([110.0, 120.0]));
+        assert_eq!(opposite_handle_src_pos(b, TransformHandle::Right), Some([10.0, 120.0]));
     }
 }

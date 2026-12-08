@@ -442,44 +442,8 @@ impl PainterSnapshot {
         let transform_overlay = if doc_visible {
             match (active_doc.as_ref(), ws.active_transform.as_ref()) {
                 (Some(d), Some(sess)) if sess.doc_id == d.id => {
-                    let dw = f64::from(d.width.max(1));
-                    let dh = f64::from(d.height.max(1));
                     let zoom = d.zoom_override.unwrap_or(1.0).max(0.1);
-                    let rot_offset = (24.0 / f64::from(zoom)).clamp(12.0, 96.0);
-                    let corners_doc = sess.transformed_corners();
-                    let handles_doc = sess.transformed_handles();
-                    let rotate_doc = sess.rotation_handle_pos(rot_offset);
-                    let pivot_doc = sess.params.pivot_world();
-                    let to_uv = |p: [f64; 2]| [(p[0] / dw) as f32, (p[1] / dh) as f32];
-                    let overlay_uv = TransformOverlaySpec {
-                        corners_uv: [
-                            to_uv(corners_doc[0]),
-                            to_uv(corners_doc[1]),
-                            to_uv(corners_doc[2]),
-                            to_uv(corners_doc[3]),
-                        ],
-                        handles_uv: [
-                            to_uv(handles_doc[0]),
-                            to_uv(handles_doc[1]),
-                            to_uv(handles_doc[2]),
-                            to_uv(handles_doc[3]),
-                            to_uv(handles_doc[4]),
-                            to_uv(handles_doc[5]),
-                            to_uv(handles_doc[6]),
-                            to_uv(handles_doc[7]),
-                        ],
-                        rotate_handle_uv: to_uv(rotate_doc),
-                        pivot_uv: to_uv(pivot_doc),
-                    };
-                    Some(TransformOverlaySnapshot {
-                        src_bounds: sess.src_bounds,
-                        corners_doc,
-                        handles_doc,
-                        rotate_doc,
-                        pivot_doc,
-                        params: sess.params,
-                        overlay_uv,
-                    })
+                    Some(build_transform_overlay_snapshot(sess, d.width, d.height, zoom))
                 }
                 _ => None,
             }
@@ -848,5 +812,36 @@ impl PainterSnapshot {
         let zoom = doc.zoom_override.unwrap_or(self.fit_zoom_hint).max(0.05);
         let rotation_offset = (24.0 / zoom).clamp(12.0, 96.0) / doc.height.max(1) as f32;
         Some(TransformOverlaySpec::from_rect(bounds, rotation_offset))
+    }
+}
+
+pub(crate) fn build_transform_overlay_snapshot(
+    sess: &photon_cz_engine::ActiveTransformSession,
+    doc_width: u32,
+    doc_height: u32,
+    zoom: f32,
+) -> TransformOverlaySnapshot {
+    let dw = f64::from(doc_width.max(1));
+    let dh = f64::from(doc_height.max(1));
+    let rot_offset = (24.0 / f64::from(zoom.max(0.1))).clamp(12.0, 96.0);
+    let corners_doc = sess.transformed_corners();
+    let handles_doc = sess.transformed_handles();
+    let rotate_doc = sess.rotation_handle_pos(rot_offset);
+    let pivot_doc = sess.params.pivot_world();
+    let to_uv = |p: [f64; 2]| [(p[0] / dw) as f32, (p[1] / dh) as f32];
+    let overlay_uv = TransformOverlaySpec {
+        corners_uv: corners_doc.map(to_uv),
+        handles_uv: handles_doc.map(to_uv),
+        rotate_handle_uv: to_uv(rotate_doc),
+        pivot_uv: to_uv(pivot_doc),
+    };
+    TransformOverlaySnapshot {
+        src_bounds: sess.src_bounds,
+        corners_doc,
+        handles_doc,
+        rotate_doc,
+        pivot_doc,
+        params: sess.params,
+        overlay_uv,
     }
 }
