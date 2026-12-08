@@ -80,6 +80,11 @@ pub struct PainterSnapshot {
     pub marquee_ratio: [f64; 2],
     pub marquee_size: [f64; 2],
     pub wand_mode: photon_cz_engine::WandToolMode,
+    pub object_finder: bool,
+    pub object_lasso: bool,
+    pub object_show_all: bool,
+    pub selection_tint: Option<photon_cz_ui_iced_kit::image_stage::SparseMaskOverlay>,
+    pub object_tint: Option<photon_cz_ui_iced_kit::image_stage::SparseMaskOverlay>,
     pub show_selection_edges: bool,
     pub marquee_mode: MarqueeMode,
     pub lasso_mode: LassoMode,
@@ -153,6 +158,11 @@ impl Default for PainterSnapshot {
             marquee_ratio: [1.0; 2],
             marquee_size: [64.0; 2],
             wand_mode: Default::default(),
+            object_finder: true,
+            object_lasso: false,
+            object_show_all: false,
+            selection_tint: None,
+            object_tint: None,
             show_selection_edges: true,
             marquee_mode: MarqueeMode::Rect,
             lasso_mode: LassoMode::Freehand,
@@ -398,6 +408,9 @@ impl PainterSnapshot {
                 show_selection_edges: ws.show_selection_edges,
                 selection_op: ws.selection_op,
                 selection_anti_alias: ws.selection_anti_alias,
+                object_finder: ws.object_finder,
+                object_show_all: ws.object_show_all,
+                object_lasso: ws.object_lasso,
                 marquee_style: ws.marquee_style,
                 snap_enabled: ws.snap_enabled,
                 view_mirror_h: doc_visible && active_doc.as_ref().is_some_and(|d| d.view_mirror_h),
@@ -652,6 +665,11 @@ impl PainterSnapshot {
             marquee_ratio: [f64::from(ws.marquee_ratio_w), f64::from(ws.marquee_ratio_h)],
             marquee_size: [f64::from(ws.marquee_fixed_w), f64::from(ws.marquee_fixed_h)],
             wand_mode: ws.wand_mode,
+            object_finder: ws.object_finder,
+            object_lasso: ws.object_lasso,
+            object_show_all: ws.object_show_all,
+            selection_tint: None,
+            object_tint: None,
             show_selection_edges: ws.show_selection_edges,
             marquee_mode: ws.marquee_mode,
             lasso_mode: ws.lasso_mode,
@@ -842,6 +860,7 @@ fn build_brush_cursor_spec(ws: &PainterState, doc_visible: bool, has_transform: 
     }
     let is_paint = matches!(ws.active_tool, PainterTool::Brush | PainterTool::Eraser);
     let is_brush_like = is_paint
+        || ws.active_tool == PainterTool::SelectionBrush
         || matches!(
             ws.active_tool,
             PainterTool::CloneStamp | PainterTool::SpotHealing | PainterTool::Blur | PainterTool::Dodge

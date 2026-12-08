@@ -54,12 +54,33 @@ fn build_tool_slot(
             ToolSlotSpec { active: ws.active_tool == t, active_item: items[idx].clone(), group_items: items }
         }
         PainterTool::QuickSelect => {
+            use photon_cz_engine::WandToolMode;
             let items = vec![
                 tool_item("quick_select", Some("quick_select"), IconId::Brush, tr("painter.tool.quick_select"), "W"),
                 tool_item("quick_select", Some("magic_wand"), IconId::Wand, tr("painter.tool.magic_wand"), "W"),
+                tool_item(
+                    "quick_select",
+                    Some("object_selection"),
+                    IconId::Marquee,
+                    tr("painter.tool.object_selection"),
+                    "W",
+                ),
+                tool_item("selection_brush", None, IconId::Brush, tr("painter.tool.selection_brush"), ""),
             ];
-            let idx = usize::from(ws.wand_mode == photon_cz_engine::WandToolMode::MagicWand);
-            ToolSlotSpec { active: ws.active_tool == t, active_item: items[idx].clone(), group_items: items }
+            let idx = if ws.active_tool == PainterTool::SelectionBrush {
+                3
+            } else {
+                match ws.wand_mode {
+                    WandToolMode::QuickSelect => 0,
+                    WandToolMode::MagicWand => 1,
+                    WandToolMode::ObjectSelection => 2,
+                }
+            };
+            ToolSlotSpec {
+                active: matches!(ws.active_tool, PainterTool::QuickSelect | PainterTool::SelectionBrush),
+                active_item: items[idx].clone(),
+                group_items: items,
+            }
         }
         PainterTool::Blur => {
             let items = vec![

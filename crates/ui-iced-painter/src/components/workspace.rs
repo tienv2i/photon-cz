@@ -192,13 +192,20 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let handle_clone = handle.clone();
             let doc_owned = doc.clone();
             let sel_outline = snap.show_selection_edges.then(|| snap.selection_outline.clone()).flatten();
-            let sel_edges_uv = if snap.show_selection_edges && snap.quick_mask_tiles.is_none() {
+            let sel_edges_uv = if snap.show_selection_edges
+                && snap.quick_mask_tiles.is_none()
+                && snap.active_tool != PainterTool::SelectionBrush
+            {
                 snap.selection_edges_uv.clone()
             } else {
                 Default::default()
             };
             let quick_mask_overlay = snap.color_range_overlay.clone();
-            let quick_mask_tiles = snap.quick_mask_tiles.clone();
+            let quick_mask_tiles = snap
+                .selection_tint
+                .clone()
+                .or_else(|| snap.object_tint.clone())
+                .or_else(|| snap.quick_mask_tiles.clone());
             let clone_source_uv = snap.clone_source_uv;
             let transform_box = snap.transform_overlay.map(|t| t.overlay_uv).or_else(|| snap.move_transform_controls());
             let warp_overlay = snap.warp_overlay.clone();
@@ -459,6 +466,7 @@ fn cursor_interaction(tool: PainterTool) -> mouse::Interaction {
         | PainterTool::MarqueeRect
         | PainterTool::Lasso
         | PainterTool::QuickSelect
+        | PainterTool::SelectionBrush
         | PainterTool::Crop
         | PainterTool::Pen
         | PainterTool::Shape => mouse::Interaction::Crosshair,

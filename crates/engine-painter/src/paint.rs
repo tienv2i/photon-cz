@@ -17,7 +17,7 @@ use crate::surface::{TILE_BYTES, TILE_SIZE, TiledSurface};
 use crate::symmetry::{SymmetryMode, transform_dab};
 use crate::tools::PainterTool;
 
-const COV_TILE: i32 = 64;
+pub(crate) const COV_TILE: i32 = 64;
 const COV_LEN: usize = (COV_TILE * COV_TILE) as usize;
 const SUBPIXEL: [f32; 4] = [-0.375, -0.125, 0.125, 0.375];
 pub const DEFAULT_BRUSH_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -645,6 +645,10 @@ impl ActiveStrokeSession {
     /// Reads accumulated stroke coverage `[0.0, 1.0]` at document pixel `(x, y)`.
     pub fn coverage_at(&self, x: i32, y: i32) -> f32 {
         self.coverage.get(x, y)
+    }
+
+    pub(crate) fn coverage_tile(&self, coord: (i32, i32)) -> Option<&[f32]> {
+        self.coverage.tiles.get(&coord).map(Vec::as_slice)
     }
 
     /// Stamps `points` (filtered by [`StrokeStabilizer`]) into coverage buffer and composites only touched tiles onto `target`.

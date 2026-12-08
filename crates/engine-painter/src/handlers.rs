@@ -655,7 +655,8 @@ fn cycle_selection_mode(ws: &mut PainterState, tool: PainterTool) {
         PainterTool::QuickSelect => {
             ws.wand_mode = match ws.wand_mode {
                 WandToolMode::QuickSelect => WandToolMode::MagicWand,
-                WandToolMode::MagicWand => WandToolMode::QuickSelect,
+                WandToolMode::MagicWand => WandToolMode::ObjectSelection,
+                WandToolMode::ObjectSelection => WandToolMode::QuickSelect,
             };
         }
         _ => {}

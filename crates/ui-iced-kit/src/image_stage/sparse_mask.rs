@@ -9,6 +9,7 @@ use super::{ImageRenderer, UvMap, draw_rotated_image};
 #[derive(Debug, Clone)]
 pub struct SparseMaskOverlay {
     tile_size: u32,
+    rgb: [u8; 3],
     default_alpha: u8,
     uniform: BTreeMap<u8, Handle>,
     pub tiles: BTreeMap<(i32, i32), Option<Handle>>,
@@ -16,10 +17,15 @@ pub struct SparseMaskOverlay {
 
 impl SparseMaskOverlay {
     pub fn new(tile_size: u32, default_masked: bool) -> Self {
-        let default_alpha = if default_masked { 128 } else { 0 };
+        Self::with_color(tile_size, [255, 0, 0], if default_masked { 128 } else { 0 })
+    }
+
+    pub fn with_color(tile_size: u32, rgb: [u8; 3], default_alpha: u8) -> Self {
         let mut uniform = BTreeMap::new();
-        uniform.insert(128, Handle::from_rgba(1, 1, vec![255, 0, 0, 128]));
-        Self { tile_size: tile_size.max(1), default_alpha, uniform, tiles: BTreeMap::new() }
+        if default_alpha != 0 {
+            uniform.insert(default_alpha, Handle::from_rgba(1, 1, vec![rgb[0], rgb[1], rgb[2], default_alpha]));
+        }
+        Self { tile_size: tile_size.max(1), rgb, default_alpha, uniform, tiles: BTreeMap::new() }
     }
 
     pub fn set_uniform(&mut self, coord: (i32, i32), alpha: u8) {
@@ -28,7 +34,10 @@ impl SparseMaskOverlay {
         } else if alpha == 0 {
             self.tiles.insert(coord, None);
         } else {
-            let handle = self.uniform.entry(alpha).or_insert_with(|| Handle::from_rgba(1, 1, vec![255, 0, 0, alpha]));
+            let handle = self
+                .uniform
+                .entry(alpha)
+                .or_insert_with(|| Handle::from_rgba(1, 1, vec![self.rgb[0], self.rgb[1], self.rgb[2], alpha]));
             self.tiles.insert(coord, Some(handle.clone()));
         }
     }

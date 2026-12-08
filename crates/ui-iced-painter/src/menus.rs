@@ -47,6 +47,9 @@ pub struct MenuEnableFlags {
     pub show_selection_edges: bool,
     pub selection_op: photon_cz_engine::SelectOp,
     pub selection_anti_alias: bool,
+    pub object_finder: bool,
+    pub object_show_all: bool,
+    pub object_lasso: bool,
     pub marquee_style: photon_cz_engine::MarqueeStyle,
     pub snap_enabled: bool,
     pub view_mirror_h: bool,
@@ -1061,6 +1064,8 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                             ("lasso", "magnetic", "painter.tool.lasso_magnetic", "Shift+L"),
                             ("quick_select", "quick_select", "painter.tool.quick_select", "W"),
                             ("quick_select", "magic_wand", "painter.tool.magic_wand", "Shift+W"),
+                            ("quick_select", "object_selection", "painter.tool.object_selection", "Shift+W"),
+                            ("selection_brush", "", "painter.tool.selection_brush", ""),
                         ]
                         .into_iter()
                         .map(|(tool, sub, key, shortcut)| {
@@ -1100,6 +1105,45 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         json!({}),
                         has_doc && flags.has_selection,
                     ),
+                    act("select.subject", "painter.select.subject", "", "painter.select.subject", json!({}), has_doc),
+                    MenuBarModel::check(
+                        "select.object_finder",
+                        tr("painter.select.object_finder"),
+                        "",
+                        "painter.select.options.set",
+                        json!({ "object_finder": !flags.object_finder }),
+                        has_doc,
+                        flags.object_finder,
+                    ),
+                    MenuBarModel::check(
+                        "select.object_all",
+                        tr("painter.select.object_all"),
+                        "N",
+                        "painter.select.options.set",
+                        json!({ "object_show_all": !flags.object_show_all }),
+                        has_doc,
+                        flags.object_show_all,
+                    ),
+                    MenuBarModel::check(
+                        "select.object_lasso",
+                        tr("painter.select.object_lasso"),
+                        "",
+                        "painter.select.options.set",
+                        json!({ "object_lasso": !flags.object_lasso }),
+                        has_doc,
+                        flags.object_lasso,
+                    ),
+                    MenuNode::Submenu {
+                        id: "select.tint".to_string(),
+                        label: tr("painter.select.tint"),
+                        enabled: has_doc,
+                        children: photon_cz_engine::painter::SELECTION_TINT_PRESETS
+                            .into_iter()
+                            .map(|(id, _, key)| {
+                                act(key, key, "", "painter.select.options.set", json!({ "tint_preset": id }), has_doc)
+                            })
+                            .collect(),
+                    },
                     act(
                         "select.color_range",
                         "painter.menu.select.color_range",

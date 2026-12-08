@@ -59,6 +59,15 @@ impl PainterApp {
                 let Some(&[x, y]) = pts.first() else { return };
                 CommandInvocation::new("painter.select.magic_wand", json!({ "x": x, "y": y, "op": op }))
             }
+            WandToolMode::ObjectSelection => {
+                let Some(&[x, y]) = pts.first() else { return };
+                let args = if pts.len() >= 3 {
+                    json!({ "mode": "lasso", "points": pts, "op": op })
+                } else {
+                    json!({ "mode": "point", "x": x, "y": y, "op": op })
+                };
+                CommandInvocation::new("painter.select.object", args)
+            }
             WandToolMode::QuickSelect => CommandInvocation::new(
                 "painter.select.quick",
                 json!({ "points": pts, "size": self.snapshot.brush_cursor.map_or(30.0, |cursor| cursor.diameter_px), "op": op }),
@@ -118,6 +127,8 @@ mod tests {
         assert_eq!(app.snapshot.lasso_mode, photon_cz_engine::LassoMode::Polygonal);
         let _ = app.handle_key_shortcut(keyboard::Key::Character("w".into()), keyboard::Modifiers::SHIFT);
         assert_eq!(app.snapshot.wand_mode, photon_cz_engine::WandToolMode::MagicWand);
+        let _ = app.handle_key_shortcut(keyboard::Key::Character("w".into()), keyboard::Modifiers::SHIFT);
+        assert_eq!(app.snapshot.wand_mode, photon_cz_engine::WandToolMode::ObjectSelection);
         let _ = app.handle_key_shortcut(keyboard::Key::Character("w".into()), keyboard::Modifiers::SHIFT);
         assert_eq!(app.snapshot.wand_mode, photon_cz_engine::WandToolMode::QuickSelect);
         let _ = app.handle_key_shortcut(keyboard::Key::Character("h".into()), keyboard::Modifiers::CTRL);

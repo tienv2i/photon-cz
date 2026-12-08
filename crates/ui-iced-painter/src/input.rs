@@ -12,6 +12,7 @@ use crate::components::workspace::PainterMsg;
 
 pub(crate) mod magnetic;
 mod move_input;
+mod object;
 mod transform_input;
 
 pub(crate) use transform_input::TransformDragState;
@@ -51,6 +52,7 @@ fn is_brush_resize_tool(tool: PainterTool) -> bool {
             | PainterTool::Blur
             | PainterTool::Dodge
             | PainterTool::QuickSelect
+            | PainterTool::SelectionBrush
     )
 }
 
@@ -99,9 +101,9 @@ impl PainterApp {
                     && self.last_doc_pointer != Some(ev.doc_pos)
                     && (self.move_start_doc_pos.is_some()
                         || self.transform_drag.is_some()
-                        || self
-                            .drag_box
-                            .is_some_and(|(tool, _, _)| matches!(tool, PainterTool::Move | PainterTool::MarqueeRect))
+                        || self.drag_box.is_some_and(|(tool, _, _)| {
+                            matches!(tool, PainterTool::Move | PainterTool::MarqueeRect | PainterTool::QuickSelect)
+                        })
                         || !self.quick_select_pts.is_empty()
                         || (!self.lasso_pts.is_empty() && self.snapshot.lasso_mode == LassoMode::Freehand))
                 {
@@ -195,7 +197,12 @@ impl PainterApp {
         if self.try_press_transform_overlay(&ev) {
             return Task::none();
         }
-        if krita && self.modifiers.shift() && !self.modifiers.alt() && is_brush_resize_tool(self.snapshot.active_tool) {
+        if krita
+            && self.modifiers.shift()
+            && !self.modifiers.alt()
+            && !matches!(self.snapshot.active_tool, PainterTool::QuickSelect | PainterTool::SelectionBrush)
+            && is_brush_resize_tool(self.snapshot.active_tool)
+        {
             self.begin_brush_resize(ev.stage_pos, self.modifiers.command());
             return Task::none();
         }
@@ -345,32 +352,20 @@ impl PainterApp {
                     ),
                 );
             }
-            PainterTool::Lasso if self.snapshot.lasso_mode == LassoMode::Magnetic => {
-                self.magnetic_anchor(ev.doc_pos);
+            PainterTool::Lasso => self.begin_lasso(ev.doc_pos),
+            PainterTool::SelectionBrush => {
+                self.painting = true;
+                self.last_stroke_doc_pos = Some(ev.doc_pos);
+                let op = self.selection_gesture_op().id();
+                self.exec_stroke_move(
+                    "canvas.selection_brush.begin",
+                    CommandInvocation::new(
+                        "painter.stroke.begin",
+                        serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1], "op": op }),
+                    ),
+                );
             }
-            PainterTool::Lasso => {
-                if self.lasso_pts.is_empty()
-                    && !self.modifiers.shift()
-                    && !self.modifiers.alt()
-                    && self.snapshot.selection_op == photon_cz_engine::SelectOp::Replace
-                    && self.point_inside_selection(ev.doc_pos)
-                {
-                    self.selection_outline_start_doc_pos = Some(ev.doc_pos);
-                } else if self.snapshot.lasso_mode == LassoMode::Polygonal {
-                    let close_snap = self.lasso_pts.first().filter(|&&[fx, fy]| {
-                        self.lasso_pts.len() >= 3 && (ev.doc_pos[0] - fx).hypot(ev.doc_pos[1] - fy) <= 10.0
-                    });
-                    if close_snap.is_some() {
-                        let pts = std::mem::take(&mut self.lasso_pts);
-                        self.exec("canvas.lasso", self.lasso_invocation(pts));
-                    } else {
-                        self.lasso_pts.push(ev.doc_pos);
-                    }
-                } else {
-                    self.lasso_pts.clear();
-                    self.lasso_pts.push(ev.doc_pos);
-                }
-            }
+            PainterTool::QuickSelect if self.object_tool_active() => self.begin_object_selection(ev.doc_pos),
             PainterTool::QuickSelect => {
                 self.quick_select_pts.clear();
                 self.quick_select_pts.push(ev.doc_pos);
@@ -560,7 +555,7 @@ impl PainterApp {
                 self.lasso_pts.push(ev.doc_pos);
             }
         } else if !self.quick_select_pts.is_empty()
-            && self.snapshot.wand_mode == photon_cz_engine::WandToolMode::QuickSelect
+            && self.snapshot.wand_mode != photon_cz_engine::WandToolMode::MagicWand
         {
             let push = self
                 .quick_select_pts
@@ -578,7 +573,40 @@ impl PainterApp {
                 ),
             );
         }
+        if self.object_tool_active() && self.drag_box.is_none() && self.quick_select_pts.is_empty() {
+            self.queue_object_hover(ev.doc_pos);
+        }
         Task::none()
+    }
+
+    fn begin_lasso(&mut self, doc_pos: [f64; 2]) {
+        if self.snapshot.lasso_mode == LassoMode::Magnetic {
+            self.magnetic_anchor(doc_pos);
+            return;
+        }
+
+        if self.lasso_pts.is_empty()
+            && !self.modifiers.shift()
+            && !self.modifiers.alt()
+            && self.snapshot.selection_op == photon_cz_engine::SelectOp::Replace
+            && self.point_inside_selection(doc_pos)
+        {
+            self.selection_outline_start_doc_pos = Some(doc_pos);
+        } else if self.snapshot.lasso_mode == LassoMode::Polygonal {
+            let close_snap = self
+                .lasso_pts
+                .first()
+                .filter(|&&[fx, fy]| self.lasso_pts.len() >= 3 && (doc_pos[0] - fx).hypot(doc_pos[1] - fy) <= 10.0);
+            if close_snap.is_some() {
+                let pts = std::mem::take(&mut self.lasso_pts);
+                self.exec("canvas.lasso", self.lasso_invocation(pts));
+            } else {
+                self.lasso_pts.push(doc_pos);
+            }
+        } else {
+            self.lasso_pts.clear();
+            self.lasso_pts.push(doc_pos);
+        }
     }
 
     pub(crate) fn on_stage_release(&mut self, btn: mouse::Button) -> Task<PainterMsg> {
@@ -629,6 +657,10 @@ impl PainterApp {
         if btn == mouse::Button::Left
             && let Some((tool, a, b)) = self.drag_box.take()
         {
+            if tool == PainterTool::QuickSelect && self.object_tool_active() {
+                self.finish_object_rect(a, b);
+                return Task::none();
+            }
             let (a, b) = if tool == PainterTool::MarqueeRect {
                 constrain_marquee_box(&self.snapshot, a, b, self.modifiers)
             } else {

@@ -32,9 +32,10 @@ fn record_dirty(ws: &mut PainterState, doc_id: u64, revision: u64, dirty: PixelR
 }
 
 fn parse_point_value(v: &Value, cmd: &str) -> Result<StrokePoint> {
-    let x = v.get("x").and_then(Value::as_f64).ok_or_else(|| invalid(cmd, "missing numeric `x`"))?;
-    let y = v.get("y").and_then(Value::as_f64).ok_or_else(|| invalid(cmd, "missing numeric `y`"))?;
-    let pressure_val = v.get("pressure").and_then(Value::as_f64);
+    let coord = |key, index| v.get(key).or_else(|| v.get(index)).and_then(Value::as_f64);
+    let x = coord("x", 0).ok_or_else(|| invalid(cmd, "missing numeric `x`"))?;
+    let y = coord("y", 1).ok_or_else(|| invalid(cmd, "missing numeric `y`"))?;
+    let pressure_val = coord("pressure", 2);
     Ok(StrokePoint {
         x,
         y,
@@ -43,7 +44,7 @@ fn parse_point_value(v: &Value, cmd: &str) -> Result<StrokePoint> {
     })
 }
 
-fn parse_points_arg(args: &Value, cmd: &str) -> Result<Vec<StrokePoint>> {
+pub(crate) fn parse_points_arg(args: &Value, cmd: &str) -> Result<Vec<StrokePoint>> {
     if let Some(arr) = args.get("points").and_then(Value::as_array) {
         let mut pts = Vec::with_capacity(arr.len());
         for item in arr {
@@ -143,12 +144,22 @@ fn is_quick_mask_brush(ws: &PainterState, args: &Value) -> bool {
     matches!(ws.active_tool, PainterTool::Brush | PainterTool::Eraser)
 }
 
+fn selection_brush_selected(session: &Session, args: &Value) -> Result<bool> {
+    let ws = session.slot::<PainterState>()?;
+    let explicit = args.get("tool").and_then(Value::as_str).and_then(PainterTool::from_id);
+    Ok(explicit.unwrap_or(ws.active_tool) == PainterTool::SelectionBrush)
+}
+
 pub fn handle_stroke_begin(session: &mut Session, args: &Value) -> Result<Value> {
     let pt = parse_point_value(args, "painter.stroke.begin")?;
 
     // Restore any orphaned mid-stroke state cleanly before starting a new stroke.
     cancel_orphaned_stroke(session);
 
+    if selection_brush_selected(session, args)? {
+        let (params, subtract) = crate::selection_brush::brush_config(session.slot_mut::<PainterState>()?, args);
+        return crate::selection_brush::begin(session, pt, params, subtract);
+    }
     let (params, tool, quick_mask) = {
         let ws = session.slot_mut::<PainterState>()?;
         let p = resolve_brush_params(ws, args);
@@ -200,6 +211,9 @@ pub fn handle_stroke_begin(session: &mut Session, args: &Value) -> Result<Value>
 
 pub fn handle_stroke_move(session: &mut Session, args: &Value) -> Result<Value> {
     let pts = parse_points_arg(args, "painter.stroke.move")?;
+    if session.slot::<PainterState>()?.active_selection_brush.is_some() {
+        return crate::selection_brush::push(session, &pts);
+    }
     if session.slot::<PainterState>()?.active_mask_stroke.is_some() {
         return crate::quick_mask::push(session, &pts);
     }
@@ -244,6 +258,9 @@ pub fn handle_stroke_move(session: &mut Session, args: &Value) -> Result<Value> 
 }
 
 pub fn handle_stroke_end(session: &mut Session, _args: &Value) -> Result<Value> {
+    if let Some(stroke) = session.slot_mut::<PainterState>()?.active_selection_brush.take() {
+        return crate::selection_brush::end(session, stroke);
+    }
     if let Some(mask_stroke) = session.slot_mut::<PainterState>()?.active_mask_stroke.take() {
         return Ok(crate::quick_mask::end(session, mask_stroke));
     }
@@ -284,7 +301,7 @@ pub fn handle_stroke_cancel(session: &mut Session, _args: &Value) -> Result<Valu
 }
 
 fn cancel_orphaned_stroke(session: &mut Session) -> bool {
-    if crate::quick_mask::cancel(session) {
+    if crate::selection_brush::cancel(session) || crate::quick_mask::cancel(session) {
         return true;
     }
     if crate::mask_handlers::cancel_layer_mask_stroke(session) {
@@ -322,6 +339,10 @@ pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value>
     let pts = parse_points_arg(args, "painter.stroke.apply")?;
     if pts.is_empty() {
         return Err(invalid("painter.stroke.apply", "`points` must contain at least one point"));
+    }
+    if selection_brush_selected(session, args)? {
+        let (params, subtract) = crate::selection_brush::brush_config(session.slot_mut::<PainterState>()?, args);
+        return crate::selection_brush::apply_all(session, &pts, params, subtract);
     }
     let (params, tool, quick_mask) = {
         let ws = session.slot_mut::<PainterState>()?;

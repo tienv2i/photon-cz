@@ -1,0 +1,15 @@
+pub const SELECTION_TINT_PRESETS: [(&str, [u8; 3], &str); 13] = [
+    ("pink", [245, 67, 128], "painter.select.tint.pink"),
+    ("red", [235, 47, 58], "painter.select.tint.red"),
+    ("orange", [241, 112, 44], "painter.select.tint.orange"),
+    ("yellow", [244, 208, 55], "painter.select.tint.yellow"),
+    ("lime", [151, 208, 55], "painter.select.tint.lime"),
+    ("green", [54, 171, 90], "painter.select.tint.green"),
+    ("teal", [29, 175, 151], "painter.select.tint.teal"),
+    ("cyan", [47, 188, 232], "painter.select.tint.cyan"),
+    ("blue", [55, 108, 242], "painter.select.tint.blue"),
+    ("purple", [133, 78, 239], "painter.select.tint.purple"),
+    ("magenta", [208, 58, 232], "painter.select.tint.magenta"),
+    ("white", [255, 255, 255], "painter.select.tint.white"),
+    ("black", [0, 0, 0], "painter.select.tint.black"),
+];

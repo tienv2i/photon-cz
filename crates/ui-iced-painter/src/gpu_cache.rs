@@ -23,6 +23,8 @@ use crate::snapshot::{PainterSnapshot, build_transform_overlay_snapshot, build_w
 
 mod lod;
 mod quick_mask;
+mod tint;
+pub(crate) use tint::object_tint;
 #[cfg(test)]
 mod tests;
 use photon_cz_ui_iced_kit::image_stage::SparseMaskOverlay;
@@ -73,6 +75,7 @@ pub(crate) struct CachedGpuDocument {
     pub(crate) selection_edges_uv: Arc<SelectionEdges>,
     pub(crate) quick_mask_active: bool,
     pub(crate) quick_mask_tiles: Option<SparseMaskOverlay>,
+    selection_tint: Option<tint::CachedSelectionTint>,
     pixel_revision: u64,
     pub(crate) channel_mask: ChannelMask,
     pub(crate) alpha_display_sig: u64,
@@ -180,6 +183,13 @@ pub(crate) fn sync_snapshot_with_cache(
             c.quick_mask_tiles = quick_mask_active.then(|| quick_mask::build(doc));
         }
         if let Some(c) = gpu_cache.as_mut() {
+            if c.selection_tint.is_some()
+                && ws_state.is_none_or(|ws| ws.active_tool != photon_cz_engine::PainterTool::SelectionBrush)
+            {
+                (c.selection_outline, c.selection_edges_uv) = selection_preview(doc);
+            }
+            tint::sync(c, doc, ws_state, ws_dirty);
+            snap.selection_tint = c.selection_tint.as_ref().map(|tint| tint.overlay.clone());
             if c.thumbs_dirty {
                 update_thumbs(c, doc);
             }
@@ -366,6 +376,17 @@ pub(crate) fn sync_stroke_canvas_only(
             && c.quick_mask_active == quick_mask_active
     });
     if already_fresh {
+        return;
+    }
+
+    if ws_state.is_some_and(|ws| ws.active_tool == photon_cz_engine::PainterTool::SelectionBrush)
+        && let Some(cache) = gpu_cache.as_mut().filter(|cache| cache.doc_id == doc.id)
+        && cache.pixel_revision == doc.pixel_revision()
+    {
+        tint::sync(cache, doc, ws_state, ws_dirty);
+        cache.revision = doc.revision;
+        cache.thumbs_dirty = true;
+        snap.selection_tint = cache.selection_tint.as_ref().map(|tint| tint.overlay.clone());
         return;
     }
 
@@ -594,6 +615,7 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
         selection_edges_uv,
         quick_mask_active,
         quick_mask_tiles,
+        selection_tint: None,
         channel_mask: doc.channel_mask,
         alpha_display_sig: alpha_display_signature(doc),
         mip_levels,

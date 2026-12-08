@@ -25,11 +25,28 @@ struct SelectionOptions {
     magnetic_width: Option<f32>,
     magnetic_contrast: Option<f32>,
     magnetic_frequency: Option<f32>,
+    object_finder: Option<bool>,
+    object_lasso: Option<bool>,
+    object_show_all: Option<bool>,
+    tint: Option<[u8; 3]>,
+    tint_preset: Option<String>,
+    tint_opacity: Option<f32>,
 }
 
 pub fn handle_select_options_set(session: &mut Session, args: &Value) -> Result<Value> {
     let cmd = "painter.select.options.set";
     let opts: SelectionOptions = serde_json::from_value(args.clone()).map_err(|err| invalid(cmd, err.to_string()))?;
+    let preset = opts
+        .tint_preset
+        .as_deref()
+        .map(|id| {
+            crate::SELECTION_TINT_PRESETS
+                .iter()
+                .find(|(name, _, _)| *name == id)
+                .map(|(_, rgb, _)| *rgb)
+                .ok_or_else(|| invalid(cmd, format!("unknown selection tint {id}")))
+        })
+        .transpose()?;
     let ws = session.slot_mut::<PainterState>()?;
     let marquee = opts.marquee_mode.as_deref().map_or(Ok(ws.marquee_mode), |raw| {
         MarqueeMode::from_id(raw).ok_or_else(|| invalid(cmd, format!("unknown marquee_mode `{raw}`")))
@@ -56,6 +73,15 @@ pub fn handle_select_options_set(session: &mut Session, args: &Value) -> Result<
     ws.marquee_fixed_w = opts.fixed_w.map_or(ws.marquee_fixed_w, fixed_dimension);
     ws.marquee_fixed_h = opts.fixed_h.map_or(ws.marquee_fixed_h, fixed_dimension);
     ws.wand_mode = opts.wand_mode.unwrap_or(ws.wand_mode);
+    ws.object_finder = opts.object_finder.unwrap_or(ws.object_finder);
+    ws.object_lasso = opts.object_lasso.unwrap_or(ws.object_lasso);
+    ws.object_show_all = opts.object_show_all.unwrap_or(ws.object_show_all);
+    if let Some([r, g, b]) = opts.tint.or(preset) {
+        ws.selection_brush_tint = photon_cz_engine_ui::Rgba8::rgba(r, g, b, ws.selection_brush_tint.a);
+    }
+    if let Some(alpha) = opts.tint_opacity {
+        ws.selection_brush_tint.a = alpha.round().clamp(0.0, 255.0) as u8;
+    }
 
     Ok(json!({
         "op": ws.selection_op,
@@ -75,6 +101,11 @@ pub fn handle_select_options_set(session: &mut Session, args: &Value) -> Result<
         "fixed_w": ws.marquee_fixed_w,
         "fixed_h": ws.marquee_fixed_h,
         "wand_mode": ws.wand_mode,
+        "object_finder": ws.object_finder,
+        "object_lasso": ws.object_lasso,
+        "object_show_all": ws.object_show_all,
+        "tint": [ws.selection_brush_tint.r, ws.selection_brush_tint.g, ws.selection_brush_tint.b],
+        "tint_opacity": ws.selection_brush_tint.a,
     }))
 }
 

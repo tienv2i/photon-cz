@@ -134,6 +134,7 @@ struct PainterApp {
     magnetic_lasso: input::magnetic::MagneticLasso,
     window_focused: bool,
     selection_phase: f32,
+    object_hover: Option<([f64; 2], std::time::Instant)>,
     quick_select_pts: Vec<[f64; 2]>,
     crop_draft: Option<[f64; 4]>,
     pointer_bits: Arc<AtomicU64>,
@@ -214,6 +215,7 @@ impl PainterApp {
             magnetic_lasso: Default::default(),
             window_focused: true,
             selection_phase: 0.0,
+            object_hover: None,
             quick_select_pts: Vec::new(),
             crop_draft: None,
             pointer_bits: Arc::new(AtomicU64::new(UNSET_POINTER_BITS)),
@@ -250,9 +252,11 @@ impl PainterApp {
             window::resize_events().map(|(_, size)| PainterMsg::StageResized(size)),
             window::close_requests().map(PainterMsg::WindowCloseRequested),
             if self.snapshot.color_range_active
+                || (self.object_tool_active() && self.snapshot.object_finder)
                 || (self.window_focused
                     && self.snapshot.show_selection_edges
                     && self.snapshot.quick_mask_tiles.is_none()
+                    && self.snapshot.active_tool != PainterTool::SelectionBrush
                     && !self.snapshot.selection_edges_uv.is_empty())
             {
                 Subscription::run(selection_tick_stream)
@@ -307,7 +311,7 @@ impl PainterApp {
             let poly_src = if !self.lasso_pts.is_empty() {
                 &self.lasso_pts
             } else if !self.quick_select_pts.is_empty()
-                && self.snapshot.wand_mode == photon_cz_engine::WandToolMode::QuickSelect
+                && self.snapshot.wand_mode != photon_cz_engine::WandToolMode::MagicWand
             {
                 &self.quick_select_pts
             } else {
@@ -464,6 +468,7 @@ impl PainterApp {
                 if self.snapshot.color_range_active {
                     self.poll_color_range_preview();
                 }
+                self.tick_object_finder();
                 Task::none()
             }
             PainterMsg::WindowFocused(focused) => {

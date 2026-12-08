@@ -15,9 +15,16 @@ pub(crate) const MARQUEE_STYLES: [(MarqueeStyle, &str, &str); 3] = [
     (MarqueeStyle::FixedSize, "fixed_size", "painter.select.style.fixed_size"),
 ];
 
+mod smart;
+
 const OPTIONS: &str = "painter.select.options.set";
 
 pub(super) fn controls(ws: &PainterState, has_doc: bool, tr: &dyn Fn(&str) -> String) -> Vec<OptionControlSpec> {
+    if ws.active_tool == PainterTool::SelectionBrush {
+        let mut controls = smart::brush_controls(ws, tr);
+        controls.push(subject_action(has_doc, tr));
+        return controls;
+    }
     let mut out = SELECTION_OPS
         .map(|(op, icon, key)| OptionControlSpec::IconAction {
             id: key.to_string(),
@@ -90,6 +97,10 @@ pub(super) fn controls(ws: &PainterState, has_doc: bool, tr: &dyn Fn(&str) -> St
         }
         _ => {}
     }
+    out.push(subject_action(has_doc, tr));
+    if ws.active_tool == PainterTool::QuickSelect && ws.wand_mode == WandToolMode::ObjectSelection {
+        out.extend(smart::object_controls(ws, tr));
+    }
     out
 }
 
@@ -152,5 +163,16 @@ fn scrubber(
         param_key: key.to_string(),
         preview_on_drag: false,
         enabled: true,
+    }
+}
+
+fn subject_action(has_doc: bool, tr: &dyn Fn(&str) -> String) -> OptionControlSpec {
+    OptionControlSpec::Action {
+        id: "select.subject".to_string(),
+        label: tr("painter.select.subject"),
+        command_id: "painter.select.subject".to_string(),
+        params: json!({}),
+        active: false,
+        enabled: has_doc,
     }
 }

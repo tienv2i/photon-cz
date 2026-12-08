@@ -39,7 +39,9 @@ pub(crate) fn build_options_bar(
         PainterTool::SpotHealing => build_spot_healing_options(ws, retouch, tr),
         PainterTool::Blur => build_blur_options(ws, retouch, tr),
         PainterTool::Dodge => build_dodge_options(ws, retouch, tr),
-        PainterTool::QuickSelect => build_quick_select_options(ws, doc, tr),
+        PainterTool::QuickSelect if ws.wand_mode != photon_cz_engine::WandToolMode::ObjectSelection => {
+            build_quick_select_options(ws, doc, tr)
+        }
         PainterTool::Zoom | PainterTool::Hand => build_zoom_options(doc, &zoom_label, has_doc, tr),
         PainterTool::RotateView => {
             let deg = doc.map_or(0.0, |d| d.view_rotation_deg);
@@ -213,7 +215,10 @@ pub(crate) fn build_options_bar(
         _ => Vec::new(),
     };
 
-    if matches!(ws.active_tool, PainterTool::MarqueeRect | PainterTool::Lasso | PainterTool::QuickSelect) {
+    if matches!(
+        ws.active_tool,
+        PainterTool::MarqueeRect | PainterTool::Lasso | PainterTool::QuickSelect | PainterTool::SelectionBrush
+    ) {
         let mut selection = selection::controls(ws, has_doc, tr);
         selection.append(&mut controls);
         controls = selection;
@@ -238,6 +243,9 @@ fn active_tool_header(ws: &PainterState, retouch: &RetouchState, tr: &dyn Fn(&st
         PainterTool::Lasso => (ws.lasso_mode.icon(), tr(ws.lasso_mode.label_key())),
         PainterTool::QuickSelect if ws.wand_mode == photon_cz_engine::WandToolMode::MagicWand => {
             (IconId::Wand, tr("painter.tool.magic_wand"))
+        }
+        PainterTool::QuickSelect if ws.wand_mode == photon_cz_engine::WandToolMode::ObjectSelection => {
+            (IconId::Marquee, tr("painter.tool.object_selection"))
         }
         PainterTool::QuickSelect => (IconId::Brush, tr("painter.tool.quick_select")),
         PainterTool::Blur => match retouch.blur_mode {

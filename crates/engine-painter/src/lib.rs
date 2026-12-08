@@ -48,11 +48,15 @@ pub mod retouch_handlers;
 #[cfg(test)]
 mod retouch_tests;
 pub mod selection;
+mod selection_brush;
+pub use selection_brush::SELECTION_TINT_PRESETS;
 mod selection_color_range;
 pub mod selection_extra_handlers;
 pub mod selection_handlers;
 mod selection_magnetic;
+mod selection_segment;
 pub use selection_color_range::{ColorRangePreview, poll_color_range_preview};
+pub use selection_segment::{ObjectFinderPreview, poll_object_finder};
 pub mod selection_modify;
 pub mod selection_ops;
 mod selection_stroke_fill;
@@ -164,6 +168,7 @@ pub fn attach_painter_history_storage(session: &mut Session, path: Option<std::p
 pub fn register(install: &mut Install) {
     install.push_slot(photon_cz_engine_core::registry::SlotInit::undoable_with(PainterDocumentSlot::restore_history));
     install.add_slot::<PainterState>();
+    install.add_slot::<selection_segment::ObjectFinderCache>();
     install.add_slot::<selection_color_range::PreviewWorker>();
     install.add_slot::<RetouchState>();
     install.add_slot::<TileSpillStore>();

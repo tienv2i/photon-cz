@@ -83,7 +83,7 @@ impl PainterApp {
             }
             return Task::none();
         }
-        if self.handle_magnetic_shortcut(&key, modifiers) {
+        if self.handle_magnetic_shortcut(&key, modifiers) || self.handle_object_shortcut(&key, modifiers) {
             return Task::none();
         }
         if let keyboard::Key::Named(named) = key {
@@ -276,6 +276,24 @@ impl PainterApp {
             self.layer_context_menu = None;
             self.refresh_snapshot();
         }
+    }
+
+    fn handle_object_shortcut(&mut self, key: &keyboard::Key, modifiers: keyboard::Modifiers) -> bool {
+        if self.object_tool_active()
+            && !modifiers.command()
+            && !modifiers.alt()
+            && matches!(key.as_ref(), keyboard::Key::Character("n" | "N"))
+        {
+            self.exec(
+                "object.show_all",
+                CommandInvocation::new(
+                    "painter.select.options.set",
+                    serde_json::json!({ "object_show_all": !self.snapshot.object_show_all }),
+                ),
+            );
+            return true;
+        }
+        false
     }
 
     fn handle_arrow_nudge(&mut self, ux: f64, uy: f64, mods: keyboard::Modifiers) {

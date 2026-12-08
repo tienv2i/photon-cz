@@ -339,6 +339,8 @@ impl PainterApp {
 
     pub(crate) fn refresh_snapshot(&mut self) {
         let prev_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
+        let was_object_finder = self.object_tool_active() && self.snapshot.object_finder;
+        let was_showing_all = self.snapshot.object_show_all;
         self.snapshot = sync_snapshot_with_cache(
             &self.session,
             &mut self.gpu_cache,
@@ -348,6 +350,7 @@ impl PainterApp {
             self.status_message.clone(),
         );
         let next_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
+        self.sync_object_finder(was_object_finder && prev_active == next_active, was_showing_all);
         if self.snapshot.active_tool != photon_cz_engine::PainterTool::Lasso
             || self.snapshot.lasso_mode != photon_cz_engine::LassoMode::Magnetic
             || prev_active != next_active
