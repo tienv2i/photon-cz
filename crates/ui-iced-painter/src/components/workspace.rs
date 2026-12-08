@@ -220,6 +220,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let handle_clone = handle.clone();
             let doc_owned = doc.clone();
             let sel_outline = snap.show_selection_edges.then(|| snap.selection_outline.clone()).flatten();
+            let sel_offset_uv = snap.selection_offset_uv;
             let sel_edges_uv = if let Some(image) = snap.refine_image.as_ref() {
                 image.edges.clone()
             } else if snap.show_selection_edges
@@ -283,6 +284,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                 let ov = StageOverlay {
                     selection_outline: sel_outline.clone(),
                     selection_edges_uv: sel_edges_uv.clone(),
+                    selection_offset_uv: sel_offset_uv,
                     selection_phase: gpu.selection_phase,
                     preview_rect_uv,
                     preview_line_uv,

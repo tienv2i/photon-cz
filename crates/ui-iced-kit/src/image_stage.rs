@@ -317,6 +317,8 @@ pub struct StageOverlay {
     pub selection_outline: Option<Handle>,
     /// Vector selection boundary edge runs in normalized image UVs `([u0, v0], [u1, v1])`.
     pub selection_edges_uv: marching_ants::Edges,
+    /// Document-UV translation applied to `selection_edges_uv` (zero-rebuild outline drags).
+    pub selection_offset_uv: [f32; 2],
     pub selection_phase: f32,
     /// Live rubber-band box in normalized image UVs `[u0, v0, u1, v1]`.
     pub preview_rect_uv: Option<[f32; 4]>,
@@ -407,6 +409,7 @@ impl<Message> InteractiveImageStage<'_, Message> {
                 rad: self.stage.rad,
                 mirrored: self.stage.mirror_h,
                 phase: overlay.selection_phase,
+                offset_uv: overlay.selection_offset_uv,
             })
             .width(Length::Fill)
             .height(Length::Fill),

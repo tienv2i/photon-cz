@@ -16,6 +16,8 @@ pub(super) struct MarchingAntsProgram {
     pub rad: f32,
     pub mirrored: bool,
     pub phase: f32,
+    /// Document-UV translation applied to every edge, used for zero-rebuild outline drags.
+    pub offset_uv: [f32; 2],
 }
 
 #[derive(Debug)]
@@ -23,6 +25,7 @@ pub(super) struct Ants {
     edges: Edges,
     map: UvMap,
     phase: f32,
+    offset_uv: [f32; 2],
 }
 
 impl<Message> shader::Program<Message> for MarchingAntsProgram {
@@ -43,6 +46,7 @@ impl<Message> shader::Program<Message> for MarchingAntsProgram {
                 mirror_h: self.mirrored,
             },
             phase: self.phase,
+            offset_uv: self.offset_uv,
         }
     }
 }
@@ -157,8 +161,8 @@ impl shader::Primitive for Ants {
             self.phase,
             bounds.width.max(1.0),
             bounds.height.max(1.0),
-            0.0,
-            0.0,
+            self.offset_uv[0],
+            self.offset_uv[1],
         ];
         let bytes: Vec<_> = data.into_iter().flat_map(f32::to_le_bytes).collect();
         queue.write_buffer(&pipeline.uniform, 0, &bytes);

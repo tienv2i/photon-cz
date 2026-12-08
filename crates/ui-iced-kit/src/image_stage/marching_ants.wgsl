@@ -23,8 +23,9 @@ fn vertex(@builtin(vertex_index) i: u32, @location(0) start: vec2<f32>, @locatio
         vec2<f32>(0.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
         vec2<f32>(0.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0),
     );
-    let a = stage_position(start);
-    let b = stage_position(end);
+    let shift = u.viewport_size.zw;
+    let a = stage_position(start + shift);
+    let b = stage_position(end + shift);
     let d = b - a;
     let len = length(d);
     let corner = corners[i];

@@ -345,6 +345,46 @@ impl SelectionMask {
         if bounds.is_empty() {
             return None;
         }
+        // Copy the sparse mask into a dense, row-major coverage buffer over `bounds`
+        // (with a 1 px zero border) so the inner edge scan performs a single contiguous
+        // byte load instead of six `BTreeMap` lookups per pixel. The buffer is assembled
+        // once per `256x256` tile with row-slice copies.
+        let stride = bounds.width() as usize + 2;
+        let mut coverage = vec![0u8; stride * (bounds.height() as usize + 2)];
+        let side = TILE_SIZE as i32;
+        let tx0 = bounds.x0.div_euclid(side);
+        let ty0 = bounds.y0.div_euclid(side);
+        let tx1 = (bounds.x1 - 1).div_euclid(side);
+        let ty1 = (bounds.y1 - 1).div_euclid(side);
+        for ty in ty0..=ty1 {
+            let tile_top = ty * side;
+            for tx in tx0..=tx1 {
+                let Some(tile) = self.tiles.get(&(tx, ty)) else {
+                    continue;
+                };
+                let tile_left = tx * side;
+                let x0 = tile_left.max(bounds.x0);
+                let x1 = (tile_left + side).min(bounds.x1);
+                let y0 = tile_top.max(bounds.y0);
+                let y1 = (tile_top + side).min(bounds.y1);
+                if x0 >= x1 || y0 >= y1 {
+                    continue;
+                }
+                let cols = (x1 - x0) as usize;
+                let src_x = (x0 - tile_left) as usize;
+                let dst_x = (x0 - bounds.x0) as usize + 1;
+                for wy in y0..y1 {
+                    let src = (wy - tile_top) as usize * TILE_SIZE + src_x;
+                    let dst = (wy - bounds.y0 + 1) as usize * stride + dst_x;
+                    coverage[dst..dst + cols].copy_from_slice(&tile[src..src + cols]);
+                }
+            }
+        }
+        let covered = |wx: i32, wy: i32| -> bool {
+            let lx = (wx - bounds.x0 + 1) as usize;
+            let ly = (wy - bounds.y0 + 1) as usize;
+            coverage[ly * stride + lx] > 0
+        };
         let mut runs = Vec::new();
 
         // Coalesce horizontal top & bottom edges row by row.
@@ -352,9 +392,9 @@ impl SelectionMask {
             let mut top_start: Option<i32> = None;
             let mut bot_start: Option<i32> = None;
             for wx in bounds.x0..=bounds.x1 {
-                let inside = wx < bounds.x1 && self.byte_at(wx, wy) > 0;
-                let top_edge = inside && (wy == 0 || self.byte_at(wx, wy - 1) == 0);
-                let bot_edge = inside && (wy + 1 == size.height as i32 || self.byte_at(wx, wy + 1) == 0);
+                let inside = wx < bounds.x1 && covered(wx, wy);
+                let top_edge = inside && (wy == 0 || !covered(wx, wy - 1));
+                let bot_edge = inside && (wy + 1 == size.height as i32 || !covered(wx, wy + 1));
 
                 if top_edge {
                     if top_start.is_none() {
@@ -386,9 +426,9 @@ impl SelectionMask {
             let mut left_start: Option<i32> = None;
             let mut right_start: Option<i32> = None;
             for wy in bounds.y0..=bounds.y1 {
-                let inside = wy < bounds.y1 && self.byte_at(wx, wy) > 0;
-                let left_edge = inside && (wx == 0 || self.byte_at(wx - 1, wy) == 0);
-                let right_edge = inside && (wx + 1 == size.width as i32 || self.byte_at(wx + 1, wy) == 0);
+                let inside = wy < bounds.y1 && covered(wx, wy);
+                let left_edge = inside && (wx == 0 || !covered(wx - 1, wy));
+                let right_edge = inside && (wx + 1 == size.width as i32 || !covered(wx + 1, wy));
 
                 if left_edge {
                     if left_start.is_none() {
@@ -619,5 +659,113 @@ mod tests {
         assert!(tri.build_outline_rgba8(size).is_some());
         assert_eq!(rect.extract_outline_runs(size).map(|r| r.len()), Some(4));
         assert!(tri.extract_outline_runs(size).is_some_and(|r| r.len() >= 6));
+    }
+
+    /// Original per-pixel `byte_at` scan, kept as the bit-for-bit reference for the
+    /// dense tile-based fast path.
+    fn reference_outline_runs(
+        mask: &SelectionMask,
+        size: PixelSize,
+        max_runs: usize,
+    ) -> Option<Vec<([f32; 2], [f32; 2])>> {
+        let bounds = mask.bounds?.intersect(&PixelRect::from_size(size));
+        if bounds.is_empty() {
+            return None;
+        }
+        let mut runs = Vec::new();
+        for wy in bounds.y0..bounds.y1 {
+            let mut top_start: Option<i32> = None;
+            let mut bot_start: Option<i32> = None;
+            for wx in bounds.x0..=bounds.x1 {
+                let inside = wx < bounds.x1 && mask.byte_at(wx, wy) > 0;
+                let top_edge = inside && (wy == 0 || mask.byte_at(wx, wy - 1) == 0);
+                let bot_edge = inside && (wy + 1 == size.height as i32 || mask.byte_at(wx, wy + 1) == 0);
+                if top_edge {
+                    if top_start.is_none() {
+                        top_start = Some(wx);
+                    }
+                } else if let Some(x0) = top_start.take() {
+                    runs.push(([x0 as f32, wy as f32], [wx as f32, wy as f32]));
+                    if runs.len() > max_runs {
+                        return None;
+                    }
+                }
+                if bot_edge {
+                    if bot_start.is_none() {
+                        bot_start = Some(wx);
+                    }
+                } else if let Some(x0) = bot_start.take() {
+                    let y1 = (wy + 1) as f32;
+                    runs.push(([x0 as f32, y1], [wx as f32, y1]));
+                    if runs.len() > max_runs {
+                        return None;
+                    }
+                }
+            }
+        }
+        for wx in bounds.x0..bounds.x1 {
+            let mut left_start: Option<i32> = None;
+            let mut right_start: Option<i32> = None;
+            for wy in bounds.y0..=bounds.y1 {
+                let inside = wy < bounds.y1 && mask.byte_at(wx, wy) > 0;
+                let left_edge = inside && (wx == 0 || mask.byte_at(wx - 1, wy) == 0);
+                let right_edge = inside && (wx + 1 == size.width as i32 || mask.byte_at(wx + 1, wy) == 0);
+                if left_edge {
+                    if left_start.is_none() {
+                        left_start = Some(wy);
+                    }
+                } else if let Some(y0) = left_start.take() {
+                    runs.push(([wx as f32, y0 as f32], [wx as f32, wy as f32]));
+                    if runs.len() > max_runs {
+                        return None;
+                    }
+                }
+                if right_edge {
+                    if right_start.is_none() {
+                        right_start = Some(wy);
+                    }
+                } else if let Some(y0) = right_start.take() {
+                    let x1 = (wx + 1) as f32;
+                    runs.push(([x1, y0 as f32], [x1, wy as f32]));
+                    if runs.len() > max_runs {
+                        return None;
+                    }
+                }
+            }
+        }
+        (!runs.is_empty()).then_some(runs)
+    }
+
+    #[test]
+    fn tile_based_outline_runs_matches_byte_at_reference() {
+        let size = PixelSize { width: 640, height: 512 };
+        let rect = SelectionMask::rect(PixelRect::new(10, 10, 300, 200), size);
+        let multi_tile = SelectionMask::rect(PixelRect::new(100, 80, 500, 400), size);
+        let ellipse = SelectionMask::ellipse(PixelRect::new(30, 20, 400, 380), size);
+        let triangle = SelectionMask::polygon(&[[8.0, 8.0], [600.0, 40.0], [120.0, 480.0]], size);
+        let hole = SelectionMask::rect(PixelRect::new(0, 0, 640, 512), size).combine(
+            &SelectionMask::rect(PixelRect::new(64, 64, 200, 180), size),
+            SelectOp::Subtract,
+            size,
+        );
+        let edge = SelectionMask::rect(PixelRect::new(0, 0, 640, 512), size).combine(
+            &SelectionMask::rect(PixelRect::new(500, 400, 640, 512), size),
+            SelectOp::Subtract,
+            size,
+        );
+        let irregular = SelectionMask::polygon(
+            &[[5.0, 5.0], [320.0, 3.0], [330.0, 120.0], [200.0, 130.0], [210.0, 300.0], [2.0, 290.0]],
+            size,
+        );
+
+        for mask in [rect, multi_tile, ellipse, triangle, hole, edge, irregular] {
+            let fast = mask.outline_runs(size, usize::MAX);
+            let reference = reference_outline_runs(&mask, size, usize::MAX);
+            assert_eq!(fast, reference);
+            assert_eq!(mask.outline_runs(size, 8_192), mask.extract_outline_runs(size));
+        }
+
+        let fragmented = SelectionMask::polygon(&[[8.0, 8.0], [600.0, 40.0], [120.0, 480.0]], size);
+        assert_eq!(fragmented.outline_runs(size, 2), reference_outline_runs(&fragmented, size, 2));
     }
 }
