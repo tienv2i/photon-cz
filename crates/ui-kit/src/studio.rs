@@ -388,6 +388,8 @@ pub enum OptionControlSpec {
         param_key: String,
         tooltip: String,
         enabled: bool,
+        #[serde(default)]
+        preview_on_drag: bool,
     },
     Dropdown {
         id: String,
@@ -1117,8 +1119,8 @@ mod tests {
     use photon_cz_engine_ui::Rgba8;
 
     use super::{
-        ToolItemSpec, format_hex_rgb, hsv_to_rgb, parse_hex_color, rgb_to_hsv, truncate_filename_preserving_ext,
-        truncate_path_middle,
+        OptionControlSpec, ToolItemSpec, format_hex_rgb, hsv_to_rgb, parse_hex_color, rgb_to_hsv,
+        truncate_filename_preserving_ext, truncate_path_middle,
     };
 
     #[test]
@@ -1191,5 +1193,51 @@ mod tests {
             super::json!({}),
         );
         assert_eq!(plain.flyout_command(), Some(("painter.transform.begin", super::json!({}))));
+    }
+
+    #[test]
+    fn scrubber_preview_on_drag_defaults_false_and_roundtrips() {
+        let legacy_json = super::json!({
+            "kind": "scrubber",
+            "id": "brush.size",
+            "label": "Size",
+            "value_text": "16 px",
+            "value": 16.0,
+            "min": 1.0,
+            "max": 1000.0,
+            "step": 1.0,
+            "width": 92.0,
+            "command_id": "painter.brush.set",
+            "param_key": "size",
+            "tooltip": "Size",
+            "enabled": true
+        });
+        let parsed: Result<OptionControlSpec, _> = serde_json::from_value(legacy_json);
+        assert!(matches!(parsed, Ok(OptionControlSpec::Scrubber { preview_on_drag: false, .. })));
+
+        let live = OptionControlSpec::Scrubber {
+            id: "transform.scale_x".to_string(),
+            label: "W".to_string(),
+            value_text: "100%".to_string(),
+            value: 1.0,
+            min: 0.05,
+            max: 8.0,
+            step: 0.05,
+            width: 96.0,
+            command_id: "painter.transform.update".to_string(),
+            param_key: "scale_x".to_string(),
+            tooltip: "W".to_string(),
+            enabled: true,
+            preview_on_drag: true,
+        };
+        let encoded = serde_json::to_string(&live);
+        assert!(encoded.is_ok());
+        if let Ok(encoded_json) = encoded {
+            let decoded: Result<OptionControlSpec, _> = serde_json::from_str(&encoded_json);
+            assert!(decoded.is_ok());
+            if let Ok(decoded_spec) = decoded {
+                assert_eq!(decoded_spec, live);
+            }
+        }
     }
 }

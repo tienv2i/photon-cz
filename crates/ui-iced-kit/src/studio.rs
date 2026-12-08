@@ -756,6 +756,14 @@ fn compact_icon_btn<'a>(
     b.into()
 }
 
+fn scrubber_change_params(param_key: &str, next: f32, preview_on_drag: bool) -> Value {
+    if preview_on_drag { json!({ param_key: next, "preview": true }) } else { json!({ param_key: next }) }
+}
+
+fn scrubber_release_params() -> Value {
+    json!({ "preview": false })
+}
+
 fn option_control_widget<'a>(tokens: ThemeTokens, ctrl: &'a OptionControlSpec) -> Element<'a, StudioEvent> {
     option_control_widget_with_tip(tokens, ctrl, tooltip::Position::Top)
 }
@@ -822,11 +830,13 @@ fn option_control_widget_with_tip<'a>(
             param_key,
             tooltip: tip,
             enabled,
+            preview_on_drag,
             ..
         } => {
             let cmd = command_id.clone();
             let key = param_key.clone();
-            let scrub = CompactScrubber::new(
+            let preview = *preview_on_drag;
+            let mut scrub = CompactScrubber::new(
                 tokens,
                 label.clone(),
                 value_text.clone(),
@@ -836,8 +846,18 @@ fn option_control_widget_with_tip<'a>(
                 *step,
                 *width,
                 *enabled,
-                move |next| StudioEvent::RunCommand { command_id: cmd.clone(), params: json!({ &key: next }) },
+                move |next| StudioEvent::RunCommand {
+                    command_id: cmd.clone(),
+                    params: scrubber_change_params(&key, next, preview),
+                },
             );
+            if preview {
+                let release_cmd = command_id.clone();
+                scrub = scrub.on_release(move || StudioEvent::RunCommand {
+                    command_id: release_cmd.clone(),
+                    params: scrubber_release_params(),
+                });
+            }
             with_tip_pos(tokens, scrub, tip, tip_pos)
         }
         OptionControlSpec::Dropdown {
@@ -2214,4 +2234,39 @@ fn vertical_divider_full<'a, Message: 'a>(tokens: ThemeTokens) -> Element<'a, Me
             ..container::Style::default()
         })
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use photon_cz_engine_ui::UiThemeMode;
+    use photon_cz_ui_kit::OptionControlSpec;
+    use serde_json::json;
+
+    use super::{option_control_widget, scrubber_change_params, scrubber_release_params};
+    use crate::theme::ThemeTokens;
+
+    #[test]
+    fn scrubber_preview_params_emit_preview_true_on_drag_and_false_on_release() {
+        assert_eq!(scrubber_change_params("scale_x", 1.5, true), json!({ "scale_x": 1.5, "preview": true }));
+        assert_eq!(scrubber_change_params("size", 24.0, false), json!({ "size": 24.0 }));
+        assert_eq!(scrubber_release_params(), json!({ "preview": false }));
+
+        let tokens = ThemeTokens::from_mode(UiThemeMode::Dark);
+        let spec = OptionControlSpec::Scrubber {
+            id: "transform.scale_x".to_string(),
+            label: "W".to_string(),
+            value_text: "100%".to_string(),
+            value: 1.0,
+            min: 0.05,
+            max: 8.0,
+            step: 0.05,
+            width: 96.0,
+            command_id: "painter.transform.update".to_string(),
+            param_key: "scale_x".to_string(),
+            tooltip: "W".to_string(),
+            enabled: true,
+            preview_on_drag: true,
+        };
+        let _widget = option_control_widget(tokens, &spec);
+    }
 }
