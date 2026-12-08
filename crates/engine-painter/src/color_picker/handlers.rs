@@ -1,0 +1,167 @@
+//! Engine commands backing the full Color Picker dialog (`L2`, zero GUI).
+//!
+//! The dialog owns a pending color only; the foreground/background color changes when the user
+//! confirms (photocraft keeps FG/BG pickers dialog-local). All state lives in `UiState.dialogs` +
+//! `PainterState`, so CLI/MCP/headless clients get the same behavior.
+
+use photon_cz_engine_core::{CommandInvocation, Result, Session};
+use photon_cz_engine_ui::UiState;
+use serde_json::{Value, json};
+
+use crate::PainterState;
+use crate::color_picker::model::{ColorModelId, ModelValues, remember_recent, web_safe_snap};
+use crate::paint_handlers::parse_rgba;
+
+use super::fields::{
+    FIELD_COLOR, FIELD_HUE, FIELD_MODEL, FIELD_MODEL_VALUES, FIELD_ONLY_WEB, FIELD_TARGET, KIND, field_color,
+    field_hue, field_model, field_model_values, find_dialog, hsva_hue, invalid, make_fields, only_web_colors,
+    parse_hsva, picker_buttons, raise_existing, resolve_color, target_bg,
+};
+
+pub fn handle_open(session: &mut Session, args: &Value) -> Result<Value> {
+    let target_bg = target_bg(args.get(FIELD_TARGET));
+    let target = if target_bg { "bg" } else { "fg" };
+    if let Some(id) = raise_existing(session, target)? {
+        session.slot_mut::<PainterState>()?.picker_target_bg = target_bg;
+        return Ok(json!({ "opened": false, "dialog_id": id, "target": target }));
+    }
+    let (current, default_model, base_hue) = {
+        let ws = session.slot::<PainterState>()?;
+        (
+            if target_bg { ws.bg_color } else { ws.fg_color },
+            ws.picker_model.map(ModelValues::model).unwrap_or(ColorModelId::Hsb),
+            ws.picker_hue_deg,
+        )
+    };
+    let requested = args.get(FIELD_COLOR).and_then(parse_rgba).unwrap_or(current);
+    let only_web = args.get(FIELD_ONLY_WEB).and_then(Value::as_bool).unwrap_or(false);
+    let color = if only_web { web_safe_snap(requested) } else { requested };
+    let model = args.get(FIELD_MODEL).and_then(Value::as_str).and_then(ColorModelId::from_id).unwrap_or(default_model);
+    let mut hue = base_hue;
+    crate::handlers::sync_chromatic_hue(color, &mut hue);
+    let model_values = ModelValues::from_rgb(model, color);
+    let fields = make_fields(target, color, hue, model, model_values, only_web);
+    let title_key = if target_bg { "painter.colorPicker.title_bg" } else { "painter.colorPicker.title_fg" };
+    let title = if target_bg { "Color Picker (Background)" } else { "Color Picker (Foreground)" };
+    let out = session.execute(CommandInvocation::new(
+        "ui.dialog.open",
+        json!({
+            "kind": KIND,
+            "title": title,
+            "title_key": title_key,
+            "confirm_command": "painter.colorPicker.commit",
+            "fields": fields.clone(),
+            "reset_fields": fields,
+            "buttons": picker_buttons(),
+        }),
+    ))?;
+    {
+        let ws = session.slot_mut::<PainterState>()?;
+        ws.picker_target_bg = target_bg;
+        ws.picker_hue_deg = hue;
+    }
+    let dialog_id = out.data.get("id").and_then(Value::as_u64).unwrap_or(0);
+    Ok(json!({
+        "opened": true,
+        "dialog_id": dialog_id,
+        "target": target,
+        "color": [color.r, color.g, color.b, color.a],
+        "hue_deg": hue,
+    }))
+}
+
+pub fn handle_set(session: &mut Session, args: &Value) -> Result<Value> {
+    let dialog_id = args.get("dialog_id").and_then(Value::as_u64);
+    let ui = session.slot_mut::<UiState>()?;
+    let idx = find_dialog(ui, dialog_id).ok_or_else(|| invalid("no open color picker dialog"))?;
+    let dialog = &mut ui.dialogs[idx];
+    let current = field_color(&dialog.fields).ok_or_else(|| invalid("dialog has no color field"))?;
+    let explicit_model =
+        args.get(FIELD_MODEL_VALUES).and_then(|v| serde_json::from_value::<ModelValues>(v.clone()).ok());
+    let model = explicit_model
+        .map(ModelValues::model)
+        .or_else(|| args.get(FIELD_MODEL).and_then(Value::as_str).and_then(ColorModelId::from_id))
+        .unwrap_or_else(|| field_model(&dialog.fields));
+    let changed = resolve_color(args, current)?;
+    let was_web = only_web_colors(&dialog.fields);
+    let want_web = args.get(FIELD_ONLY_WEB).and_then(Value::as_bool).unwrap_or(was_web);
+    let mut color = changed.unwrap_or(current);
+    if want_web {
+        color = web_safe_snap(color);
+    }
+    let model_values = match explicit_model {
+        Some(values) => values,
+        None if changed.is_some() || want_web != was_web => ModelValues::from_rgb(model, color),
+        None => field_model_values(&dialog.fields).unwrap_or_else(|| ModelValues::from_rgb(model, color)),
+    };
+    let mut hue = field_hue(&dialog.fields);
+    if let Some(hsva) = args.get("hsva").and_then(|v| parse_hsva(v, color.a)) {
+        if let Some(h) = args.get("hsva").and_then(hsva_hue) {
+            hue = h;
+        } else {
+            crate::handlers::sync_chromatic_hue(hsva, &mut hue);
+        }
+    }
+    if let Some(h) = args.get(FIELD_HUE).and_then(Value::as_f64) {
+        hue = (h as f32).rem_euclid(360.0);
+    } else if args.get("hsva").is_none() {
+        crate::handlers::sync_chromatic_hue(color, &mut hue);
+    }
+    dialog.fields.insert(FIELD_COLOR.to_string(), json!([color.r, color.g, color.b, color.a]));
+    dialog.fields.insert(FIELD_HUE.to_string(), json!(hue));
+    dialog.fields.insert(FIELD_MODEL.to_string(), json!(model_values.model().as_str()));
+    dialog.fields.insert(FIELD_MODEL_VALUES.to_string(), serde_json::to_value(model_values).unwrap_or(Value::Null));
+    dialog.fields.insert(FIELD_ONLY_WEB.to_string(), json!(want_web));
+    dialog.error = None;
+    let fields = dialog.fields.clone();
+    ui.bump_revision();
+    Ok(json!({
+        "color": [color.r, color.g, color.b, color.a],
+        "hue_deg": hue,
+        "model": model_values.model().as_str(),
+        "model_values": model_values,
+        "only_web_colors": want_web,
+        "fields": fields,
+    }))
+}
+
+pub fn handle_commit(session: &mut Session, args: &Value) -> Result<Value> {
+    let to_bg = target_bg(args.get(FIELD_TARGET));
+    let raw = args.get(FIELD_COLOR).and_then(parse_rgba).ok_or_else(|| invalid("missing `color` field"))?;
+    let only_web = args.get(FIELD_ONLY_WEB).and_then(Value::as_bool).unwrap_or(false);
+    let color = if only_web { web_safe_snap(raw) } else { raw };
+    let model =
+        args.get(FIELD_MODEL).and_then(Value::as_str).and_then(ColorModelId::from_id).unwrap_or(ColorModelId::Hsb);
+    let model_values = args
+        .get(FIELD_MODEL_VALUES)
+        .and_then(|v| serde_json::from_value::<ModelValues>(v.clone()).ok())
+        .unwrap_or_else(|| ModelValues::from_rgb(model, color));
+    let explicit_hue = args.get(FIELD_HUE).and_then(Value::as_f64).map(|h| (h as f32).rem_euclid(360.0));
+    let (hue_deg, recent) = {
+        let ws = session.slot_mut::<PainterState>()?;
+        if to_bg {
+            ws.bg_color = color;
+        } else {
+            ws.fg_color = color;
+        }
+        ws.picker_target_bg = to_bg;
+        if let Some(h) = explicit_hue {
+            ws.picker_hue_deg = h;
+        } else {
+            crate::handlers::sync_chromatic_hue(color, &mut ws.picker_hue_deg);
+        }
+        ws.picker_model = Some(model_values);
+        remember_recent(&mut ws.recent_colors, color);
+        (ws.picker_hue_deg, ws.recent_colors.len())
+    };
+    if !to_bg {
+        crate::inline_text_handlers::sync_active_inline_text_from_ws(session)?;
+    }
+    Ok(json!({
+        "target": if to_bg { "bg" } else { "fg" },
+        "color": [color.r, color.g, color.b, color.a],
+        "hue_deg": hue_deg,
+        "model": model_values.model().as_str(),
+        "recent": recent,
+    }))
+}

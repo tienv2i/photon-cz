@@ -777,7 +777,7 @@ pub fn handle_swatches_add(session: &mut Session, args: &Value) -> Result<Value>
     Ok(json!({ "added": !already_exists, "count": ws.swatches.len() }))
 }
 
-fn sync_chromatic_hue(c: Rgba8, hue_out: &mut f32) {
+pub(crate) fn sync_chromatic_hue(c: Rgba8, hue_out: &mut f32) {
     let r = f32::from(c.r);
     let g = f32::from(c.g);
     let b = f32::from(c.b);

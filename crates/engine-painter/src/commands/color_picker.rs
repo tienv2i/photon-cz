@@ -1,0 +1,69 @@
+//! Command registrations for the full Color Picker dialog (`L2`, zero GUI).
+
+use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
+use serde_json::json;
+
+use super::cmd_quiet_schema;
+use crate::color_picker::handlers;
+
+const MODEL_ENUM: &[&str] = &["hsb", "rgb", "cmyk", "lab", "oklch"];
+
+pub(super) fn commands() -> Vec<CommandSpec> {
+    vec![
+        cmd_quiet_schema(
+            "painter.colorPicker.open",
+            "Open Color Picker",
+            "Open the full Color Picker dialog for the foreground or background color",
+            json!({
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "enum": ["fg", "bg"] },
+                    "color": {},
+                    "model": { "type": "string", "enum": MODEL_ENUM },
+                    "only_web_colors": { "type": "boolean" }
+                }
+            }),
+            always_enabled,
+            handlers::handle_open,
+        ),
+        cmd_quiet_schema(
+            "painter.colorPicker.set",
+            "Set Picker Color",
+            "Update the open Color Picker dialog color without changing FG/BG",
+            json!({
+                "type": "object",
+                "properties": {
+                    "dialog_id": { "type": "integer", "minimum": 0 },
+                    "hex": { "type": "string" },
+                    "rgba": { "type": "array", "minItems": 3, "maxItems": 4 },
+                    "hsva": { "type": ["object", "array"] },
+                    "model_values": { "type": "object" },
+                    "model": { "type": "string", "enum": MODEL_ENUM },
+                    "hue_deg": { "type": "number" },
+                    "alpha": { "type": "integer", "minimum": 0, "maximum": 255 },
+                    "only_web_colors": { "type": "boolean" }
+                }
+            }),
+            always_enabled,
+            handlers::handle_set,
+        ),
+        cmd_quiet_schema(
+            "painter.colorPicker.commit",
+            "Commit Picker Color",
+            "Commit the pending Color Picker color to the targeted FG/BG color",
+            json!({
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "enum": ["fg", "bg"] },
+                    "color": {},
+                    "hue_deg": { "type": "number" },
+                    "model": { "type": "string", "enum": MODEL_ENUM },
+                    "model_values": { "type": "object" },
+                    "only_web_colors": { "type": "boolean" }
+                }
+            }),
+            always_enabled,
+            handlers::handle_commit,
+        ),
+    ]
+}

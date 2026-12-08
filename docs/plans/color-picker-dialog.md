@@ -64,17 +64,17 @@
 
 ## Phases & DoD
 
-### Phase 1 — Color model core (L2)
+### Phase 1 — Color model core (L2) ✅ `54e28ec`
 - Files: `engine-painter/src/color_picker/{mod.rs,model.rs,i18n.rs}`, `engine-painter/src/tools.rs`, `crates/engine/src/lib.rs` (re-export).
 - DoD: HSB/RGB/CMYK/Lab/OKLCH roundtrip tests, web-safe snap, warning flags, alpha preserved, `Rgba8` parity; headless `cargo test -p photon-cz-engine-painter`.
 
-### Phase 2 — Engine dialog commands & wiring (L1/L2)
-- Files: `color_picker/{handlers.rs,commands.rs}`, `engine-ui` i18n, `ui-iced-painter/src/{menus.rs,shortcuts.rs,studio_handlers.rs}`, update test `lib.rs:1602`.
-- DoD: open/raise, set hex/rgba/hsva/model_values, OK đổi đúng target, Cancel/Reset không đổi, `Window > Color` F6, CLI/MCP gọi được commands; no history; schema/i18n tests.
+### Phase 2 — Engine dialog commands (L2) ✅
+- Files: `color_picker/{fields.rs,handlers.rs}`, `commands/color_picker.rs`, `commands/mod.rs`, `color_picker/dialog_tests.rs`.
+- DoD: open/raise, set hex/rgba/hsva/model_values, OK đổi đúng target, Cancel/Reset không đổi, CLI/MCP gọi được commands; no history; schema/i18n tests. Menu/shortcut + chuyển UI sang dialog chuyển sang Phase 3 để card Pattern C sẵn sàng.
 
 ### Phase 3 — Pattern C card & drag (L4/L5/L6)
-- Files: `ui-kit/src/studio.rs`, `ui-iced-kit/src/color_picker/*`, `kit.rs` export, `ui-iced-painter/src/{snapshot.rs,components/workspace.rs,dialog_handlers.rs}`.
-- DoD: 2-col render, SV cache, alpha slider+number, all labels via `tr()`, EN/VI no clipping, drag titlebar only, resize grip, no raw widgets, `cargo xtask ci`.
+- Files: `ui-kit/src/studio.rs`, `ui-iced-kit/src/color_picker/*`, `kit.rs` export, `ui-iced-painter/src/{snapshot.rs,components/workspace.rs,dialog_handlers.rs,menus.rs,shortcuts.rs,studio_handlers.rs}`, update test `lib.rs:1602`.
+- DoD: 2-col render, SV cache, alpha slider+number, all labels via `tr()`, EN/VI no clipping, drag titlebar only, resize grip, no raw widgets; menu `Window > Color (F6)` và click chip FG/BG mở dialog thay sidebar; `cargo xtask ci`.
 
 ### Phase 4 — Eyedropper & picker interactions
 - DoD: tool switch/restore (OK/Cancel/Escape/close, gesture/text edit exception), canvas sample composite/current layer, transparent/out-of-view ignored, Enter/Escape/Alt+Cancel, compare Old/New reset; UI tests.

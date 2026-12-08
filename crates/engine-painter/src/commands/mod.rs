@@ -1,5 +1,6 @@
 //! Painter command registry split by domain submodule.
 
+mod color_picker;
 mod doc;
 mod filter;
 mod layer;
@@ -52,9 +53,22 @@ pub(super) fn cmd_schema(
     CommandSpec { id, label, summary, params_schema, enabled, run, journal: true, undoable }
 }
 
+/// Non-undoable, non-journaled command for high-frequency picker field edits.
+pub(super) fn cmd_quiet_schema(
+    id: &'static str,
+    label: &'static str,
+    summary: &'static str,
+    params_schema: Value,
+    enabled: EnabledFn,
+    run: RunFn,
+) -> CommandSpec {
+    CommandSpec { id, label, summary, params_schema, enabled, run, journal: false, undoable: false }
+}
+
 /// Registers Painter slots, commands, controls, and EN/VI i18n translations into `Install`.
 pub(crate) fn build_painter_commands() -> Vec<CommandSpec> {
     let mut cmds = Vec::new();
+    cmds.extend(color_picker::commands());
     cmds.extend(doc::commands());
     cmds.extend(layer::commands());
     cmds.extend(paint::commands());
