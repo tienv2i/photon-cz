@@ -17,6 +17,20 @@
 
 ---
 
+## 1.5. Button & Functional Control Taxonomy (Seamless Visual Hierarchy)
+
+Strictly separate standard action buttons from toolbar chrome and functional controls so toolbars never look like a noisy grid of dialog boxes:
+
+| Tier | Where Used | Visual Style & Geometry | State Behavior |
+| :--- | :--- | :--- | :--- |
+| **1. Standard Action Button** | Modal Dialogs (`OK`/`Cancel`/`Reset`), Home cards (`New`/`Open`), Manager Detail actions | `ButtonSize::Standard` (`28–32 px` h), `radius_md`, explicit `Primary` / `Secondary` / `Danger` fill + `1 px` border. Paired footer buttons equal width (`>= 84 px`). | Never place inside Options Toolbar, ToolRail, or Panel headers/footers. |
+| **2. Toolbar & Chrome Button** | Options Toolbar icons, ToolRail slots, Panel Header/Footer (`+`, Trash, Mask, Fx, Settings), MenuBar, TabBar | **Ghost-first (`0` idle fill, `0` idle border)** so controls sit seamlessly on `surface`. `24×24 px` (Options/Panels) or `28×28 px` (ToolRail), `radius_sm`. Groups separated by `1 px` hairline divider (`4 px` intra-group gap). | Hover → subtle `bg_hover`; Active/Toggled → `bg_selected` or `accent` tint + optional `1 px` `accent` border. |
+| **3. Value / Picker Trigger** | `pick_list` (Blend Mode, Symmetry, Font), `BrushPresetTrigger`, `CompactScrubber` (`82–96 px`) | `24 px` h, `radius_sm`, subtle `surface_alt` fill + `1 px` `border` (+ trailing `ChevronDown` for dropdowns / thin progress bar for scrubbers). | Hover/Open/Focus → `1 px` `accent` border. Visually signals editable value vs flat chrome icon. |
+| **4. Segmented & Toggle Controls** | Exclusive mode switches (`<= 5` items), boolean settings | **Segmented**: `spacing = 0`, shared `1 px` border + `1 px` inner hairlines, outer corners `radius_sm`, inner `0 px`. **Toggle**: `34×18 px` pill (`ToggleSwitchMetrics`). | Active segment uses `Primary`/`bg_selected`; disabled keeps exact geometry (`text_muted`). |
+| **5. Session Commit / Cancel** | Active canvas sessions (`Crop`, `Free Transform`, `Pen`, `Inline Text`) only | Compact `24 px` h `Primary` (`Commit`/`Check`) + `Danger`/`Secondary` (`Cancel`), pinned at far right of Options Toolbar after a `1 px` divider. | Hidden when no interactive session is active. |
+
+---
+
 ## 2. Four Standard Layout Patterns (`photon-painter` + `photocraft`)
 
 Every UI surface must conform to one of 4 patterns:
