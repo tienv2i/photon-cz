@@ -1058,7 +1058,7 @@ mod tests {
         assert!(snap.doc_tabs.tabs.is_empty());
         assert!(snap.tool_rail.two_columns);
         assert!(snap.new_doc_dialog.is_none());
-        assert_eq!(snap.menu_bar.menus.len(), 10);
+        assert_eq!(snap.menu_bar.menus.len(), 12);
         assert!(!snap.splash.new_doc_label.starts_with("painter."));
         assert!(!snap.menu_bar.menus[0].label.starts_with("painter."));
 

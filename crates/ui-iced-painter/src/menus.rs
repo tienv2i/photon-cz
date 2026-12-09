@@ -63,6 +63,7 @@ pub struct MenuEnableFlags {
     pub color_mode: Option<ColorMode>,
     pub sidebar_floating: bool,
     pub sidebar_pinned: bool,
+    pub active_fill_rule: Option<photon_cz_engine::FillRule>,
     pub recent_files: Vec<(String, String)>,
     pub open_tabs: Vec<(u64, String, bool)>,
 }
@@ -1105,6 +1106,8 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                     act("layer.delete", "painter.menu.layer.delete", "", "painter.layer.delete", json!({}), has_doc),
                 ],
             },
+            build_object_menu(&tr, has_doc, &flags),
+            build_path_menu(&tr, has_doc, &flags),
             TopMenuSpec {
                 id: "type".to_string(),
                 label: tr("painter.menu.type"),
@@ -1942,6 +1945,232 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                 label: tr("painter.menu.help"),
                 items: vec![act("help.about", "painter.menu.help.about", "", "painter.dialog.about", json!({}), true)],
             },
+        ],
+    }
+}
+
+fn build_object_menu(tr: &dyn Fn(&str) -> String, has_doc: bool, flags: &MenuEnableFlags) -> TopMenuSpec {
+    let act = |id: &str, key: &str, shortcut: &str, cmd: &str, params: serde_json::Value, enabled: bool| {
+        MenuBarModel::action(id, tr(key), shortcut, cmd, params, enabled)
+    };
+    let has_vec = has_doc && flags.has_vector_layer;
+    TopMenuSpec {
+        id: "object".to_string(),
+        label: tr("painter.menu.object"),
+        items: vec![
+            MenuNode::Submenu {
+                id: "object.transform".to_string(),
+                label: tr("painter.menu.object.transform"),
+                enabled: has_doc,
+                children: vec![
+                    act(
+                        "object.ft",
+                        "painter.menu.edit.free_transform",
+                        "Ctrl+T",
+                        "painter.transform.begin",
+                        json!({}),
+                        has_doc,
+                    ),
+                    act(
+                        "object.flip_h",
+                        "painter.transform.flip_h",
+                        "",
+                        "painter.transform.flip",
+                        json!({ "axis": "horizontal" }),
+                        has_doc,
+                    ),
+                    act(
+                        "object.flip_v",
+                        "painter.transform.flip_v",
+                        "",
+                        "painter.transform.flip",
+                        json!({ "axis": "vertical" }),
+                        has_doc,
+                    ),
+                    act(
+                        "object.rot90cw",
+                        "painter.transform.rot90cw",
+                        "",
+                        "painter.transform.rotate90",
+                        json!({ "cw": true }),
+                        has_doc,
+                    ),
+                    act(
+                        "object.rot90ccw",
+                        "painter.transform.rot90ccw",
+                        "",
+                        "painter.transform.rotate90",
+                        json!({ "cw": false }),
+                        has_doc,
+                    ),
+                ],
+            },
+            MenuNode::Submenu {
+                id: "object.arrange".to_string(),
+                label: tr("painter.menu.object.arrange"),
+                enabled: has_doc,
+                children: vec![
+                    act(
+                        "object.top",
+                        "painter.menu.layer.arrange.top",
+                        "",
+                        "painter.layer.reorder",
+                        json!({ "direction": "top" }),
+                        has_doc,
+                    ),
+                    act(
+                        "object.up",
+                        "painter.menu.layer.arrange.up",
+                        "",
+                        "painter.layer.reorder",
+                        json!({ "direction": "up" }),
+                        has_doc,
+                    ),
+                    act(
+                        "object.down",
+                        "painter.menu.layer.arrange.down",
+                        "",
+                        "painter.layer.reorder",
+                        json!({ "direction": "down" }),
+                        has_doc,
+                    ),
+                    act(
+                        "object.bottom",
+                        "painter.menu.layer.arrange.bottom",
+                        "",
+                        "painter.layer.reorder",
+                        json!({ "direction": "bottom" }),
+                        has_doc,
+                    ),
+                ],
+            },
+            MenuNode::Separator,
+            act("object.group", "painter.menu.layer.group", "Ctrl+G", "painter.layer.group", json!({}), has_doc),
+            act(
+                "object.ungroup",
+                "painter.menu.layer.ungroup",
+                "Ctrl+Shift+G",
+                "painter.layer.ungroup",
+                json!({}),
+                has_doc && flags.can_ungroup,
+            ),
+            act("object.lock", "painter.menu.layer.lock", "", "painter.layer.toggleLock", json!({}), has_doc),
+            act(
+                "object.vis",
+                "painter.menu.layer.visibility",
+                "",
+                "painter.layer.toggleVisibility",
+                json!({}),
+                has_doc,
+            ),
+            act(
+                "object.clip",
+                "painter.menu.layer.clipping_mask",
+                "Ctrl+Alt+G",
+                "painter.layer.toggleClippingMask",
+                json!({}),
+                has_doc,
+            ),
+            MenuNode::Separator,
+            act(
+                "object.swap_fs",
+                "painter.menu.object.swap_fill_stroke",
+                "",
+                "painter.shape.swapFillStroke",
+                json!({}),
+                true,
+            ),
+            act(
+                "object.to_path",
+                "painter.menu.object.convert_to_path",
+                "",
+                "painter.shape.convertToPath",
+                json!({}),
+                has_vec,
+            ),
+            act("object.rasterize", "painter.menu.object.rasterize", "", "painter.layer.rasterize", json!({}), has_vec),
+        ],
+    }
+}
+
+fn build_path_menu(tr: &dyn Fn(&str) -> String, has_doc: bool, flags: &MenuEnableFlags) -> TopMenuSpec {
+    let act = |id: &str, key: &str, shortcut: &str, cmd: &str, params: serde_json::Value, enabled: bool| {
+        MenuBarModel::action(id, tr(key), shortcut, cmd, params, enabled)
+    };
+    let has_vec = has_doc && flags.has_vector_layer;
+    TopMenuSpec {
+        id: "path".to_string(),
+        label: tr("painter.menu.path"),
+        items: vec![
+            act("path.reverse", "painter.menu.path.reverse", "", "painter.path.reverse", json!({}), has_vec),
+            act(
+                "path.toggle_closed",
+                "painter.menu.path.toggle_closed",
+                "",
+                "painter.path.toggleClosed",
+                json!({}),
+                has_vec,
+            ),
+            MenuNode::Submenu {
+                id: "path.fill_rule".to_string(),
+                label: tr("painter.menu.path.fill_rule"),
+                enabled: has_vec,
+                children: vec![
+                    MenuBarModel::check(
+                        "path.fill.non_zero",
+                        tr("painter.menu.path.fill_non_zero"),
+                        "",
+                        "painter.path.setFillRule",
+                        json!({ "rule": "non_zero" }),
+                        has_vec,
+                        flags.active_fill_rule == Some(photon_cz_engine::FillRule::NonZero),
+                    ),
+                    MenuBarModel::check(
+                        "path.fill.even_odd",
+                        tr("painter.menu.path.fill_even_odd"),
+                        "",
+                        "painter.path.setFillRule",
+                        json!({ "rule": "even_odd" }),
+                        has_vec,
+                        flags.active_fill_rule == Some(photon_cz_engine::FillRule::EvenOdd),
+                    ),
+                ],
+            },
+            MenuNode::Separator,
+            act("path.subdivide", "painter.menu.path.subdivide", "", "painter.path.subdivide", json!({}), has_vec),
+            act(
+                "path.join_nodes",
+                "painter.menu.path.join_nodes",
+                "Ctrl+J",
+                "painter.path.joinNodes",
+                json!({}),
+                has_vec,
+            ),
+            MenuNode::Separator,
+            act(
+                "path.to_selection",
+                "painter.menu.path.to_selection",
+                "",
+                "painter.path.toSelection",
+                json!({}),
+                has_vec,
+            ),
+            act(
+                "path.fill_raster",
+                "painter.menu.path.fill_raster",
+                "",
+                "painter.path.fillToRaster",
+                json!({}),
+                has_vec,
+            ),
+            act(
+                "path.stroke_brush",
+                "painter.menu.path.stroke_brush",
+                "",
+                "painter.path.strokeWithBrush",
+                json!({}),
+                has_vec,
+            ),
         ],
     }
 }

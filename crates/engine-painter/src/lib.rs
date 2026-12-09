@@ -105,6 +105,7 @@ pub mod transform_handlers;
 mod transform_tests;
 pub mod vector;
 pub mod vector_handlers;
+pub mod vector_ops;
 
 use photon_cz_engine_core::registry::Install;
 use photon_cz_engine_core::{Result, Session};

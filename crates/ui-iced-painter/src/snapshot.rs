@@ -604,6 +604,10 @@ impl PainterSnapshot {
                 color_mode,
                 sidebar_floating: ws.right_sidebar_mode == photon_cz_engine::RightSidebarMode::Floating,
                 sidebar_pinned: ws.floating_sidebar_pinned,
+                active_fill_rule: docs.active_doc().and_then(|d| d.active_layer()).and_then(|l| match &l.kind {
+                    LayerKind::Vector(v) => Some(v.path.fill_rule),
+                    _ => None,
+                }),
                 recent_files: docs.recent_files.iter().map(|r| (r.path.clone(), r.file_name.clone())).collect(),
                 open_tabs: docs
                     .documents

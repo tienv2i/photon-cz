@@ -56,6 +56,28 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             true,
         ),
         cmd_schema(
+            "painter.path.setFillRule",
+            "Set Path Fill Rule",
+            "Set Non-Zero or Even-Odd winding fill rule on the active Vector layer",
+            json!({
+                "type": "object",
+                "required": ["rule"],
+                "properties": { "rule": { "type": "string", "enum": ["non_zero", "even_odd"] } }
+            }),
+            has_active_vector_layer,
+            crate::vector_ops::handle_path_set_fill_rule,
+            true,
+        ),
+        cmd_schema(
+            "painter.path.toggleClosed",
+            "Toggle Open / Closed Path",
+            "Close open subpaths or open closed subpaths on the active Vector layer",
+            json!({ "type": "object", "properties": {} }),
+            has_active_vector_layer,
+            crate::vector_ops::handle_path_toggle_closed,
+            true,
+        ),
+        cmd_schema(
             "painter.shape.swapFillStroke",
             "Swap Fill & Stroke",
             "Swap Fill and Stroke colors and enabled flags on tool defaults and active Vector layer",
