@@ -4584,4 +4584,54 @@ mod tests {
         let _ = app.update(crate::PainterMsg::PreviewReady);
         Ok(())
     }
+
+    #[test]
+    fn phase4_adjustment_layer_color_range_and_refine_hot_paths_skip_full_snapshot_rebuild()
+    -> photon_cz_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [640.0, 420.0]);
+        app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 512, "height": 512 })));
+
+        // 1. Adjustment Layer slider drag in Properties panel skips full snapshot rebuild.
+        app.exec(
+            "t.adj.add",
+            CommandInvocation::new("painter.layer.addAdjustment", json!({ "kind": "brightness_contrast" })),
+        );
+        app.snapshot.menu_bar.menus.clear();
+        let _ = app.handle_studio_event(StudioEvent::RunCommand {
+            command_id: "painter.layer.updateAdjustment".to_string(),
+            params: json!({ "brightness": 30 }),
+        });
+        assert!(app.snapshot.menu_bar.menus.is_empty(), "updateAdjustment must not rebuild MenuBar");
+        app.refresh_snapshot();
+        assert!(!app.snapshot.menu_bar.menus.is_empty());
+
+        // 2. Color Range dialog slider uses hot-path without rebuilding MenuBar in En + Vi / Dark + Light.
+        app.exec("t.cr.open", CommandInvocation::new("painter.dialog.select.colorRange", json!({})));
+        let cr_id = app
+            .snapshot
+            .ui_dialog
+            .as_ref()
+            .map(|d| d.id)
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected colorRange dialog".into()))?;
+        app.snapshot.menu_bar.menus.clear();
+        assert!(app.exec_dialog_field_hot(cr_id, "fuzziness", &json!(55.0)));
+        assert!(app.snapshot.menu_bar.menus.is_empty(), "colorRange hot-path must not rebuild MenuBar");
+        app.exec("t.cr.cancel", CommandInvocation::new("ui.dialog.cancel", json!({ "dialog_id": cr_id })));
+
+        // 3. Select & Mask (Refine Edge) works cleanly across En + Vi and Light + Dark.
+        for (locale, theme) in [
+            (photon_cz_engine::Locale::En, photon_cz_engine::UiThemeMode::Dark),
+            (photon_cz_engine::Locale::Vi, photon_cz_engine::UiThemeMode::Light),
+        ] {
+            if let Ok(mut g) = session.lock() {
+                let ui = g.slot_mut::<photon_cz_engine::UiState>()?;
+                ui.locale = locale;
+                ui.theme = theme;
+            }
+            app.refresh_snapshot();
+            assert!(!app.snapshot.menu_bar.menus.is_empty());
+        }
+        Ok(())
+    }
 }

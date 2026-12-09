@@ -373,4 +373,40 @@ mod tests {
         assert_eq!(cache.source_builds, 1, "SourceCache must not rebuild on View change");
         assert_eq!(cache.refine_runs, 1, "refine() must be skipped when only DisplayParams changed");
     }
+
+    #[test]
+    fn phase4_2048_feather_250_and_incremental_edit_reuse_source_cache() {
+        let mut doc = PainterDocument::new(
+            1,
+            "HugeRefine2048",
+            PixelSize { width: 2048, height: 2048 },
+            72,
+            Rgba8::rgb(40, 160, 220),
+        );
+        doc.selection = Some(SelectionMask::rect(PixelRect::new(256, 256, 1536, 1536), doc.size));
+        let key = SourceKey { doc_id: doc.id, revision: doc.revision, layer_id: doc.active_layer_id };
+        let mut cache = ThreeTierCache::default();
+
+        // Feather = 250 triggers O(N) 3-pass box blur on 1024px proxy.
+        let mut params = RefineParams { feather: 250.0, ..Default::default() };
+        let req1 = Request {
+            source_key: key,
+            doc: Some(doc),
+            params: params.clone(),
+            display: DisplayParams { view: View::Overlay, ..Default::default() },
+        };
+        let p1 = compute(&req1, &mut cache, &|| false);
+        assert!(p1.is_some());
+        let p1_size = p1.as_ref().map(|p| p.size).unwrap_or(PixelSize { width: 0, height: 0 });
+        assert!(p1_size.width <= 1024 && p1_size.height <= 1024, "refine proxy capped at 1024px: {p1_size:?}");
+        assert_eq!(cache.source_builds, 1);
+
+        // Brush edit updates EditCache without rebuilding SourceCache (doc: None).
+        params.edits.push(Edit::Brush { points: vec![[500.0, 500.0], [600.0, 600.0]], size: 32.0, subtract: false });
+        let req2 = Request { source_key: key, doc: None, params, display: DisplayParams::default() };
+        let p2 = compute(&req2, &mut cache, &|| false);
+        assert!(p2.is_some());
+        assert_eq!(cache.source_builds, 1, "brush stroke must reuse Tier-1 SourceCache");
+        assert_eq!(cache.refine_runs, 2);
+    }
 }

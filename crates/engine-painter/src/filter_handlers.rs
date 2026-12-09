@@ -656,4 +656,57 @@ mod tests {
         assert_eq!(ws.last_dirty_revision, rev);
         Ok(())
     }
+
+    #[test]
+    fn phase4_2048_filter_proxy_cached_preview_cancel_commit_and_undo_redo() -> Result<()> {
+        let mut session = boot_test_session();
+        session.execute(CommandInvocation::new(
+            "painter.doc.new",
+            json!({ "width": 2048, "height": 2048, "title": "HugeFilter2048" }),
+        ))?;
+
+        session.execute(CommandInvocation::new(
+            "painter.tool.fill",
+            json!({ "x": 10.0, "y": 10.0, "color": [120, 80, 200, 255] }),
+        ))?;
+        let orig = active_surface_clone(&mut session)?;
+
+        // 1. GaussianBlur r=32 builds proxy cache once when opening modal and previews fast.
+        session.execute(CommandInvocation::new("painter.dialog.gaussianBlur", json!({})))?;
+        {
+            let ws = session.slot::<PainterState>()?;
+            let sess = ws.active_filter.as_ref().ok_or_else(|| EngineError::Failed("missing session".into()))?;
+            let cache = sess.proxy_cache.as_ref().ok_or_else(|| EngineError::Failed("expected proxy_cache".into()))?;
+            assert!(cache.scale >= 2, "2048px doc must downsample proxy (>= 2x), got {}", cache.scale);
+        }
+        let prev = handle_filter_preview(&mut session, &json!({ "radius": 32.0 }))?;
+        assert!(prev["proxy_scale"].as_u64().unwrap_or(0) >= 2);
+
+        // Cancel restores exact original pixels.
+        session.execute(CommandInvocation::new("ui.dialog.cancel", json!({})))?;
+        assert_eq!(active_surface_clone(&mut session)?, orig, "Cancel must restore exact 2048x2048 surface");
+
+        // 2. BrightnessContrast LUT + Vibrance + Commit + Undo/Redo.
+        session.execute(CommandInvocation::new("painter.dialog.brightnessContrast", json!({})))?;
+        handle_filter_preview(&mut session, &json!({ "brightness": 35.0, "contrast": 20.0 }))?;
+        session.execute(CommandInvocation::new(
+            "painter.filter.commit",
+            json!({ "brightness": 35.0, "contrast": 20.0 }),
+        ))?;
+        let after_commit = active_surface_clone(&mut session)?;
+        let expected = eval_filter_surface(
+            ActiveFilterOp::BrightnessContrast,
+            &orig,
+            PixelSize { width: 2048, height: 2048 },
+            None,
+            &json!({ "brightness": 35.0, "contrast": 20.0 }),
+        );
+        assert_eq!(after_commit, expected, "OK commit must match exact full-res BrightnessContrast LUT");
+
+        assert!(session.undo().is_ok());
+        assert_eq!(active_surface_clone(&mut session)?, orig, "Undo must restore original surface");
+        assert!(session.redo().is_ok());
+        assert_eq!(active_surface_clone(&mut session)?, after_commit, "Redo must restore committed surface");
+        Ok(())
+    }
 }
