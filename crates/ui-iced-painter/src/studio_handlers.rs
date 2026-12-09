@@ -102,6 +102,13 @@ impl PainterApp {
         true
     }
 
+    fn exec_adjustment_layer_hot(&mut self, params: serde_json::Value) {
+        if let Ok(mut guard) = self.session.lock() {
+            let _ = guard.execute(CommandInvocation::new("painter.layer.updateAdjustment", params));
+        }
+        crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
+    }
+
     fn select_brush_panel_tab(&mut self, tab: photon_cz_ui_kit::BrushPanelTab) {
         let id = match tab {
             photon_cz_ui_kit::BrushPanelTab::Settings => photon_cz_ui_kit::BRUSH_SETTINGS_FLYOUT_ID,
@@ -166,6 +173,10 @@ impl PainterApp {
                 self.open_tool_flyout_anchor = None;
                 self.tab_context_menu = None;
                 self.layer_context_menu = None;
+                if command_id == "painter.layer.updateAdjustment" {
+                    self.exec_adjustment_layer_hot(params);
+                    return Task::none();
+                }
                 if command_id == "painter.layer.startRename" {
                     if let Some(lid) = params.get("id").and_then(serde_json::Value::as_u64) {
                         let current = self

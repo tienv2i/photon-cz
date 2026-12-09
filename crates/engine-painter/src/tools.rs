@@ -909,13 +909,23 @@ pub struct ActiveMultiNodeEditSession {
     pub start_pos: [f64; 2],
 }
 
+/// Precomputed downscaled proxy input cached once when a live filter modal opens (`0` full-res scans per slider tick).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CachedFilterProxy {
+    pub region: PixelRect,
+    pub scale: u32,
+    pub proxy_size: crate::geom::PixelSize,
+    pub proxy_in: Arc<TiledSurface>,
+}
+
 /// Snapshot of pre-filter layer pixels enabling instant live preview and clean Cancel rollback.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActiveFilterSession {
     pub op: ActiveFilterOp,
     pub doc_id: u64,
     pub layer_id: u64,
-    pub base_surface: TiledSurface,
+    pub base_surface: Arc<TiledSurface>,
+    pub proxy_cache: Option<CachedFilterProxy>,
 }
 
 /// Undoable workspace & tool settings state owned by `Session::painter()`.

@@ -1,6 +1,8 @@
 //! Command handlers for CPU adjustments, Gaussian Blur / Sharpen filters, Histogram,
 //! and Live Preview dialog sessions (`L2`, zero GUI).
 
+use std::sync::Arc;
+
 use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
 use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, UiState};
 use serde_json::{Value, json};
@@ -10,13 +12,13 @@ use crate::channels::ChannelWriteMask;
 use crate::compose::flatten_document;
 use crate::doc::PainterDocumentSlot;
 use crate::filters::{
-    RgbHistogram256, downsample_region_box, gaussian_blur_surface, preview_proxy_scale, sharpen_surface, target_region,
-    upsample_region_into_surface,
+    RgbHistogram256, box_blur_3pass_surface, downsample_region_box, gaussian_blur_surface, preview_proxy_scale,
+    sharpen_surface, target_region, upsample_region_into_surface,
 };
 use crate::geom::{PixelRect, PixelSize};
 use crate::selection::SelectionMask;
 use crate::surface::TiledSurface;
-use crate::tools::{ActiveFilterOp, ActiveFilterSession, PainterState};
+use crate::tools::{ActiveFilterOp, ActiveFilterSession, CachedFilterProxy, PainterState};
 
 fn arg_f32(args: &Value, key: &str, default: f32, min: f32, max: f32) -> f32 {
     args.get(key)
@@ -97,25 +99,46 @@ fn scale_filter_args_for_proxy(op: ActiveFilterOp, args: &Value, scale: u32) -> 
     Value::Object(obj)
 }
 
-fn eval_filter_preview_surface(
+fn eval_filter_surface_for_preview(
     op: ActiveFilterOp,
     base: &TiledSurface,
+    size: PixelSize,
+    mask: Option<&SelectionMask>,
+    args: &Value,
+) -> TiledSurface {
+    if op == ActiveFilterOp::GaussianBlur {
+        let r = arg_f32(args, "radius", 3.0, 0.0, 64.0);
+        if r >= 4.0 {
+            return box_blur_3pass_surface(base, size, mask, r);
+        }
+    }
+    eval_filter_surface(op, base, size, mask, args)
+}
+
+fn eval_filter_preview_cached(
+    sess: &ActiveFilterSession,
     size: PixelSize,
     mask: Option<&SelectionMask>,
     args: &Value,
 ) -> (TiledSurface, u32) {
     let region = target_region(size, mask);
     if region.is_empty() {
-        return (base.clone(), 1);
+        return ((*sess.base_surface).clone(), 1);
     }
     let scale = preview_proxy_scale(region.width(), region.height());
     if scale <= 1 {
-        return (eval_filter_surface(op, base, size, mask, args), 1);
+        return (eval_filter_surface_for_preview(sess.op, &sess.base_surface, size, mask, args), 1);
     }
-    let (proxy_in, proxy_size) = downsample_region_box(base, region, scale);
-    let proxy_args = scale_filter_args_for_proxy(op, args, scale);
-    let proxy_out = eval_filter_surface(op, &proxy_in, proxy_size, None, &proxy_args);
-    let preview = upsample_region_into_surface(base, &proxy_out, proxy_size, region, mask);
+    if let Some(cache) = sess.proxy_cache.as_ref().filter(|c| c.region == region && c.scale == scale) {
+        let proxy_args = scale_filter_args_for_proxy(sess.op, args, scale);
+        let proxy_out = eval_filter_surface_for_preview(sess.op, &cache.proxy_in, cache.proxy_size, None, &proxy_args);
+        let preview = upsample_region_into_surface(&sess.base_surface, &proxy_out, cache.proxy_size, region, mask);
+        return (preview, scale);
+    }
+    let (proxy_in, proxy_size) = downsample_region_box(&sess.base_surface, region, scale);
+    let proxy_args = scale_filter_args_for_proxy(sess.op, args, scale);
+    let proxy_out = eval_filter_surface_for_preview(sess.op, &proxy_in, proxy_size, None, &proxy_args);
+    let preview = upsample_region_into_surface(&sess.base_surface, &proxy_out, proxy_size, region, mask);
     (preview, scale)
 }
 
@@ -161,7 +184,7 @@ fn restore_active_filter_surface(session: &mut Session, drop_session: bool) -> b
         && let Some(doc) = docs.active_doc_mut().filter(|d| d.id == sess.doc_id)
         && let Ok(surf) = doc.raster_surface_mut(sess.layer_id)
     {
-        *surf = sess.base_surface;
+        *surf = (*sess.base_surface).clone();
         doc.touch();
         let dirty = selection_dirty_rect(doc.size, doc.selection.as_ref());
         Some((doc.id, doc.revision, dirty))
@@ -234,16 +257,25 @@ fn open_filter_modal(
     specs: Vec<DialogFieldSpec>,
 ) -> Result<Value> {
     restore_active_filter_surface(session, true);
-    let (doc_id, layer_id, base_surface) = {
+    let (doc_id, layer_id, base_surface, proxy_cache) = {
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
         let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer selected".to_string()))?;
         let doc_id = doc.id;
-        let base = doc.raster_surface_mut(lid).map_err(EngineError::Failed)?.clone();
-        (doc_id, lid, base)
+        let size = doc.size;
+        let region = target_region(size, doc.selection.as_ref());
+        let base = Arc::new(doc.raster_surface_mut(lid).map_err(EngineError::Failed)?.clone());
+        let scale = if region.is_empty() { 1 } else { preview_proxy_scale(region.width(), region.height()) };
+        let proxy_cache = if scale > 1 {
+            let (proxy_in, proxy_size) = downsample_region_box(&base, region, scale);
+            Some(CachedFilterProxy { region, scale, proxy_size, proxy_in: Arc::new(proxy_in) })
+        } else {
+            None
+        };
+        (doc_id, lid, base, proxy_cache)
     };
     session.slot_mut::<PainterState>()?.active_filter =
-        Some(ActiveFilterSession { op, doc_id, layer_id, base_surface });
+        Some(ActiveFilterSession { op, doc_id, layer_id, base_surface, proxy_cache });
 
     session.execute(CommandInvocation::new(
         "ui.dialog.open",
@@ -280,8 +312,7 @@ pub fn handle_filter_preview(session: &mut Session, args: &Value) -> Result<Valu
             .ok_or_else(|| EngineError::Failed("target document no longer active".to_string()))?;
         let ch_mask = doc.channel_write_mask();
         let dirty = selection_dirty_rect(doc.size, doc.selection.as_ref());
-        let (raw, proxy_scale) =
-            eval_filter_preview_surface(sess.op, &sess.base_surface, doc.size, doc.selection.as_ref(), args);
+        let (raw, proxy_scale) = eval_filter_preview_cached(&sess, doc.size, doc.selection.as_ref(), args);
         let next = ChannelWriteMask::apply_surface_mask(&sess.base_surface, doc.size, raw, ch_mask);
         let surf = doc.raster_surface_mut(sess.layer_id).map_err(EngineError::Failed)?;
         *surf = next;
@@ -310,7 +341,7 @@ pub fn handle_filter_commit(session: &mut Session, args: &Value) -> Result<Value
         && let Some(doc) = docs.active_doc_mut().filter(|d| d.id == sess.doc_id)
         && let Ok(surf) = doc.raster_surface_mut(sess.layer_id)
     {
-        *surf = sess.base_surface;
+        *surf = (*sess.base_surface).clone();
         doc.touch();
     }
     let op_key = match sess.op {

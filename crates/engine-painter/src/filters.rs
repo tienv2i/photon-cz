@@ -169,25 +169,176 @@ pub fn gaussian_blur_surface(
         }
     }
 
-    // Vertical pass + unpremultiply onto output surface
+    // Vertical pass + unpremultiply onto output surface (hoisted per-tile slice writes).
     let mut out = surf.clone();
-    for wy in region.y0..region.y1 {
+    write_blurred_region_tiles(&mut out, surf, region, mask, |wx, wy| {
+        let px_x = (wx - pad_x0) as usize;
         let py = (wy - pad_y0) as usize;
-        for wx in region.x0..region.x1 {
-            let cov = mask.map_or(255u8, |m| m.byte_at(wx, wy));
-            if cov == 0 {
-                continue;
+        unpremul_u8(convolve_1d_vert(&horiz, pw, ph, px_x, py, &kernel, k_half))
+    });
+    out
+}
+
+/// Fast $O(W \cdot H)$ 3-pass separable running-sum premultiplied box blur (radius-independent)
+/// used for large-radius live filter previews (`radius >= 4.0`).
+pub fn box_blur_3pass_surface(
+    surf: &TiledSurface,
+    size: PixelSize,
+    mask: Option<&SelectionMask>,
+    radius: f32,
+) -> TiledSurface {
+    if surf.is_empty() || size.width == 0 || size.height == 0 || radius < 0.05 {
+        return surf.clone();
+    }
+    let region = target_region(size, mask);
+    if region.is_empty() {
+        return surf.clone();
+    }
+    // 3 box passes of half-width `r_box` approximate a Gaussian of std-dev `sigma = radius`.
+    let r_box = ((((12.0 * radius * radius / 3.0 + 1.0).sqrt() - 1.0).max(1.0).round() as usize) / 2).max(1);
+    let pad = (r_box * 3) as i32;
+    let pad_x0 = (region.x0 - pad).max(0);
+    let pad_y0 = (region.y0 - pad).max(0);
+    let pad_x1 = (region.x1 + pad).min(size.width as i32);
+    let pad_y1 = (region.y1 + pad).min(size.height as i32);
+    let pad_rect = PixelRect::new(pad_x0, pad_y0, pad_x1, pad_y1);
+    let pw = pad_rect.width() as usize;
+    let ph = pad_rect.height() as usize;
+    let raw = surf.copy_rect_rgba8(pad_rect, None);
+
+    let mut cur = vec![[0.0f32; 4]; pw * ph];
+    for (dst, px) in cur.iter_mut().zip(raw.as_chunks::<4>().0) {
+        let a = f32::from(px[3]) / 255.0;
+        *dst = [f32::from(px[0]) * a, f32::from(px[1]) * a, f32::from(px[2]) * a, f32::from(px[3])];
+    }
+    let mut tmp = vec![[0.0f32; 4]; pw * ph];
+    for _ in 0..3 {
+        box_blur_horiz_rgba(&cur, &mut tmp, pw, ph, r_box);
+        box_blur_vert_rgba(&tmp, &mut cur, pw, ph, r_box);
+    }
+
+    let mut out = surf.clone();
+    write_blurred_region_tiles(&mut out, surf, region, mask, |wx, wy| {
+        let px_x = (wx - pad_x0) as usize;
+        let py = (wy - pad_y0) as usize;
+        unpremul_u8(cur[py * pw + px_x])
+    });
+    out
+}
+
+fn box_blur_horiz_rgba(src: &[[f32; 4]], dst: &mut [[f32; 4]], w: usize, h: usize, r: usize) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    let inv = 1.0 / (2 * r + 1) as f32;
+    let max_x = w - 1;
+    for y in 0..h {
+        let row = y * w;
+        let mut acc = [0.0f32; 4];
+        for dx in -(r as isize)..=(r as isize) {
+            let sx = dx.clamp(0, max_x as isize) as usize;
+            let p = src[row + sx];
+            for c in 0..4 {
+                acc[c] += p[c];
             }
-            let px_x = (wx - pad_x0) as usize;
-            let blurred = unpremul_u8(convolve_1d_vert(&horiz, pw, ph, px_x, py, &kernel, k_half));
-            let orig = surf.read_pixel(wx, wy);
-            let final_px = blend_rgba_cov(orig, blurred, cov);
-            if final_px != orig {
-                out.write_pixel(wx, wy, final_px);
+        }
+        for x in 0..w {
+            dst[row + x] = [acc[0] * inv, acc[1] * inv, acc[2] * inv, acc[3] * inv];
+            let sub_x = x.saturating_sub(r);
+            let add_x = (x + r + 1).min(max_x);
+            let ps = src[row + sub_x];
+            let pa = src[row + add_x];
+            for c in 0..4 {
+                acc[c] += pa[c] - ps[c];
             }
         }
     }
-    out
+}
+
+fn box_blur_vert_rgba(src: &[[f32; 4]], dst: &mut [[f32; 4]], w: usize, h: usize, r: usize) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    let inv = 1.0 / (2 * r + 1) as f32;
+    let max_y = h - 1;
+    let mut acc = vec![[0.0f32; 4]; w];
+    for dy in -(r as isize)..=(r as isize) {
+        let sy = dy.clamp(0, max_y as isize) as usize;
+        let row = sy * w;
+        for x in 0..w {
+            let p = src[row + x];
+            for c in 0..4 {
+                acc[x][c] += p[c];
+            }
+        }
+    }
+    for y in 0..h {
+        let dst_row = y * w;
+        let sub_row = y.saturating_sub(r) * w;
+        let add_row = (y + r + 1).min(max_y) * w;
+        for x in 0..w {
+            dst[dst_row + x] = [acc[x][0] * inv, acc[x][1] * inv, acc[x][2] * inv, acc[x][3] * inv];
+            let ps = src[sub_row + x];
+            let pa = src[add_row + x];
+            for c in 0..4 {
+                acc[x][c] += pa[c] - ps[c];
+            }
+        }
+    }
+}
+
+fn write_blurred_region_tiles(
+    out: &mut TiledSurface,
+    orig_surf: &TiledSurface,
+    region: PixelRect,
+    mask: Option<&SelectionMask>,
+    mut sample_fn: impl FnMut(i32, i32) -> [u8; 4],
+) {
+    let side = TILE_SIZE as i32;
+    let tx0 = region.x0.div_euclid(side);
+    let ty0 = region.y0.div_euclid(side);
+    let tx1 = (region.x1 - 1).div_euclid(side);
+    let ty1 = (region.y1 - 1).div_euclid(side);
+
+    for ty in ty0..=ty1 {
+        let tile_top = ty * side;
+        let iy0 = region.y0.max(tile_top);
+        let iy1 = region.y1.min(tile_top + side);
+        for tx in tx0..=tx1 {
+            let mask_tile = mask.and_then(|m| m.tiles.get(&(tx, ty)));
+            if mask.is_some() && mask_tile.is_none() {
+                continue;
+            }
+            let tile_left = tx * side;
+            let ix0 = region.x0.max(tile_left);
+            let ix1 = region.x1.min(tile_left + side);
+            let orig_tile = orig_surf.tiles().get(&(tx, ty));
+            let dst_tile = out.tile_mut(tx, ty);
+            let mut changed = false;
+
+            for wy in iy0..iy1 {
+                let row_px = (wy - tile_top) as usize * TILE_SIZE;
+                for wx in ix0..ix1 {
+                    let lx = (wx - tile_left) as usize;
+                    let cov = mask_tile.map_or(255u8, |mt| mt[row_px + lx]);
+                    if cov == 0 {
+                        continue;
+                    }
+                    let off = (row_px + lx) * 4;
+                    let orig = orig_tile.map_or([0; 4], |t| [t[off], t[off + 1], t[off + 2], t[off + 3]]);
+                    let blurred = sample_fn(wx, wy);
+                    let final_px = blend_rgba_cov(orig, blurred, cov);
+                    if final_px != orig {
+                        dst_tile[off..off + 4].copy_from_slice(&final_px);
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                out.prune_if_empty(tx, ty);
+            }
+        }
+    }
 }
 
 /// Applies Unsharp Mask sharpening (`orig + amount * (orig - blurred)`) respecting `mask`.
@@ -208,26 +359,55 @@ pub fn sharpen_surface(
         return surf.clone();
     }
     let mut out = surf.clone();
-    for wy in region.y0..region.y1 {
-        for wx in region.x0..region.x1 {
-            let cov = mask.map_or(255u8, |m| m.byte_at(wx, wy));
-            if cov == 0 {
+    let side = TILE_SIZE as i32;
+    let tx0 = region.x0.div_euclid(side);
+    let ty0 = region.y0.div_euclid(side);
+    let tx1 = (region.x1 - 1).div_euclid(side);
+    let ty1 = (region.y1 - 1).div_euclid(side);
+
+    for ty in ty0..=ty1 {
+        let tile_top = ty * side;
+        let iy0 = region.y0.max(tile_top);
+        let iy1 = region.y1.min(tile_top + side);
+        for tx in tx0..=tx1 {
+            let Some(orig_tile) = surf.tiles().get(&(tx, ty)) else {
+                continue;
+            };
+            let mask_tile = mask.and_then(|m| m.tiles.get(&(tx, ty)));
+            if mask.is_some() && mask_tile.is_none() {
                 continue;
             }
-            let orig = surf.read_pixel(wx, wy);
-            if orig[3] == 0 {
-                continue;
-            }
-            let blur_px = blurred.read_pixel(wx, wy);
-            let sharp = [
-                clamp_diff_u8(orig[0], blur_px[0], amount),
-                clamp_diff_u8(orig[1], blur_px[1], amount),
-                clamp_diff_u8(orig[2], blur_px[2], amount),
-                orig[3],
-            ];
-            let final_px = blend_rgba_cov(orig, sharp, cov);
-            if final_px != orig {
-                out.write_pixel(wx, wy, final_px);
+            let blur_tile = blurred.tiles().get(&(tx, ty));
+            let tile_left = tx * side;
+            let ix0 = region.x0.max(tile_left);
+            let ix1 = region.x1.min(tile_left + side);
+            let dst_tile = out.tile_mut(tx, ty);
+
+            for wy in iy0..iy1 {
+                let row_px = (wy - tile_top) as usize * TILE_SIZE;
+                for wx in ix0..ix1 {
+                    let lx = (wx - tile_left) as usize;
+                    let cov = mask_tile.map_or(255u8, |mt| mt[row_px + lx]);
+                    if cov == 0 {
+                        continue;
+                    }
+                    let off = (row_px + lx) * 4;
+                    let orig = [orig_tile[off], orig_tile[off + 1], orig_tile[off + 2], orig_tile[off + 3]];
+                    if orig[3] == 0 {
+                        continue;
+                    }
+                    let blur_px = blur_tile.map_or([0; 4], |t| [t[off], t[off + 1], t[off + 2], t[off + 3]]);
+                    let sharp = [
+                        clamp_diff_u8(orig[0], blur_px[0], amount),
+                        clamp_diff_u8(orig[1], blur_px[1], amount),
+                        clamp_diff_u8(orig[2], blur_px[2], amount),
+                        orig[3],
+                    ];
+                    let final_px = blend_rgba_cov(orig, sharp, cov);
+                    if final_px != orig {
+                        dst_tile[off..off + 4].copy_from_slice(&final_px);
+                    }
+                }
             }
         }
     }
@@ -373,6 +553,10 @@ fn upsample_tile(
     let max_py = (ph - 1) as f32;
     let sx_scale = proxy_size.width as f32 / region.width() as f32;
     let sy_scale = proxy_size.height as f32 / region.height() as f32;
+    let mask_tile = mask.and_then(|m| m.tiles.get(&(tx, ty)));
+    if mask.is_some() && mask_tile.is_none() {
+        return;
+    }
     let tile_buf = out.tile_mut(tx, ty);
 
     for wy in iy0..iy1 {
@@ -384,7 +568,8 @@ fn upsample_tile(
         let row_base = ly * TILE_SIZE;
 
         for wx in ix0..ix1 {
-            let cov = mask.map_or(255u8, |m| m.byte_at(wx, wy));
+            let lx = (wx - tile_left) as usize;
+            let cov = mask_tile.map_or(255u8, |mt| mt[row_base + lx]);
             if cov == 0 {
                 continue;
             }
