@@ -1115,6 +1115,33 @@ pub fn handle_doc_clone_background_to_layer(session: &mut Session, _args: &Value
     Ok(json!({ "layer_id": id, "name": name, "layer_count": doc.layers.len() }))
 }
 
+pub fn handle_view_set_sidebar_mode(session: &mut Session, args: &Value) -> Result<Value> {
+    let raw = args
+        .get("mode")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("painter.view.setSidebarMode", "missing `mode`"))?;
+    let mode = crate::tools::RightSidebarMode::from_id(raw)
+        .ok_or_else(|| invalid("painter.view.setSidebarMode", format!("unknown sidebar mode `{raw}`")))?;
+    let ws = session.slot_mut::<PainterState>()?;
+    ws.right_sidebar_mode = mode;
+    Ok(json!({ "mode": mode.id() }))
+}
+
+pub fn handle_view_toggle_sidebar_floating(session: &mut Session, _args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    ws.right_sidebar_mode = match ws.right_sidebar_mode {
+        crate::tools::RightSidebarMode::Docked => crate::tools::RightSidebarMode::Floating,
+        crate::tools::RightSidebarMode::Floating => crate::tools::RightSidebarMode::Docked,
+    };
+    Ok(json!({ "mode": ws.right_sidebar_mode.id() }))
+}
+
+pub fn handle_view_toggle_sidebar_pinned(session: &mut Session, _args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    ws.floating_sidebar_pinned = !ws.floating_sidebar_pinned;
+    Ok(json!({ "pinned": ws.floating_sidebar_pinned }))
+}
+
 fn parse_dim_field(args: &Value, key: &str, fallback: u32) -> u32 {
     args.get(key)
         .and_then(|v| {

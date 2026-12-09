@@ -382,6 +382,23 @@ fn document_background_backdrop_and_clone_to_layer_work_headlessly() -> Result<(
 }
 
 #[test]
+fn floating_right_sidebar_mode_and_pin_commands_work_headlessly() -> Result<()> {
+    let mut session = boot_painter_session();
+    assert_eq!(session.slot::<PainterState>()?.right_sidebar_mode, crate::RightSidebarMode::Docked);
+    assert!(!session.slot::<PainterState>()?.floating_sidebar_pinned);
+
+    session.execute(CommandInvocation::new("painter.view.toggleSidebarFloating", json!({})))?;
+    assert_eq!(session.slot::<PainterState>()?.right_sidebar_mode, crate::RightSidebarMode::Floating);
+
+    session.execute(CommandInvocation::new("painter.view.toggleSidebarPinned", json!({})))?;
+    assert!(session.slot::<PainterState>()?.floating_sidebar_pinned);
+
+    session.execute(CommandInvocation::new("painter.view.setSidebarMode", json!({ "mode": "docked" })))?;
+    assert_eq!(session.slot::<PainterState>()?.right_sidebar_mode, crate::RightSidebarMode::Docked);
+    Ok(())
+}
+
+#[test]
 fn tab_close_commands_work_headlessly() -> Result<()> {
     let mut session = boot_painter_session();
     for name in ["A", "B", "C", "D"] {

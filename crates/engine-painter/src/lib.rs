@@ -173,8 +173,8 @@ pub use symmetry::{SymmetryDab, SymmetryMode, symmetry_axis_segments_uv, transfo
 pub use text::{TextAlign, TextLayerData};
 pub use tools::{
     BrushPreset, ClipboardBuffer, LassoMode, MarqueeMode, MoveAutoTarget, PainterState, PainterTool, PathEditSubMode,
-    PathHandleKind, ScreenMode, SelectedPathNode, SwatchColor, TOOL_SECTIONS, WorkspacePreset, default_brush_presets,
-    hash_rgba8_payload,
+    PathHandleKind, RightSidebarMode, ScreenMode, SelectedPathNode, SwatchColor, TOOL_SECTIONS, WorkspacePreset,
+    default_brush_presets, hash_rgba8_payload,
 };
 pub use tools::{MarqueeStyle, WandToolMode};
 pub use transform::{

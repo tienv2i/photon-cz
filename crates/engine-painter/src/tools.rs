@@ -386,6 +386,32 @@ impl WorkspacePreset {
     }
 }
 
+/// Layout mode for the right inspector sidebar (`Docked` inline vs `Floating` non-reflowing overlay).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RightSidebarMode {
+    #[default]
+    Docked,
+    Floating,
+}
+
+impl RightSidebarMode {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Docked => "docked",
+            Self::Floating => "floating",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "docked" => Some(Self::Docked),
+            "floating" => Some(Self::Floating),
+            _ => None,
+        }
+    }
+}
+
 /// Window screen mode cycling via ToolRail footer (`Standard -> Menu FullScreen -> FullScreen`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -994,6 +1020,10 @@ pub struct PainterState {
     pub swatches: Vec<SwatchColor>,
     pub quick_mask: bool,
     pub screen_mode: ScreenMode,
+    #[serde(default)]
+    pub right_sidebar_mode: RightSidebarMode,
+    #[serde(default)]
+    pub floating_sidebar_pinned: bool,
     pub workspace: WorkspacePreset,
     pub active_flyout: Option<String>,
     pub group_tabs: BTreeMap<String, usize>,
@@ -1247,6 +1277,8 @@ impl Default for PainterState {
             swatches: default_studio_swatches(),
             quick_mask: false,
             screen_mode: ScreenMode::Standard,
+            right_sidebar_mode: RightSidebarMode::Docked,
+            floating_sidebar_pinned: false,
             workspace: WorkspacePreset::Essentials,
             active_flyout: None,
             group_tabs,

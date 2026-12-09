@@ -273,6 +273,35 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_view_toggle_sidebar,
             false,
         ),
+        cmd_schema(
+            "painter.view.setSidebarMode",
+            "Set Right Sidebar Mode",
+            "Switch right sidebar between Docked and Floating overlay mode",
+            json!({
+                "type": "object",
+                "required": ["mode"],
+                "properties": { "mode": { "type": "string", "enum": ["docked", "floating"] } }
+            }),
+            always_enabled,
+            handlers::handle_view_set_sidebar_mode,
+            false,
+        ),
+        cmd(
+            "painter.view.toggleSidebarFloating",
+            "Toggle Floating Right Sidebar",
+            "Toggle right sidebar between Docked and Floating overlay mode",
+            always_enabled,
+            handlers::handle_view_toggle_sidebar_floating,
+            false,
+        ),
+        cmd(
+            "painter.view.toggleSidebarPinned",
+            "Pin Floating Right Sidebar",
+            "Keep the floating right sidebar open while painting on canvas",
+            always_enabled,
+            handlers::handle_view_toggle_sidebar_pinned,
+            false,
+        ),
         cmd(
             "painter.view.selectSidebarTab",
             "Select Sidebar Tab",
