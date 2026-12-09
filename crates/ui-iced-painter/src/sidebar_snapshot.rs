@@ -910,6 +910,10 @@ pub(crate) fn build_right_sidebar(
         expanded_groups,
         collapsed_icons,
         active_flyout_id: docs.right_flyout.clone(),
+        floating: ws.right_sidebar_mode == photon_cz_engine::RightSidebarMode::Floating,
+        pinned: ws.floating_sidebar_pinned,
+        toggle_floating_tooltip: tr("painter.sidebar.toggle_floating_tip"),
+        pin_tooltip: tr("painter.sidebar.pin_tip"),
     }
 }
 

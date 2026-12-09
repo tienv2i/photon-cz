@@ -61,6 +61,8 @@ pub struct MenuEnableFlags {
     pub has_guides: bool,
     pub symmetry_mode: SymmetryMode,
     pub color_mode: Option<ColorMode>,
+    pub sidebar_floating: bool,
+    pub sidebar_pinned: bool,
     pub recent_files: Vec<(String, String)>,
     pub open_tabs: Vec<(u64, String, bool)>,
 }
@@ -1770,6 +1772,24 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         "painter.view.toggleSidebar",
                         json!({}),
                         true,
+                    ),
+                    MenuBarModel::check(
+                        "window.sidebar_floating",
+                        tr("painter.menu.view.sidebar_floating"),
+                        "",
+                        "painter.view.toggleSidebarFloating",
+                        json!({}),
+                        true,
+                        flags.sidebar_floating,
+                    ),
+                    MenuBarModel::check(
+                        "window.sidebar_pin",
+                        tr("painter.menu.view.sidebar_pin"),
+                        "",
+                        "painter.view.toggleSidebarPinned",
+                        json!({}),
+                        flags.sidebar_floating,
+                        flags.sidebar_pinned,
                     ),
                     MenuNode::Separator,
                     act(

@@ -39,6 +39,17 @@ impl PainterApp {
         if self.handle_picker_shortcut(key, modifiers) {
             return Some(Task::none());
         }
+        if matches!(key, keyboard::Key::Named(keyboard::key::Named::Escape))
+            && self.snapshot.right_sidebar.floating
+            && !self.snapshot.right_sidebar.pinned
+            && self.snapshot.right_sidebar.active_flyout_id.is_some()
+        {
+            self.exec(
+                "sidebar.floating.esc",
+                CommandInvocation::new("painter.view.toggleSidebarFlyout", serde_json::json!({})),
+            );
+            return Some(Task::none());
+        }
         None
     }
 

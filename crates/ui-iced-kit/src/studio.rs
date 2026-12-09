@@ -1563,13 +1563,26 @@ pub fn themed_right_sidebar_with_panel_thumbs<'a>(
     for icon_tab in &spec.collapsed_icons {
         let is_open = spec.active_flyout_id.as_deref() == Some(icon_tab.id.as_str());
         let tid = icon_tab.id.clone();
-        let fg = if is_open { tokens.text } else { tokens.text_muted };
-        let b = button(center(vector_icon_widget(icon_tab.icon, 15.0, fg)))
-            .width(Length::Fixed(28.0))
-            .height(Length::Fixed(28.0))
-            .padding(0)
-            .style(flat_tab_style(tokens, is_open))
-            .on_press(StudioEvent::ToggleSidebarFlyout(tid));
+        let fg = if is_open { tokens.accent } else { tokens.text_muted };
+        let ind_col = if is_open { tokens.accent } else { Color::TRANSPARENT };
+        let bar =
+            container(space()).width(Length::Fixed(2.0)).height(Length::Fixed(16.0)).style(move |_| container::Style {
+                background: Some(Background::Color(ind_col)),
+                border: Border { radius: 1.0.into(), ..Border::default() },
+                ..container::Style::default()
+            });
+        let b = button(
+            row![bar, center(vector_icon_widget(icon_tab.icon, 15.0, fg))]
+                .spacing(0)
+                .align_y(Alignment::Center)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .width(Length::Fixed(28.0))
+        .height(Length::Fixed(28.0))
+        .padding(0)
+        .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, is_open))
+        .on_press(StudioEvent::ToggleSidebarFlyout(tid));
         let tip = tooltip(
             b,
             container(text(icon_tab.label.clone()).size(tokens.raw.font_size_sm))
@@ -1579,6 +1592,23 @@ pub fn themed_right_sidebar_with_panel_thumbs<'a>(
         );
         strip_col = strip_col.push(tip);
     }
+    strip_col = strip_col.push(space::vertical());
+    let float_btn = button(center(vector_icon_widget(IconId::Filmstrip, 14.0, tokens.text_muted)))
+        .width(Length::Fixed(28.0))
+        .height(Length::Fixed(28.0))
+        .padding(0)
+        .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
+        .on_press(StudioEvent::RunCommand {
+            command_id: "painter.view.toggleSidebarFloating".to_string(),
+            params: json!({}),
+        });
+    strip_col = strip_col.push(tooltip(
+        float_btn,
+        container(text(spec.toggle_floating_tooltip.clone()).size(tokens.raw.font_size_sm))
+            .padding(6)
+            .style(move |_| tokens.panel_style()),
+        tooltip::Position::Left,
+    ));
 
     let icon_strip = container(strip_col)
         .width(Length::Fixed(m.right_icon_strip_width))
@@ -1607,24 +1637,10 @@ pub fn themed_right_sidebar_with_panel_thumbs<'a>(
         .height(Length::Fill)
         .style(move |_| tokens.toolbar_style());
 
-    let mut root_row = row![];
-    if let Some(fid) = spec.active_flyout_id.as_deref()
-        && let Some(tab) = spec.collapsed_icons.iter().find(|t| t.id == fid)
-    {
-        let flyout = container(flyout_panel_card(tokens, tab, layer_thumbs, channel_thumbs))
-            .width(Length::Fixed(m.right_flyout_width))
-            .height(Length::Fill)
-            .style(move |_| tokens.panel_style());
-        root_row = root_row.push(vertical_divider_full(tokens)).push(flyout);
-    }
-
-    root_row = root_row
-        .push(vertical_divider_full(tokens))
-        .push(icon_strip)
-        .push(vertical_divider_full(tokens))
-        .push(main_dock);
-
-    root_row.height(Length::Fill).into()
+    // Flyout is rendered via `right_sidebar_overlay` (non-reflowing) rather than inline here.
+    row![vertical_divider_full(tokens), icon_strip, vertical_divider_full(tokens), main_dock]
+        .height(Length::Fill)
+        .into()
 }
 
 fn sidebar_group_card<'a>(
@@ -1635,19 +1651,44 @@ fn sidebar_group_card<'a>(
     layer_thumbs: Option<&'a LayerThumbMap>,
     channel_thumbs: Option<&'a LayerThumbMap>,
 ) -> Element<'a, StudioEvent> {
-    let mut tabs_row = row![].spacing(2).align_y(Alignment::Center);
+    let mut tabs_row = row![].spacing(2).height(Length::Fill).align_y(Alignment::Center);
     for (idx, tab) in grp.tabs.iter().enumerate() {
         let is_active = idx == grp.active_tab;
         let gid = grp.group_id.clone();
-        let b = button(
-            container(text(tab.label.clone()).size(tokens.raw.font_size_sm).wrapping(text::Wrapping::None))
+        let fg = if is_active { tokens.text } else { tokens.text_muted };
+        let underline_col = if is_active { tokens.accent } else { Color::TRANSPARENT };
+        let underline = container(space()).width(Length::Fill).height(Length::Fixed(2.0)).style(move |_| {
+            container::Style { background: Some(Background::Color(underline_col)), ..container::Style::default() }
+        });
+        let tab_inner = column![
+            container(text(tab.label.clone()).size(tokens.raw.font_size_sm).color(fg).wrapping(text::Wrapping::None))
                 .height(Length::Fill)
+                .padding([0, 8])
                 .align_y(Alignment::Center),
-        )
-        .height(Length::Fixed(22.0))
-        .padding([0, 8])
-        .style(flat_tab_style(tokens, is_active))
-        .on_press(StudioEvent::SelectSidebarTab { group_id: gid, tab_index: idx });
+            underline,
+        ]
+        .spacing(0)
+        .height(Length::Fill);
+        let b = button(tab_inner)
+            .height(Length::Fill)
+            .padding(0)
+            .style(move |_, st| {
+                let bg = if is_active {
+                    tokens.surface
+                } else if matches!(st, button::Status::Hovered | button::Status::Pressed) {
+                    rgba(tokens.raw.surface_hover)
+                } else {
+                    Color::TRANSPARENT
+                };
+                button::Style {
+                    background: Some(Background::Color(bg)),
+                    text_color: fg,
+                    border: Border::default(),
+                    shadow: Shadow::default(),
+                    snap: true,
+                }
+            })
+            .on_press(StudioEvent::SelectSidebarTab { group_id: gid, tab_index: idx });
         tabs_row = tabs_row.push(b);
     }
     let header = container(tabs_row)
@@ -1670,6 +1711,15 @@ fn sidebar_group_card<'a>(
         card = card.height(Length::Fixed(240.0));
     }
     card.into()
+}
+
+pub(crate) fn flyout_panel_card_pub<'a>(
+    tokens: ThemeTokens,
+    tab: &'a SidebarPanelTab,
+    layer_thumbs: Option<&'a LayerThumbMap>,
+    channel_thumbs: Option<&'a LayerThumbMap>,
+) -> Element<'a, StudioEvent> {
+    flyout_panel_card(tokens, tab, layer_thumbs, channel_thumbs)
 }
 
 fn flyout_panel_card<'a>(

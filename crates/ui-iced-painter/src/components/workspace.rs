@@ -101,13 +101,11 @@ pub fn view<'a>(
         studio::themed_tool_rail_with_tooltips(tokens, &snap.tool_rail, show_chrome_tips).map(PainterMsg::Studio);
     let tab_bar =
         studio::themed_document_tab_bar_with_tooltips(tokens, &snap.doc_tabs, show_chrome_tips).map(PainterMsg::Studio);
-    let right_dock = studio::themed_right_sidebar_with_panel_thumbs(
-        tokens,
-        &snap.right_sidebar,
-        gpu.layer_thumbs,
-        gpu.channel_thumbs,
-    )
-    .map(PainterMsg::Studio);
+    let layer_thumbs = gpu.layer_thumbs;
+    let channel_thumbs = gpu.channel_thumbs;
+    let right_dock =
+        studio::themed_right_sidebar_with_panel_thumbs(tokens, &snap.right_sidebar, layer_thumbs, channel_thumbs)
+            .map(PainterMsg::Studio);
 
     let new_doc_inputs = gpu.new_doc_inputs;
     let center_surface: Element<'a, PainterMsg> = if snap.splash_open {
@@ -116,10 +114,23 @@ pub fn view<'a>(
         canvas_stage(tokens, snap, gpu)
     };
     // Match photon-painter & photocraft layout: MenuBar -> Options Toolbar -> [ToolRail | (TabBar / Canvas) | Sidebar].
+    // Non-reflowing overlay handles both Docked flyouts and Floating Right Sidebar over `center_pane`.
     let center_pane = column![tab_bar, center_surface].width(Length::Fill).height(Length::Fill);
-    let body = column![options_bar, row![tool_rail, center_pane, right_dock].height(Length::Fill).width(Length::Fill)]
-        .width(Length::Fill)
-        .height(Length::Fill);
+    let center_with_overlay = photon_cz_ui_iced_kit::right_sidebar_overlay(
+        tokens,
+        center_pane.into(),
+        &snap.right_sidebar,
+        layer_thumbs,
+        channel_thumbs,
+        window_size,
+        PainterMsg::Studio,
+    );
+    let main_row = if snap.right_sidebar.floating {
+        row![tool_rail, center_with_overlay].height(Length::Fill).width(Length::Fill)
+    } else {
+        row![tool_rail, center_with_overlay, right_dock].height(Length::Fill).width(Length::Fill)
+    };
+    let body = column![options_bar, main_row].width(Length::Fill).height(Length::Fill);
 
     let mut root = column![menu_bar, body].width(Length::Fill).height(Length::Fill);
     if let Some(msg) = snap.status_message.as_deref()

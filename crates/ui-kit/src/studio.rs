@@ -1245,6 +1245,14 @@ pub struct RightSidebarSpec {
     pub expanded_groups: Vec<SidebarGroupSpec>,
     pub collapsed_icons: Vec<SidebarPanelTab>,
     pub active_flyout_id: Option<String>,
+    #[serde(default)]
+    pub floating: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub toggle_floating_tooltip: String,
+    #[serde(default)]
+    pub pin_tooltip: String,
 }
 
 /// Converts sRGB `Rgba8` to `[hue_deg (0..360), sat (0..=1), val (0..=1)]`.

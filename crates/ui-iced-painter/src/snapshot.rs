@@ -334,6 +334,10 @@ impl Default for PainterSnapshot {
                 expanded_groups: Vec::new(),
                 collapsed_icons: Vec::new(),
                 active_flyout_id: None,
+                floating: false,
+                pinned: false,
+                toggle_floating_tooltip: String::new(),
+                pin_tooltip: String::new(),
             },
             open_menu_id: None,
             hovered_submenu_id: None,
@@ -594,6 +598,8 @@ impl PainterSnapshot {
                 has_guides,
                 symmetry_mode,
                 color_mode,
+                sidebar_floating: ws.right_sidebar_mode == photon_cz_engine::RightSidebarMode::Floating,
+                sidebar_pinned: ws.floating_sidebar_pinned,
                 recent_files: docs.recent_files.iter().map(|r| (r.path.clone(), r.file_name.clone())).collect(),
                 open_tabs: docs
                     .documents
