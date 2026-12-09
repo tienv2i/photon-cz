@@ -110,6 +110,9 @@ pub struct PainterSnapshot {
     pub window_title: String,
     pub active_doc: Option<ActiveDocSummary>,
     pub pen_knots: Vec<photon_cz_engine::painter::shapes::VectorKnot>,
+    pub pen_rubber_band: bool,
+    /// Document-space endpoints of open subpaths on the active vector layer (Pen resume hit-test).
+    pub pen_resume_endpoints: Vec<[f64; 2]>,
     pub selected_path_node: Option<SelectedPathNode>,
     pub vector_knots: Vec<VectorOverlayKnot>,
     pub vector_wire_segments: Vec<([f64; 2], [f64; 2])>,
@@ -201,6 +204,8 @@ impl Default for PainterSnapshot {
             window_title: "Photon Painter".to_string(),
             active_doc: None,
             pen_knots: Vec::new(),
+            pen_rubber_band: true,
+            pen_resume_endpoints: Vec::new(),
             selected_path_node: None,
             vector_knots: Vec::new(),
             vector_wire_segments: Vec::new(),
@@ -513,6 +518,8 @@ impl PainterSnapshot {
                 has_recent: !docs.recent_files.is_empty(),
                 has_vector_layer,
                 has_path_node: ws.selected_path_node.is_some(),
+                has_pen_path: ws.active_pen.as_ref().is_some_and(|p| p.knots.len() >= 2),
+                pen_rubber_band: ws.pen_rubber_band,
                 can_rasterize,
                 active_has_mask,
                 active_mask_enabled,
@@ -701,6 +708,23 @@ impl PainterSnapshot {
             .as_ref()
             .filter(|p| active_doc.as_ref().is_some_and(|d| d.id == p.doc_id))
             .map_or_else(Vec::new, |p| p.knots.clone());
+        let pen_rubber_band = ws.pen_rubber_band;
+        let pen_resume_endpoints: Vec<[f64; 2]> = if doc_visible
+            && matches!(ws.active_tool, PainterTool::Pen | PainterTool::CurvaturePen)
+            && ws.active_pen.is_none()
+            && let Some(d) = docs.active_doc()
+            && let Some(lid) = d.active_layer_id
+            && let Some(LayerKind::Vector(v)) = d.layer(lid).map(|l| &l.kind)
+        {
+            v.path
+                .subpaths
+                .iter()
+                .filter(|sub| !sub.closed)
+                .flat_map(|sub| sub.knots.first().into_iter().chain(sub.knots.last()).map(|k| k.anchor))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let selected_path_node = ws.selected_path_node.filter(|sel| {
             doc_visible
                 && docs.active_doc().is_some_and(|d| {
@@ -798,6 +822,8 @@ impl PainterSnapshot {
             window_title,
             active_doc,
             pen_knots,
+            pen_rubber_band,
+            pen_resume_endpoints,
             selected_path_node,
             vector_knots,
             vector_wire_segments,
@@ -1116,6 +1142,14 @@ pub(crate) fn project_vector_overlay(
                 let mut knots = Vec::new();
                 let mut wires = Vec::new();
                 for (si, sub) in vec_data.path.subpaths.iter().enumerate() {
+                    if ws
+                        .active_pen
+                        .as_ref()
+                        .and_then(|p| p.resume)
+                        .is_some_and(|r| r.layer_id == lid && r.subpath_idx == si)
+                    {
+                        continue;
+                    }
                     let (poly, closed) = sub.to_polyline(2.0);
                     if poly.len() >= 2 {
                         for w in poly.windows(2) {

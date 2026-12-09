@@ -42,7 +42,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "y": { "type": "number" },
                     "in_ctrl": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
                     "out_ctrl": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
-                    "smooth": { "type": "boolean" }
+                    "smooth": { "type": "boolean" },
+                    "snap_deg": { "type": "number" }
                 }
             }),
             has_active_doc,
@@ -59,7 +60,10 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                 "properties": {
                     "x": { "type": "number" },
                     "y": { "type": "number" },
-                    "break_smooth": { "type": "boolean" }
+                    "break_smooth": { "type": "boolean" },
+                    "collapse": { "type": "boolean" },
+                    "move_anchor": { "type": "boolean" },
+                    "snap_deg": { "type": "number" }
                 }
             }),
             has_active_doc,
@@ -75,12 +79,82 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             vector_handlers::handle_pen_pop_point,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.pen.close",
             "Commit Pen Path",
-            "Commit active or supplied Pen points into a Vector layer",
+            "Commit active or supplied Pen points into a Vector layer (open unless `closed` is true)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "closed": { "type": "boolean" },
+                    "curve": { "type": "boolean" },
+                    "points": { "type": "array" }
+                }
+            }),
             has_active_doc,
             vector_handlers::handle_pen_close,
+            true,
+        ),
+        cmd_schema(
+            "painter.pen.finishOpen",
+            "Finish Open Path",
+            "Commit the active Pen path as an open path with a visible stroke",
+            json!({ "type": "object", "properties": { "curve": { "type": "boolean" } } }),
+            has_active_doc,
+            vector_handlers::handle_pen_finish_open,
+            true,
+        ),
+        cmd_schema(
+            "painter.pen.resumeEndpoint",
+            "Resume Open Path",
+            "Continue an existing open vector subpath from its nearest endpoint",
+            json!({
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "tolerance": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            vector_handlers::handle_pen_resume_endpoint,
+            false,
+        ),
+        cmd_schema(
+            "painter.pen.setOptions",
+            "Pen Options",
+            "Configure Pen rubber-band live curve preview",
+            json!({ "type": "object", "properties": { "rubber_band": { "type": "boolean" } } }),
+            always_enabled,
+            vector_handlers::handle_pen_set_options,
+            false,
+        ),
+        cmd_schema(
+            "painter.pen.toggleSmooth",
+            "Toggle Pen Anchor Smoothness",
+            "Switch a live Pen anchor between smooth curve and sharp corner",
+            json!({ "type": "object", "properties": { "knot_idx": { "type": "integer" } } }),
+            has_active_doc,
+            vector_handlers::handle_pen_toggle_smooth,
+            false,
+        ),
+        cmd_schema(
+            "painter.path.insertAnchorOnSegment",
+            "Insert Anchor On Segment",
+            "Insert a shape-preserving anchor on a Bézier segment using de Casteljau split",
+            json!({
+                "type": "object",
+                "properties": {
+                    "subpath_idx": { "type": "integer" },
+                    "segment_idx": { "type": "integer" },
+                    "t": { "type": "number" },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            vector_handlers::handle_path_insert_anchor,
             true,
         ),
         cmd(

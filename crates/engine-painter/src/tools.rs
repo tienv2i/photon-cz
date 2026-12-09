@@ -42,6 +42,7 @@ pub enum PainterTool {
     Blur,
     Dodge,
     Pen,
+    CurvaturePen,
     Type,
     PathSelect,
     Shape,
@@ -68,6 +69,7 @@ impl PainterTool {
         Self::Blur,
         Self::Dodge,
         Self::Pen,
+        Self::CurvaturePen,
         Self::Type,
         Self::PathSelect,
         Self::Shape,
@@ -94,6 +96,7 @@ impl PainterTool {
             Self::Blur => "blur",
             Self::Dodge => "dodge",
             Self::Pen => "pen",
+            Self::CurvaturePen => "curvature_pen",
             Self::Type => "type",
             Self::PathSelect => "path_select",
             Self::Shape => "shape",
@@ -126,6 +129,7 @@ impl PainterTool {
             Self::Blur => IconId::Blur,
             Self::Dodge => IconId::Dodge,
             Self::Pen => IconId::Pen,
+            Self::CurvaturePen => IconId::Pen,
             Self::Type => IconId::Text,
             Self::Shape => IconId::Shape,
             Self::Hand => IconId::Hand,
@@ -152,6 +156,7 @@ impl PainterTool {
             Self::Blur => "",
             Self::Dodge => "O",
             Self::Pen => "P",
+            Self::CurvaturePen => "",
             Self::Type => "T",
             Self::PathSelect => "A",
             Self::Shape => "U",
@@ -179,6 +184,7 @@ impl PainterTool {
             Self::Blur => "painter.tool.blur",
             Self::Dodge => "painter.tool.dodge",
             Self::Pen => "painter.tool.pen",
+            Self::CurvaturePen => "painter.tool.curvature_pen",
             Self::Type => "painter.tool.type",
             Self::PathSelect => "painter.tool.path_select",
             Self::Shape => "painter.tool.shape",
@@ -208,7 +214,7 @@ pub const TOOL_SECTIONS: &[&[PainterTool]] = &[
         PainterTool::Blur,
         PainterTool::Dodge,
     ],
-    &[PainterTool::Pen, PainterTool::Type, PainterTool::PathSelect, PainterTool::Shape],
+    &[PainterTool::Pen, PainterTool::CurvaturePen, PainterTool::Type, PainterTool::PathSelect, PainterTool::Shape],
     &[PainterTool::Hand, PainterTool::RotateView, PainterTool::Zoom],
 ];
 
@@ -482,11 +488,20 @@ pub struct ActiveMoveSession {
     pub deferred: bool,
 }
 
-/// Live in-progress Pen anchor knots (`Pen` tool) before committing to `LayerKind::Vector`.
+/// Existing vector subpath that a resumed Pen session should replace on commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PenResumeTarget {
+    pub layer_id: u64,
+    pub subpath_idx: usize,
+}
+
+/// Live in-progress Pen anchor knots (`Pen` / `CurvaturePen` tools) before committing to `LayerKind::Vector`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActivePenSession {
     pub doc_id: u64,
     pub knots: Vec<VectorKnot>,
+    /// Set when the session continues an existing open path; commit replaces that subpath in place.
+    pub resume: Option<PenResumeTarget>,
 }
 
 /// Kind of active modal adjustment/filter preview session.
@@ -897,6 +912,8 @@ pub struct PainterState {
     pub shape_path_op: PathOp,
     #[serde(default)]
     pub shape_add_to_active: bool,
+    #[serde(default = "default_true")]
+    pub pen_rubber_band: bool,
     #[serde(default = "default_type_size_pt")]
     pub type_size_pt: f32,
     #[serde(default)]
@@ -1104,6 +1121,7 @@ impl Default for PainterState {
             shape_stroke_width: default_shape_stroke_width(),
             shape_path_op: PathOp::Combine,
             shape_add_to_active: false,
+            pen_rubber_band: true,
             type_size_pt: default_type_size_pt(),
             type_align: TextAlign::Left,
             type_line_height: default_type_line_height(),

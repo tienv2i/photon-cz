@@ -1,6 +1,6 @@
 # Plan: Hoàn thiện Bộ Công cụ Pen / Curve / Shape & Chỉnh sửa Đường dẫn Vector
 
-- **Status:** Active (Pending execution)
+- **Status:** Active (Wave 1 complete; Waves 2–3 pending)
 - **Related Plan:** [vector-object-and-path-menus.md](vector-object-and-path-menus.md) (Menu `Object` & `Path`).
 - **References:**
   - `crates/engine-painter/src/{shapes.rs,vector.rs,vector_handlers.rs,path_edit_handlers.rs,commands/vector.rs,tools.rs,i18n.rs}`.

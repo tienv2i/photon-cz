@@ -1,5 +1,7 @@
 //! Pointer / canvas interaction dispatch.
 
+use std::time::Instant;
+
 use iced::{Task, mouse};
 use photon_cz_engine::painter::PainterDocumentSlot;
 use photon_cz_engine::{CommandInvocation, LassoMode, MarqueeMode, PainterState, PainterTool};
@@ -145,6 +147,157 @@ impl PainterApp {
             // Dispatched before the refine/color-range gates above; kept here for exhaustiveness.
             StagePointerKind::TouchCancelStroke => self.cancel_touch_stroke(),
             StagePointerKind::TouchTransform { .. } => Task::none(),
+        }
+    }
+
+    /// Live Pen handle drag: smooth/corner, angle snap and Space anchor move stay on the hot path.
+    fn on_pen_handle_drag(&mut self, ev: StagePointerEvent) {
+        let already_curved = self
+            .snapshot
+            .pen_knots
+            .last()
+            .is_some_and(|k| k.smooth || (k.out_ctrl[0] - k.anchor[0]).hypot(k.out_ctrl[1] - k.anchor[1]) > 0.5);
+        let dist = self
+            .snapshot
+            .pen_knots
+            .last()
+            .map_or(0.0, |k| (ev.doc_pos[0] - k.anchor[0]).hypot(ev.doc_pos[1] - k.anchor[1]));
+        let scheme = self.snapshot.canvas_control_scheme;
+        if (self.space_held && scheme.pen_space_moves_anchor()) || already_curved || dist >= 2.0 {
+            let mut params = serde_json::json!({
+                "x": ev.doc_pos[0],
+                "y": ev.doc_pos[1],
+                "break_smooth": self.modifiers.alt() && scheme.pen_alt_breaks_handle(),
+            });
+            if self.space_held
+                && scheme.pen_space_moves_anchor()
+                && let Some(map) = params.as_object_mut()
+            {
+                map.insert("move_anchor".to_string(), serde_json::json!(true));
+            }
+            if self.modifiers.shift()
+                && scheme.pen_shift_constrains_angle()
+                && !self.space_held
+                && let Some(map) = params.as_object_mut()
+            {
+                map.insert("snap_deg".to_string(), serde_json::json!(45.0));
+            }
+            self.exec_pen_hot_path("canvas.pen.drag_handle", CommandInvocation::new("painter.pen.dragHandle", params));
+        }
+    }
+
+    /// Pen / Curvature Pen press: resume, double-click commit, close ring, anchors and modifiers.
+    fn on_pen_press(&mut self, ev: StagePointerEvent) {
+        let curve = self.snapshot.active_tool == PainterTool::CurvaturePen;
+        let scheme = self.snapshot.canvas_control_scheme;
+        let zoom = self
+            .snapshot
+            .active_doc
+            .as_ref()
+            .and_then(|d| d.zoom_override)
+            .unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size))
+            .max(0.05);
+        let snap_radius = (10.0 / f64::from(zoom)).clamp(4.0, 32.0);
+        let dist_to = |p: &[f64; 2]| (ev.doc_pos[0] - p[0]).hypot(ev.doc_pos[1] - p[1]);
+        let now = Instant::now();
+        let double_click = !self.snapshot.pen_knots.is_empty()
+            && self
+                .last_pen_click
+                .is_some_and(|(at, pos)| now.duration_since(at).as_millis() <= 350 && dist_to(&pos) <= snap_radius);
+        if double_click {
+            self.last_pen_click = None;
+            if curve {
+                self.exec_pen_hot_path(
+                    "canvas.pen.toggle_smooth",
+                    CommandInvocation::new(
+                        "painter.pen.toggleSmooth",
+                        serde_json::json!({ "knot_idx": self.snapshot.pen_knots.len() - 1 }),
+                    ),
+                );
+            } else if self.snapshot.pen_knots.len() >= 2 {
+                self.dragging_pen_handle = false;
+                self.pen_options_dirty = false;
+                self.exec("pen.commit", CommandInvocation::new("painter.pen.finishOpen", serde_json::json!({})));
+            }
+            return;
+        }
+        self.last_pen_click = Some((now, ev.doc_pos));
+        if self.snapshot.pen_knots.is_empty()
+            && !(self.modifiers.alt() && scheme.pen_alt_breaks_handle())
+            && self.snapshot.pen_resume_endpoints.iter().any(|p| dist_to(p) <= snap_radius)
+        {
+            self.exec(
+                "canvas.pen.resume",
+                CommandInvocation::new(
+                    "painter.pen.resumeEndpoint",
+                    serde_json::json!({
+                        "x": ev.doc_pos[0],
+                        "y": ev.doc_pos[1],
+                        "tolerance": snap_radius,
+                    }),
+                ),
+            );
+            return;
+        }
+        let last_near = self.snapshot.pen_knots.last().is_some_and(|k| dist_to(&k.anchor) <= snap_radius);
+        if self.modifiers.alt() && scheme.pen_alt_breaks_handle() && last_near {
+            if curve {
+                self.exec_pen_hot_path(
+                    "canvas.pen.toggle_smooth",
+                    CommandInvocation::new(
+                        "painter.pen.toggleSmooth",
+                        serde_json::json!({ "knot_idx": self.snapshot.pen_knots.len() - 1 }),
+                    ),
+                );
+            } else {
+                self.exec_pen_hot_path(
+                    "canvas.pen.collapse_handle",
+                    CommandInvocation::new(
+                        "painter.pen.dragHandle",
+                        serde_json::json!({
+                            "x": ev.doc_pos[0],
+                            "y": ev.doc_pos[1],
+                            "collapse": true,
+                        }),
+                    ),
+                );
+            }
+            return;
+        }
+        let close_snap = self
+            .snapshot
+            .pen_knots
+            .first()
+            .filter(|first| self.snapshot.pen_knots.len() >= 3 && dist_to(&first.anchor) <= snap_radius);
+        if close_snap.is_some() {
+            self.dragging_pen_handle = false;
+            self.pen_options_dirty = false;
+            self.exec(
+                "canvas.pen.close",
+                CommandInvocation::new("painter.pen.close", serde_json::json!({ "closed": true, "curve": curve })),
+            );
+        } else {
+            let prev_len = self.snapshot.pen_knots.len();
+            let mut params = serde_json::json!({
+                "x": ev.doc_pos[0],
+                "y": ev.doc_pos[1],
+            });
+            if curve && let Some(map) = params.as_object_mut() {
+                // Curvature anchors start smooth; double-click toggles them to sharp corners.
+                map.insert("smooth".to_string(), serde_json::json!(true));
+            }
+            if self.modifiers.shift()
+                && scheme.pen_shift_constrains_angle()
+                && let Some(map) = params.as_object_mut()
+            {
+                map.insert("snap_deg".to_string(), serde_json::json!(45.0));
+            }
+            self.exec_pen_hot_path("canvas.pen.add", CommandInvocation::new("painter.pen.addPoint", params));
+            // Curvature Pen only enters the drag path for Space anchor moves; its curves are auto-smoothed.
+            self.dragging_pen_handle = !curve || (self.space_held && scheme.pen_space_moves_anchor());
+            if prev_len < 2 {
+                self.pen_options_dirty = true;
+            }
         }
     }
 
@@ -404,6 +557,22 @@ impl PainterApp {
                     self.editing_path_node = true;
                     self.last_path_step_at = None;
                     self.last_path_step_pos = Some(ev.doc_pos);
+                } else if self.modifiers.shift()
+                    && self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer)
+                {
+                    let subpath_idx = self.snapshot.selected_path_node.map_or(0, |sel| sel.subpath_idx);
+                    self.exec(
+                        "canvas.path.insert_anchor",
+                        CommandInvocation::new(
+                            "painter.path.insertAnchorOnSegment",
+                            serde_json::json!({
+                                "subpath_idx": subpath_idx,
+                                "x": ev.doc_pos[0],
+                                "y": ev.doc_pos[1],
+                                "tolerance": tol,
+                            }),
+                        ),
+                    );
                 } else {
                     self.move_start_doc_pos = Some(ev.doc_pos);
                 }
@@ -432,41 +601,7 @@ impl PainterApp {
                     }
                 }
             }
-            PainterTool::Pen => {
-                let zoom = self
-                    .snapshot
-                    .active_doc
-                    .as_ref()
-                    .and_then(|d| d.zoom_override)
-                    .unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size))
-                    .max(0.05);
-                let snap_radius = (10.0 / f64::from(zoom)).clamp(4.0, 32.0);
-                let close_snap = self.snapshot.pen_knots.first().filter(|first| {
-                    self.snapshot.pen_knots.len() >= 3
-                        && (ev.doc_pos[0] - first.anchor[0]).hypot(ev.doc_pos[1] - first.anchor[1]) <= snap_radius
-                });
-                if close_snap.is_some() {
-                    self.dragging_pen_handle = false;
-                    self.pen_options_dirty = false;
-                    self.exec(
-                        "canvas.pen.close",
-                        CommandInvocation::new("painter.pen.close", serde_json::json!({ "closed": true })),
-                    );
-                } else {
-                    let prev_len = self.snapshot.pen_knots.len();
-                    self.exec_pen_hot_path(
-                        "canvas.pen.add",
-                        CommandInvocation::new(
-                            "painter.pen.addPoint",
-                            serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
-                        ),
-                    );
-                    self.dragging_pen_handle = true;
-                    if prev_len < 2 {
-                        self.pen_options_dirty = true;
-                    }
-                }
-            }
+            PainterTool::Pen | PainterTool::CurvaturePen => self.on_pen_press(ev),
             PainterTool::Type => {
                 if self.snapshot.inline_text.is_some() {
                     let body = self.inline_text_content.text();
@@ -639,28 +774,7 @@ impl PainterApp {
                 ),
             );
         } else if self.dragging_pen_handle {
-            let already_curved =
-                self.snapshot.pen_knots.last().is_some_and(|k| {
-                    k.smooth || (k.out_ctrl[0] - k.anchor[0]).hypot(k.out_ctrl[1] - k.anchor[1]) > 0.5
-                });
-            let dist = self
-                .snapshot
-                .pen_knots
-                .last()
-                .map_or(0.0, |k| (ev.doc_pos[0] - k.anchor[0]).hypot(ev.doc_pos[1] - k.anchor[1]));
-            if already_curved || dist >= 2.0 {
-                self.exec_pen_hot_path(
-                    "canvas.pen.drag_handle",
-                    CommandInvocation::new(
-                        "painter.pen.dragHandle",
-                        serde_json::json!({
-                            "x": ev.doc_pos[0],
-                            "y": ev.doc_pos[1],
-                            "break_smooth": self.modifiers.alt(),
-                        }),
-                    ),
-                );
-            }
+            self.on_pen_handle_drag(ev);
         } else if self.editing_path_node {
             self.last_path_step_pos = Some(ev.doc_pos);
             let now = std::time::Instant::now();

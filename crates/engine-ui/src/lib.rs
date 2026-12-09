@@ -528,6 +528,24 @@ impl CanvasControlScheme {
     pub const fn m_key_mirrors_canvas(self) -> bool {
         matches!(self, Self::Krita)
     }
+
+    /// `Alt` breaks Pen handle symmetry (cusp) or collapses the live anchor, identically in all schemes.
+    pub const fn pen_alt_breaks_handle(self) -> bool {
+        let _ = self;
+        true
+    }
+
+    /// `Shift` constrains Pen anchor placement and handle drags to `45°` steps, identically in all schemes.
+    pub const fn pen_shift_constrains_angle(self) -> bool {
+        let _ = self;
+        true
+    }
+
+    /// `Space+Drag` moves the live Pen anchor while dragging its handle, identically in all schemes.
+    pub const fn pen_space_moves_anchor(self) -> bool {
+        let _ = self;
+        true
+    }
 }
 
 const fn default_true_flag() -> bool {
@@ -1012,4 +1030,18 @@ fn dialog_and_window_specs() -> Vec<CommandSpec> {
             undoable: false,
         },
     ]
+}
+
+#[cfg(test)]
+mod pen_scheme_tests {
+    use super::CanvasControlScheme;
+
+    #[test]
+    fn pen_modifiers_are_identical_across_all_three_schemes() {
+        for scheme in CanvasControlScheme::ALL {
+            assert!(scheme.pen_alt_breaks_handle(), "Alt handle break missing in {scheme:?}");
+            assert!(scheme.pen_shift_constrains_angle(), "Shift 45° constraint missing in {scheme:?}");
+            assert!(scheme.pen_space_moves_anchor(), "Space anchor move missing in {scheme:?}");
+        }
+    }
 }

@@ -6,9 +6,11 @@ use photon_cz_engine_ui::{
 };
 use serde_json::{Value, json};
 
+use crate::curve_math::{compute_curvature_knots, nearest_on_subpath, snap_angle_from};
 use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
 use crate::geom::PixelRect;
 use crate::paint_handlers::parse_rgba;
+use crate::path_edit_handlers::vector_data_dirty_rect;
 use crate::selection::SelectionMask;
 use crate::shapes::{
     DEFAULT_FLATTEN_TOL, ShapeBuildSpec, ShapeKind, ShapeStroke, VectorKnot, VectorLayerData, VectorPath,
@@ -16,7 +18,7 @@ use crate::shapes::{
 };
 use crate::sidebar_ops::{DEFAULT_SNAP_THRESHOLD_PX, snap_point_to_guides};
 use crate::text::{TextAlign, TextLayerData};
-use crate::tools::{ActivePenSession, PainterState};
+use crate::tools::{ActivePenSession, PainterState, PenResumeTarget};
 use crate::vector::{FillRule, PathOp};
 
 fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
@@ -214,13 +216,14 @@ pub fn handle_pen_begin(session: &mut Session, args: &Value) -> Result<Value> {
         knots.push(knot_from_args(x, y, args));
     }
     let count = knots.len();
-    session.slot_mut::<PainterState>()?.active_pen = Some(ActivePenSession { doc_id, knots });
+    session.slot_mut::<PainterState>()?.active_pen = Some(ActivePenSession { doc_id, knots, resume: None });
     Ok(json!({ "points": count }))
 }
 
 pub fn handle_pen_add_point(session: &mut Session, args: &Value) -> Result<Value> {
     let mut x = args.get("x").and_then(Value::as_f64).ok_or_else(|| invalid("painter.pen.addPoint", "missing `x`"))?;
     let mut y = args.get("y").and_then(Value::as_f64).ok_or_else(|| invalid("painter.pen.addPoint", "missing `y`"))?;
+    let snap_deg = args.get("snap_deg").and_then(Value::as_f64).filter(|v| *v > 0.0);
     let (doc_id, guides) = {
         let slot = session.slot::<PainterDocumentSlot>()?;
         let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
@@ -230,19 +233,27 @@ pub fn handle_pen_add_point(session: &mut Session, args: &Value) -> Result<Value
     if ws.snap_enabled && ws.show_guides && !guides.is_empty() {
         (x, y) = snap_point_to_guides(x, y, &guides, DEFAULT_SNAP_THRESHOLD_PX);
     }
-    let knot = knot_from_args(x, y, args);
-    let pen = ws.active_pen.get_or_insert_with(|| ActivePenSession { doc_id, knots: Vec::new() });
+    let pen = ws.active_pen.get_or_insert_with(|| ActivePenSession { doc_id, knots: Vec::new(), resume: None });
     if pen.doc_id != doc_id {
-        *pen = ActivePenSession { doc_id, knots: Vec::new() };
+        *pen = ActivePenSession { doc_id, knots: Vec::new(), resume: None };
     }
+    if let (Some(step), Some(prev)) = (snap_deg, pen.knots.last()) {
+        [x, y] = snap_angle_from(prev.anchor, [x, y], step);
+    }
+    let knot = knot_from_args(x, y, args);
     pen.knots.push(knot);
     Ok(json!({ "points": pen.knots.len() }))
 }
 
 pub fn handle_pen_drag_handle(session: &mut Session, args: &Value) -> Result<Value> {
-    let x = args.get("x").and_then(Value::as_f64).ok_or_else(|| invalid("painter.pen.dragHandle", "missing `x`"))?;
-    let y = args.get("y").and_then(Value::as_f64).ok_or_else(|| invalid("painter.pen.dragHandle", "missing `y`"))?;
+    let mut x =
+        args.get("x").and_then(Value::as_f64).ok_or_else(|| invalid("painter.pen.dragHandle", "missing `x`"))?;
+    let mut y =
+        args.get("y").and_then(Value::as_f64).ok_or_else(|| invalid("painter.pen.dragHandle", "missing `y`"))?;
     let break_smooth = args.get("break_smooth").and_then(Value::as_bool).unwrap_or(false);
+    let collapse = args.get("collapse").and_then(Value::as_bool).unwrap_or(false);
+    let move_anchor = args.get("move_anchor").and_then(Value::as_bool).unwrap_or(false);
+    let snap_deg = args.get("snap_deg").and_then(Value::as_f64).filter(|v| *v > 0.0);
     let doc_id = {
         let slot = session.slot::<PainterDocumentSlot>()?;
         slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?.id
@@ -254,12 +265,25 @@ pub fn handle_pen_drag_handle(session: &mut Session, args: &Value) -> Result<Val
         .filter(|p| p.doc_id == doc_id && !p.knots.is_empty())
         .ok_or_else(|| EngineError::Failed("no active pen path".to_string()))?;
     let last = pen.knots.last_mut().ok_or_else(|| EngineError::Failed("no active pen path".to_string()))?;
-    last.out_ctrl = [x, y];
-    if break_smooth {
+    if collapse {
+        last.in_ctrl = last.anchor;
+        last.out_ctrl = last.anchor;
         last.smooth = false;
+    } else if move_anchor {
+        let dx = x - last.anchor[0];
+        let dy = y - last.anchor[1];
+        last.translate(dx, dy);
     } else {
-        last.in_ctrl = [2.0 * last.anchor[0] - x, 2.0 * last.anchor[1] - y];
-        last.smooth = true;
+        if let Some(step) = snap_deg {
+            [x, y] = snap_angle_from(last.anchor, [x, y], step);
+        }
+        last.out_ctrl = [x, y];
+        if break_smooth {
+            last.smooth = false;
+        } else {
+            last.in_ctrl = [2.0 * last.anchor[0] - x, 2.0 * last.anchor[1] - y];
+            last.smooth = true;
+        }
     }
     let anchor = last.anchor;
     let in_ctrl = last.in_ctrl;
@@ -292,16 +316,145 @@ pub fn handle_pen_pop_point(session: &mut Session, _args: &Value) -> Result<Valu
     Ok(json!({ "points": remaining, "removed": removed }))
 }
 
+pub fn handle_pen_set_options(session: &mut Session, args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    if let Some(rubber) = args.get("rubber_band").and_then(Value::as_bool) {
+        ws.pen_rubber_band = rubber;
+    }
+    Ok(json!({ "rubber_band": ws.pen_rubber_band }))
+}
+
+/// Toggles the live Pen anchor between smooth and corner (Curvature tool double-click).
+pub fn handle_pen_toggle_smooth(session: &mut Session, args: &Value) -> Result<Value> {
+    let doc_id = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?.id
+    };
+    let ws = session.slot_mut::<PainterState>()?;
+    let pen = ws
+        .active_pen
+        .as_mut()
+        .filter(|p| p.doc_id == doc_id && !p.knots.is_empty())
+        .ok_or_else(|| EngineError::Failed("no active pen path".to_string()))?;
+    let idx = args.get("knot_idx").and_then(Value::as_u64).map(|v| v as usize).unwrap_or(pen.knots.len() - 1);
+    if idx >= pen.knots.len() {
+        return Err(invalid("painter.pen.toggleSmooth", "knot index out of range"));
+    }
+    let make_smooth = !pen.knots[idx].smooth;
+    if make_smooth {
+        let anchors: Vec<[f64; 2]> = pen.knots.iter().map(|k| k.anchor).collect();
+        if let Some(smooth) = compute_curvature_knots(&anchors, false).get(idx) {
+            pen.knots[idx].in_ctrl = smooth.in_ctrl;
+            pen.knots[idx].out_ctrl = smooth.out_ctrl;
+        }
+    } else {
+        pen.knots[idx].in_ctrl = pen.knots[idx].anchor;
+        pen.knots[idx].out_ctrl = pen.knots[idx].anchor;
+    }
+    pen.knots[idx].smooth = make_smooth;
+    Ok(json!({ "knot_idx": idx, "smooth": make_smooth }))
+}
+
+/// Continues an existing open vector subpath from its nearest endpoint.
+pub fn handle_pen_resume_endpoint(session: &mut Session, args: &Value) -> Result<Value> {
+    let x = num_arg(args, "x").ok_or_else(|| invalid("painter.pen.resumeEndpoint", "missing `x`"))?;
+    let y = num_arg(args, "y").ok_or_else(|| invalid("painter.pen.resumeEndpoint", "missing `y`"))?;
+    let tol = num_arg(args, "tolerance").unwrap_or(10.0).max(1.0);
+    let docs = session.slot::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let doc_id = doc.id;
+    let layer_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+    let layer = doc.layer(layer_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
+    let LayerKind::Vector(data) = &layer.kind else {
+        return Ok(json!({ "resumed": false }));
+    };
+    let mut best: Option<(f64, usize, bool)> = None;
+    for (si, sub) in data.path.subpaths.iter().enumerate() {
+        if sub.closed || sub.knots.is_empty() {
+            continue;
+        }
+        for (ki, end) in [sub.knots.first(), sub.knots.last()].into_iter().flatten().enumerate() {
+            let reverse = ki == 1;
+            let d = (x - end.anchor[0]).hypot(y - end.anchor[1]);
+            if d <= tol && best.is_none_or(|(bd, _, _)| d < bd) {
+                best = Some((d, si, reverse));
+            }
+        }
+    }
+    let Some((_, si, reverse)) = best else {
+        return Ok(json!({ "resumed": false }));
+    };
+    let mut knots = data.path.subpaths[si].knots.clone();
+    if reverse {
+        knots.reverse();
+        for knot in &mut knots {
+            std::mem::swap(&mut knot.in_ctrl, &mut knot.out_ctrl);
+        }
+    }
+    let count = knots.len();
+    session.slot_mut::<PainterState>()?.active_pen =
+        Some(ActivePenSession { doc_id, knots, resume: Some(PenResumeTarget { layer_id, subpath_idx: si }) });
+    Ok(json!({ "resumed": true, "points": count, "layer_id": layer_id, "subpath_idx": si }))
+}
+
+/// Inserts a shape-preserving anchor on a segment of the active vector layer's path.
+pub fn handle_path_insert_anchor(session: &mut Session, args: &Value) -> Result<Value> {
+    let docs = session.slot::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let doc_id = doc.id;
+    let layer_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+    let layer = doc.layer(layer_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
+    let LayerKind::Vector(data) = &layer.kind else {
+        return Err(EngineError::Failed("active layer is not a vector layer".to_string()));
+    };
+    let si = args.get("subpath_idx").and_then(Value::as_u64).map(|v| v as usize).unwrap_or(0);
+    let Some(sub) = data.path.subpaths.get(si) else {
+        return Err(invalid("painter.path.insertAnchorOnSegment", "subpath index out of range"));
+    };
+    let hit = if let Some(t) = num_arg(args, "t") {
+        let segment = args.get("segment_idx").and_then(Value::as_u64).map(|v| v as usize).unwrap_or(0);
+        Some((segment, t))
+    } else {
+        let x = num_arg(args, "x").ok_or_else(|| invalid("painter.path.insertAnchorOnSegment", "missing `x`"))?;
+        let y = num_arg(args, "y").ok_or_else(|| invalid("painter.path.insertAnchorOnSegment", "missing `y`"))?;
+        let tol = num_arg(args, "tolerance").unwrap_or(10.0).max(1.0);
+        nearest_on_subpath(sub, [x, y]).filter(|h| h.distance <= tol).map(|h| (h.segment, h.t))
+    };
+    let Some((segment, t)) = hit else {
+        return Err(invalid("painter.path.insertAnchorOnSegment", "no segment available"));
+    };
+
+    let (rev, dirty, inserted) = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let size = doc.size;
+        let layer = doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
+        let LayerKind::Vector(ref mut data) = layer.kind else {
+            return Err(EngineError::Failed("active layer is not a vector layer".to_string()));
+        };
+        let inserted = crate::curve_math::insert_anchor(&mut data.path.subpaths[si], segment, t)
+            .ok_or_else(|| invalid("painter.path.insertAnchorOnSegment", "segment index out of range"))?;
+        let dirty = vector_data_dirty_rect(data, size);
+        data.rebuild_cache(PixelRect::from_size(size));
+        doc.touch();
+        (doc.revision, dirty, inserted)
+    };
+    session.slot_mut::<PainterState>()?.record_dirty(doc_id, rev, dirty);
+    Ok(json!({ "subpath_idx": si, "segment_idx": segment, "knot_idx": inserted, "t": t }))
+}
+
 pub fn handle_pen_close(session: &mut Session, args: &Value) -> Result<Value> {
     let explicit_pts: Option<Vec<[f64; 2]>> =
         args.get("points").and_then(Value::as_array).map(|arr| arr.iter().filter_map(parse_point2).collect());
-    let closed = args.get("closed").and_then(Value::as_bool).unwrap_or(true);
-    let knots = if let Some(pts) = explicit_pts {
+    // Open paths are the default; only an explicit close gesture passes `closed: true`.
+    let closed = args.get("closed").and_then(Value::as_bool).unwrap_or(false);
+    let curve = args.get("curve").and_then(Value::as_bool).unwrap_or(false);
+    let (mut knots, resume) = if let Some(pts) = explicit_pts {
         if pts.len() < 2 {
             return Err(invalid("painter.pen.close", "pen path needs at least 2 anchor points"));
         }
         session.slot_mut::<PainterState>()?.active_pen = None;
-        pts.into_iter().map(|[x, y]| VectorKnot::corner(x, y)).collect()
+        (pts.into_iter().map(|[x, y]| VectorKnot::corner(x, y)).collect(), None)
     } else {
         let ws = session.slot_mut::<PainterState>()?;
         let Some(pen) = ws.active_pen.as_ref() else {
@@ -310,8 +463,23 @@ pub fn handle_pen_close(session: &mut Session, args: &Value) -> Result<Value> {
         if pen.knots.len() < 2 {
             return Err(invalid("painter.pen.close", "pen path needs at least 2 anchor points"));
         }
-        ws.active_pen.take().map_or_else(Vec::new, |p| p.knots)
+        let taken = ws.active_pen.take().ok_or_else(|| EngineError::Failed("no active pen path".to_string()))?;
+        (taken.knots, taken.resume)
     };
+    if curve && knots.len() >= 2 {
+        let anchors: Vec<[f64; 2]> = knots.iter().map(|k| k.anchor).collect();
+        let smoothed = compute_curvature_knots(&anchors, closed);
+        for (knot, smooth) in knots.iter_mut().zip(smoothed) {
+            if knot.smooth {
+                knot.in_ctrl = smooth.in_ctrl;
+                knot.out_ctrl = smooth.out_ctrl;
+            } else {
+                // Double-clicked corners stay sharp; only auto-smooth anchors get Catmull-Rom handles.
+                knot.in_ctrl = knot.anchor;
+                knot.out_ctrl = knot.anchor;
+            }
+        }
+    }
     let (path_op, fill, stroke, add_to_active) = {
         let ws = session.slot::<PainterState>()?;
         let fill = if closed && ws.shape_fill_enabled { Some(ws.fg_color) } else { None };
@@ -323,13 +491,55 @@ pub fn handle_pen_close(session: &mut Session, args: &Value) -> Result<Value> {
         (ws.shape_path_op, fill, stroke, ws.shape_add_to_active)
     };
     let sub = VectorSubpath { knots, closed, op: path_op };
+
+    if let Some(target) = resume {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        if let Some(doc) = slot.active_doc_mut() {
+            let size = doc.size;
+            let bounds = PixelRect::from_size(size);
+            let applied: Option<Option<PixelRect>> = 'resume: {
+                let Some(layer) = doc.layer_mut(target.layer_id) else {
+                    break 'resume None;
+                };
+                if layer.locked {
+                    break 'resume None;
+                }
+                let LayerKind::Vector(ref mut data) = layer.kind else {
+                    break 'resume None;
+                };
+                let Some(old) = data.path.subpaths.get_mut(target.subpath_idx) else {
+                    break 'resume None;
+                };
+                old.knots = sub.knots.clone();
+                old.closed = sub.closed;
+                old.op = sub.op;
+                data.rebuild_cache(bounds);
+                Some(vector_data_dirty_rect(data, size))
+            };
+            if let Some(dirty) = applied {
+                doc.touch();
+                let (doc_id, rev) = (doc.id, doc.revision);
+                session.slot_mut::<PainterState>()?.record_dirty(doc_id, rev, dirty);
+                return Ok(json!({ "layer_id": target.layer_id, "closed": closed, "resumed": true }));
+            }
+        }
+    }
     let (layer_id, _) = upsert_vector_subpath(session, sub, fill, stroke, "Pen Path", add_to_active)?;
-    Ok(json!({ "layer_id": layer_id, "closed": closed }))
+    Ok(json!({ "layer_id": layer_id, "closed": closed, "resumed": false }))
 }
 
 pub fn handle_pen_cancel(session: &mut Session, _args: &Value) -> Result<Value> {
     let had = session.slot_mut::<PainterState>()?.active_pen.take().is_some();
     Ok(json!({ "cancelled": had }))
+}
+
+/// Commits the live Pen path as an open contour (`Enter` / Options Bar `Finish Open Path`).
+pub fn handle_pen_finish_open(session: &mut Session, args: &Value) -> Result<Value> {
+    let mut merged = args.clone();
+    if let Value::Object(map) = &mut merged {
+        map.insert("closed".to_string(), Value::Bool(false));
+    }
+    handle_pen_close(session, &merged)
 }
 
 pub fn handle_path_to_selection(session: &mut Session, _args: &Value) -> Result<Value> {

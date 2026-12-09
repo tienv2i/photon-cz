@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use iced::{Point, Task};
-use photon_cz_engine::CommandInvocation;
+use photon_cz_engine::{CommandInvocation, PainterTool};
 use photon_cz_system_dialog::SystemDialogKind;
 use photon_cz_ui_iced_kit::StudioEvent;
 
@@ -198,9 +198,10 @@ impl PainterApp {
                     } else if self.snapshot.pen_knots.len() >= 2 {
                         self.dragging_pen_handle = false;
                         self.pen_options_dirty = false;
+                        let curve = self.snapshot.active_tool == PainterTool::CurvaturePen;
                         self.exec(
                             "pen.commit",
-                            CommandInvocation::new("painter.pen.close", serde_json::json!({ "closed": true })),
+                            CommandInvocation::new("painter.pen.finishOpen", serde_json::json!({ "curve": curve })),
                         );
                     }
                     return Task::none();

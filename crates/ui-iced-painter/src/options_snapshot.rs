@@ -161,7 +161,8 @@ pub(crate) fn build_options_bar(
             ]
         }
         PainterTool::Shape => build_shape_options(ws, has_doc, has_vector, tr),
-        PainterTool::Pen => build_pen_options(ws, has_doc, has_vector, can_rasterize, tr),
+        PainterTool::Pen => build_pen_options(ws, has_doc, has_vector, can_rasterize, false, tr),
+        PainterTool::CurvaturePen => build_pen_options(ws, has_doc, has_vector, can_rasterize, true, tr),
         PainterTool::PathSelect => {
             let has_node = has_doc && has_vector && ws.selected_path_node.is_some();
             vec![
@@ -1445,20 +1446,39 @@ pub(crate) fn build_pen_options(
     has_doc: bool,
     has_vector: bool,
     can_rasterize: bool,
+    curve: bool,
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<OptionControlSpec> {
     let can_close = ws.active_pen.as_ref().is_some_and(|p| p.knots.len() >= 2);
+    let curve_param = curve;
     vec![
         path_op_dropdown("pen.op", ws.shape_path_op, tr),
         OptionControlSpec::Divider,
         OptionControlSpec::Action {
-            id: "pen.close".to_string(),
-            label: tr("painter.pen.close"),
-            command_id: "painter.pen.close".to_string(),
-            params: json!({ "closed": true }),
+            id: "pen.finish_open".to_string(),
+            label: tr("painter.pen.finish_open"),
+            command_id: "painter.pen.finishOpen".to_string(),
+            params: json!({ "curve": curve_param }),
             active: false,
             enabled: has_doc && can_close,
         },
+        OptionControlSpec::Action {
+            id: "pen.close".to_string(),
+            label: tr("painter.pen.close"),
+            command_id: "painter.pen.close".to_string(),
+            params: json!({ "closed": true, "curve": curve_param }),
+            active: false,
+            enabled: has_doc && can_close,
+        },
+        OptionControlSpec::Toggle {
+            id: "pen.rubber_band".to_string(),
+            label: tr("painter.pen.rubber_band"),
+            command_id: "painter.pen.setOptions".to_string(),
+            params: json!({ "rubber_band": !ws.pen_rubber_band }),
+            checked: ws.pen_rubber_band,
+            enabled: true,
+        },
+        OptionControlSpec::Divider,
         OptionControlSpec::Action {
             id: "pen.to_sel".to_string(),
             label: tr("painter.pen.to_selection"),

@@ -185,13 +185,16 @@ impl PainterApp {
                     } else if self.snapshot.pen_knots.len() >= 2 {
                         self.dragging_pen_handle = false;
                         self.pen_options_dirty = false;
-                        self.exec(
-                            "pen.commit",
+                        let curve = self.snapshot.active_tool == PainterTool::CurvaturePen;
+                        let invocation = if modifiers.shift() {
                             CommandInvocation::new(
                                 "painter.pen.close",
-                                serde_json::json!({ "closed": !modifiers.shift() }),
-                            ),
-                        );
+                                serde_json::json!({ "closed": true, "curve": curve }),
+                            )
+                        } else {
+                            CommandInvocation::new("painter.pen.finishOpen", serde_json::json!({ "curve": curve }))
+                        };
+                        self.exec("pen.commit", invocation);
                     }
                     return Task::none();
                 }
@@ -256,6 +259,7 @@ impl PainterApp {
             self.exec("key.delete.path_node", CommandInvocation::new("painter.path.deleteNode", serde_json::json!({})));
         } else if !self.snapshot.pen_knots.is_empty() {
             self.dragging_pen_handle = false;
+            self.last_pen_click = None;
             let prev_len = self.snapshot.pen_knots.len();
             self.exec_pen_hot_path(
                 "key.backspace.pen",
@@ -317,6 +321,7 @@ impl PainterApp {
         } else if !self.snapshot.pen_knots.is_empty() {
             self.dragging_pen_handle = false;
             self.pen_options_dirty = false;
+            self.last_pen_click = None;
             self.exec("key.escape.pen", CommandInvocation::new("painter.pen.cancel", serde_json::json!({})));
         } else if self.magnetic_lasso.is_active() {
             self.magnetic_lasso = Default::default();
@@ -542,6 +547,9 @@ pub(crate) fn shortcut_command_with_scheme(
         "g" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "fill_bucket" }))),
         "o" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "dodge" }))),
         "i" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "eyedropper" }))),
+        "p" if mods.shift() => {
+            Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "curvature_pen" })))
+        }
         "p" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "pen" }))),
         "t" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "type" }))),
         "a" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "path_select" }))),

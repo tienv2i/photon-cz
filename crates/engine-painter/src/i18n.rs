@@ -278,6 +278,13 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.shape.sides", "Sides", "Số cạnh"),
     ("painter.shape.add_active", "Merge Path", "Gộp Path"),
     ("painter.pen.close", "Close Path", "Đóng Path"),
+    ("painter.pen.finish_open", "Finish Open Path", "Kết thúc đường hở"),
+    ("painter.pen.resume", "Resume Open Path", "Vẽ tiếp đường hở"),
+    ("painter.pen.rubber_band", "Rubber Band", "Xem trước đường cong"),
+    ("painter.pen.toggle_smooth", "Smooth / Corner", "Mượt / Góc nhọn"),
+    ("painter.pen.options_tip", "Pen curve preview options", "Tùy chọn xem trước đường cong"),
+    ("painter.path.insert_anchor", "Insert Anchor", "Chèn điểm neo"),
+    ("painter.path.insert_anchor_tip", "Insert anchor keeping curve shape", "Chèn điểm neo giữ nguyên đường cong"),
     ("painter.pen.to_selection", "Make Selection", "Tạo vùng chọn"),
     ("painter.layers.add", "New Layer", "Thêm lớp"),
     ("painter.layers.visibility_tip", "Toggle Layer Visibility", "Hiện / ẩn lớp"),
@@ -383,6 +390,7 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.tool.blur", "Blur Tool", "Làm mờ cục bộ"),
     ("painter.tool.dodge", "Dodge Tool", "Làm sáng vùng"),
     ("painter.tool.pen", "Pen Tool", "Bút Vector"),
+    ("painter.tool.curvature_pen", "Curvature Pen Tool", "Bút cong"),
     ("painter.tool.type", "Horizontal Type Tool", "Công cụ Chữ"),
     ("painter.tool.path_select", "Path Selection", "Chọn đường Path"),
     ("painter.tool.shape", "Rectangle Shape", "Vẽ hình Vector"),
@@ -817,6 +825,27 @@ mod tests {
         let mut cat = I18nCatalog::default();
         cat.insert_batch(PAINTER_TRANSLATIONS);
         for &(key, _, _) in PAINTER_TRANSLATIONS {
+            let en = cat.get(Locale::En, key).unwrap_or("");
+            let vi = cat.get(Locale::Vi, key).unwrap_or("");
+            assert!(!en.trim().is_empty(), "missing En translation for {key}");
+            assert!(!vi.trim().is_empty(), "missing Vi translation for {key}");
+        }
+    }
+
+    #[test]
+    fn pen_curve_studio_keys_have_non_empty_en_and_vi_translations() {
+        let mut cat = I18nCatalog::default();
+        cat.insert_batch(PAINTER_TRANSLATIONS);
+        for key in [
+            "painter.tool.curvature_pen",
+            "painter.pen.finish_open",
+            "painter.pen.resume",
+            "painter.pen.rubber_band",
+            "painter.pen.toggle_smooth",
+            "painter.pen.options_tip",
+            "painter.path.insert_anchor",
+            "painter.path.insert_anchor_tip",
+        ] {
             let en = cat.get(Locale::En, key).unwrap_or("");
             let vi = cat.get(Locale::Vi, key).unwrap_or("");
             assert!(!en.trim().is_empty(), "missing En translation for {key}");

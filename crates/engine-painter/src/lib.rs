@@ -11,6 +11,7 @@ pub mod color;
 pub mod color_picker;
 mod commands;
 pub mod compose;
+pub mod curve_math;
 pub mod dirty_tiles;
 pub mod doc;
 pub mod effects;
@@ -41,6 +42,8 @@ pub mod paint;
 pub mod paint_handlers;
 pub mod path_edit_handlers;
 pub mod pdf;
+#[cfg(test)]
+mod pen_curve_tests;
 pub mod preview_worker;
 pub mod psd;
 pub mod quick_mask;

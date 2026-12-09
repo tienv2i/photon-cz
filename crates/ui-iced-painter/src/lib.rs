@@ -148,6 +148,7 @@ struct PainterApp {
     editing_path_node: bool,
     dragging_pen_handle: bool,
     pen_options_dirty: bool,
+    last_pen_click: Option<(Instant, [f64; 2])>,
     last_path_step_at: Option<Instant>,
     last_path_step_pos: Option<[f64; 2]>,
     transform_drag: Option<input::TransformDragState>,
@@ -243,6 +244,7 @@ impl PainterApp {
             editing_path_node: false,
             dragging_pen_handle: false,
             pen_options_dirty: false,
+            last_pen_click: None,
             last_path_step_at: None,
             last_path_step_pos: None,
             transform_drag: None,
@@ -385,7 +387,8 @@ impl PainterApp {
         }
         let (mut vector_lines_uv, vector_markers_uv) =
             build_vector_overlay_uv(&self.snapshot.vector_knots, &self.snapshot.vector_wire_segments, doc_w, doc_h);
-        if self.snapshot.active_tool == PainterTool::Pen
+        if matches!(self.snapshot.active_tool, PainterTool::Pen | PainterTool::CurvaturePen)
+            && self.snapshot.pen_rubber_band
             && !self.dragging_pen_handle
             && let Some(last) = self.snapshot.pen_knots.last()
             && let Some(cursor) = self.last_doc_pointer
@@ -398,7 +401,7 @@ impl PainterApp {
                 .unwrap_or(self.snapshot.fit_zoom_hint)
                 .max(0.05);
             let snap_radius = (10.0 / f64::from(zoom)).clamp(4.0, 32.0);
-            let (target_in, target_anchor) = self
+            let close_hit = self
                 .snapshot
                 .pen_knots
                 .first()
@@ -406,18 +409,49 @@ impl PainterApp {
                     self.snapshot.pen_knots.len() >= 3
                         && (cursor[0] - first.anchor[0]).hypot(cursor[1] - first.anchor[1]) <= snap_radius
                 })
-                .map_or((cursor, cursor), |first| (first.in_ctrl, first.anchor));
+                .copied();
+            let (target_in, target_anchor) =
+                close_hit.map(|first| (first.in_ctrl, first.anchor)).unwrap_or((cursor, cursor));
             let mut rubber = vec![(last.anchor[0], last.anchor[1])];
-            photon_cz_engine::painter::vector::flatten_cubic(
-                [last.anchor, last.out_ctrl, target_in, target_anchor],
-                1.5,
-                &mut rubber,
-            );
+            if self.snapshot.active_tool == PainterTool::CurvaturePen {
+                let mut anchors: Vec<[f64; 2]> = self.snapshot.pen_knots.iter().map(|k| k.anchor).collect();
+                anchors.push(cursor);
+                let knots =
+                    photon_cz_engine::painter::curve_math::compute_curvature_knots(&anchors, close_hit.is_some());
+                if let (Some(prev), Some(next)) = (knots.get(knots.len() - 2), knots.last()) {
+                    photon_cz_engine::painter::vector::flatten_cubic(
+                        [prev.anchor, prev.out_ctrl, next.in_ctrl, next.anchor],
+                        1.5,
+                        &mut rubber,
+                    );
+                }
+            } else {
+                photon_cz_engine::painter::vector::flatten_cubic(
+                    [last.anchor, last.out_ctrl, target_in, target_anchor],
+                    1.5,
+                    &mut rubber,
+                );
+            }
             for w in rubber.windows(2) {
                 vector_lines_uv.push((
                     [(w[0].0 as f32) / doc_w, (w[0].1 as f32) / doc_h],
                     [(w[1].0 as f32) / doc_w, (w[1].1 as f32) / doc_h],
                 ));
+            }
+            if let Some(first) = close_hit {
+                // Close-path affordance: a small ring around the first anchor.
+                let radius = 8.0 / f64::from(zoom);
+                let mut ring = Vec::with_capacity(17);
+                for i in 0..=16 {
+                    let angle = std::f64::consts::TAU * i as f64 / 16.0;
+                    ring.push([first.anchor[0] + radius * angle.cos(), first.anchor[1] + radius * angle.sin()]);
+                }
+                for w in ring.windows(2) {
+                    vector_lines_uv.push((
+                        [(w[0][0] as f32) / doc_w, (w[0][1] as f32) / doc_h],
+                        [(w[1][0] as f32) / doc_w, (w[1][1] as f32) / doc_h],
+                    ));
+                }
             }
         }
 
@@ -3449,6 +3483,86 @@ mod tests {
             }
         });
         assert_eq!(vector_knot_out, Some([20.0, 10.0]));
+    }
+
+    #[test]
+    fn pen_open_path_finish_double_click_and_scheme_modifiers_work() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_engine::CanvasControlScheme;
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 240, "height": 240 })));
+        app.exec("t.pen", CommandInvocation::new("painter.tool.select", json!({ "tool": "pen" })));
+        let stage_size = Size::new(800.0, 800.0);
+        let ptr = |kind, doc_pos: [f64; 2]| StagePointerEvent {
+            kind,
+            doc_pos,
+            stage_pos: Point::new(doc_pos[0] as f32, doc_pos[1] as f32),
+            stage_size,
+        };
+
+        // Enter commits an open, stroked path (not a closed/filled shape).
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [20.0, 20.0]));
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Released(mouse::Button::Left), [20.0, 20.0]));
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [120.0, 40.0]));
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Released(mouse::Button::Left), [120.0, 40.0]));
+        let _ =
+            app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Enter), keyboard::Modifiers::empty());
+        let open_layer = session.lock().ok().and_then(|g| {
+            let docs = g.slot::<PainterDocumentSlot>().ok()?;
+            let doc = docs.active_doc()?;
+            let layer = doc.active_layer()?;
+            match &layer.kind {
+                photon_cz_engine::LayerKind::Vector(v) => {
+                    Some((v.path.subpaths.first()?.closed, v.stroke.is_some_and(|s| s.enabled), v.fill_color.is_some()))
+                }
+                _ => None,
+            }
+        });
+        assert_eq!(open_layer, Some((false, true, false)), "Enter must commit an open stroked path");
+
+        // Shift+click snaps new anchors to 45° in every scheme through pure L1 predicates.
+        for scheme in CanvasControlScheme::ALL {
+            app.snapshot.canvas_control_scheme = *scheme;
+            app.exec("t.pen", CommandInvocation::new("painter.tool.select", json!({ "tool": "pen" })));
+            let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [60.0, 60.0]));
+            let _ = app.handle_stage_pointer(ptr(StagePointerKind::Released(mouse::Button::Left), [60.0, 60.0]));
+            app.modifiers = keyboard::Modifiers::SHIFT;
+            let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [160.0, 67.0]));
+            let _ = app.handle_stage_pointer(ptr(StagePointerKind::Released(mouse::Button::Left), [120.0, 23.0]));
+            app.modifiers = keyboard::Modifiers::empty();
+            let anchor = app.snapshot.pen_knots.last().map(|k| k.anchor);
+            assert!(anchor.is_some_and(|a| (a[1] - 60.0).abs() < 0.5), "Shift snap failed in {scheme:?}: {anchor:?}");
+            let _ = app
+                .handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Escape), keyboard::Modifiers::empty());
+        }
+
+        // Curvature Pen options are fully localized and double-click toggles the live anchor.
+        app.exec("t.curv", CommandInvocation::new("painter.tool.select", json!({ "tool": "curvature_pen" })));
+        assert_eq!(app.snapshot.active_tool, PainterTool::CurvaturePen);
+        let ids: Vec<&str> = app
+            .snapshot
+            .options_bar
+            .controls
+            .iter()
+            .filter_map(|c| match c {
+                photon_cz_ui_kit::OptionControlSpec::Action { id, .. }
+                | photon_cz_ui_kit::OptionControlSpec::Toggle { id, .. } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        for id in ["pen.finish_open", "pen.close", "pen.rubber_band"] {
+            assert!(ids.contains(&id), "missing Curvature Pen control `{id}` in {ids:?}");
+        }
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [30.0, 100.0]));
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Released(mouse::Button::Left), [30.0, 100.0]));
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [80.0, 60.0]));
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Released(mouse::Button::Left), [80.0, 60.0]));
+        assert!(app.snapshot.pen_knots.last().is_some_and(|k| k.smooth));
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [80.0, 60.0]));
+        assert!(app.snapshot.pen_knots.last().is_some_and(|k| !k.smooth));
     }
 
     #[test]

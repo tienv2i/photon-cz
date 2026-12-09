@@ -595,6 +595,7 @@ fn cursor_interaction(tool: PainterTool) -> mouse::Interaction {
         | PainterTool::SelectionBrush
         | PainterTool::Crop
         | PainterTool::Pen
+        | PainterTool::CurvaturePen
         | PainterTool::Shape => mouse::Interaction::Crosshair,
         PainterTool::Type => mouse::Interaction::Text,
         PainterTool::Zoom => mouse::Interaction::Pointer,
