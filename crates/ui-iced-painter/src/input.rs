@@ -942,20 +942,6 @@ impl PainterApp {
         let handle_name =
             hit.as_ref().and_then(|h| h.data.get("handle").and_then(serde_json::Value::as_str)).unwrap_or("anchor");
         if matches!(kind, "handle" | "node") {
-            if kind == "node" {
-                // Click-without-drag collapses to sharp corner immediately; dragging pulls symmetric smooth handles.
-                self.exec(
-                    "canvas.convert.select",
-                    CommandInvocation::new(
-                        "painter.path.selectNode",
-                        serde_json::json!({ "subpath_idx": si, "knot_idx": ki, "additive": false }),
-                    ),
-                );
-                self.exec(
-                    "canvas.convert.sharp",
-                    CommandInvocation::new("painter.path.setNodeMode", serde_json::json!({ "mode": "sharp" })),
-                );
-            }
             self.exec(
                 "canvas.convert.begin",
                 CommandInvocation::new(

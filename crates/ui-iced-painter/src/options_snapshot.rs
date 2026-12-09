@@ -1684,7 +1684,18 @@ fn vector_color_picker_btn(
             } else {
                 ws.shape_stroke_enabled.then_some(ws.bg_color)
             };
-            (shown, json!({ "target": fallback_target }))
+            let c = shown.unwrap_or(if is_fill { ws.fg_color } else { ws.bg_color });
+            (
+                shown,
+                json!({
+                    "target": fallback_target,
+                    "color": [c.r, c.g, c.b, c.a],
+                    "title": tr(title_key),
+                    "title_key": title_key,
+                    "preview_command": "painter.shape.recolor",
+                    "preview_params": { "target": target_name },
+                }),
+            )
         }
     };
     OptionControlSpec::ColorSwatch {

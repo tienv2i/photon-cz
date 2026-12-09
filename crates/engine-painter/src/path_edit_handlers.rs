@@ -138,6 +138,11 @@ fn apply_node_delta(knot: &mut VectorKnot, handle: PathHandleKind, dx: f64, dy: 
                 knot.symmetric = true;
                 knot.out_ctrl = [knot.anchor[0] + dx, knot.anchor[1] + dy];
                 knot.in_ctrl = [knot.anchor[0] - dx, knot.anchor[1] - dy];
+            } else {
+                knot.smooth = false;
+                knot.symmetric = false;
+                knot.in_ctrl = knot.anchor;
+                knot.out_ctrl = knot.anchor;
             }
         }
         PathHandleKind::InCtrl => {
@@ -550,6 +555,7 @@ pub fn handle_path_commit_node_edit(session: &mut Session, args: &Value) -> Resu
         apply_node_delta(knot, handle, dx, dy, break_smooth);
         let new_bbox = vector_data_dirty_rect(vec_data, size);
         let dirty = union_opt_rects(old_bbox, new_bbox);
+        vec_data.live_shape = None;
         vec_data.rebuild_cache(bounds);
         doc.touch();
         (doc.id, lid, doc.revision, dirty)
@@ -626,6 +632,7 @@ pub fn handle_path_delete_node(session: &mut Session, args: &Value) -> Result<Va
                 vec_data.path.subpaths.remove(si);
             }
         }
+        vec_data.live_shape = None;
         vec_data.rebuild_cache(bounds);
         let count: usize = vec_data.path.subpaths.iter().map(|s| s.knots.len()).sum();
         doc.touch();

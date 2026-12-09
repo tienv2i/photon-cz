@@ -51,42 +51,56 @@ pub fn handle_shape_recolor(session: &mut Session, args: &Value) -> Result<Value
         }
     };
 
-    let (doc_id, rev, dirty, layer_id) = {
+    let updated_layer = {
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-        let lid =
-            explicit_layer.or(doc.active_layer_id).ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
-        let doc_size = doc.size;
-        let bounds = PixelRect::from_size(doc_size);
-        let layer = doc.layer_mut(lid).ok_or_else(|| EngineError::Failed("target layer not found".to_string()))?;
-        if layer.locked {
-            return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
-        }
-        let LayerKind::Vector(ref mut data) = layer.kind else {
-            return Err(EngineError::Failed("target layer is not a Vector layer".to_string()));
-        };
-        let old_dirty = vector_data_dirty_rect(data, doc_size);
-        if target == "fill" {
-            data.fill_color = if color.a > 0 { Some(color) } else { None };
-        } else {
-            let mut st = data.stroke.unwrap_or(ws_stroke_defaults);
-            st.color = color;
-            st.enabled = color.a > 0;
-            if st.width <= 0.0 {
-                st.width = ws_stroke_defaults.width.max(2.0);
+        if let Some(doc) = slot.active_doc_mut()
+            && let Some(lid) = explicit_layer.or(doc.active_layer_id)
+        {
+            let doc_size = doc.size;
+            let bounds = PixelRect::from_size(doc_size);
+            if let Some(layer) = doc.layer_mut(lid) {
+                if layer.locked && explicit_layer.is_some() {
+                    return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+                }
+                if !layer.locked
+                    && let LayerKind::Vector(ref mut data) = layer.kind
+                {
+                    let old_dirty = vector_data_dirty_rect(data, doc_size);
+                    if target == "fill" {
+                        data.fill_color = if color.a > 0 { Some(color) } else { None };
+                    } else {
+                        let mut st = data.stroke.unwrap_or(ws_stroke_defaults);
+                        st.color = color;
+                        st.enabled = color.a > 0;
+                        if st.width <= 0.0 {
+                            st.width = ws_stroke_defaults.width.max(2.0);
+                        }
+                        data.stroke = Some(st);
+                    }
+                    data.rebuild_cache(bounds);
+                    let new_dirty = vector_data_dirty_rect(data, doc_size);
+                    let dirty = match (old_dirty, new_dirty) {
+                        (Some(a), Some(b)) => Some(a.union(&b)),
+                        (a, b) => a.or(b),
+                    };
+                    doc.touch();
+                    Some((doc.id, doc.revision, dirty, lid))
+                } else {
+                    None
+                }
+            } else {
+                None
             }
-            data.stroke = Some(st);
+        } else {
+            None
         }
-        data.rebuild_cache(bounds);
-        let new_dirty = vector_data_dirty_rect(data, doc_size);
-        let dirty = match (old_dirty, new_dirty) {
-            (Some(a), Some(b)) => Some(a.union(&b)),
-            (a, b) => a.or(b),
-        };
-        doc.touch();
-        (doc.id, doc.revision, dirty, lid)
     };
-    session.slot_mut::<PainterState>()?.record_dirty(doc_id, rev, dirty);
+    let layer_id = if let Some((doc_id, rev, dirty, lid)) = updated_layer {
+        session.slot_mut::<PainterState>()?.record_dirty(doc_id, rev, dirty);
+        Some(lid)
+    } else {
+        None
+    };
     Ok(json!({ "layer_id": layer_id, "target": target, "color": [color.r, color.g, color.b, color.a] }))
 }
 
