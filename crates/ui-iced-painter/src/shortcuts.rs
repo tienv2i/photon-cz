@@ -27,6 +27,7 @@ impl PainterApp {
     ) -> Option<Task<PainterMsg>> {
         if let Some(dlg) = self.snapshot.ui_dialog.as_ref() {
             if matches!(key, keyboard::Key::Named(keyboard::key::Named::Escape)) {
+                self.pending_dialog_preview = None;
                 let id = dlg.id;
                 self.exec(
                     "ui_dialog.esc",

@@ -45,6 +45,7 @@ pub enum PainterMsg {
     DebugScreenshotDone(DebugScreenshotOutcome),
     GlobalPointerMove(Point),
     GlobalPointerReleased,
+    DialogPreviewDebounceTick { dialog_id: u64, seq: u64 },
 }
 
 /// Map `(lod, tx, ty) -> (content_w, content_h, gpu_handle)` for large tiled canvases.

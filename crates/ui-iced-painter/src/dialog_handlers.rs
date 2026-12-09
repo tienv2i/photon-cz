@@ -225,39 +225,58 @@ impl PainterApp {
         }
     }
 
-    /// Hot-path handler for live-preview dialog field changes (`adjust.*`, `filter.*`, `refineEdge`, `colorRange`).
+    /// Hot-path handler for live-preview dialog field changes (`adjust.*`, `filter.*`,
+    /// `refineEdge`, `colorRange`, `removeBackground`, `effects`).
     ///
     /// Deduplicates identical values, executes `ui.dialog.setField`, and updates ONLY `ui_dialog`,
     /// `refine_controls`, and canvas preview tiles — never rebuilding `MenuBar`, `Sidebar`,
     /// thumbnails, or histogram. Returns `true` when handled on the hot path.
     pub(crate) fn exec_dialog_field_hot(&mut self, dialog_id: u64, field: &str, value: &serde_json::Value) -> bool {
+        self.exec_dialog_field_hot_inner(dialog_id, field, value, false).is_some()
+    }
+
+    fn exec_dialog_field_hot_inner(
+        &mut self,
+        dialog_id: u64,
+        field: &str,
+        value: &serde_json::Value,
+        skip_preview: bool,
+    ) -> Option<bool> {
         let is_live_dlg = |d: &photon_cz_engine::DialogState| {
             d.preview_command.as_deref() == Some("painter.filter.preview")
+                || d.preview_command.as_deref() == Some("painter.effects.preview")
                 || d.kind == "painter.select.refineEdge"
                 || d.kind == "painter.select.colorRange"
+                || d.kind == "painter.layer.removeBackground"
         };
-        let (is_filter_preview, unchanged) = {
+        let (syncs_canvas, unchanged) = {
             let Ok(guard) = self.session.lock() else {
-                return false;
+                return None;
             };
             let Ok(ui) = guard.slot::<photon_cz_engine::UiState>() else {
-                return false;
+                return None;
             };
-            let Some(dlg) = ui.dialogs.last().filter(|d| d.id == dialog_id && is_live_dlg(d)) else {
-                return false;
-            };
+            let dlg = ui.dialogs.last().filter(|d| d.id == dialog_id && is_live_dlg(d))?;
             let same = dlg.fields.get(field).is_some_and(|cur| match (cur.as_f64(), value.as_f64()) {
                 (Some(a), Some(b)) => (a - b).abs() <= 1e-6,
                 _ => cur == value,
             });
-            (dlg.preview_command.as_deref() == Some("painter.filter.preview"), same)
+            let syncs = dlg.preview_command.as_deref() == Some("painter.filter.preview")
+                || dlg.preview_command.as_deref() == Some("painter.effects.preview")
+                || dlg.kind == "painter.layer.removeBackground";
+            (syncs, same)
         };
         if unchanged {
-            return true;
+            return Some(false);
         }
         let cmd = CommandInvocation::new(
             "ui.dialog.setField",
-            serde_json::json!({ "dialog_id": dialog_id, "field": field, "value": value }),
+            serde_json::json!({
+                "dialog_id": dialog_id,
+                "field": field,
+                "value": value,
+                "skip_preview": skip_preview,
+            }),
         );
         if let Ok(mut guard) = self.session.lock() {
             let _ = guard.execute(cmd);
@@ -266,7 +285,30 @@ impl PainterApp {
                 self.snapshot.refine_controls = crate::snapshot::project_refine_controls(ui);
             }
         }
-        if is_filter_preview {
+        if !skip_preview && syncs_canvas {
+            crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
+        }
+        Some(syncs_canvas)
+    }
+
+    /// Flushes a debounced slider live preview when its sequence number is still the latest.
+    pub(crate) fn flush_dialog_preview_debounce(&mut self, dialog_id: u64, seq: u64) -> bool {
+        let Some((pending_id, pending_seq, syncs_canvas)) = self.pending_dialog_preview else {
+            return false;
+        };
+        if pending_id != dialog_id || pending_seq != seq {
+            return false;
+        }
+        self.pending_dialog_preview = None;
+        let cmd = CommandInvocation::new("ui.dialog.flushPreview", serde_json::json!({ "dialog_id": dialog_id }));
+        if let Ok(mut guard) = self.session.lock() {
+            let _ = guard.execute(cmd);
+            if let Ok(ui) = guard.slot::<photon_cz_engine::UiState>() {
+                self.snapshot.ui_dialog = photon_cz_ui_kit::DialogViewModel::from_active(ui);
+                self.snapshot.refine_controls = crate::snapshot::project_refine_controls(ui);
+            }
+        }
+        if syncs_canvas {
             crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
         }
         true
@@ -275,7 +317,18 @@ impl PainterApp {
     pub(crate) fn handle_kit_event(&mut self, ev: KitEvent) -> Task<PainterMsg> {
         match ev {
             KitEvent::DialogFieldChanged { dialog_id, field, value, .. } => {
-                if !self.exec_dialog_field_hot(dialog_id, &field, &value) {
+                // Debounce continuous numeric slider drags (~135 ms) so heavy previews never stutter mid-drag.
+                let debounce = value.is_number();
+                if let Some(syncs_canvas) = self.exec_dialog_field_hot_inner(dialog_id, &field, &value, debounce) {
+                    if debounce {
+                        self.dialog_preview_debounce_seq = self.dialog_preview_debounce_seq.saturating_add(1);
+                        let seq = self.dialog_preview_debounce_seq;
+                        self.pending_dialog_preview = Some((dialog_id, seq, syncs_canvas));
+                        return schedule_dialog_preview_debounce(dialog_id, seq);
+                    }
+                    self.pending_dialog_preview = None;
+                } else {
+                    self.pending_dialog_preview = None;
                     self.exec(
                         "ui_dialog.field",
                         CommandInvocation::new(
@@ -286,6 +339,7 @@ impl PainterApp {
                 }
             }
             KitEvent::DialogLivePreviewToggled { dialog_id, enabled, .. } => {
+                self.pending_dialog_preview = None;
                 self.exec(
                     "ui_dialog.live_preview",
                     CommandInvocation::new(
@@ -295,6 +349,7 @@ impl PainterApp {
                 );
             }
             KitEvent::DialogButtonPressed { dialog_id, button_id, .. } => {
+                self.pending_dialog_preview = None;
                 self.exec(
                     "ui_dialog.button",
                     CommandInvocation::new(
@@ -875,4 +930,19 @@ impl PainterApp {
             };
         }
     }
+}
+
+/// Schedules a non-blocking 135 ms one-shot debounce tick for live dialog slider previews.
+fn schedule_dialog_preview_debounce(dialog_id: u64, seq: u64) -> Task<PainterMsg> {
+    Task::perform(
+        async move {
+            let (tx, rx) = iced::futures::channel::oneshot::channel();
+            let _ = std::thread::Builder::new().name("painter-preview-debounce".to_string()).spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(135));
+                let _ = tx.send(());
+            });
+            let _ = rx.await;
+        },
+        move |_| PainterMsg::DialogPreviewDebounceTick { dialog_id, seq },
+    )
 }

@@ -68,6 +68,11 @@
   - `PainterTool::VectorBrush` (`Shift+B`): streams fast live stroke preview during drag, fits Bezier on pointer release, commits 1 atomic Undo step onto active (or auto-created) `Vector` layer.
   - Editing any knot/handle with `Direct Select` re-renders the live brush stroke automatically.
 
+### GPU-First Preview & Performance Invariants (Waves 3–4)
+- **Zero CPU rasterize during drag**: `Vector Brush` drawing, `Width / Taper` pinching, `Direct Select` handle bending, and `QuickShape` snapping MUST render live via GPU vector polyline/ribbon overlays (`ImageStage` overlay primitives) with zero `refresh_snapshot()` and zero full-canvas CPU rebuilds mid-drag.
+- **Dirty-rect & tile-bounded commit (`256×256`)**: Releasing the pointer rasterizes `LiveBrushStroke` strictly over the stroke's dirty bounding box / touched tiles (not full `W × H`), updating only dirty GPU tiles via `sync_stroke_canvas_only`.
+- **Throttled/viewport-bounded live re-render**: Changing brush preset/size/taper sliders on a `Vector` layer uses Wave 1 debouncing + dirty-bounds tile rebuild; `Eraser` intersection checks use Bezier AABB spatial culling (`O(nearby segments)`).
+
 ### DoD
 - Freehand drawing with `Vector Brush` produces smooth editable Bezier curves with live brush texture.
 - Switching presets / size / color / dragging handles updates the stroke non-destructively.

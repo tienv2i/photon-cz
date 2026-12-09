@@ -264,6 +264,8 @@ pub(crate) fn cmd_dialog_set_field(s: &mut Session, params: &Value) -> Result<Va
         dialog_id: Option<u64>,
         field: String,
         value: Value,
+        #[serde(default)]
+        skip_preview: bool,
     }
     let p: P = parse_params("ui.dialog.setField", params)?;
     let (updated, preview) = {
@@ -282,11 +284,12 @@ pub(crate) fn cmd_dialog_set_field(s: &mut Session, params: &Value) -> Result<Va
         }
         dialog.fields.insert(p.field, p.value);
         dialog.error = None;
-        let preview = dialog.live_preview.then(|| dialog.preview_command.clone()).flatten().map(|cmd| {
-            let map: serde_json::Map<String, Value> =
-                dialog.fields.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-            (cmd, Value::Object(map))
-        });
+        let preview =
+            (!p.skip_preview && dialog.live_preview).then(|| dialog.preview_command.clone()).flatten().map(|cmd| {
+                let map: serde_json::Map<String, Value> =
+                    dialog.fields.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                (cmd, Value::Object(map))
+            });
         let updated = dialog.clone();
         ui.bump_revision();
         (updated, preview)
@@ -295,6 +298,31 @@ pub(crate) fn cmd_dialog_set_field(s: &mut Session, params: &Value) -> Result<Va
         let _ = s.execute(CommandInvocation::new(cmd_id, payload));
     }
     Ok(serde_json::to_value(updated).unwrap_or(Value::Null))
+}
+
+pub(crate) fn cmd_dialog_flush_preview(s: &mut Session, params: &Value) -> Result<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        dialog_id: Option<u64>,
+    }
+    let p: P = parse_params("ui.dialog.flushPreview", params)?;
+    let preview = {
+        let ui = s.slot::<UiState>()?;
+        let idx = ui.find_dialog_index(p.dialog_id)?;
+        let dialog = &ui.dialogs[idx];
+        dialog.live_preview.then(|| dialog.preview_command.clone()).flatten().map(|cmd| {
+            let map: serde_json::Map<String, Value> =
+                dialog.fields.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            (cmd, Value::Object(map))
+        })
+    };
+    let ran = if let Some((cmd_id, payload)) = preview {
+        let _ = s.execute(CommandInvocation::new(cmd_id, payload));
+        true
+    } else {
+        false
+    };
+    Ok(json!({ "flushed": ran }))
 }
 
 pub(crate) fn cmd_dialog_press_button(s: &mut Session, params: &Value) -> Result<Value> {

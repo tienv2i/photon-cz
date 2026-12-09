@@ -123,6 +123,8 @@ struct PainterApp {
     gradient_canvas_drag: Option<gradient_canvas_drag::GradientCanvasDrag>,
     gradient_redraw_origin: Option<(u64, [f64; 2], [f64; 2])>,
     last_grad_stop_click: Option<(usize, Instant)>,
+    pending_dialog_preview: Option<(u64, u64, bool)>,
+    dialog_preview_debounce_seq: u64,
     last_stroke_doc_pos: Option<[f64; 2]>,
     layer_filter_open: bool,
     layer_filter_query: String,
@@ -231,6 +233,8 @@ impl PainterApp {
             gradient_canvas_drag: None,
             gradient_redraw_origin: None,
             last_grad_stop_click: None,
+            pending_dialog_preview: None,
+            dialog_preview_debounce_seq: 0,
             last_stroke_doc_pos: None,
             layer_filter_open: false,
             layer_filter_query: String::new(),
@@ -825,6 +829,10 @@ impl PainterApp {
                 self.dialog_resize_cursor = None;
                 Task::none()
             }
+            PainterMsg::DialogPreviewDebounceTick { dialog_id, seq } => {
+                let _ = self.flush_dialog_preview_debounce(dialog_id, seq);
+                Task::none()
+            }
         }
     }
 
@@ -1094,6 +1102,55 @@ mod tests {
     use crate::shortcuts::shortcut_command;
     use crate::snapshot::PainterSnapshot;
     use photon_cz_ui_iced_kit::StudioEvent;
+
+    #[test]
+    fn dialog_slider_drag_debounces_preview_until_latest_tick() -> photon_cz_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [800.0, 600.0]);
+        app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })));
+        app.exec("t.open", CommandInvocation::new("painter.dialog.brightnessContrast", json!({})));
+        let dlg_id = app
+            .snapshot
+            .ui_dialog
+            .as_ref()
+            .map(|d| d.id)
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected dialog open".into()))?;
+        let rev_before = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_doc().map(|d| d.revision)));
+
+        // Rapid slider drags update the field immediately without firing preview yet.
+        let _ = app.handle_kit_event(photon_cz_ui_iced_kit::KitEvent::DialogFieldChanged {
+            window_id: 1,
+            dialog_id: dlg_id,
+            field: "brightness".to_string(),
+            value: json!(20.0),
+        });
+        let seq1 = app.dialog_preview_debounce_seq;
+        let _ = app.handle_kit_event(photon_cz_ui_iced_kit::KitEvent::DialogFieldChanged {
+            window_id: 1,
+            dialog_id: dlg_id,
+            field: "brightness".to_string(),
+            value: json!(60.0),
+        });
+        let seq2 = app.dialog_preview_debounce_seq;
+        let rev_mid = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_doc().map(|d| d.revision)));
+        assert_eq!(rev_before, rev_mid, "slider drag must defer preview until debounce tick");
+        // Stale tick is ignored.
+        assert!(!app.flush_dialog_preview_debounce(dlg_id, seq1));
+        // Latest tick flushes preview once and updates document revision.
+        assert!(app.flush_dialog_preview_debounce(dlg_id, seq2));
+        let rev_after = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_doc().map(|d| d.revision)));
+        assert_ne!(rev_before, rev_after, "latest debounce tick must apply live preview");
+        Ok(())
+    }
 
     #[test]
     fn shortcuts_resolve_physical_keys_for_ime_and_clear_stuck_modifiers_on_unfocus() {

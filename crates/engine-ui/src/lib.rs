@@ -906,11 +906,29 @@ fn dialog_and_window_specs() -> Vec<CommandSpec> {
             params_schema: json!({
                 "type": "object",
                 "required": ["field", "value"],
-                "properties": { "dialog_id": { "type": "integer" }, "field": { "type": "string" }, "value": {} }
+                "properties": {
+                    "dialog_id": { "type": "integer" },
+                    "field": { "type": "string" },
+                    "value": {},
+                    "skip_preview": { "type": "boolean" }
+                }
             }),
             enabled: handlers::has_open_dialog,
             run: handlers::cmd_dialog_set_field,
             journal: true,
+            undoable: false,
+        },
+        CommandSpec {
+            id: "ui.dialog.flushPreview",
+            label: "Flush Dialog Live Preview",
+            summary: "Run the open dialog's live preview command for its latest field values",
+            params_schema: json!({
+                "type": "object",
+                "properties": { "dialog_id": { "type": "integer" } }
+            }),
+            enabled: handlers::has_open_dialog,
+            run: handlers::cmd_dialog_flush_preview,
+            journal: false,
             undoable: false,
         },
         CommandSpec {
