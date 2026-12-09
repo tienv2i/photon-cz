@@ -36,6 +36,7 @@ pub enum StudioEvent {
     SelectTool(String),
     SelectToolItem { id: String, sub_mode: Option<String> },
     ToggleToolFlyout(Option<String>),
+    OpenToolFlyout { slot_id: String, anchor: Point },
     ToggleRailColumns,
     OpenColorPicker { target_bg: bool },
     SwapColors,

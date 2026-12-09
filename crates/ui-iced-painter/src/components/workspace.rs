@@ -150,7 +150,7 @@ pub fn view<'a>(
             root.into(),
             &snap.tool_rail,
             slot_id,
-            snap.open_tool_flyout_anchor_y,
+            snap.open_tool_flyout_anchor,
             window_size,
             PainterMsg::Studio,
         )

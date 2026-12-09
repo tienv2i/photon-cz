@@ -649,7 +649,7 @@ impl PainterApp {
         self.snapshot.apply_layer_context(self.layer_context_menu);
         self.layer_context_menu = self.snapshot.layer_context_menu;
         self.snapshot.brush_picker_anchor = self.brush_picker_anchor;
-        self.snapshot.open_tool_flyout_anchor_y = self.open_tool_flyout_anchor_y;
+        self.snapshot.open_tool_flyout_anchor = self.open_tool_flyout_anchor;
         self.snapshot.system_dialog_open = self.system_dialogs.is_open();
         let stage_sz = self.last_stage_size.unwrap_or_else(|| {
             iced::Size::new((self.window_size.width - 390.0).max(200.0), (self.window_size.height - 120.0).max(200.0))
@@ -680,7 +680,7 @@ impl PainterApp {
         self.tab_context_menu = None;
         self.layer_context_menu = None;
         self.open_tool_flyout_id = None;
-        self.open_tool_flyout_anchor_y = None;
+        self.open_tool_flyout_anchor = None;
         let Some(id) = self.system_dialogs.begin(kind) else {
             self.refresh_snapshot();
             return Task::none();

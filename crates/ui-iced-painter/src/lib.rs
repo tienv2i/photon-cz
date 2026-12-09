@@ -109,7 +109,7 @@ struct PainterApp {
     open_menu_id: Option<String>,
     hovered_submenu_id: Option<String>,
     open_tool_flyout_id: Option<String>,
-    open_tool_flyout_anchor_y: Option<f32>,
+    open_tool_flyout_anchor: Option<Point>,
     tab_context_menu: Option<(u64, Point)>,
     layer_context_menu: Option<(u64, Point)>,
     brush_picker_anchor: Option<Point>,
@@ -201,7 +201,7 @@ impl PainterApp {
             open_menu_id: None,
             hovered_submenu_id: None,
             open_tool_flyout_id: None,
-            open_tool_flyout_anchor_y: None,
+            open_tool_flyout_anchor: None,
             tab_context_menu: None,
             layer_context_menu: None,
             brush_picker_anchor: None,
@@ -3258,7 +3258,7 @@ mod tests {
         let _ = app.update(crate::components::workspace::PainterMsg::Studio(StudioEvent::ToggleToolFlyout(Some(
             "brush".to_string(),
         ))));
-        assert_eq!(app.snapshot.open_tool_flyout_anchor_y, Some(215.0));
+        assert_eq!(app.snapshot.open_tool_flyout_anchor, Some(Point::new(34.0, 199.0)));
 
         assert!(
             crate::filter_subscription_event(

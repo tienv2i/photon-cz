@@ -331,7 +331,7 @@ impl PainterApp {
             self.snapshot.brush_picker_anchor = None;
         } else if self.open_tool_flyout_id.is_some() {
             self.open_tool_flyout_id = None;
-            self.open_tool_flyout_anchor_y = None;
+            self.open_tool_flyout_anchor = None;
             self.refresh_snapshot();
         } else if self.open_menu_id.is_some() || self.tab_context_menu.is_some() || self.layer_context_menu.is_some() {
             self.open_menu_id = None;

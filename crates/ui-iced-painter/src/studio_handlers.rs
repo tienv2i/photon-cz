@@ -81,7 +81,7 @@ impl PainterApp {
                 self.open_menu_id = None;
                 self.hovered_submenu_id = None;
                 self.open_tool_flyout_id = None;
-                self.open_tool_flyout_anchor_y = None;
+                self.open_tool_flyout_anchor = None;
                 self.tab_context_menu = None;
                 self.layer_context_menu = None;
                 if command_id == "painter.layer.startRename" {
@@ -222,9 +222,18 @@ impl PainterApp {
             StudioEvent::SelectTool(id) => self.select_tool_item(id, None),
             StudioEvent::SelectToolItem { id, sub_mode } => self.select_tool_item(id, sub_mode),
             StudioEvent::ToggleToolFlyout(id) => {
-                self.open_tool_flyout_anchor_y =
-                    if id.is_some() { self.window_pointer.map(|p| p.y.max(0.0)) } else { None };
+                self.open_tool_flyout_anchor = if id.is_some() {
+                    self.window_pointer.map(|p| Point::new((p.x + 6.0).max(4.0), (p.y - 16.0).max(0.0)))
+                } else {
+                    None
+                };
                 self.open_tool_flyout_id = id;
+                self.refresh_snapshot();
+                Task::none()
+            }
+            StudioEvent::OpenToolFlyout { slot_id, anchor } => {
+                self.open_tool_flyout_anchor = Some(anchor);
+                self.open_tool_flyout_id = Some(slot_id);
                 self.refresh_snapshot();
                 Task::none()
             }
@@ -238,7 +247,7 @@ impl PainterApp {
             StudioEvent::OpenColorPicker { target_bg } => {
                 self.open_menu_id = None;
                 self.open_tool_flyout_id = None;
-                self.open_tool_flyout_anchor_y = None;
+                self.open_tool_flyout_anchor = None;
                 let defer = self.painting
                     || self.retouching
                     || self.moving_layer
@@ -673,7 +682,7 @@ impl PainterApp {
     fn select_tool_item(&mut self, id: String, sub_mode: Option<String>) -> Task<PainterMsg> {
         self.open_menu_id = None;
         self.open_tool_flyout_id = None;
-        self.open_tool_flyout_anchor_y = None;
+        self.open_tool_flyout_anchor = None;
         if self.snapshot.inline_text.is_some() {
             let body = self.inline_text_content.text();
             self.exec(

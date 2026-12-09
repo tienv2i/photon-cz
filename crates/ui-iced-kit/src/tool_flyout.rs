@@ -6,7 +6,7 @@ use iced::advanced::layout::{Limits, Node};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, overlay, renderer};
 use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text};
-use iced::{Alignment, Element, Event, Length, Rectangle, Size, Theme, Vector, mouse, window};
+use iced::{Alignment, Element, Event, Length, Point, Rectangle, Size, Theme, Vector, mouse, window};
 use photon_cz_engine_ui::IconId;
 use photon_cz_ui_kit::{StudioChromeMetrics, ToolItemSpec, ToolRailSpec, ToolSlotSpec};
 
@@ -15,7 +15,11 @@ use crate::pill::vector_icon_widget;
 use crate::studio::StudioEvent;
 use crate::theme::{ThemeTokens, to_iced_color};
 
-const LONG_PRESS_DURATION: Duration = Duration::from_millis(350);
+const LONG_PRESS_DURATION: Duration = Duration::from_millis(300);
+
+fn icon_flyout_anchor(bounds: Rectangle) -> Point {
+    Point::new(bounds.x + bounds.width + 2.0, bounds.y)
+}
 
 #[derive(Default)]
 struct TriggerState {
@@ -89,7 +93,10 @@ impl Widget<StudioEvent, Theme, iced::Renderer> for ToolSlotTrigger<'_> {
         {
             st.pressed_at = None;
             st.flyout_opened = false;
-            shell.publish(StudioEvent::ToggleToolFlyout(Some(self.slot_id.clone())));
+            shell.publish(StudioEvent::OpenToolFlyout {
+                slot_id: self.slot_id.clone(),
+                anchor: icon_flyout_anchor(layout.bounds()),
+            });
             shell.capture_event();
             return;
         }
@@ -111,8 +118,13 @@ impl Widget<StudioEvent, Theme, iced::Renderer> for ToolSlotTrigger<'_> {
                 st.pressed_at = None;
             } else if now.saturating_duration_since(start) >= LONG_PRESS_DURATION {
                 st.flyout_opened = true;
-                shell.publish(StudioEvent::ToggleToolFlyout(Some(self.slot_id.clone())));
+                shell.publish(StudioEvent::OpenToolFlyout {
+                    slot_id: self.slot_id.clone(),
+                    anchor: icon_flyout_anchor(layout.bounds()),
+                });
                 shell.request_redraw();
+            } else {
+                shell.request_redraw_at(start + LONG_PRESS_DURATION);
             }
         }
 
@@ -181,17 +193,17 @@ impl<'a> From<ToolSlotTrigger<'a>> for Element<'a, StudioEvent> {
     }
 }
 
-/// Renders the sub-tool flyout popover next to the left ToolRail when `open_slot_id` is active.
+/// Renders the sub-tool flyout popover directly adjacent to the active ToolRail icon.
 pub fn tool_flyout_overlay<'a, Message: Clone + 'a>(
     tokens: ThemeTokens,
     base: Element<'a, Message>,
     spec: &'a ToolRailSpec,
     open_slot_id: &'a str,
-    anchor_y: Option<f32>,
+    anchor: Option<Point>,
     window_size: Size,
     map_event: fn(StudioEvent) -> Message,
 ) -> Element<'a, Message> {
-    let Some((slot, fallback_y)) = find_slot_and_y(spec, open_slot_id) else {
+    let Some((slot, fallback_pos)) = find_slot_and_pos(spec, open_slot_id) else {
         return base;
     };
     if slot.group_items.len() <= 1 {
@@ -200,8 +212,6 @@ pub fn tool_flyout_overlay<'a, Message: Clone + 'a>(
 
     let pop_w = 228.0_f32.min((window_size.width - 16.0).max(140.0));
     let row_h = 26.0_f32;
-    let m = StudioChromeMetrics::default();
-    let rail_w = if spec.two_columns { m.tool_rail_2col_width } else { m.tool_rail_1col_width };
 
     let mut list = column![].spacing(2).width(Length::Fill);
     let mut prev_was_tool = false;
@@ -217,11 +227,7 @@ pub fn tool_flyout_overlay<'a, Message: Clone + 'a>(
     }
     let max_h = (window_size.height - 16.0).max(80.0);
     let pop_h = (slot.group_items.len() as f32 * row_h + sep_count as f32 * 5.0 + 10.0).min(max_h);
-    let pos_x = (rail_w + 1.0).clamp(4.0, (window_size.width - pop_w - 6.0).max(4.0));
-    let raw_y = anchor_y.map_or(fallback_y, |y| y - 16.0);
-    let min_y = 58.0_f32.min((window_size.height - pop_h - 8.0).max(8.0));
-    let max_y = (window_size.height - pop_h - 8.0).max(min_y);
-    let pos_y = raw_y.clamp(min_y, max_y);
+    let (pos_x, pos_y) = compute_flyout_origin(anchor, fallback_pos, pop_w, pop_h, window_size);
     let inner_max_h = (window_size.height - pos_y - 16.0).min((max_h - 8.0).max(48.0)).max(48.0);
 
     let scrolled_list = container(
@@ -294,7 +300,9 @@ fn flyout_item_row<'a>(
     } else {
         StudioEvent::SelectToolItem { id: item.id.clone(), sub_mode: item.sub_mode.clone() }
     };
+    let is_cmd = item.is_command_action();
     let ev_right = ev.clone();
+    let ev_release = (!is_cmd).then(|| ev.clone());
     let b = button(row_items)
         .width(Length::Fill)
         .height(Length::Fixed(24.0))
@@ -314,10 +322,31 @@ fn flyout_item_row<'a>(
             },
         })
         .on_press(ev);
-    mouse_area(b).on_right_press(ev_right).into()
+    let area = mouse_area(b).on_right_press(ev_right);
+    match ev_release {
+        Some(rel) => area.on_release(rel).into(),
+        None => area.into(),
+    }
 }
 
-fn find_slot_and_y<'a>(spec: &'a ToolRailSpec, slot_id: &str) -> Option<(&'a ToolSlotSpec, f32)> {
+fn compute_flyout_origin(
+    anchor: Option<Point>,
+    fallback: Point,
+    pop_w: f32,
+    pop_h: f32,
+    window_size: Size,
+) -> (f32, f32) {
+    let raw = anchor.unwrap_or(fallback);
+    let pos_x = raw.x.clamp(4.0, (window_size.width - pop_w - 6.0).max(4.0));
+    let min_y = 58.0_f32.min((window_size.height - pop_h - 8.0).max(8.0));
+    let max_y = (window_size.height - pop_h - 8.0).max(min_y);
+    let pos_y = raw.y.clamp(min_y, max_y);
+    (pos_x, pos_y)
+}
+
+fn find_slot_and_pos<'a>(spec: &'a ToolRailSpec, slot_id: &str) -> Option<(&'a ToolSlotSpec, Point)> {
+    let m = StudioChromeMetrics::default();
+    let btn = m.tool_button_size;
     let mut y = 90.0_f32;
     for (s_idx, sec) in spec.sections.iter().enumerate() {
         if s_idx > 0 {
@@ -326,12 +355,38 @@ fn find_slot_and_y<'a>(spec: &'a ToolRailSpec, slot_id: &str) -> Option<(&'a Too
         let cols = if spec.two_columns { 2 } else { 1 };
         for (idx, slot) in sec.slots.iter().enumerate() {
             let row_y = y + (idx / cols) as f32 * 32.0;
+            let col = idx % cols;
+            let icon_x = if spec.two_columns { 5.0 + col as f32 * (btn + 4.0) } else { 6.0 };
             if slot.active_item.id == slot_id || slot.group_items.iter().any(|g| g.id == slot_id) {
-                return Some((slot, row_y));
+                return Some((slot, Point::new(icon_x + btn + 2.0, row_y)));
             }
         }
         let rows = sec.slots.len().div_ceil(cols);
         y += rows as f32 * 32.0;
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flyout_anchors_directly_adjacent_to_icon_bounds() {
+        let col0 = Rectangle::new(Point::new(5.0, 120.0), Size::new(28.0, 28.0));
+        let col1 = Rectangle::new(Point::new(37.0, 120.0), Size::new(28.0, 28.0));
+        let a0 = icon_flyout_anchor(col0);
+        let a1 = icon_flyout_anchor(col1);
+        assert_eq!(a0, Point::new(35.0, 120.0));
+        assert_eq!(a1, Point::new(67.0, 120.0));
+
+        let (x0, y0) = compute_flyout_origin(Some(a0), Point::new(71.0, 90.0), 228.0, 100.0, Size::new(1280.0, 720.0));
+        assert_eq!((x0, y0), (35.0, 120.0));
+
+        // Clamps cleanly inside a compact 640x420 window
+        let (xc, yc) =
+            compute_flyout_origin(Some(Point::new(35.0, 390.0)), Point::ORIGIN, 228.0, 100.0, Size::new(640.0, 420.0));
+        assert_eq!(xc, 35.0);
+        assert_eq!(yc, 312.0);
+    }
 }
