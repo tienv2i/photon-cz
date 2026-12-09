@@ -78,6 +78,37 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             true,
         ),
         cmd_schema(
+            "painter.path.boolean",
+            "Vector Boolean Operation",
+            "Apply Union/Subtract/Intersect/Exclude across selected vector layers or subpaths",
+            json!({
+                "type": "object",
+                "required": ["op"],
+                "properties": { "op": { "type": "string", "enum": ["combine", "subtract", "intersect", "exclude"] } }
+            }),
+            has_active_vector_layer,
+            crate::vector_ops::handle_path_boolean,
+            true,
+        ),
+        cmd_schema(
+            "painter.path.combineLayers",
+            "Combine Vector Layers",
+            "Merge selected vector layers into a single compound vector path layer",
+            json!({ "type": "object", "properties": {} }),
+            has_active_vector_layer,
+            crate::vector_ops::handle_path_combine_layers,
+            true,
+        ),
+        cmd_schema(
+            "painter.path.breakApart",
+            "Break Apart Compound Path",
+            "Split a multi-subpath vector layer into individual vector layers",
+            json!({ "type": "object", "properties": {} }),
+            has_active_vector_layer,
+            crate::vector_ops::handle_path_break_apart,
+            true,
+        ),
+        cmd_schema(
             "painter.shape.swapFillStroke",
             "Swap Fill & Stroke",
             "Swap Fill and Stroke colors and enabled flags on tool defaults and active Vector layer",

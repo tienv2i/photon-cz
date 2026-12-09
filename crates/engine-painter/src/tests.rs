@@ -458,6 +458,44 @@ fn vibrance_temperature_and_tint_adjustment_works_headlessly() -> Result<()> {
 }
 
 #[test]
+fn vector_boolean_combine_break_apart_fill_rule_and_toggle_closed_work_headlessly() -> Result<()> {
+    let mut session = boot_painter_session();
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })))?;
+    // Create two overlapping vector rectangles on separate layers.
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({ "kind": "rectangle", "x0": 8.0, "y0": 8.0, "x1": 40.0, "y1": 40.0, "fill_color": [220, 40, 40, 255], "new_layer": true }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({ "kind": "rectangle", "x0": 24.0, "y0": 8.0, "x1": 56.0, "y1": 40.0, "fill_color": [40, 40, 220, 255], "new_layer": true }),
+    ))?;
+    assert_eq!(session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.layers.len()), Some(3));
+
+    // Boolean Subtract merges the 2 vector layers into 1 compound vector layer with 2 subpaths.
+    let res = session.execute(CommandInvocation::new("painter.path.boolean", json!({ "op": "subtract" })))?;
+    assert_eq!(res.data.get("subpaths"), Some(&json!(2)));
+    assert_eq!(session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.layers.len()), Some(2));
+
+    // Fill Rule & Toggle Closed work and undo cleanly.
+    session.execute(CommandInvocation::new("painter.path.setFillRule", json!({ "rule": "even_odd" })))?;
+    let toggled = session.execute(CommandInvocation::new("painter.path.toggleClosed", json!({})))?;
+    assert_eq!(toggled.data.get("closed"), Some(&json!(false)));
+    session.undo()?;
+
+    // Break Apart splits the 2 subpaths back into 2 separate vector layers.
+    let split = session.execute(CommandInvocation::new("painter.path.breakApart", json!({})))?;
+    assert_eq!(split.data.get("count"), Some(&json!(2)));
+    assert_eq!(session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.layers.len()), Some(3));
+
+    // Combine Layers merges them back into 1 compound vector layer.
+    let merged = session.execute(CommandInvocation::new("painter.path.combineLayers", json!({})))?;
+    assert_eq!(merged.data.get("subpaths"), Some(&json!(2)));
+    assert_eq!(session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.layers.len()), Some(2));
+    Ok(())
+}
+
+#[test]
 fn tab_close_commands_work_headlessly() -> Result<()> {
     let mut session = boot_painter_session();
     for name in ["A", "B", "C", "D"] {
