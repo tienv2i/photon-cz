@@ -167,8 +167,9 @@ pub use surface::{TILE_BYTES, TILE_SIZE, TiledSurface};
 pub use symmetry::{SymmetryDab, SymmetryMode, symmetry_axis_segments_uv, transform_dab};
 pub use text::{TextAlign, TextLayerData};
 pub use tools::{
-    BrushPreset, LassoMode, MarqueeMode, MoveAutoTarget, PainterState, PainterTool, PathEditSubMode, PathHandleKind,
-    ScreenMode, SelectedPathNode, SwatchColor, TOOL_SECTIONS, WorkspacePreset, default_brush_presets,
+    BrushPreset, ClipboardBuffer, LassoMode, MarqueeMode, MoveAutoTarget, PainterState, PainterTool, PathEditSubMode,
+    PathHandleKind, ScreenMode, SelectedPathNode, SwatchColor, TOOL_SECTIONS, WorkspacePreset, default_brush_presets,
+    hash_rgba8_payload,
 };
 pub use tools::{MarqueeStyle, WandToolMode};
 pub use transform::{

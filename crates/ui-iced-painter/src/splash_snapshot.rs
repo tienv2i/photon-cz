@@ -12,7 +12,7 @@ use photon_cz_ui_kit::{
 
 pub(crate) fn build_splash_spec(
     docs: &PainterDocumentSlot,
-    ws: &PainterState,
+    _ws: &PainterState,
     tr: &dyn Fn(&str) -> String,
 ) -> SplashSpec {
     let recent = docs
@@ -35,7 +35,7 @@ pub(crate) fn build_splash_spec(
         new_doc_tooltip: tr("painter.splash.new_doc_tip"),
         from_clipboard_label: tr("painter.splash.from_clipboard"),
         from_clipboard_tooltip: tr("painter.splash.from_clipboard_tip"),
-        has_clipboard: ws.clipboard.is_some(),
+        has_clipboard: true,
         open_file_label: tr("painter.splash.open"),
         open_file_tooltip: tr("painter.splash.open_tip"),
         recent_heading: tr("painter.splash.recent"),
@@ -49,6 +49,7 @@ pub(crate) fn build_splash_spec(
 
 pub(crate) fn build_new_doc_dialog_spec(
     docs: &PainterDocumentSlot,
+    clipboard_dims: Option<(u32, u32)>,
     tr: &dyn Fn(&str) -> String,
 ) -> Option<NewDocumentDialogSpec> {
     let modal = docs.new_doc_modal.as_ref()?;
@@ -70,26 +71,36 @@ pub(crate) fn build_new_doc_dialog_spec(
         });
     }
 
-    let recent_cards: Vec<PresetCardSpec> = docs
-        .recent_presets
-        .iter()
-        .enumerate()
-        .take(4)
-        .map(|(idx, rec)| {
-            let cid = format!("recent-{idx}");
-            PresetCardSpec {
-                selected: modal.selected_preset_id == cid,
-                id: cid,
-                name: rec.name.clone(),
-                size_label: format_size_label(rec.width_px, rec.height_px, rec.ppi, rec.unit),
-                ppi_label: format!("{} PPI", rec.ppi),
-                width_px: rec.width_px,
-                height_px: rec.height_px,
-            }
-        })
-        .collect();
+    let mut recent_cards: Vec<PresetCardSpec> = Vec::new();
+    if let Some((cw, ch)) = clipboard_dims
+        && cw > 0
+        && ch > 0
+    {
+        recent_cards.push(PresetCardSpec {
+            selected: modal.selected_preset_id == "clipboard",
+            id: "clipboard".to_string(),
+            name: tr("painter.new_doc.clipboard"),
+            size_label: format_size_label(cw, ch, 72, DocUnit::Pixels),
+            ppi_label: "72 PPI".to_string(),
+            width_px: cw,
+            height_px: ch,
+        });
+    }
+    let recent_limit = if recent_cards.is_empty() { 4 } else { 3 };
+    recent_cards.extend(docs.recent_presets.iter().enumerate().take(recent_limit).map(|(idx, rec)| {
+        let cid = format!("recent-{idx}");
+        PresetCardSpec {
+            selected: modal.selected_preset_id == cid,
+            id: cid,
+            name: rec.name.clone(),
+            size_label: format_size_label(rec.width_px, rec.height_px, rec.ppi, rec.unit),
+            ppi_label: format!("{} PPI", rec.ppi),
+            width_px: rec.width_px,
+            height_px: rec.height_px,
+        }
+    }));
 
-    let grid_cards = collect_preset_grid_cards(docs, modal, searching, tr);
+    let grid_cards = collect_preset_grid_cards(docs, modal, clipboard_dims, searching, tr);
     let grid_heading = if searching { tr("painter.new_doc.search_results") } else { tr(modal.category.i18n_key()) };
 
     let d = &modal.draft;
@@ -111,6 +122,9 @@ pub(crate) fn build_new_doc_dialog_spec(
         create_label: tr("painter.new_doc.create"),
         cancel_label: tr("painter.new_doc.cancel"),
         reset_label: tr("painter.new_doc.reset"),
+        from_clipboard_label: tr("painter.new_doc.from_clipboard"),
+        from_clipboard_tooltip: tr("painter.new_doc.from_clipboard_tip"),
+        has_clipboard: clipboard_dims.is_some_and(|(w, h)| w > 0 && h > 0),
         search_query: modal.search.clone(),
         search_hint: tr("painter.new_doc.search_hint"),
         recent_heading: tr("painter.new_doc.recent"),
@@ -167,11 +181,30 @@ pub(crate) fn build_new_doc_dialog_spec(
 pub(crate) fn collect_preset_grid_cards(
     docs: &PainterDocumentSlot,
     modal: &photon_cz_engine::NewDocumentModalState,
+    clipboard_dims: Option<(u32, u32)>,
     searching: bool,
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<PresetCardSpec> {
     let mut cards = Vec::new();
     if searching {
+        if let Some((cw, ch)) = clipboard_dims
+            && cw > 0
+            && ch > 0
+        {
+            let name = tr("painter.new_doc.clipboard");
+            let sz = format_size_label(cw, ch, 72, DocUnit::Pixels);
+            if preset_matches_search(&name, "Clipboard", cw, ch, &sz, &modal.search) {
+                cards.push(PresetCardSpec {
+                    id: "clipboard".to_string(),
+                    name,
+                    size_label: sz,
+                    ppi_label: "72 PPI".to_string(),
+                    width_px: cw,
+                    height_px: ch,
+                    selected: modal.selected_preset_id == "clipboard",
+                });
+            }
+        }
         for bp in built_in_presets() {
             let sz = format_size_label(bp.size.width, bp.size.height, bp.dpi, bp.unit);
             if preset_matches_search(

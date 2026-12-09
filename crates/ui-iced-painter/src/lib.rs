@@ -30,7 +30,7 @@ use photon_cz_automation::LiveControlServer;
 use photon_cz_engine::{
     CommandInvocation, CommandSource, EngineError, LassoMode, MarqueeMode, PainterTool, Session, resolve_startup_path,
 };
-use photon_cz_system_dialog::{SystemDialogKind, SystemDialogManager};
+use photon_cz_system_dialog::{SystemClipboard, SystemDialogKind, SystemDialogManager};
 use photon_cz_ui_iced_kit::{
     ADWAITA_SANS_REGULAR, AppIconKind, DebugScreenshotOutcome, NOTO_SANS_REGULAR, NOTO_SERIF_REGULAR,
     NewDocDraftInputs, ThemeTokens, WindowChromeConfig, app_window_icon, capture_window_screenshot_task,
@@ -120,6 +120,7 @@ struct PainterApp {
     layer_filter_query: String,
     renaming_layer: Option<(u64, String)>,
     system_dialogs: SystemDialogManager,
+    system_clipboard: SystemClipboard,
     pending_exit_window: Option<window::Id>,
     status_message: Option<String>,
     dialog_dragging: bool,
@@ -218,6 +219,10 @@ impl PainterApp {
             layer_filter_query: String::new(),
             renaming_layer: None,
             system_dialogs: SystemDialogManager::new(),
+            #[cfg(test)]
+            system_clipboard: SystemClipboard::disabled(),
+            #[cfg(not(test))]
+            system_clipboard: SystemClipboard::new(),
             pending_exit_window: None,
             status_message: None,
             dialog_dragging: false,
@@ -4260,5 +4265,78 @@ mod tests {
                 .unwrap_or(0);
             assert!(selected >= 2, "shift-click toggles path selection in {scheme:?}: {selected}");
         }
+    }
+
+    #[test]
+    fn clipboard_shortcuts_and_new_doc_dual_modes_work_across_all_schemes() -> photon_cz_engine::Result<()> {
+        use photon_cz_engine::{EngineError, Session};
+        use photon_cz_ui_iced_kit::StudioEvent;
+
+        use crate::shortcuts;
+
+        let ctrl = keyboard::Modifiers::COMMAND;
+        let ctrl_alt = keyboard::Modifiers::COMMAND | keyboard::Modifiers::ALT;
+        let ctrl_shift = keyboard::Modifiers::COMMAND | keyboard::Modifiers::SHIFT;
+        let key_n = keyboard::Key::Character("n".into());
+        let key_c = keyboard::Key::Character("c".into());
+        let key_v = keyboard::Key::Character("v".into());
+
+        for &scheme in CanvasControlScheme::ALL {
+            for has_doc in [false, true] {
+                let open_new = shortcuts::shortcut_command_with_scheme(&key_n, ctrl, has_doc, !has_doc, scheme);
+                assert_eq!(open_new.as_ref().map(|c| c.id.as_str()), Some("painter.newDocDialog.open"));
+                let new_clip = shortcuts::shortcut_command_with_scheme(&key_n, ctrl_alt, has_doc, !has_doc, scheme);
+                assert_eq!(new_clip.as_ref().map(|c| c.id.as_str()), Some("painter.doc.newFromClipboard"));
+            }
+            let new_layer = shortcuts::shortcut_command_with_scheme(&key_n, ctrl_shift, true, false, scheme);
+            assert_eq!(new_layer.as_ref().map(|c| c.id.as_str()), Some("painter.layer.add"));
+            let copy_merged = shortcuts::shortcut_command_with_scheme(&key_c, ctrl_shift, true, false, scheme);
+            assert_eq!(copy_merged.as_ref().map(|c| c.id.as_str()), Some("painter.edit.copyMerged"));
+            let paste_in_place = shortcuts::shortcut_command_with_scheme(&key_v, ctrl_shift, true, false, scheme);
+            assert_eq!(paste_in_place.as_ref().map(|c| c.id.as_str()), Some("painter.edit.pasteInPlace"));
+        }
+
+        let session = Arc::new(Mutex::new(Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
+        let rgba = [10u8, 200, 150, 255].repeat(24); // 6x4 image
+        app.exec(
+            "t.clip.set",
+            CommandInvocation::new("painter.clipboard.set", json!({ "width": 6, "height": 4, "rgba": rgba })),
+        );
+        app.exec("t.new_doc.open", CommandInvocation::new("painter.newDocDialog.open", json!({})));
+
+        // Both En and Vi expose localized clipboard card + footer button with zero raw i18n keys.
+        for locale in [photon_cz_engine::Locale::En, photon_cz_engine::Locale::Vi] {
+            if let Ok(mut g) = session.lock() {
+                g.slot_mut::<photon_cz_engine::UiState>()?.locale = locale;
+            }
+            app.refresh_snapshot();
+            let dlg = app
+                .snapshot
+                .new_doc_dialog
+                .as_ref()
+                .ok_or_else(|| EngineError::Failed("expected new_doc_dialog".into()))?;
+            assert!(dlg.has_clipboard);
+            assert!(!dlg.from_clipboard_label.contains("painter."));
+            assert!(!dlg.from_clipboard_tooltip.contains("painter."));
+            let clip_card =
+                dlg.recent_cards.first().ok_or_else(|| EngineError::Failed("expected clipboard preset card".into()))?;
+            assert_eq!(clip_card.id, "clipboard");
+            assert_eq!((clip_card.width_px, clip_card.height_px), (6, 4));
+            assert!(!clip_card.name.contains("painter."));
+        }
+
+        // Mode 1: selecting the "clipboard" preset card populates size for a blank document.
+        app.handle_new_doc_studio_event(StudioEvent::NewDocSelectPreset("clipboard".to_string()));
+        assert_eq!(app.new_doc_inputs.width_text, "6");
+        assert_eq!(app.new_doc_inputs.height_text, "4");
+
+        // Mode 2: clicking the footer "From Clipboard" button creates a document directly from clipboard pixels.
+        app.handle_new_doc_studio_event(StudioEvent::NewDocFromClipboard);
+        assert!(app.snapshot.new_doc_dialog.is_none());
+        let created =
+            app.snapshot.active_doc.as_ref().ok_or_else(|| EngineError::Failed("expected active doc".into()))?;
+        assert_eq!((created.width, created.height), (6, 4));
+        Ok(())
     }
 }

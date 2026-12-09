@@ -632,7 +632,8 @@ pub(crate) fn command_modifier_shortcut(
     let shift = mods.shift();
     let alt = mods.alt();
     let global = match ch {
-        "n" if !has_doc || !shift => Some(("painter.newDocDialog.open", serde_json::json!({}))),
+        "n" if !shift && alt => Some(("painter.doc.newFromClipboard", serde_json::json!({}))),
+        "n" if !shift && !alt => Some(("painter.newDocDialog.open", serde_json::json!({}))),
         "o" => Some(("painter.dialog.open", serde_json::json!({}))),
         "k" => Some(("settings.open", serde_json::json!({}))),
         "r" if !alt => Some(("painter.view.toggleRulers", serde_json::json!({}))),
@@ -690,8 +691,10 @@ fn doc_modifier_shortcut(ch: &str, shift: bool, alt: bool) -> Option<(&'static s
         ("u", true, _) => ("painter.adjust.desaturate", serde_json::json!({})),
         ("u", _, _) => ("painter.dialog.hueSaturation", serde_json::json!({})),
         ("c", _, true) => ("painter.dialog.canvasSize", serde_json::json!({})),
+        ("c", true, false) => ("painter.edit.copyMerged", serde_json::json!({})),
         ("c", _, _) => ("painter.edit.copy", serde_json::json!({})),
         ("x", _, _) => ("painter.edit.cut", serde_json::json!({})),
+        ("v", true, false) => ("painter.edit.pasteInPlace", serde_json::json!({})),
         ("v", _, _) => ("painter.edit.paste", serde_json::json!({})),
         ("t", _, _) => ("painter.transform.begin", serde_json::json!({})),
         _ => return None,

@@ -75,6 +75,7 @@ pub enum StudioEvent {
     NewDocDragStart,
     NewDocResizeStart,
     NewDocReset,
+    NewDocFromClipboard,
     NewDocConfirm,
     NewDocSearchChanged(String),
     NewDocSelectCategory(String),

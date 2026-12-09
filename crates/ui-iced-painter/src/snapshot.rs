@@ -644,7 +644,8 @@ impl PainterSnapshot {
             collapse_all: tr("painter.layers.collapse_all"),
         };
         let splash = build_splash_spec(docs, ws, &tr);
-        let new_doc_dialog = build_new_doc_dialog_spec(docs, &tr);
+        let clipboard_dims = ws.clipboard.as_ref().map(|c| (c.width, c.height));
+        let new_doc_dialog = build_new_doc_dialog_spec(docs, clipboard_dims, &tr);
         let color_picker = crate::color_picker_snapshot::build(ui, ws, tr);
         let ui_dialog = if color_picker.is_some() { None } else { DialogViewModel::from_active(ui) };
         let refine_controls =

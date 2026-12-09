@@ -96,10 +96,17 @@ pub fn new_document_dialog_card<'a>(
         .height(Length::Fill);
 
     let reset_btn = action_btn(tokens, &spec.reset_label, ButtonVariant::Secondary, StudioEvent::NewDocReset);
+    let from_clip_btn = action_btn_opt(
+        tokens,
+        &spec.from_clipboard_label,
+        ButtonVariant::Secondary,
+        spec.has_clipboard.then_some(StudioEvent::NewDocFromClipboard),
+        &spec.from_clipboard_tooltip,
+    );
     let cancel_btn = action_btn(tokens, &spec.cancel_label, ButtonVariant::Secondary, StudioEvent::NewDocClose);
     let create_btn = action_btn(tokens, &spec.create_label, ButtonVariant::Primary, StudioEvent::NewDocConfirm);
 
-    let footer_row = row![reset_btn, space::horizontal(), cancel_btn, create_btn]
+    let footer_row = row![reset_btn, from_clip_btn, space::horizontal(), cancel_btn, create_btn]
         .spacing(metrics.footer_spacing)
         .align_y(Alignment::Center)
         .width(Length::Fill);
@@ -385,8 +392,19 @@ fn action_btn<'a>(
     variant: ButtonVariant,
     event: StudioEvent,
 ) -> Element<'a, StudioEvent> {
+    action_btn_opt(tokens, label, variant, Some(event), "")
+}
+
+fn action_btn_opt<'a>(
+    tokens: ThemeTokens,
+    label: &str,
+    variant: ButtonVariant,
+    event: Option<StudioEvent>,
+    tip: &str,
+) -> Element<'a, StudioEvent> {
     let active = variant == ButtonVariant::Primary;
-    let fg = tokens.button_style(button::Status::Active, variant, active).text_color;
+    let status = if event.is_some() { button::Status::Active } else { button::Status::Disabled };
+    let fg = tokens.button_style(status, variant, active).text_color;
     let pad = ButtonSize::Standard.padding();
     let min_content_w = (84.0 - pad[0] * 2.0).max(0.0);
     let content = column![
@@ -397,12 +415,25 @@ fn action_btn<'a>(
         space().width(Length::Fixed(min_content_w)).height(Length::Fixed(0.0)),
     ]
     .align_x(Alignment::Center);
-    button(container(content).height(Length::Fill).align_y(Alignment::Center))
+    let mut btn = button(container(content).height(Length::Fill).align_y(Alignment::Center))
         .height(Length::Fixed(ButtonSize::Standard.min_height()))
         .padding([0, pad[0] as u16])
-        .style(move |_, st| tokens.button_style(st, variant, active))
-        .on_press(event)
+        .style(move |_, st| tokens.button_style(st, variant, active));
+    if let Some(ev) = event {
+        btn = btn.on_press(ev);
+    }
+    if tip.is_empty() {
+        btn.into()
+    } else {
+        tooltip(
+            btn,
+            container(text(tip.to_string()).size(tokens.raw.font_size_sm).color(tokens.text))
+                .padding([4, 8])
+                .style(move |_| tokens.panel_style()),
+            tooltip::Position::Top,
+        )
         .into()
+    }
 }
 
 fn recessed_pane_style(tokens: ThemeTokens) -> container::Style {

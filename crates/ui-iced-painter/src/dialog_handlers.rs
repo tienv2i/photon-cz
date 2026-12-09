@@ -1,9 +1,13 @@
 //! New-document modal, system file dialog, kit dialog, and session refresh handlers.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use iced::{Point, Task};
-use photon_cz_engine::{BlendMode, CommandInvocation, CommandSource, PainterDocumentSlot, format_unit_dim, unit_to_px};
+use photon_cz_engine::{
+    BlendMode, ClipboardBuffer, CommandInvocation, CommandSource, PainterDocumentSlot, PainterState, format_unit_dim,
+    hash_rgba8_payload, unit_to_px,
+};
 use photon_cz_system_dialog::{SystemDialogKind, SystemDialogSpec, run_open_file_async, run_save_file_async};
 use photon_cz_ui_iced_kit::{KitEvent, NewDocDraftInputs, StudioEvent, ThemeTokens};
 use photon_cz_ui_kit::DialogMetrics;
@@ -28,6 +32,12 @@ impl PainterApp {
             }
             StudioEvent::NewDocReset => {
                 self.exec("new_doc.reset", CommandInvocation::new("painter.newDocDialog.reset", serde_json::json!({})));
+            }
+            StudioEvent::NewDocFromClipboard => {
+                self.exec(
+                    "new_doc.from_clipboard",
+                    CommandInvocation::new("painter.doc.newFromClipboard", serde_json::json!({})),
+                );
             }
             StudioEvent::NewDocConfirm => {
                 self.exec(
@@ -362,6 +372,16 @@ impl PainterApp {
     }
 
     pub(crate) fn exec_with_output(&mut self, control_id: &str, cmd: CommandInvocation) -> Option<serde_json::Value> {
+        let cmd_id = cmd.id.clone();
+        if matches!(
+            cmd_id.as_str(),
+            "painter.edit.paste"
+                | "painter.edit.pasteInPlace"
+                | "painter.doc.newFromClipboard"
+                | "painter.newDocDialog.open"
+        ) {
+            self.pull_system_clipboard_into_session();
+        }
         let output = if let Ok(mut guard) = self.session.lock() {
             let src = CommandSource::Gui { window_id: "win:1".to_string(), control_id: control_id.to_string() };
             match guard.execute_from(src, cmd) {
@@ -373,15 +393,64 @@ impl PainterApp {
                     Some(out.data)
                 }
                 Err(err) => {
-                    self.status_message = Some(err.to_string());
+                    let msg = err.to_string();
+                    if matches!(
+                        cmd_id.as_str(),
+                        "painter.edit.paste" | "painter.edit.pasteInPlace" | "painter.doc.newFromClipboard"
+                    ) && msg.contains("clipboard")
+                    {
+                        self.status_message = guard
+                            .slot::<photon_cz_engine::UiState>()
+                            .ok()
+                            .map(|ui| ui.i18n.tr(ui.locale, "painter.clipboard.empty_notice"))
+                            .or(Some(msg));
+                    } else {
+                        self.status_message = Some(msg);
+                    }
                     None
                 }
             }
         } else {
             None
         };
+        if output.is_some()
+            && matches!(cmd_id.as_str(), "painter.edit.copy" | "painter.edit.copyMerged" | "painter.edit.cut")
+        {
+            self.push_session_clipboard_to_system();
+        }
         self.refresh_snapshot();
         output
+    }
+
+    /// Reads the OS system clipboard outside the `Session` lock and updates `PainterState::clipboard`
+    /// only when the pixel payload differs from our existing internal buffer (preserving `offset_x/y`
+    /// on internal copy/paste roundtrips).
+    fn pull_system_clipboard_into_session(&self) {
+        let Some(img) = self.system_clipboard.read_rgba8() else {
+            return;
+        };
+        let incoming_hash = hash_rgba8_payload(img.width, img.height, &img.rgba);
+        if let Ok(mut guard) = self.session.lock()
+            && let Ok(ws) = guard.slot_mut::<PainterState>()
+        {
+            let same_as_internal = ws.clipboard.as_ref().is_some_and(|c| c.content_hash == incoming_hash);
+            if !same_as_internal {
+                ws.clipboard = Some(ClipboardBuffer::new(img.width, img.height, 0, 0, img.rgba, true));
+            }
+        }
+    }
+
+    /// Pushes the active `PainterState::clipboard` buffer asynchronously to the persistent OS clipboard worker.
+    fn push_session_clipboard_to_system(&self) {
+        let payload = self.session.lock().ok().and_then(|guard| {
+            guard
+                .slot::<PainterState>()
+                .ok()
+                .and_then(|ws| ws.clipboard.as_ref().map(|c| (c.width, c.height, Arc::clone(&c.rgba))))
+        });
+        if let Some((w, h, rgba)) = payload {
+            self.system_clipboard.write_rgba8(w, h, rgba);
+        }
     }
 
     /// Hot-path command execution for interactive stroke/retouch moves: updates only dirty GPU tiles
