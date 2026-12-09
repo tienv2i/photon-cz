@@ -41,6 +41,9 @@ pub mod new_doc_handlers;
 pub mod paint;
 pub mod paint_handlers;
 pub mod path_edit_handlers;
+pub mod path_multi_ops;
+#[cfg(test)]
+mod path_multi_ops_tests;
 pub mod pdf;
 #[cfg(test)]
 mod pen_curve_tests;

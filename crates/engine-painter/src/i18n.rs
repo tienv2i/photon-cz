@@ -285,6 +285,22 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.pen.options_tip", "Pen curve preview options", "Tùy chọn xem trước đường cong"),
     ("painter.path.insert_anchor", "Insert Anchor", "Chèn điểm neo"),
     ("painter.path.insert_anchor_tip", "Insert anchor keeping curve shape", "Chèn điểm neo giữ nguyên đường cong"),
+    ("painter.path.select_all_nodes", "Select All Anchors", "Chọn tất cả điểm neo"),
+    ("painter.path.deselect_nodes", "Deselect Anchors", "Bỏ chọn điểm neo"),
+    ("painter.path.bend_segment", "Bend Segment", "Uốn đoạn cong"),
+    ("painter.path.bend_segment_tip", "Drag a segment body to bend its curve", "Kéo thân đoạn cong để uốn đường"),
+    (
+        "painter.path.multi_select_tip",
+        "Shift+Click or drag a marquee to select multiple anchors",
+        "Shift+Click hoặc kéo khung để chọn nhiều điểm neo",
+    ),
+    ("painter.path.node_smooth", "Smooth Node", "Điểm neo mượt"),
+    ("painter.path.node_corner", "Corner Node", "Điểm neo góc"),
+    (
+        "painter.path.alt_convert_tip",
+        "Alt+Drag an anchor to split its Bézier handles",
+        "Alt+Kéo điểm neo để tách tay đòn Bézier",
+    ),
     ("painter.pen.to_selection", "Make Selection", "Tạo vùng chọn"),
     ("painter.layers.add", "New Layer", "Thêm lớp"),
     ("painter.layers.visibility_tip", "Toggle Layer Visibility", "Hiện / ẩn lớp"),
@@ -845,6 +861,14 @@ mod tests {
             "painter.pen.options_tip",
             "painter.path.insert_anchor",
             "painter.path.insert_anchor_tip",
+            "painter.path.select_all_nodes",
+            "painter.path.deselect_nodes",
+            "painter.path.bend_segment",
+            "painter.path.bend_segment_tip",
+            "painter.path.multi_select_tip",
+            "painter.path.node_smooth",
+            "painter.path.node_corner",
+            "painter.path.alt_convert_tip",
         ] {
             let en = cat.get(Locale::En, key).unwrap_or("");
             let vi = cat.get(Locale::Vi, key).unwrap_or("");

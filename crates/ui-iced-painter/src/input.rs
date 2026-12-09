@@ -532,51 +532,7 @@ impl PainterApp {
                 );
             }
             PainterTool::Move => self.begin_move_gesture(ev),
-            PainterTool::PathSelect => {
-                let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
-                let tol = (10.0 / f64::from(zoom)).clamp(4.0, 48.0);
-                self.exec(
-                    "canvas.path.node_begin",
-                    CommandInvocation::new(
-                        "painter.path.moveNodeBegin",
-                        serde_json::json!({
-                            "x": ev.doc_pos[0],
-                            "y": ev.doc_pos[1],
-                            "tolerance": tol,
-                            "break_smooth": self.modifiers.alt(),
-                        }),
-                    ),
-                );
-                let hit = self
-                    .session
-                    .lock()
-                    .ok()
-                    .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.active_path_edit.is_some()))
-                    .unwrap_or(false);
-                if hit {
-                    self.editing_path_node = true;
-                    self.last_path_step_at = None;
-                    self.last_path_step_pos = Some(ev.doc_pos);
-                } else if self.modifiers.shift()
-                    && self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer)
-                {
-                    let subpath_idx = self.snapshot.selected_path_node.map_or(0, |sel| sel.subpath_idx);
-                    self.exec(
-                        "canvas.path.insert_anchor",
-                        CommandInvocation::new(
-                            "painter.path.insertAnchorOnSegment",
-                            serde_json::json!({
-                                "subpath_idx": subpath_idx,
-                                "x": ev.doc_pos[0],
-                                "y": ev.doc_pos[1],
-                                "tolerance": tol,
-                            }),
-                        ),
-                    );
-                } else {
-                    self.move_start_doc_pos = Some(ev.doc_pos);
-                }
-            }
+            PainterTool::PathSelect => self.begin_path_select_gesture(ev),
             PainterTool::MarqueeRect | PainterTool::Crop | PainterTool::Shape | PainterTool::Gradient => {
                 if self.snapshot.active_tool == PainterTool::MarqueeRect
                     && !self.modifiers.shift()
@@ -775,24 +731,7 @@ impl PainterApp {
             );
         } else if self.dragging_pen_handle {
             self.on_pen_handle_drag(ev);
-        } else if self.editing_path_node {
-            self.last_path_step_pos = Some(ev.doc_pos);
-            let now = std::time::Instant::now();
-            if self.last_path_step_at.is_none_or(|prev| now.duration_since(prev).as_millis() >= 16) {
-                self.last_path_step_at = Some(now);
-                self.exec_path_node_step(
-                    "canvas.path.node_step",
-                    CommandInvocation::new(
-                        "painter.path.moveNodeStep",
-                        serde_json::json!({
-                            "x": ev.doc_pos[0],
-                            "y": ev.doc_pos[1],
-                            "break_smooth": self.modifiers.alt(),
-                            "preview": true,
-                        }),
-                    ),
-                );
-            }
+        } else if self.step_path_gesture(ev) {
         } else if let Some(start) = self.move_start_doc_pos {
             self.handle_move_drag(start, ev.doc_pos);
         } else if let Some(start) = self.selection_outline_start_doc_pos {
@@ -848,7 +787,261 @@ impl PainterApp {
         if self.object_tool_active() && self.drag_box.is_none() && self.quick_select_draft.points.is_empty() {
             self.queue_object_hover(ev.doc_pos);
         }
+        if self.snapshot.active_tool == PainterTool::PathSelect
+            && !self.editing_path_node
+            && !self.bending_path_segment
+            && !self.moving_path_nodes
+            && self.drag_box.is_none()
+            && self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer)
+        {
+            self.update_path_hover(ev.doc_pos);
+        }
         Task::none()
+    }
+
+    fn begin_path_select_gesture(&mut self, ev: StagePointerEvent) {
+        let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+        let tol = (10.0 / f64::from(zoom)).clamp(4.0, 48.0);
+        let scheme = self.snapshot.canvas_control_scheme;
+        let can_multi = self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer);
+        let hit = if can_multi {
+            self.session.lock().ok().and_then(|mut g| {
+                g.execute(CommandInvocation::new(
+                    "painter.path.hitTest",
+                    serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1], "tolerance": tol }),
+                ))
+                .ok()
+            })
+        } else {
+            None
+        };
+        let kind = hit.as_ref().and_then(|h| h.data.get("kind").and_then(serde_json::Value::as_str)).unwrap_or("none");
+        let si = hit.as_ref().and_then(|h| h.data.get("subpath_idx").and_then(serde_json::Value::as_u64));
+        let ki = hit.as_ref().and_then(|h| h.data.get("knot_idx").and_then(serde_json::Value::as_u64));
+        let seg = hit.as_ref().and_then(|h| h.data.get("segment_idx").and_then(serde_json::Value::as_u64));
+        let t = hit.as_ref().and_then(|h| h.data.get("t").and_then(serde_json::Value::as_f64));
+
+        if kind == "node" && scheme.path_shift_toggles_selection() && self.modifiers.shift() {
+            self.exec(
+                "canvas.path.toggle_node",
+                CommandInvocation::new(
+                    "painter.path.selectNode",
+                    serde_json::json!({ "subpath_idx": si, "knot_idx": ki, "additive": true }),
+                ),
+            );
+            return;
+        }
+        if kind == "node" {
+            let in_multi = self
+                .session
+                .lock()
+                .ok()
+                .and_then(|g| {
+                    g.slot::<PainterState>().ok().map(|ws| {
+                        let Some(si) = si else { return false };
+                        let Some(ki) = ki else { return false };
+                        ws.selected_path_nodes.len() > 1
+                            && ws
+                                .selected_path_nodes
+                                .iter()
+                                .any(|n| n.subpath_idx == si as usize && n.knot_idx == ki as usize)
+                    })
+                })
+                .unwrap_or(false);
+            if in_multi {
+                self.exec(
+                    "canvas.path.multi_begin",
+                    CommandInvocation::new(
+                        "painter.path.moveNodesBegin",
+                        serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                    ),
+                );
+                let started = self
+                    .session
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.active_multi_node_edit.is_some()))
+                    .unwrap_or(false);
+                if started {
+                    self.moving_path_nodes = true;
+                    self.last_path_step_at = None;
+                    self.last_path_step_pos = Some(ev.doc_pos);
+                    return;
+                }
+            }
+            let convert = self.modifiers.alt() && scheme.path_alt_converts_handle();
+            self.exec(
+                "canvas.path.node_begin",
+                CommandInvocation::new(
+                    "painter.path.moveNodeBegin",
+                    serde_json::json!({
+                        "subpath_idx": si,
+                        "knot_idx": ki,
+                        "handle": "anchor",
+                        "x": ev.doc_pos[0],
+                        "y": ev.doc_pos[1],
+                        "tolerance": tol,
+                        "break_smooth": convert,
+                    }),
+                ),
+            );
+            let started = self
+                .session
+                .lock()
+                .ok()
+                .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.active_path_edit.is_some()))
+                .unwrap_or(false);
+            if started {
+                self.editing_path_node = true;
+                self.last_path_step_at = None;
+                self.last_path_step_pos = Some(ev.doc_pos);
+            } else {
+                self.move_start_doc_pos = Some(ev.doc_pos);
+            }
+        } else if kind == "segment" {
+            if self.modifiers.shift() {
+                self.exec(
+                    "canvas.path.insert_anchor",
+                    CommandInvocation::new(
+                        "painter.path.insertAnchorOnSegment",
+                        serde_json::json!({
+                            "subpath_idx": si,
+                            "x": ev.doc_pos[0],
+                            "y": ev.doc_pos[1],
+                            "tolerance": tol,
+                        }),
+                    ),
+                );
+            } else {
+                self.exec(
+                    "canvas.path.bend_begin",
+                    CommandInvocation::new(
+                        "painter.path.bendSegmentBegin",
+                        serde_json::json!({
+                            "subpath_idx": si,
+                            "segment_idx": seg,
+                            "t": t,
+                            "x": ev.doc_pos[0],
+                            "y": ev.doc_pos[1],
+                        }),
+                    ),
+                );
+                let started = self
+                    .session
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.active_path_bend.is_some()))
+                    .unwrap_or(false);
+                if started {
+                    self.bending_path_segment = true;
+                    self.last_path_step_at = None;
+                    self.last_path_step_pos = Some(ev.doc_pos);
+                }
+            }
+        } else {
+            self.drag_box = Some(DragBox {
+                tool: PainterTool::PathSelect,
+                start: ev.doc_pos,
+                end: ev.doc_pos,
+                op: self.selection_gesture_op(),
+            });
+        }
+    }
+
+    fn step_path_gesture(&mut self, ev: StagePointerEvent) -> bool {
+        if self.editing_path_node {
+            self.last_path_step_pos = Some(ev.doc_pos);
+            let now = std::time::Instant::now();
+            if self.last_path_step_at.is_none_or(|prev| now.duration_since(prev).as_millis() >= 16) {
+                self.last_path_step_at = Some(now);
+                self.exec_path_node_step(
+                    "canvas.path.node_step",
+                    CommandInvocation::new(
+                        "painter.path.moveNodeStep",
+                        serde_json::json!({
+                            "x": ev.doc_pos[0],
+                            "y": ev.doc_pos[1],
+                            "break_smooth": self.modifiers.alt(),
+                            "preview": true,
+                        }),
+                    ),
+                );
+            }
+            return true;
+        }
+        if self.bending_path_segment || self.moving_path_nodes {
+            self.last_path_step_pos = Some(ev.doc_pos);
+            let now = std::time::Instant::now();
+            if self.last_path_step_at.is_none_or(|prev| now.duration_since(prev).as_millis() >= 16) {
+                self.last_path_step_at = Some(now);
+                let (id, command) = if self.bending_path_segment {
+                    ("canvas.path.bend_step", "painter.path.bendSegmentStep")
+                } else {
+                    ("canvas.path.multi_step", "painter.path.moveNodesStep")
+                };
+                self.exec_path_hot_step(
+                    id,
+                    CommandInvocation::new(
+                        command,
+                        serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1], "preview": true }),
+                    ),
+                );
+            }
+            return true;
+        }
+        false
+    }
+
+    fn finish_path_gestures(&mut self) {
+        if self.editing_path_node {
+            self.editing_path_node = false;
+            self.last_path_step_at = None;
+            let params = match self.last_path_step_pos.take() {
+                Some([x, y]) => serde_json::json!({ "x": x, "y": y, "break_smooth": self.modifiers.alt() }),
+                None => serde_json::json!({}),
+            };
+            self.exec("canvas.path.node_end", CommandInvocation::new("painter.path.moveNodeEnd", params));
+        }
+        if self.bending_path_segment {
+            self.bending_path_segment = false;
+            self.last_path_step_at = None;
+            let params = match self.last_path_step_pos.take() {
+                Some([x, y]) => serde_json::json!({ "x": x, "y": y }),
+                None => serde_json::json!({}),
+            };
+            self.exec("canvas.path.bend_end", CommandInvocation::new("painter.path.bendSegmentEnd", params));
+        }
+        if self.moving_path_nodes {
+            self.moving_path_nodes = false;
+            self.last_path_step_at = None;
+            let params = match self.last_path_step_pos.take() {
+                Some([x, y]) => serde_json::json!({ "x": x, "y": y }),
+                None => serde_json::json!({}),
+            };
+            self.exec("canvas.path.multi_end", CommandInvocation::new("painter.path.moveNodesEnd", params));
+        }
+    }
+
+    fn update_path_hover(&mut self, doc_pos: [f64; 2]) {
+        let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+        let tol = (10.0 / f64::from(zoom)).clamp(4.0, 48.0);
+        let hit = self.session.lock().ok().and_then(|mut g| {
+            g.execute(CommandInvocation::new(
+                "painter.path.hitTest",
+                serde_json::json!({ "x": doc_pos[0], "y": doc_pos[1], "tolerance": tol }),
+            ))
+            .ok()
+        });
+        let kind = hit.as_ref().and_then(|h| h.data.get("kind").and_then(serde_json::Value::as_str)).unwrap_or("none");
+        let params = if kind == "segment" {
+            let si = hit.as_ref().and_then(|h| h.data.get("subpath_idx").and_then(serde_json::Value::as_u64));
+            let seg = hit.as_ref().and_then(|h| h.data.get("segment_idx").and_then(serde_json::Value::as_u64));
+            let layer = hit.as_ref().and_then(|h| h.data.get("layer_id").and_then(serde_json::Value::as_u64));
+            serde_json::json!({ "layer_id": layer, "subpath_idx": si, "segment_idx": seg })
+        } else {
+            serde_json::json!({})
+        };
+        self.exec_path_hot_step("canvas.path.hover", CommandInvocation::new("painter.path.setHoverSegment", params));
     }
 
     fn finish_pen_handle_drag(&mut self) {
@@ -929,15 +1122,7 @@ impl PainterApp {
             self.retouching = false;
             self.exec("canvas.retouch.end", CommandInvocation::new("painter.retouch.end", serde_json::json!({})));
         }
-        if self.editing_path_node {
-            self.editing_path_node = false;
-            self.last_path_step_at = None;
-            let params = match self.last_path_step_pos.take() {
-                Some([x, y]) => serde_json::json!({ "x": x, "y": y, "break_smooth": self.modifiers.alt() }),
-                None => serde_json::json!({}),
-            };
-            self.exec("canvas.path.node_end", CommandInvocation::new("painter.path.moveNodeEnd", params));
-        }
+        self.finish_path_gestures();
         if btn == mouse::Button::Left {
             self.finish_pen_handle_drag();
             self.finish_left_move_and_outline_drags();
@@ -957,7 +1142,18 @@ impl PainterApp {
             let bw = (b[0] - a[0]).abs();
             let bh = (b[1] - a[1]).abs();
             if bw >= 2.0 || bh >= 2.0 || (tool == PainterTool::MarqueeRect && bw >= 1.0 && bh >= 1.0) {
-                if tool == PainterTool::Move {
+                if tool == PainterTool::PathSelect {
+                    self.exec(
+                        "canvas.path.marquee_select",
+                        CommandInvocation::new(
+                            "painter.path.selectNodesInRect",
+                            serde_json::json!({
+                                "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1],
+                                "additive": self.modifiers.shift(),
+                            }),
+                        ),
+                    );
+                } else if tool == PainterTool::Move {
                     self.exec(
                         "canvas.move.marquee",
                         CommandInvocation::new(

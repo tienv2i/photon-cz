@@ -321,6 +321,8 @@ pub struct StageAnchorMarker {
     pub pos_uv: [f32; 2],
     pub selected: bool,
     pub is_handle: bool,
+    /// Smooth anchors are round; corner anchors are square. Handles are always square.
+    pub smooth: bool,
 }
 
 /// Non-destructive canvas overlay rendered over [`InteractiveImageStage`] (selections, marquee/crop drag, vector nodes, gradient vector).
@@ -344,6 +346,8 @@ pub struct StageOverlay {
     pub vector_lines_uv: Vec<([f32; 2], [f32; 2])>,
     /// Vector anchor and handle markers in normalized image UVs.
     pub vector_markers_uv: Vec<StageAnchorMarker>,
+    /// Hovered Bézier segment body polylines in normalized image UVs.
+    pub hovered_vector_lines_uv: Vec<([f32; 2], [f32; 2])>,
     /// Highlight color for rubber-band borders.
     pub accent: Option<Color>,
     /// Quick Mask tint image (`doc_width x doc_height` RGBA8) drawn above the canvas, below selection/vector overlays.
@@ -1014,15 +1018,18 @@ fn draw_stage_overlay<Renderer>(
         }
         if let Some((a, b)) = overlay.preview_line_uv {
             draw_uv_segment(renderer, &m, a, b, border_col);
-            draw_uv_marker(renderer, &m, a, 7.0, true, border_col);
-            draw_uv_marker(renderer, &m, b, 7.0, false, border_col);
+            draw_uv_marker(renderer, &m, a, 7.0, true, true, border_col);
+            draw_uv_marker(renderer, &m, b, 7.0, false, true, border_col);
+        }
+        for &(a, b) in &overlay.hovered_vector_lines_uv {
+            draw_uv_segment(renderer, &m, a, b, Color::WHITE);
         }
         for &(a, b) in &overlay.vector_lines_uv {
             draw_uv_segment(renderer, &m, a, b, Color::from_rgba(border_col.r, border_col.g, border_col.b, 0.85));
         }
         for marker in &overlay.vector_markers_uv {
             let size = if marker.is_handle { 6.0 } else { 7.0 };
-            draw_uv_marker(renderer, &m, marker.pos_uv, size, marker.selected, border_col);
+            draw_uv_marker(renderer, &m, marker.pos_uv, size, marker.selected, marker.smooth, border_col);
         }
         if let Some(uv) = overlay.clone_source_uv {
             draw_clone_reticle(renderer, &m, uv);
@@ -1730,6 +1737,7 @@ fn draw_uv_marker<Renderer: CoreRenderer>(
     uv: [f32; 2],
     size: f32,
     selected: bool,
+    smooth: bool,
     accent: Color,
 ) {
     let (px, py) = m.map(uv);
@@ -1740,7 +1748,7 @@ fn draw_uv_marker<Renderer: CoreRenderer>(
             border: Border {
                 color: if selected { Color::WHITE } else { accent },
                 width: 1.5,
-                radius: if selected { 0.0.into() } else { (size * 0.5).into() },
+                radius: if smooth { (size * 0.5).into() } else { 0.0.into() },
             },
             shadow: Shadow::default(),
             snap: true,

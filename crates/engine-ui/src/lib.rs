@@ -546,6 +546,30 @@ impl CanvasControlScheme {
         let _ = self;
         true
     }
+
+    /// `Shift+Click` adds/removes a path anchor from the multi-selection, identically in all schemes.
+    pub const fn path_shift_toggles_selection(self) -> bool {
+        let _ = self;
+        true
+    }
+
+    /// `Alt+Drag` on an existing path anchor splits its handles in place, identically in all schemes.
+    pub const fn path_alt_converts_handle(self) -> bool {
+        let _ = self;
+        true
+    }
+
+    /// Arrow keys nudge selected path anchors, identically in all schemes.
+    pub const fn path_arrow_nudges_nodes(self) -> bool {
+        let _ = self;
+        true
+    }
+
+    /// `Delete`/`Backspace` removes every selected path anchor as one undoable step.
+    pub const fn path_delete_removes_nodes(self) -> bool {
+        let _ = self;
+        true
+    }
 }
 
 const fn default_true_flag() -> bool {
@@ -1042,6 +1066,10 @@ mod pen_scheme_tests {
             assert!(scheme.pen_alt_breaks_handle(), "Alt handle break missing in {scheme:?}");
             assert!(scheme.pen_shift_constrains_angle(), "Shift 45° constraint missing in {scheme:?}");
             assert!(scheme.pen_space_moves_anchor(), "Space anchor move missing in {scheme:?}");
+            assert!(scheme.path_shift_toggles_selection(), "Shift path selection missing in {scheme:?}");
+            assert!(scheme.path_alt_converts_handle(), "Alt handle conversion missing in {scheme:?}");
+            assert!(scheme.path_arrow_nudges_nodes(), "Arrow path nudge missing in {scheme:?}");
+            assert!(scheme.path_delete_removes_nodes(), "Delete path nodes missing in {scheme:?}");
         }
     }
 }

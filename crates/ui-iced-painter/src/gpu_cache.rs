@@ -952,19 +952,19 @@ pub(crate) fn build_vector_overlay_uv(
     }
     for k in knots {
         let a_uv = to_uv(k.anchor);
-        markers.push(StageAnchorMarker { pos_uv: a_uv, selected: k.selected, is_handle: false });
+        markers.push(StageAnchorMarker { pos_uv: a_uv, selected: k.selected, is_handle: false, smooth: k.smooth });
         if k.selected {
             let in_dist = (k.in_ctrl[0] - k.anchor[0]).hypot(k.in_ctrl[1] - k.anchor[1]);
             if in_dist > 1.5 {
                 let h_uv = to_uv(k.in_ctrl);
                 lines.push((a_uv, h_uv));
-                markers.push(StageAnchorMarker { pos_uv: h_uv, selected: false, is_handle: true });
+                markers.push(StageAnchorMarker { pos_uv: h_uv, selected: false, is_handle: true, smooth: false });
             }
             let out_dist = (k.out_ctrl[0] - k.anchor[0]).hypot(k.out_ctrl[1] - k.anchor[1]);
             if out_dist > 1.5 {
                 let h_uv = to_uv(k.out_ctrl);
                 lines.push((a_uv, h_uv));
-                markers.push(StageAnchorMarker { pos_uv: h_uv, selected: false, is_handle: true });
+                markers.push(StageAnchorMarker { pos_uv: h_uv, selected: false, is_handle: true, smooth: false });
             }
         }
     }

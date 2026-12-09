@@ -62,6 +62,7 @@ pub struct CanvasGpuView<'a> {
     pub selection_phase: f32,
     pub vector_lines_uv: Vec<([f32; 2], [f32; 2])>,
     pub vector_markers_uv: Vec<StageAnchorMarker>,
+    pub hovered_vector_lines_uv: Vec<([f32; 2], [f32; 2])>,
     pub new_doc_inputs: &'a NewDocDraftInputs,
     pub inline_text_content: &'a text_editor::Content,
     pub cursor_override: Option<mouse::Interaction>,
@@ -351,6 +352,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let preview_poly_uv = gpu.preview_poly_uv;
             let vector_lines_uv = gpu.vector_lines_uv;
             let vector_markers_uv = gpu.vector_markers_uv;
+            let hovered_vector_lines_uv = gpu.hovered_vector_lines_uv;
             let mips = gpu.mip_levels;
             let tiles_map = gpu.tile_handles;
             let move_quads = gpu.move_quads;
@@ -372,6 +374,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     preview_poly_dashed: gpu.preview_poly_dashed,
                     vector_lines_uv: vector_lines_uv.clone(),
                     vector_markers_uv: vector_markers_uv.clone(),
+                    hovered_vector_lines_uv: hovered_vector_lines_uv.clone(),
                     accent: Some(tokens.accent),
                     quick_mask_overlay: quick_mask_overlay.clone(),
                     quick_mask_tiles: quick_mask_tiles.clone(),

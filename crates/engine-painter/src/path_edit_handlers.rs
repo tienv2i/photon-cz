@@ -8,11 +8,11 @@ use crate::geom::{PixelRect, PixelSize};
 use crate::shapes::{VectorKnot, VectorLayerData};
 use crate::tools::{ActivePathEditSession, PainterState, PathHandleKind, SelectedPathNode};
 
-fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
+pub(crate) fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
     EngineError::InvalidParams { command: command.to_string(), message: msg.into() }
 }
 
-fn num_arg(args: &Value, key: &str) -> Option<f64> {
+pub(crate) fn num_arg(args: &Value, key: &str) -> Option<f64> {
     args.get(key).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok())))
 }
 
@@ -20,6 +20,7 @@ fn parse_handle(raw: Option<&str>) -> PathHandleKind {
     match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         Some("in_ctrl" | "in") => PathHandleKind::InCtrl,
         Some("out_ctrl" | "out") => PathHandleKind::OutCtrl,
+        Some("convert") => PathHandleKind::Convert,
         _ => PathHandleKind::Anchor,
     }
 }
@@ -29,10 +30,11 @@ fn handle_key(h: PathHandleKind) -> &'static str {
         PathHandleKind::Anchor => "anchor",
         PathHandleKind::InCtrl => "in_ctrl",
         PathHandleKind::OutCtrl => "out_ctrl",
+        PathHandleKind::Convert => "convert",
     }
 }
 
-fn union_opt_rects(a: Option<PixelRect>, b: Option<PixelRect>) -> Option<PixelRect> {
+pub(crate) fn union_opt_rects(a: Option<PixelRect>, b: Option<PixelRect>) -> Option<PixelRect> {
     match (a, b) {
         (Some(ra), Some(rb)) => Some(ra.union(&rb)),
         (Some(r), None) | (None, Some(r)) => Some(r),
@@ -112,7 +114,7 @@ pub fn hit_test_vector_node(
     best.map(|(_, si, ki)| (si, ki, PathHandleKind::Anchor))
 }
 
-fn active_vector_layer(session: &Session) -> Result<(u64, u64, VectorLayerData)> {
+pub(crate) fn active_vector_layer(session: &Session) -> Result<(u64, u64, VectorLayerData)> {
     let docs = session.slot::<PainterDocumentSlot>()?;
     let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
@@ -129,6 +131,14 @@ fn active_vector_layer(session: &Session) -> Result<(u64, u64, VectorLayerData)>
 fn apply_node_delta(knot: &mut VectorKnot, handle: PathHandleKind, dx: f64, dy: f64, break_smooth: bool) {
     match handle {
         PathHandleKind::Anchor => knot.translate(dx, dy),
+        PathHandleKind::Convert => {
+            let len = dx.hypot(dy);
+            if len > 1e-4 {
+                knot.smooth = true;
+                knot.out_ctrl = [knot.anchor[0] + dx, knot.anchor[1] + dy];
+                knot.in_ctrl = [knot.anchor[0] - dx, knot.anchor[1] - dy];
+            }
+        }
         PathHandleKind::InCtrl => {
             knot.in_ctrl[0] += dx;
             knot.in_ctrl[1] += dy;
@@ -164,8 +174,66 @@ fn apply_node_delta(knot: &mut VectorKnot, handle: PathHandleKind, dx: f64, dy: 
     }
 }
 
+pub(crate) fn selected_nodes(session: &Session, layer_id: u64) -> Vec<SelectedPathNode> {
+    let Ok(ws) = session.slot::<PainterState>() else {
+        return Vec::new();
+    };
+    let mut nodes = ws.selected_path_nodes.clone();
+    nodes.retain(|n| n.layer_id == layer_id);
+    if nodes.is_empty()
+        && let Some(primary) = ws.selected_path_node
+        && primary.layer_id == layer_id
+    {
+        nodes.push(primary);
+    }
+    nodes.sort_by(|a, b| a.subpath_idx.cmp(&b.subpath_idx).then(a.knot_idx.cmp(&b.knot_idx)));
+    nodes.dedup();
+    nodes
+}
+
+fn set_knot_smooth(knot: &mut VectorKnot, prev_anchor: [f64; 2], next_anchor: [f64; 2], smooth: bool) {
+    knot.smooth = smooth;
+    if smooth {
+        let tx = next_anchor[0] - prev_anchor[0];
+        let ty = next_anchor[1] - prev_anchor[1];
+        let tlen = tx.hypot(ty);
+        if tlen > 1e-4 {
+            let hlen = (tlen * 0.2).clamp(6.0, 48.0);
+            let ux = tx / tlen * hlen;
+            let uy = ty / tlen * hlen;
+            knot.in_ctrl = [knot.anchor[0] - ux, knot.anchor[1] - uy];
+            knot.out_ctrl = [knot.anchor[0] + ux, knot.anchor[1] + uy];
+        }
+    } else {
+        knot.in_ctrl = knot.anchor;
+        knot.out_ctrl = knot.anchor;
+    }
+}
+
 pub fn handle_path_select_node(session: &mut Session, args: &Value) -> Result<Value> {
     let (_, layer_id, vec_data) = active_vector_layer(session)?;
+    let additive = args.get("additive").and_then(Value::as_bool).unwrap_or(false);
+    let apply_selection = |session: &mut Session, node: Option<SelectedPathNode>| -> Result<()> {
+        let ws = session.slot_mut::<PainterState>()?;
+        ws.selected_path_nodes.retain(|n| n.layer_id == layer_id);
+        if let Some(node) = node {
+            if additive {
+                if let Some(pos) = ws.selected_path_nodes.iter().position(|n| *n == node) {
+                    ws.selected_path_nodes.remove(pos);
+                } else {
+                    ws.selected_path_nodes.push(node);
+                }
+            } else {
+                ws.selected_path_nodes = vec![node];
+            }
+            ws.selected_path_node = ws.selected_path_nodes.last().copied();
+        } else if !additive {
+            ws.selected_path_node = None;
+        } else {
+            ws.selected_path_node = ws.selected_path_nodes.last().copied();
+        }
+        Ok(())
+    };
     if let (Some(si), Some(ki)) =
         (args.get("subpath_idx").and_then(Value::as_u64), args.get("knot_idx").and_then(Value::as_u64))
     {
@@ -175,8 +243,8 @@ pub fn handle_path_select_node(session: &mut Session, args: &Value) -> Result<Va
         if !valid {
             return Err(invalid("painter.path.selectNode", "subpath/knot index out of range"));
         }
-        session.slot_mut::<PainterState>()?.selected_path_node =
-            Some(SelectedPathNode { layer_id, subpath_idx: si, knot_idx: ki });
+        let node = SelectedPathNode { layer_id, subpath_idx: si, knot_idx: ki };
+        apply_selection(session, Some(node))?;
         return Ok(json!({ "hit": true, "layer_id": layer_id, "subpath_idx": si, "knot_idx": ki, "handle": "anchor" }));
     }
 
@@ -185,8 +253,8 @@ pub fn handle_path_select_node(session: &mut Session, args: &Value) -> Result<Va
     let tol = num_arg(args, "tolerance").unwrap_or(10.0).max(1.0);
     let cur_sel = session.slot::<PainterState>()?.selected_path_node;
     if let Some((si, ki, handle)) = hit_test_vector_node(&vec_data, cur_sel, layer_id, x, y, tol) {
-        session.slot_mut::<PainterState>()?.selected_path_node =
-            Some(SelectedPathNode { layer_id, subpath_idx: si, knot_idx: ki });
+        let node = SelectedPathNode { layer_id, subpath_idx: si, knot_idx: ki };
+        apply_selection(session, Some(node))?;
         Ok(json!({
             "hit": true,
             "layer_id": layer_id,
@@ -195,7 +263,7 @@ pub fn handle_path_select_node(session: &mut Session, args: &Value) -> Result<Va
             "handle": handle_key(handle),
         }))
     } else {
-        session.slot_mut::<PainterState>()?.selected_path_node = None;
+        apply_selection(session, None)?;
         Ok(json!({ "hit": false }))
     }
 }
@@ -225,8 +293,13 @@ pub fn handle_path_move_node_begin(session: &mut Session, args: &Value) -> Resul
     if vec_data.path.subpaths.get(si).is_none_or(|s| ki >= s.knots.len()) {
         return Err(invalid("painter.path.moveNodeBegin", "subpath/knot index out of range"));
     }
+    let break_smooth = args.get("break_smooth").and_then(Value::as_bool).unwrap_or(false);
+    let handle = if break_smooth && handle == PathHandleKind::Anchor { PathHandleKind::Convert } else { handle };
     let ws = session.slot_mut::<PainterState>()?;
     ws.selected_path_node = Some(SelectedPathNode { layer_id, subpath_idx: si, knot_idx: ki });
+    if !ws.selected_path_nodes.contains(&SelectedPathNode { layer_id, subpath_idx: si, knot_idx: ki }) {
+        ws.selected_path_nodes = vec![SelectedPathNode { layer_id, subpath_idx: si, knot_idx: ki }];
+    }
     ws.active_path_edit = Some(ActivePathEditSession {
         doc_id,
         layer_id,
@@ -235,7 +308,7 @@ pub fn handle_path_move_node_begin(session: &mut Session, args: &Value) -> Resul
         knot_idx: ki,
         handle,
         start_pos,
-        break_smooth: args.get("break_smooth").and_then(Value::as_bool).unwrap_or(false),
+        break_smooth,
     });
     Ok(json!({ "hit": true, "layer_id": layer_id, "subpath_idx": si, "knot_idx": ki, "handle": handle_key(handle) }))
 }
@@ -364,6 +437,7 @@ pub fn handle_path_move_node_end(session: &mut Session, args: &Value) -> Result<
                 PathHandleKind::Anchor => (c.anchor[0] - s.anchor[0], c.anchor[1] - s.anchor[1]),
                 PathHandleKind::InCtrl => (c.in_ctrl[0] - s.in_ctrl[0], c.in_ctrl[1] - s.in_ctrl[1]),
                 PathHandleKind::OutCtrl => (c.out_ctrl[0] - s.out_ctrl[0], c.out_ctrl[1] - s.out_ctrl[1]),
+                PathHandleKind::Convert => (c.out_ctrl[0] - s.out_ctrl[0], c.out_ctrl[1] - s.out_ctrl[1]),
             },
             _ => (0.0, 0.0),
         }
@@ -472,102 +546,114 @@ pub fn handle_path_move_node_cancel(session: &mut Session, _args: &Value) -> Res
 }
 
 pub fn handle_path_delete_node(session: &mut Session, _args: &Value) -> Result<Value> {
-    let sel = session
-        .slot::<PainterState>()?
-        .selected_path_node
-        .ok_or_else(|| EngineError::Failed("no selected path anchor".to_string()))?;
+    let layer_id = {
+        let primary = session.slot::<PainterState>()?.selected_path_node;
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        primary
+            .map(|n| n.layer_id)
+            .or(doc.active_layer_id)
+            .ok_or_else(|| EngineError::Failed("no active layer".to_string()))?
+    };
+    let nodes = selected_nodes(session, layer_id);
+    if nodes.is_empty() {
+        return Err(EngineError::Failed("no selected path anchor".to_string()));
+    }
 
+    let mut removed = 0usize;
     let remaining = {
         let docs = session.slot_mut::<PainterDocumentSlot>()?;
         let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let bounds = PixelRect::from_size(doc.size);
-        let layer = doc.layer_mut(sel.layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
+        let layer = doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
         if layer.locked {
             return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
         }
         let LayerKind::Vector(ref mut vec_data) = layer.kind else {
             return Err(EngineError::Failed("selected node layer is not vector".to_string()));
         };
-        let sub = vec_data
-            .path
-            .subpaths
-            .get_mut(sel.subpath_idx)
-            .ok_or_else(|| EngineError::Failed("subpath missing".to_string()))?;
-        if sel.knot_idx >= sub.knots.len() {
-            return Err(EngineError::Failed("knot missing".to_string()));
+        let mut by_sub: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+        for node in &nodes {
+            by_sub.entry(node.subpath_idx).or_default().push(node.knot_idx);
         }
-        sub.knots.remove(sel.knot_idx);
-        if sub.knots.len() < 2 {
-            vec_data.path.subpaths.remove(sel.subpath_idx);
+        for (si, mut indices) in by_sub.into_iter().rev() {
+            indices.sort_unstable_by(|a, b| b.cmp(a));
+            indices.dedup();
+            let Some(sub) = vec_data.path.subpaths.get_mut(si) else {
+                continue;
+            };
+            for ki in indices {
+                if ki < sub.knots.len() {
+                    sub.knots.remove(ki);
+                    removed += 1;
+                }
+            }
+            if sub.knots.len() < 2 {
+                vec_data.path.subpaths.remove(si);
+            }
         }
         vec_data.rebuild_cache(bounds);
-        let rem = vec_data.path.subpaths.get(sel.subpath_idx).map_or(0, |s| s.knots.len());
+        let count: usize = vec_data.path.subpaths.iter().map(|s| s.knots.len()).sum();
         doc.touch();
-        rem
+        count
     };
 
     let ws = session.slot_mut::<PainterState>()?;
-    if remaining == 0 {
-        ws.selected_path_node = None;
-    } else {
-        ws.selected_path_node = Some(SelectedPathNode {
-            layer_id: sel.layer_id,
-            subpath_idx: sel.subpath_idx,
-            knot_idx: sel.knot_idx.min(remaining - 1),
-        });
-    }
-    Ok(json!({ "deleted": true, "remaining_knots": remaining }))
+    ws.selected_path_nodes.clear();
+    ws.selected_path_node = None;
+    Ok(json!({ "deleted": removed > 0, "deleted_count": removed, "remaining_knots": remaining }))
 }
 
 pub fn handle_path_toggle_smooth(session: &mut Session, _args: &Value) -> Result<Value> {
-    let sel = session
-        .slot::<PainterState>()?
-        .selected_path_node
-        .ok_or_else(|| EngineError::Failed("no selected path anchor".to_string()))?;
+    let layer_id = {
+        let primary = session.slot::<PainterState>()?.selected_path_node;
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        primary
+            .map(|n| n.layer_id)
+            .or(doc.active_layer_id)
+            .ok_or_else(|| EngineError::Failed("no active layer".to_string()))?
+    };
+    let nodes = selected_nodes(session, layer_id);
+    if nodes.is_empty() {
+        return Err(EngineError::Failed("no selected path anchor".to_string()));
+    }
 
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     let bounds = PixelRect::from_size(doc.size);
-    let layer = doc.layer_mut(sel.layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
+    let layer = doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
     if layer.locked {
         return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
     }
     let LayerKind::Vector(ref mut vec_data) = layer.kind else {
         return Err(EngineError::Failed("selected node layer is not vector".to_string()));
     };
-    let sub = vec_data
-        .path
-        .subpaths
-        .get_mut(sel.subpath_idx)
-        .ok_or_else(|| EngineError::Failed("subpath missing".to_string()))?;
-    let n = sub.knots.len();
-    if sel.knot_idx >= n {
-        return Err(EngineError::Failed("knot missing".to_string()));
-    }
 
-    let prev_anchor = sub.knots[(sel.knot_idx + n - 1) % n].anchor;
-    let next_anchor = sub.knots[(sel.knot_idx + 1) % n].anchor;
-    let knot = &mut sub.knots[sel.knot_idx];
-    knot.smooth = !knot.smooth;
-    if knot.smooth {
-        let tx = next_anchor[0] - prev_anchor[0];
-        let ty = next_anchor[1] - prev_anchor[1];
-        let tlen = tx.hypot(ty);
-        if tlen > 1e-4 {
-            let hlen = (tlen * 0.2).clamp(6.0, 48.0);
-            let ux = tx / tlen * hlen;
-            let uy = ty / tlen * hlen;
-            knot.in_ctrl = [knot.anchor[0] - ux, knot.anchor[1] - uy];
-            knot.out_ctrl = [knot.anchor[0] + ux, knot.anchor[1] + uy];
+    let target_smooth = {
+        let first = &nodes[0];
+        vec_data
+            .path
+            .subpaths
+            .get(first.subpath_idx)
+            .and_then(|s| s.knots.get(first.knot_idx))
+            .is_none_or(|k| !k.smooth)
+    };
+    for node in &nodes {
+        let Some(sub) = vec_data.path.subpaths.get_mut(node.subpath_idx) else {
+            continue;
+        };
+        let n = sub.knots.len();
+        if n == 0 || node.knot_idx >= n {
+            continue;
         }
-    } else {
-        knot.in_ctrl = knot.anchor;
-        knot.out_ctrl = knot.anchor;
+        let prev_anchor = sub.knots[(node.knot_idx + n - 1) % n].anchor;
+        let next_anchor = sub.knots[(node.knot_idx + 1) % n].anchor;
+        set_knot_smooth(&mut sub.knots[node.knot_idx], prev_anchor, next_anchor, target_smooth);
     }
-    let is_smooth = knot.smooth;
     vec_data.rebuild_cache(bounds);
     doc.touch();
-    Ok(json!({ "smooth": is_smooth }))
+    Ok(json!({ "smooth": target_smooth, "count": nodes.len() }))
 }
 
 #[cfg(test)]

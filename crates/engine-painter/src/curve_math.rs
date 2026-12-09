@@ -151,6 +151,40 @@ pub fn insert_anchor(sub: &mut VectorSubpath, segment: usize, t: f64) -> Option<
     Some(insert_idx)
 }
 
+/// Applies a pointer displacement at curve parameter `t` to the two interior control points.
+///
+/// With anchors `P0`/`P3` fixed, each interior control moves by `delta / (2·B(t))`, so the cubic at
+/// `t` moves by exactly `delta` (`B1(t) = 3(1-t)²t`, `B2(t) = 3(1-t)t²` are the control weights).
+/// `t` is clamped to `0.05..=0.95` so the weights never vanish and handles stay finite.
+pub fn bend_segment(ctrl: [CurvePoint; 4], t: f64, delta: CurvePoint) -> [CurvePoint; 4] {
+    let t = t.clamp(0.05, 0.95);
+    let u = 1.0 - t;
+    let w1 = 3.0 * u * u * t;
+    let w2 = 3.0 * u * t * t;
+    let mut out = ctrl;
+    out[1] = [ctrl[1][0] + delta[0] / (2.0 * w1), ctrl[1][1] + delta[1] / (2.0 * w1)];
+    out[2] = [ctrl[2][0] + delta[0] / (2.0 * w2), ctrl[2][1] + delta[1] / (2.0 * w2)];
+    out
+}
+
+/// Bends one segment of `sub` in place. Returns `false` when `segment` is out of range.
+pub fn bend_subpath_segment(sub: &mut VectorSubpath, segment: usize, t: f64, delta: CurvePoint) -> bool {
+    let Some(ctrl) = segment_controls(sub, segment) else {
+        return false;
+    };
+    let bent = bend_segment(ctrl, t, delta);
+    let n = sub.knots.len();
+    let end_idx = (segment + 1) % n;
+    let Some(start) = sub.knots.get_mut(segment) else {
+        return false;
+    };
+    start.out_ctrl = bent[1];
+    if let Some(end) = sub.knots.get_mut(end_idx) {
+        end.in_ctrl = bent[2];
+    }
+    true
+}
+
 /// Snaps `target` to the nearest multiple of `step_deg` around `origin`, preserving distance.
 pub fn snap_angle_from(origin: CurvePoint, target: CurvePoint, step_deg: f64) -> CurvePoint {
     let dx = target[0] - origin[0];
@@ -294,5 +328,43 @@ mod tests {
     #[test]
     fn deg_to_rad_matches_pi_over_four() {
         assert!(approx(deg_to_rad(45.0), PI / 4.0));
+    }
+
+    #[test]
+    fn bend_segment_moves_curve_at_t_by_exact_delta_and_keeps_endpoints() {
+        let ctrl = [[0.0, 0.0], [30.0, 0.0], [70.0, 0.0], [100.0, 0.0]];
+        let delta = [7.25, -12.5];
+        for t in [0.1, 0.25, 0.5, 0.75, 0.9] {
+            let before = cubic_point(ctrl[0], ctrl[1], ctrl[2], ctrl[3], t);
+            let bent = bend_segment(ctrl, t, delta);
+            let after = cubic_point(bent[0], bent[1], bent[2], bent[3], t);
+            assert!((after[0] - before[0] - delta[0]).abs() < 1e-4, "dx at t={t}: {}", after[0] - before[0]);
+            assert!((after[1] - before[1] - delta[1]).abs() < 1e-4, "dy at t={t}: {}", after[1] - before[1]);
+            assert_eq!(bent[0], ctrl[0]);
+            assert_eq!(bent[3], ctrl[3]);
+        }
+    }
+
+    #[test]
+    fn bend_segment_clamps_t_to_keep_handles_finite() {
+        let ctrl = [[0.0, 0.0], [10.0, 10.0], [20.0, 10.0], [30.0, 0.0]];
+        let bent = bend_segment(ctrl, 0.0, [5.0, 5.0]);
+        assert!(bent[1][0].is_finite() && bent[1][1].is_finite());
+        assert!(bent[2][0].is_finite() && bent[2][1].is_finite());
+    }
+
+    #[test]
+    fn bend_subpath_segment_mutates_only_interior_controls() {
+        let mut sub = VectorSubpath {
+            knots: vec![VectorKnot::corner(0.0, 0.0), VectorKnot::corner(100.0, 0.0)],
+            closed: false,
+            op: PathOp::Combine,
+        };
+        assert!(bend_subpath_segment(&mut sub, 0, 0.5, [0.0, 20.0]));
+        assert_eq!(sub.knots[0].anchor, [0.0, 0.0]);
+        assert_eq!(sub.knots[1].anchor, [100.0, 0.0]);
+        assert!((sub.knots[0].out_ctrl[1] - 26.666_666_666_666_664).abs() < 1e-6);
+        assert!((sub.knots[1].in_ctrl[1] - 26.666_666_666_666_664).abs() < 1e-6);
+        assert!(!bend_subpath_segment(&mut sub, 5, 0.5, [0.0, 20.0]));
     }
 }

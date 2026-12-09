@@ -65,6 +65,7 @@ pub struct VectorOverlayKnot {
     pub in_ctrl: [f64; 2],
     pub out_ctrl: [f64; 2],
     pub selected: bool,
+    pub smooth: bool,
 }
 
 /// Projected Free Transform overlay geometry & parameters for canvas interaction.
@@ -116,6 +117,7 @@ pub struct PainterSnapshot {
     pub selected_path_node: Option<SelectedPathNode>,
     pub vector_knots: Vec<VectorOverlayKnot>,
     pub vector_wire_segments: Vec<([f64; 2], [f64; 2])>,
+    pub hovered_vector_segments: Vec<([f64; 2], [f64; 2])>,
     pub menu_bar: MenuBarModel,
     pub doc_tabs: DocumentTabBarSpec,
     pub tab_context_labels: TabContextLabels,
@@ -209,6 +211,7 @@ impl Default for PainterSnapshot {
             selected_path_node: None,
             vector_knots: Vec::new(),
             vector_wire_segments: Vec::new(),
+            hovered_vector_segments: Vec::new(),
             menu_bar: build_painter_menu_bar(&ui.i18n, ui.locale, MenuEnableFlags::default()),
             doc_tabs: DocumentTabBarSpec {
                 home_active: true,
@@ -735,11 +738,12 @@ impl PainterSnapshot {
                         )
                 })
         });
-        let (vector_knots, vector_wire_segments) = if doc_visible && let Some(d) = docs.active_doc() {
-            project_vector_overlay(d, ws)
-        } else {
-            (Vec::new(), Vec::new())
-        };
+        let (vector_knots, vector_wire_segments, hovered_vector_segments) =
+            if doc_visible && let Some(d) = docs.active_doc() {
+                project_vector_overlay(d, ws)
+            } else {
+                (Vec::new(), Vec::new(), Vec::new())
+            };
         let move_show_transform_box_uv = if doc_visible
             && ws.move_show_transform
             && ws.active_tool == PainterTool::Move
@@ -827,6 +831,7 @@ impl PainterSnapshot {
             selected_path_node,
             vector_knots,
             vector_wire_segments,
+            hovered_vector_segments,
             menu_bar,
             doc_tabs,
             tab_context_labels,
@@ -1132,7 +1137,7 @@ pub(crate) type VectorWireSegment = ([f64; 2], [f64; 2]);
 pub(crate) fn project_vector_overlay(
     doc: &PainterDocument,
     ws: &PainterState,
-) -> (Vec<VectorOverlayKnot>, Vec<VectorWireSegment>) {
+) -> (Vec<VectorOverlayKnot>, Vec<VectorWireSegment>, Vec<VectorWireSegment>) {
     let (mut knots, mut wires) = if ws.active_tool == PainterTool::PathSelect {
         doc.active_layer_id
             .and_then(|lid| {
@@ -1161,13 +1166,18 @@ pub(crate) fn project_vector_overlay(
                     }
                     for (ki, k) in sub.knots.iter().enumerate() {
                         let is_sel = ws
-                            .selected_path_node
-                            .is_some_and(|s| s.layer_id == lid && s.subpath_idx == si && s.knot_idx == ki);
+                            .selected_path_nodes
+                            .iter()
+                            .any(|s| s.layer_id == lid && s.subpath_idx == si && s.knot_idx == ki)
+                            || ws
+                                .selected_path_node
+                                .is_some_and(|s| s.layer_id == lid && s.subpath_idx == si && s.knot_idx == ki);
                         knots.push(VectorOverlayKnot {
                             anchor: k.anchor,
                             in_ctrl: k.in_ctrl,
                             out_ctrl: k.out_ctrl,
                             selected: is_sel,
+                            smooth: k.smooth,
                         });
                     }
                 }
@@ -1201,6 +1211,7 @@ pub(crate) fn project_vector_overlay(
                 in_ctrl: k.in_ctrl,
                 out_ctrl: k.out_ctrl,
                 selected: ki == last_idx,
+                smooth: k.smooth,
             });
         }
     }
@@ -1220,5 +1231,26 @@ pub(crate) fn project_vector_overlay(
             }
         }
     }
-    (knots, wires)
+    let mut hovered = Vec::new();
+    if let Some((layer_id, si, seg)) = ws.hovered_path_segment
+        && doc.active_layer_id == Some(layer_id)
+        && let Some(LayerKind::Vector(data)) = doc.active_layer_id.and_then(|lid| doc.layer(lid)).map(|l| &l.kind)
+        && let Some(sub) = data.path.subpaths.get(si)
+    {
+        let n = sub.knots.len();
+        if n >= 2 && seg < photon_cz_engine::painter::curve_math::segment_count(sub) {
+            let a = &sub.knots[seg];
+            let b = &sub.knots[(seg + 1) % n];
+            let mut poly = vec![(a.anchor[0], a.anchor[1])];
+            photon_cz_engine::painter::vector::flatten_cubic(
+                [a.anchor, a.out_ctrl, b.in_ctrl, b.anchor],
+                1.5,
+                &mut poly,
+            );
+            for w in poly.windows(2) {
+                hovered.push(([w[0].0, w[0].1], [w[1].0, w[1].1]));
+            }
+        }
+    }
+    (knots, wires, hovered)
 }

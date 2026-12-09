@@ -146,6 +146,8 @@ struct PainterApp {
     temp_move_cmd: bool,
     move_start_doc_pos: Option<[f64; 2]>,
     editing_path_node: bool,
+    bending_path_segment: bool,
+    moving_path_nodes: bool,
     dragging_pen_handle: bool,
     pen_options_dirty: bool,
     last_pen_click: Option<(Instant, [f64; 2])>,
@@ -242,6 +244,8 @@ impl PainterApp {
             temp_move_cmd: false,
             move_start_doc_pos: None,
             editing_path_node: false,
+            bending_path_segment: false,
+            moving_path_nodes: false,
             dragging_pen_handle: false,
             pen_options_dirty: false,
             last_pen_click: None,
@@ -387,6 +391,14 @@ impl PainterApp {
         }
         let (mut vector_lines_uv, vector_markers_uv) =
             build_vector_overlay_uv(&self.snapshot.vector_knots, &self.snapshot.vector_wire_segments, doc_w, doc_h);
+        let hovered_vector_lines_uv = self
+            .snapshot
+            .hovered_vector_segments
+            .iter()
+            .map(|&(a, b)| {
+                ([(a[0] as f32) / doc_w, (a[1] as f32) / doc_h], [(b[0] as f32) / doc_w, (b[1] as f32) / doc_h])
+            })
+            .collect::<Vec<_>>();
         if matches!(self.snapshot.active_tool, PainterTool::Pen | PainterTool::CurvaturePen)
             && self.snapshot.pen_rubber_band
             && !self.dragging_pen_handle
@@ -507,6 +519,7 @@ impl PainterApp {
                 && self.snapshot.wand_mode == photon_cz_engine::WandToolMode::QuickSelect,
             vector_lines_uv,
             vector_markers_uv,
+            hovered_vector_lines_uv,
             new_doc_inputs: &self.new_doc_inputs,
             inline_text_content: &self.inline_text_content,
             cursor_override,
@@ -941,7 +954,10 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use iced::keyboard;
-    use photon_cz_engine::{CommandInvocation, CoreSession, PainterDocumentSlot, PainterTool, painter_install};
+    use photon_cz_engine::{
+        CanvasControlScheme, CommandInvocation, CoreSession, LayerKind, PainterDocumentSlot, PainterState, PainterTool,
+        painter_install,
+    };
     use serde_json::json;
 
     use crate::PainterApp;
@@ -4043,5 +4059,125 @@ mod tests {
             assert_eq!(tooltip, spec.picker_tooltip, "trigger and popover share the picker tooltip");
         }
         Ok(())
+    }
+
+    fn path_select_app() -> (Arc<Mutex<photon_cz_engine::Session>>, PainterApp) {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 240, "height": 240 })));
+        app.exec("t.path", CommandInvocation::new("painter.tool.select", json!({ "tool": "path_select" })));
+        app.exec(
+            "shape.rect",
+            CommandInvocation::new(
+                "painter.shape.create",
+                json!({ "kind": "rectangle", "x0": 20.0, "y0": 20.0, "x1": 60.0, "y1": 60.0 }),
+            ),
+        );
+        (session, app)
+    }
+
+    #[test]
+    fn path_select_marquee_selects_multiple_nodes_and_arrow_nudges_them() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let (session, mut app) = path_select_app();
+        let stage_size = Size::new(800.0, 800.0);
+        let ptr = |kind, doc_pos: [f64; 2]| StagePointerEvent {
+            kind,
+            doc_pos,
+            stage_pos: Point::new(doc_pos[0] as f32, doc_pos[1] as f32),
+            stage_size,
+        };
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [10.0, 10.0]));
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Moved, [70.0, 30.0]));
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Released(mouse::Button::Left), [70.0, 30.0]));
+        let selected =
+            session.lock().ok().and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.selected_path_nodes.len()));
+        assert_eq!(selected, Some(2), "top-left and top-right anchors selected");
+        let _ = app
+            .handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::ArrowRight), keyboard::Modifiers::empty());
+        let anchors = session.lock().ok().and_then(|g| {
+            let docs = g.slot::<PainterDocumentSlot>().ok()?;
+            let doc = docs.active_doc()?;
+            let LayerKind::Vector(data) = &doc.active_layer()?.kind else { return None };
+            Some(data.path.subpaths[0].knots.iter().map(|k| k.anchor).collect::<Vec<_>>())
+        });
+        assert!(anchors.as_ref().is_some_and(|a| a.iter().any(|a| a[0] > 20.0)), "nudged anchors: {anchors:?}");
+    }
+
+    #[test]
+    fn path_select_segment_bend_previews_without_refresh_and_commits() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let (session, mut app) = path_select_app();
+        let stage_size = Size::new(800.0, 800.0);
+        let ptr = |kind, doc_pos: [f64; 2]| StagePointerEvent {
+            kind,
+            doc_pos,
+            stage_pos: Point::new(doc_pos[0] as f32, doc_pos[1] as f32),
+            stage_size,
+        };
+        let rev_before =
+            session.lock().ok().and_then(|g| g.slot::<PainterDocumentSlot>().ok()?.active_doc().map(|d| d.revision));
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [40.0, 20.0]));
+        assert!(app.bending_path_segment, "segment body press starts bend");
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Moved, [40.0, 36.0]));
+        let rev_preview =
+            session.lock().ok().and_then(|g| g.slot::<PainterDocumentSlot>().ok()?.active_doc().map(|d| d.revision));
+        assert_eq!(rev_preview, rev_before, "bend preview must not call refresh/commit");
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Released(mouse::Button::Left), [40.0, 36.0]));
+        assert!(!app.bending_path_segment);
+        let committed = session.lock().ok().and_then(|g| {
+            let docs = g.slot::<PainterDocumentSlot>().ok()?;
+            let doc = docs.active_doc()?;
+            let LayerKind::Vector(data) = &doc.active_layer()?.kind else { return None };
+            Some((doc.revision, data.path.subpaths[0].knots[0].out_ctrl))
+        });
+        assert!(
+            committed.is_some_and(|(rev, ctrl)| rev > rev_before.unwrap_or(0) && ctrl[1] > 20.0),
+            "bend commit bumps revision and moves controls: {committed:?}"
+        );
+    }
+
+    #[test]
+    fn path_select_node_gestures_respect_all_three_schemes() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        for scheme in CanvasControlScheme::ALL {
+            let (session, mut app) = path_select_app();
+            app.snapshot.canvas_control_scheme = *scheme;
+            let stage_size = Size::new(800.0, 800.0);
+            let ptr = |kind, doc_pos: [f64; 2]| StagePointerEvent {
+                kind,
+                doc_pos,
+                stage_pos: Point::new(doc_pos[0] as f32, doc_pos[1] as f32),
+                stage_size,
+            };
+            let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [20.0, 20.0]));
+            let _ = app.handle_stage_pointer(ptr(StagePointerKind::Moved, [28.0, 26.0]));
+            let _ = app.handle_stage_pointer(ptr(StagePointerKind::Released(mouse::Button::Left), [28.0, 26.0]));
+            let anchor = session.lock().ok().and_then(|g| {
+                let docs = g.slot::<PainterDocumentSlot>().ok()?;
+                let doc = docs.active_doc()?;
+                let LayerKind::Vector(data) = &doc.active_layer()?.kind else { return None };
+                Some(data.path.subpaths[0].knots[0].anchor)
+            });
+            assert_eq!(anchor, Some([28.0, 26.0]), "node drag works in {scheme:?}");
+
+            // Shift+Click toggles the second anchor into the multi-selection in every scheme.
+            app.modifiers = keyboard::Modifiers::SHIFT;
+            let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [68.0, 26.0]));
+            let _ = app.handle_stage_pointer(ptr(StagePointerKind::Released(mouse::Button::Left), [68.0, 26.0]));
+            app.modifiers = keyboard::Modifiers::empty();
+            let selected = session
+                .lock()
+                .ok()
+                .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.selected_path_nodes.len()))
+                .unwrap_or(0);
+            assert!(selected >= 2, "shift-click toggles path selection in {scheme:?}: {selected}");
+        }
     }
 }

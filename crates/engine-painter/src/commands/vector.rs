@@ -1,8 +1,8 @@
 use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
 use serde_json::json;
 
-use super::{cmd, cmd_schema, has_active_doc};
-use crate::{inline_text_handlers, path_edit_handlers, sidebar_ops_handlers, vector_handlers};
+use super::{cmd, cmd_quiet_schema, cmd_schema, has_active_doc};
+use crate::{inline_text_handlers, path_edit_handlers, path_multi_ops, sidebar_ops_handlers, vector_handlers};
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
@@ -264,10 +264,21 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             inline_text_handlers::handle_inline_text_cancel,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.path.selectNode",
             "Select Path Anchor",
-            "Hit-test and select a vector anchor point or Bézier handle",
+            "Hit-test and select a vector anchor point or Bézier handle, optionally toggling it",
+            json!({
+                "type": "object",
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "tolerance": { "type": "number" },
+                    "additive": { "type": "boolean" },
+                    "subpath_idx": { "type": "integer" },
+                    "knot_idx": { "type": "integer" }
+                }
+            }),
             has_active_doc,
             path_edit_handlers::handle_path_select_node,
             false,
@@ -323,10 +334,249 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd(
             "painter.path.toggleSmooth",
             "Toggle Smooth Anchor",
-            "Switch selected vector anchor between corner and smooth Bézier handles",
+            "Switch selected vector anchors between corner and smooth Bézier handles",
             has_active_doc,
             path_edit_handlers::handle_path_toggle_smooth,
             true,
+        ),
+        cmd_quiet_schema(
+            "painter.path.hitTest",
+            "Hit Test Path",
+            "Classify a document point as a node, Bézier segment body, or empty canvas",
+            json!({
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "tolerance": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            path_multi_ops::handle_path_hit_test,
+        ),
+        cmd_quiet_schema(
+            "painter.path.setHoverSegment",
+            "Hover Path Segment",
+            "Track the hovered Bézier segment for live canvas overlay feedback",
+            json!({
+                "type": "object",
+                "properties": {
+                    "layer_id": { "type": "integer" },
+                    "subpath_idx": { "type": "integer" },
+                    "segment_idx": { "type": "integer" }
+                }
+            }),
+            has_active_doc,
+            path_multi_ops::handle_path_set_hover,
+        ),
+        cmd_schema(
+            "painter.path.bendSegmentBegin",
+            "Begin Segment Bend",
+            "Start bending a cubic Bézier segment from its hit parameter",
+            json!({
+                "type": "object",
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "subpath_idx": { "type": "integer" },
+                    "segment_idx": { "type": "integer" },
+                    "t": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            path_multi_ops::handle_path_bend_begin,
+            false,
+        ),
+        cmd_schema(
+            "painter.path.bendSegmentStep",
+            "Step Segment Bend",
+            "Live-preview a cubic Bézier segment bend on the GPU vector overlay",
+            json!({
+                "type": "object",
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "dx": { "type": "number" },
+                    "dy": { "type": "number" },
+                    "preview": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            path_multi_ops::handle_path_bend_step,
+            false,
+        ),
+        cmd_schema(
+            "painter.path.bendSegmentEnd",
+            "Commit Segment Bend",
+            "Commit a Bézier segment bend as one undoable vector edit",
+            json!({
+                "type": "object",
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "dx": { "type": "number" },
+                    "dy": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            path_multi_ops::handle_path_bend_end,
+            false,
+        ),
+        cmd(
+            "painter.path.bendSegmentCancel",
+            "Cancel Segment Bend",
+            "Restore the vector path before a segment bend drag",
+            has_active_doc,
+            path_multi_ops::handle_path_bend_cancel,
+            false,
+        ),
+        cmd_schema(
+            "painter.path.commitBendSegment",
+            "Bend Bézier Segment",
+            "Apply a bounded Bézier segment bend and rebuild the vector raster cache",
+            json!({
+                "type": "object",
+                "required": ["subpath_idx", "segment_idx"],
+                "properties": {
+                    "layer_id": { "type": "integer" },
+                    "subpath_idx": { "type": "integer" },
+                    "segment_idx": { "type": "integer" },
+                    "t": { "type": "number" },
+                    "dx": { "type": "number" },
+                    "dy": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            path_multi_ops::handle_path_commit_bend,
+            true,
+        ),
+        cmd_schema(
+            "painter.path.selectNodesInRect",
+            "Marquee Select Path Anchors",
+            "Select all anchors inside a document-space rectangle, optionally toggling an existing selection",
+            json!({
+                "type": "object",
+                "required": ["x0", "y0", "x1", "y1"],
+                "properties": {
+                    "x0": { "type": "number" },
+                    "y0": { "type": "number" },
+                    "x1": { "type": "number" },
+                    "y1": { "type": "number" },
+                    "additive": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            path_multi_ops::handle_path_select_nodes_in_rect,
+            false,
+        ),
+        cmd(
+            "painter.path.selectAll",
+            "Select All Path Anchors",
+            "Select every anchor on the active vector layer",
+            has_active_doc,
+            path_multi_ops::handle_path_select_all,
+            false,
+        ),
+        cmd(
+            "painter.path.deselectNodes",
+            "Deselect Path Anchors",
+            "Clear the active multi-anchor selection",
+            always_enabled,
+            path_multi_ops::handle_path_deselect_nodes,
+            false,
+        ),
+        cmd_schema(
+            "painter.path.moveNodesBegin",
+            "Begin Multi-Anchor Move",
+            "Start dragging all currently selected vector anchors",
+            json!({
+                "type": "object",
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "nodes": { "type": "array" }
+                }
+            }),
+            has_active_doc,
+            path_multi_ops::handle_path_move_nodes_begin,
+            false,
+        ),
+        cmd_schema(
+            "painter.path.moveNodesStep",
+            "Step Multi-Anchor Move",
+            "Live-preview a multi-anchor drag without touching the document revision",
+            json!({
+                "type": "object",
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "dx": { "type": "number" },
+                    "dy": { "type": "number" },
+                    "preview": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            path_multi_ops::handle_path_move_nodes_step,
+            false,
+        ),
+        cmd_schema(
+            "painter.path.moveNodesEnd",
+            "Commit Multi-Anchor Move",
+            "Commit a multi-anchor drag as one undoable vector edit",
+            json!({
+                "type": "object",
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "dx": { "type": "number" },
+                    "dy": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            path_multi_ops::handle_path_move_nodes_end,
+            false,
+        ),
+        cmd(
+            "painter.path.moveNodesCancel",
+            "Cancel Multi-Anchor Move",
+            "Restore the vector path before a multi-anchor drag",
+            has_active_doc,
+            path_multi_ops::handle_path_move_nodes_cancel,
+            false,
+        ),
+        cmd_schema(
+            "painter.path.commitMultiNodeMove",
+            "Move Path Anchors",
+            "Translate all selected anchors as one undoable vector edit",
+            json!({
+                "type": "object",
+                "properties": {
+                    "layer_id": { "type": "integer" },
+                    "nodes": { "type": "array" },
+                    "dx": { "type": "number" },
+                    "dy": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            path_multi_ops::handle_path_commit_multi_move,
+            true,
+        ),
+        cmd_schema(
+            "painter.path.nudgeSelected",
+            "Nudge Path Anchors",
+            "Nudge all selected anchors by one document-space step",
+            json!({
+                "type": "object",
+                "required": ["dx", "dy"],
+                "properties": {
+                    "dx": { "type": "number" },
+                    "dy": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            path_multi_ops::handle_path_nudge_selected,
+            false,
         ),
         cmd_schema(
             "painter.paths.save",

@@ -506,7 +506,7 @@ impl PainterApp {
 
     /// Hot-path path-node drag step: executes the node move preview and updates only the vector
     /// overlay knots and wire segments, skipping a full `PainterSnapshot` rebuild.
-    pub(crate) fn exec_path_node_step(&mut self, control_id: &str, cmd: CommandInvocation) {
+    pub(crate) fn exec_path_hot_step(&mut self, control_id: &str, cmd: CommandInvocation) {
         let mut overlay = None;
         if let Ok(mut guard) = self.session.lock() {
             let src = CommandSource::Gui { window_id: "win:1".to_string(), control_id: control_id.to_string() };
@@ -522,10 +522,15 @@ impl PainterApp {
             }
         }
         crate::gpu_cache::sync_path_edit_preview(&self.session, &mut self.gpu_cache, &mut self.snapshot);
-        if let Some((knots, wires)) = overlay {
+        if let Some((knots, wires, hovered)) = overlay {
             self.snapshot.vector_knots = knots;
             self.snapshot.vector_wire_segments = wires;
+            self.snapshot.hovered_vector_segments = hovered;
         }
+    }
+
+    pub(crate) fn exec_path_node_step(&mut self, control_id: &str, cmd: CommandInvocation) {
+        self.exec_path_hot_step(control_id, cmd);
     }
 
     /// Hot-path pen edit (`addPoint`, `dragHandle`, `popPoint`): updates only `snapshot.pen_knots`
@@ -557,9 +562,10 @@ impl PainterApp {
         if let Some(knots) = pen_knots {
             self.snapshot.pen_knots = knots;
         }
-        if let Some((knots, wires)) = overlay {
+        if let Some((knots, wires, hovered)) = overlay {
             self.snapshot.vector_knots = knots;
             self.snapshot.vector_wire_segments = wires;
+            self.snapshot.hovered_vector_segments = hovered;
         }
     }
 

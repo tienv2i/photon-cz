@@ -922,6 +922,22 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         has_doc && flags.has_vector_layer && flags.has_path_node,
                     ),
                     act(
+                        "layer.select_all_nodes",
+                        "painter.path.select_all_nodes",
+                        "",
+                        "painter.path.selectAll",
+                        json!({}),
+                        has_doc && flags.has_vector_layer,
+                    ),
+                    act(
+                        "layer.deselect_nodes",
+                        "painter.path.deselect_nodes",
+                        "",
+                        "painter.path.deselectNodes",
+                        json!({}),
+                        has_doc && flags.has_vector_layer,
+                    ),
+                    act(
                         "layer.delete_node",
                         "painter.path.delete_node",
                         "",

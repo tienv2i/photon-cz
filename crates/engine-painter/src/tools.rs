@@ -753,6 +753,8 @@ pub enum PathHandleKind {
     Anchor,
     InCtrl,
     OutCtrl,
+    /// Alt+Drag on an anchor: split its handles along the drag direction and make it smooth.
+    Convert,
 }
 
 /// Active selected vector anchor point in a [`crate::shapes::VectorLayerData`] layer.
@@ -774,6 +776,28 @@ pub struct ActivePathEditSession {
     pub handle: PathHandleKind,
     pub start_pos: [f64; 2],
     pub break_smooth: bool,
+}
+
+/// Live segment-bend drag state committed as 1 atomic Undo step on pointer release.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActivePathBendSession {
+    pub doc_id: u64,
+    pub layer_id: u64,
+    pub start_data: VectorLayerData,
+    pub subpath_idx: usize,
+    pub segment_idx: usize,
+    pub t: f64,
+    pub start_pos: [f64; 2],
+}
+
+/// Live multi-anchor drag state committed as 1 atomic Undo step on pointer release.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActiveMultiNodeEditSession {
+    pub doc_id: u64,
+    pub layer_id: u64,
+    pub start_data: VectorLayerData,
+    pub nodes: Vec<SelectedPathNode>,
+    pub start_pos: [f64; 2],
 }
 
 /// Snapshot of pre-filter layer pixels enabling instant live preview and clean Cancel rollback.
@@ -953,7 +977,15 @@ pub struct PainterState {
     #[serde(skip)]
     pub selected_path_node: Option<SelectedPathNode>,
     #[serde(skip)]
+    pub selected_path_nodes: Vec<SelectedPathNode>,
+    #[serde(skip)]
+    pub hovered_path_segment: Option<(u64, usize, usize)>,
+    #[serde(skip)]
     pub active_path_edit: Option<ActivePathEditSession>,
+    #[serde(skip)]
+    pub active_path_bend: Option<ActivePathBendSession>,
+    #[serde(skip)]
+    pub active_multi_node_edit: Option<ActiveMultiNodeEditSession>,
     #[serde(skip)]
     pub active_stroke: Option<ActiveStrokeSession>,
     #[serde(skip)]
@@ -1141,7 +1173,11 @@ impl Default for PainterState {
             move_show_transform: false,
             transform_live_preview: true,
             selected_path_node: None,
+            selected_path_nodes: Vec::new(),
+            hovered_path_segment: None,
             active_path_edit: None,
+            active_path_bend: None,
+            active_multi_node_edit: None,
             active_stroke: None,
             active_mask_stroke: None,
             active_layer_mask_stroke: None,

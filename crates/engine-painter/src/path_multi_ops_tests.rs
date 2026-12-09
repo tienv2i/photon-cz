@@ -1,0 +1,188 @@
+//! Headless regression tests for direct Bézier bending and multi-anchor editing (`L2`).
+
+use photon_cz_engine_core::registry::Install;
+use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use serde_json::json;
+
+use crate::curve_math::cubic_point;
+use crate::doc::LayerKind;
+use crate::{PainterDocumentSlot, PainterState, register};
+
+fn boot_session() -> Session {
+    let mut install = Install::new();
+    photon_cz_engine_ui::register(&mut install);
+    register(&mut install);
+    Session::from_install(install)
+}
+
+fn rect_session() -> Result<Session> {
+    let mut session = boot_session();
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 512, "height": 512 })))?;
+    session.execute(CommandInvocation::new("painter.colors.set", json!({ "color": [30, 160, 90, 255] })))?;
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({ "kind": "rectangle", "x0": 20.0, "y0": 20.0, "x1": 60.0, "y1": 60.0 }),
+    ))?;
+    Ok(session)
+}
+
+fn layer_data(session: &Session) -> Result<(u64, LayerKind)> {
+    let docs = session.slot::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+    let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("missing layer".into()))?;
+    let layer = doc.layer(lid).ok_or_else(|| EngineError::Failed("missing layer data".into()))?;
+    Ok((lid, layer.kind.clone()))
+}
+
+fn vector_data(session: &Session) -> Result<(u64, crate::shapes::VectorLayerData)> {
+    let (lid, kind) = layer_data(session)?;
+    match kind {
+        LayerKind::Vector(data) => Ok((lid, data)),
+        _ => Err(EngineError::Failed("expected vector layer".into())),
+    }
+}
+
+fn revision(session: &Session) -> Result<u64> {
+    Ok(session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(|| EngineError::Failed("doc".into()))?.revision)
+}
+
+#[test]
+fn bend_segment_command_previews_without_revision_and_undoes() -> Result<()> {
+    let mut session = rect_session()?;
+    let (_, before) = vector_data(&session)?;
+    let sub = before.path.subpaths.first().ok_or_else(|| EngineError::Failed("subpath".into()))?;
+    let ctrl = [sub.knots[0].anchor, sub.knots[0].out_ctrl, sub.knots[1].in_ctrl, sub.knots[1].anchor];
+    let mid = cubic_point(ctrl[0], ctrl[1], ctrl[2], ctrl[3], 0.5);
+    let rev_before = revision(&session)?;
+
+    session.execute(CommandInvocation::new(
+        "painter.path.bendSegmentBegin",
+        json!({ "x": mid[0], "y": mid[1], "subpath_idx": 0, "segment_idx": 0, "t": 0.5 }),
+    ))?;
+    let step = session.execute(CommandInvocation::new(
+        "painter.path.bendSegmentStep",
+        json!({ "x": mid[0] + 12.0, "y": mid[1] + 8.0, "preview": true }),
+    ))?;
+    assert_eq!(step.data.get("preview"), Some(&json!(true)));
+    assert_eq!(revision(&session)?, rev_before, "preview must not bump revision");
+
+    let (_, preview) = vector_data(&session)?;
+    let psub = preview.path.subpaths.first().ok_or_else(|| EngineError::Failed("subpath".into()))?;
+    let pctrl = [psub.knots[0].anchor, psub.knots[0].out_ctrl, psub.knots[1].in_ctrl, psub.knots[1].anchor];
+    let moved = cubic_point(pctrl[0], pctrl[1], pctrl[2], pctrl[3], 0.5);
+    assert!((moved[0] - mid[0] - 12.0).abs() < 1e-4);
+    assert!((moved[1] - mid[1] - 8.0).abs() < 1e-4);
+
+    let end = session.execute(CommandInvocation::new(
+        "painter.path.bendSegmentEnd",
+        json!({ "x": mid[0] + 12.0, "y": mid[1] + 8.0 }),
+    ))?;
+    assert_eq!(end.data.get("bent"), Some(&json!(true)));
+    assert!(revision(&session)? > rev_before);
+
+    session.execute(CommandInvocation::new("engine.history.undo", json!({})))?;
+    let (_, undone) = vector_data(&session)?;
+    let usub = undone.path.subpaths.first().ok_or_else(|| EngineError::Failed("subpath".into()))?;
+    let uctrl = [usub.knots[0].anchor, usub.knots[0].out_ctrl, usub.knots[1].in_ctrl, usub.knots[1].anchor];
+    let restored = cubic_point(uctrl[0], uctrl[1], uctrl[2], uctrl[3], 0.5);
+    assert!((restored[0] - mid[0]).abs() < 1e-4, "undo restores geometry");
+
+    session.execute(CommandInvocation::new("engine.history.redo", json!({})))?;
+    let (_, redone) = vector_data(&session)?;
+    let rsub = redone.path.subpaths.first().ok_or_else(|| EngineError::Failed("subpath".into()))?;
+    let rctrl = [rsub.knots[0].anchor, rsub.knots[0].out_ctrl, rsub.knots[1].in_ctrl, rsub.knots[1].anchor];
+    let again = cubic_point(rctrl[0], rctrl[1], rctrl[2], rctrl[3], 0.5);
+    assert!((again[0] - mid[0] - 12.0).abs() < 1e-4, "redo reapplies bend");
+    Ok(())
+}
+
+#[test]
+fn marquee_select_move_delete_and_toggle_smooth_are_batched_and_undoable() -> Result<()> {
+    let mut session = rect_session()?;
+    let (_, _) = vector_data(&session)?;
+
+    let sel = session.execute(CommandInvocation::new(
+        "painter.path.selectNodesInRect",
+        json!({ "x0": 10.0, "y0": 10.0, "x1": 70.0, "y1": 30.0 }),
+    ))?;
+    assert!(sel.data.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) >= 2);
+    {
+        let ws = session.slot::<PainterState>()?;
+        assert_eq!(ws.selected_path_nodes.len(), 2, "top-left & top-right anchors");
+        assert!(ws.selected_path_node.is_some());
+    }
+
+    let rev_before = revision(&session)?;
+    session.execute(CommandInvocation::new("painter.path.moveNodesBegin", json!({ "x": 20.0, "y": 20.0 })))?;
+    session.execute(CommandInvocation::new(
+        "painter.path.moveNodesStep",
+        json!({ "x": 35.0, "y": 30.0, "preview": true }),
+    ))?;
+    assert_eq!(revision(&session)?, rev_before, "multi preview skips revision");
+    let (_, preview) = vector_data(&session)?;
+    let anchors: Vec<[f64; 2]> = preview.path.subpaths[0].knots.iter().map(|k| k.anchor).collect();
+    let x_values: Vec<f64> = anchors.iter().map(|a| a[0]).collect();
+    assert!(x_values.contains(&35.0) && x_values.contains(&75.0), "both selected anchors moved: {x_values:?}");
+
+    let end = session.execute(CommandInvocation::new("painter.path.moveNodesEnd", json!({ "x": 35.0, "y": 30.0 })))?;
+    assert_eq!(end.data.get("moved"), Some(&json!(true)));
+    assert!(revision(&session)? > rev_before);
+    session.execute(CommandInvocation::new("engine.history.undo", json!({})))?;
+    let (_, undone) = vector_data(&session)?;
+    assert_eq!(undone.path.subpaths[0].knots[0].anchor, [20.0, 20.0]);
+    session.execute(CommandInvocation::new("engine.history.redo", json!({})))?;
+
+    // Toggle smooth for every selected anchor in one undoable step.
+    session.execute(CommandInvocation::new("painter.path.toggleSmooth", json!({})))?;
+    let (_, smoothed) = vector_data(&session)?;
+    assert!(smoothed.path.subpaths[0].knots[0].smooth && smoothed.path.subpaths[0].knots[1].smooth);
+
+    // Delete both selected anchors in one undoable step.
+    let del = session.execute(CommandInvocation::new("painter.path.deleteNode", json!({})))?;
+    assert_eq!(del.data.get("deleted_count"), Some(&json!(2)));
+    let (_, deleted) = vector_data(&session)?;
+    assert_eq!(deleted.path.subpaths.first().map_or(0, |s| s.knots.len()), 2);
+    session.execute(CommandInvocation::new("engine.history.undo", json!({})))?;
+    let (_, restored) = vector_data(&session)?;
+    assert_eq!(restored.path.subpaths[0].knots.len(), 4);
+    Ok(())
+}
+
+#[test]
+fn alt_drag_on_anchor_converts_it_to_a_smooth_handle() -> Result<()> {
+    let mut session = rect_session()?;
+    let hit = session.execute(CommandInvocation::new(
+        "painter.path.moveNodeBegin",
+        json!({ "x": 20.0, "y": 20.0, "tolerance": 4.0, "break_smooth": true }),
+    ))?;
+    assert_eq!(hit.data.get("handle"), Some(&json!("convert")));
+    session.execute(CommandInvocation::new(
+        "painter.path.moveNodeStep",
+        json!({ "x": 32.0, "y": 26.0, "preview": true, "break_smooth": true }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.path.moveNodeEnd",
+        json!({ "x": 32.0, "y": 26.0, "break_smooth": true }),
+    ))?;
+    let (_, data) = vector_data(&session)?;
+    let knot = data.path.subpaths[0].knots[0];
+    assert!(knot.smooth, "converted knot is smooth");
+    assert!((knot.out_ctrl[0] - 32.0).abs() < 1e-4 && (knot.out_ctrl[1] - 26.0).abs() < 1e-4);
+    assert!((knot.in_ctrl[0] - 8.0).abs() < 1e-4 && (knot.in_ctrl[1] - 14.0).abs() < 1e-4);
+    Ok(())
+}
+
+#[test]
+fn hit_test_classifies_nodes_and_segment_bodies() -> Result<()> {
+    let mut session = rect_session()?;
+    let node = session
+        .execute(CommandInvocation::new("painter.path.hitTest", json!({ "x": 20.0, "y": 20.0, "tolerance": 4.0 })))?;
+    assert_eq!(node.data.get("kind"), Some(&json!("node")));
+    let segment = session
+        .execute(CommandInvocation::new("painter.path.hitTest", json!({ "x": 40.0, "y": 20.0, "tolerance": 4.0 })))?;
+    assert_eq!(segment.data.get("kind"), Some(&json!("segment")));
+    let none = session
+        .execute(CommandInvocation::new("painter.path.hitTest", json!({ "x": 300.0, "y": 300.0, "tolerance": 4.0 })))?;
+    assert_eq!(none.data.get("kind"), Some(&json!("none")));
+    Ok(())
+}

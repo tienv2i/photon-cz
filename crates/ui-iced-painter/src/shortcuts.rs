@@ -1,7 +1,7 @@
 //! Keyboard shortcut mapping.
 
 use iced::{Task, keyboard};
-use photon_cz_engine::{CommandInvocation, LassoMode, PainterTool};
+use photon_cz_engine::{CommandInvocation, LassoMode, PainterState, PainterTool};
 use photon_cz_system_dialog::SystemDialogKind;
 
 use crate::PainterApp;
@@ -255,7 +255,16 @@ impl PainterApp {
         if self.snapshot.splash_open {
             return;
         }
-        if self.snapshot.active_tool == PainterTool::PathSelect && self.snapshot.selected_path_node.is_some() {
+        let path_nodes_selected = self.snapshot.active_tool == PainterTool::PathSelect
+            && self.snapshot.canvas_control_scheme.path_delete_removes_nodes()
+            && (self.snapshot.selected_path_node.is_some()
+                || self
+                    .session
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.slot::<PainterState>().ok().map(|ws| !ws.selected_path_nodes.is_empty()))
+                    .unwrap_or(false));
+        if path_nodes_selected {
             self.exec("key.delete.path_node", CommandInvocation::new("painter.path.deleteNode", serde_json::json!({})));
         } else if !self.snapshot.pen_knots.is_empty() {
             self.dragging_pen_handle = false;
@@ -294,6 +303,20 @@ impl PainterApp {
         } else if self.rotating_view || self.snapshot.active_tool == PainterTool::RotateView {
             self.rotating_view = false;
             self.exec("key.escape.rotate", CommandInvocation::new("painter.view.rotate.reset", serde_json::json!({})));
+        } else if self.bending_path_segment {
+            self.bending_path_segment = false;
+            self.last_path_step_at = None;
+            self.exec(
+                "key.escape.path_bend",
+                CommandInvocation::new("painter.path.bendSegmentCancel", serde_json::json!({})),
+            );
+        } else if self.moving_path_nodes {
+            self.moving_path_nodes = false;
+            self.last_path_step_at = None;
+            self.exec(
+                "key.escape.path_multi",
+                CommandInvocation::new("painter.path.moveNodesCancel", serde_json::json!({})),
+            );
         } else if self.editing_path_node {
             self.editing_path_node = false;
             self.exec(
@@ -376,6 +399,22 @@ impl PainterApp {
         let step = if mods.shift() { 10.0 } else { (1.0 / zoom).floor().max(1.0) };
         let dx = ux * step;
         let dy = uy * step;
+        if self.snapshot.active_tool == PainterTool::PathSelect
+            && self.snapshot.canvas_control_scheme.path_arrow_nudges_nodes()
+            && (self.snapshot.selected_path_node.is_some()
+                || self
+                    .session
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.slot::<PainterState>().ok().map(|ws| !ws.selected_path_nodes.is_empty()))
+                    .unwrap_or(false))
+        {
+            self.exec(
+                "key.nudge.path_nodes",
+                CommandInvocation::new("painter.path.nudgeSelected", serde_json::json!({ "dx": dx, "dy": dy })),
+            );
+            return;
+        }
         let is_move = self.snapshot.active_tool == PainterTool::Move || mods.command();
         if is_move {
             if self.active_doc_has_selection_float() {
