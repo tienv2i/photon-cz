@@ -1456,7 +1456,10 @@ impl PainterApp {
                         "canvas.move.marquee",
                         CommandInvocation::new(
                             "painter.layer.selectRect",
-                            serde_json::json!({ "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1] }),
+                            serde_json::json!({
+                                "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1],
+                                "add": self.modifiers.shift(),
+                            }),
                         ),
                     );
                 } else if tool == PainterTool::Crop && bw >= 2.0 && bh >= 2.0 {

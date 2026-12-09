@@ -499,9 +499,21 @@ pub fn handle_layer_add(session: &mut Session, args: &Value) -> Result<Value> {
     Ok(json!({ "layer_id": layer_id, "layer_count": doc.layers.len() }))
 }
 
+fn collect_visible_layer_order(layers: &[crate::doc::LayerNode], out: &mut Vec<u64>) {
+    for layer in layers.iter().rev() {
+        out.push(layer.id);
+        if let crate::doc::LayerKind::Group { children, .. } = &layer.kind
+            && layer.expanded
+        {
+            collect_visible_layer_order(children, out);
+        }
+    }
+}
+
 pub fn handle_layer_select(session: &mut Session, args: &Value) -> Result<Value> {
     let id =
         args.get("id").and_then(Value::as_u64).ok_or_else(|| invalid("painter.layer.select", "missing layer `id`"))?;
+    let mode = args.get("mode").and_then(Value::as_str).unwrap_or("replace");
     if session.slot::<PainterDocumentSlot>()?.active_doc().and_then(|doc| doc.active_layer_id) != Some(id) {
         crate::float_selection::commit_active_float(session)?;
     }
@@ -511,8 +523,42 @@ pub fn handle_layer_select(session: &mut Session, args: &Value) -> Result<Value>
         return Err(EngineError::Failed(format!("layer {id} not found")));
     };
     let has_mask = layer.mask.is_some();
-    doc.move_layer_selection.clear();
-    doc.active_layer_id = Some(id);
+    match mode {
+        "toggle" => {
+            let mut sel = doc.move_layer_ids().to_vec();
+            if let Some(pos) = sel.iter().position(|&x| x == id) {
+                if sel.len() > 1 {
+                    sel.remove(pos);
+                }
+            } else {
+                sel.insert(0, id);
+            }
+            doc.active_layer_id = sel.first().copied();
+            doc.move_layer_selection = if sel.len() > 1 { sel } else { Vec::new() };
+        }
+        "range" => {
+            let mut order = Vec::new();
+            collect_visible_layer_order(&doc.layers, &mut order);
+            let anchor = doc.active_layer_id.unwrap_or(id);
+            if let (Some(a), Some(b)) = (order.iter().position(|&x| x == anchor), order.iter().position(|&x| x == id)) {
+                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                let mut sel: Vec<u64> = order[lo..=hi].to_vec();
+                if let Some(pos) = sel.iter().position(|&x| x == id) {
+                    sel.remove(pos);
+                    sel.insert(0, id);
+                }
+                doc.active_layer_id = Some(id);
+                doc.move_layer_selection = if sel.len() > 1 { sel } else { Vec::new() };
+            } else {
+                doc.move_layer_selection.clear();
+                doc.active_layer_id = Some(id);
+            }
+        }
+        _ => {
+            doc.move_layer_selection.clear();
+            doc.active_layer_id = Some(id);
+        }
+    }
     if let Some(t) = args.get("target").and_then(Value::as_str).and_then(crate::mask::LayerEditTarget::parse) {
         let next = if t == crate::mask::LayerEditTarget::Mask && has_mask {
             crate::mask::LayerEditTarget::Mask
@@ -523,25 +569,38 @@ pub fn handle_layer_select(session: &mut Session, args: &Value) -> Result<Value>
     } else if !has_mask {
         doc.set_edit_target(crate::mask::LayerEditTarget::Content);
     }
-    Ok(json!({ "active_layer_id": id, "edit_target": doc.edit_target.key() }))
+    let selected_ids = doc.move_layer_ids().to_vec();
+    Ok(json!({
+        "active_layer_id": doc.active_layer_id,
+        "selected_ids": selected_ids,
+        "edit_target": doc.edit_target.key(),
+    }))
 }
 
 pub fn handle_layer_set_visibility(session: &mut Session, args: &Value) -> Result<Value> {
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let id = args
-        .get("id")
-        .and_then(Value::as_u64)
-        .or(doc.active_layer_id)
-        .ok_or_else(|| EngineError::Failed("no layer selected".to_string()))?;
-    let next_vis = args.get("visible").and_then(Value::as_bool);
-    let visible = {
-        let layer = doc.layer_mut(id).ok_or_else(|| EngineError::Failed(format!("layer {id} not found")))?;
-        layer.visible = next_vis.unwrap_or(!layer.visible);
-        layer.visible
+    let explicit_id = args.get("id").and_then(Value::as_u64);
+    let ids: Vec<u64> = if let Some(id) = explicit_id {
+        vec![id]
+    } else {
+        let sel = doc.move_layer_ids().to_vec();
+        if sel.is_empty() {
+            return Err(EngineError::Failed("no layer selected".to_string()));
+        }
+        sel
     };
+    let primary_id = ids[0];
+    let primary_vis =
+        doc.layer(primary_id).ok_or_else(|| EngineError::Failed(format!("layer {primary_id} not found")))?.visible;
+    let visible = args.get("visible").and_then(Value::as_bool).unwrap_or(!primary_vis);
+    for &id in &ids {
+        if let Some(layer) = doc.layer_mut(id) {
+            layer.visible = visible;
+        }
+    }
     doc.touch();
-    Ok(json!({ "layer_id": id, "visible": visible }))
+    Ok(json!({ "layer_id": primary_id, "layer_ids": ids, "visible": visible }))
 }
 
 pub fn handle_layer_set_opacity(session: &mut Session, args: &Value) -> Result<Value> {
@@ -552,17 +611,27 @@ pub fn handle_layer_set_opacity(session: &mut Session, args: &Value) -> Result<V
         .ok_or_else(|| invalid("painter.layer.setOpacity", "missing numeric `opacity` (0..=1)"))?;
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let id = args
-        .get("id")
-        .and_then(Value::as_u64)
-        .or(doc.active_layer_id)
-        .ok_or_else(|| EngineError::Failed("no layer selected".to_string()))?;
-    {
-        let layer = doc.layer_mut(id).ok_or_else(|| EngineError::Failed(format!("layer {id} not found")))?;
-        layer.opacity = opacity;
+    let explicit_id = args.get("id").and_then(Value::as_u64);
+    let ids: Vec<u64> = if let Some(id) = explicit_id {
+        vec![id]
+    } else {
+        let sel = doc.move_layer_ids().to_vec();
+        if sel.is_empty() {
+            return Err(EngineError::Failed("no layer selected".to_string()));
+        }
+        sel
+    };
+    let primary_id = ids[0];
+    if doc.layer(primary_id).is_none() {
+        return Err(EngineError::Failed(format!("layer {primary_id} not found")));
+    }
+    for &id in &ids {
+        if let Some(layer) = doc.layer_mut(id) {
+            layer.opacity = opacity;
+        }
     }
     doc.touch();
-    Ok(json!({ "layer_id": id, "opacity": opacity }))
+    Ok(json!({ "layer_id": primary_id, "layer_ids": ids, "opacity": opacity }))
 }
 
 pub fn handle_layer_set_blend(session: &mut Session, args: &Value) -> Result<Value> {
@@ -574,34 +643,71 @@ pub fn handle_layer_set_blend(session: &mut Session, args: &Value) -> Result<Val
         .ok_or_else(|| invalid("painter.layer.setBlend", format!("unknown blend mode `{raw}`")))?;
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let id = args
-        .get("id")
-        .and_then(Value::as_u64)
-        .or(doc.active_layer_id)
-        .ok_or_else(|| EngineError::Failed("no layer selected".to_string()))?;
-    {
-        let layer = doc.layer_mut(id).ok_or_else(|| EngineError::Failed(format!("layer {id} not found")))?;
-        layer.blend = mode;
+    let explicit_id = args.get("id").and_then(Value::as_u64);
+    let ids: Vec<u64> = if let Some(id) = explicit_id {
+        vec![id]
+    } else {
+        let sel = doc.move_layer_ids().to_vec();
+        if sel.is_empty() {
+            return Err(EngineError::Failed("no layer selected".to_string()));
+        }
+        sel
+    };
+    let primary_id = ids[0];
+    if doc.layer(primary_id).is_none() {
+        return Err(EngineError::Failed(format!("layer {primary_id} not found")));
+    }
+    for &id in &ids {
+        if let Some(layer) = doc.layer_mut(id) {
+            layer.blend = mode;
+        }
     }
     doc.touch();
-    Ok(json!({ "layer_id": id, "blend": mode.key(), "label": mode.label() }))
+    Ok(json!({ "layer_id": primary_id, "layer_ids": ids, "blend": mode.key(), "label": mode.label() }))
 }
 
 pub fn handle_layer_delete(session: &mut Session, args: &Value) -> Result<Value> {
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let id = args
-        .get("id")
-        .and_then(Value::as_u64)
-        .or(doc.active_layer_id)
-        .ok_or_else(|| EngineError::Failed("no layer selected".to_string()))?;
-    if let Some(layer) = doc.layer(id)
-        && layer.locked
-    {
-        return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+    let explicit_id = args.get("id").and_then(Value::as_u64);
+    let ids: Vec<u64> = if let Some(id) = explicit_id {
+        vec![id]
+    } else {
+        let sel = doc.move_layer_ids().to_vec();
+        if sel.is_empty() {
+            return Err(EngineError::Failed("no layer selected".to_string()));
+        }
+        sel
+    };
+    if ids.len() == 1 {
+        let id = ids[0];
+        if let Some(layer) = doc.layer(id)
+            && layer.locked
+        {
+            return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+        }
+        let deleted = doc.remove_layer(id);
+        doc.move_layer_selection.clear();
+        return Ok(
+            json!({ "deleted": deleted, "layer_count": doc.layers.len(), "active_layer_id": doc.active_layer_id }),
+        );
     }
-    let deleted = doc.remove_layer(id);
-    Ok(json!({ "deleted": deleted, "layer_count": doc.layers.len(), "active_layer_id": doc.active_layer_id }))
+    let mut deleted_count = 0usize;
+    for &id in &ids {
+        if doc.layer(id).is_some_and(|l| !l.locked) && doc.remove_layer(id) {
+            deleted_count += 1;
+        }
+    }
+    doc.move_layer_selection.clear();
+    if deleted_count == 0 {
+        return Err(EngineError::Failed("selected layers are locked".to_string()));
+    }
+    Ok(json!({
+        "deleted": true,
+        "deleted_count": deleted_count,
+        "layer_count": doc.layers.len(),
+        "active_layer_id": doc.active_layer_id,
+    }))
 }
 
 fn apply_tool_sub_mode(session: &mut Session, tool: PainterTool, raw_sub: &str) -> Result<()> {

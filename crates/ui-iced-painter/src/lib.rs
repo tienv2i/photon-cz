@@ -1123,6 +1123,110 @@ mod tests {
     use photon_cz_ui_iced_kit::StudioEvent;
 
     #[test]
+    fn multi_select_layers_bulk_ops_and_gpu_multi_move_preview_work() -> photon_cz_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
+        app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 })));
+        let active_id = |s: &Arc<Mutex<photon_cz_engine::Session>>| -> photon_cz_engine::Result<u64> {
+            let g = s.lock().map_err(|_| photon_cz_engine::EngineError::Failed("lock".into()))?;
+            g.slot::<PainterDocumentSlot>()?
+                .active_doc()
+                .and_then(|d| d.active_layer_id)
+                .ok_or_else(|| photon_cz_engine::EngineError::Failed("no active layer".into()))
+        };
+        let selected_count = |s: &Arc<Mutex<photon_cz_engine::Session>>| -> usize {
+            s.lock()
+                .ok()
+                .and_then(|g| {
+                    g.slot::<PainterDocumentSlot>()
+                        .ok()
+                        .and_then(|sl| sl.active_doc().map(|d| d.move_layer_ids().len()))
+                })
+                .unwrap_or(0)
+        };
+        let l1 = active_id(&session)?;
+        app.exec("t.l2", CommandInvocation::new("painter.layer.add", json!({ "name": "L2" })));
+        let l2 = active_id(&session)?;
+        app.exec("t.l3", CommandInvocation::new("painter.layer.add", json!({ "name": "L3" })));
+        let l3 = active_id(&session)?;
+
+        // Paint distinct pixels on L2 and L3 so both have content bounds.
+        app.exec("t.b", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
+        app.exec(
+            "t.s3",
+            CommandInvocation::new("painter.stroke.apply", json!({ "points": [{ "x": 40.0, "y": 40.0 }] })),
+        );
+        app.exec("t.sel2", CommandInvocation::new("painter.layer.select", json!({ "id": l2 })));
+        app.exec(
+            "t.s2",
+            CommandInvocation::new("painter.stroke.apply", json!({ "points": [{ "x": 80.0, "y": 80.0 }] })),
+        );
+
+        // Ctrl+Click toggles L3 into multi-selection with L2.
+        app.modifiers = keyboard::Modifiers::COMMAND;
+        let _ = app.handle_studio_event(StudioEvent::SelectLayer(l3));
+        app.modifiers = keyboard::Modifiers::empty();
+        assert_eq!(selected_count(&session), 2);
+
+        // Bulk opacity applies to both L2 and L3.
+        app.exec("t.op", CommandInvocation::new("painter.layer.setOpacity", json!({ "opacity": 0.5 })));
+        {
+            let guard = session.lock().map_err(|_| photon_cz_engine::EngineError::Failed("lock".into()))?;
+            let doc = guard
+                .slot::<PainterDocumentSlot>()?
+                .active_doc()
+                .ok_or_else(|| photon_cz_engine::EngineError::Failed("no doc".into()))?;
+            assert!((doc.layer(l2).map_or(0.0, |l| l.opacity) - 0.5).abs() < 1e-4);
+            assert!((doc.layer(l3).map_or(0.0, |l| l.opacity) - 0.5).abs() < 1e-4);
+            assert!((doc.layer(l1).map_or(0.0, |l| l.opacity) - 1.0).abs() < 1e-4);
+        }
+
+        // GPU multi-layer move preview activates for 2+ selected layers!
+        app.exec("t.mv", CommandInvocation::new("painter.tool.select", json!({ "tool": "move" })));
+        app.exec_stroke_move(
+            "t.mv.begin",
+            CommandInvocation::new("painter.layer.moveBegin", json!({ "preview": true })),
+        );
+        app.exec_stroke_move(
+            "t.mv.step",
+            CommandInvocation::new(
+                "painter.layer.moveStep",
+                json!({ "dx": 10.0, "dy": 5.0, "absolute": true, "preview": true }),
+            ),
+        );
+        assert!(
+            app.gpu_cache.as_ref().is_some_and(|c| c.move_preview.is_some()),
+            "multi-layer move drag must use GPU quad preview"
+        );
+        app.exec("t.mv.end", CommandInvocation::new("painter.layer.moveEnd", json!({})));
+
+        // Shift+Click range selects L3..L1 (all 3 layers).
+        app.modifiers = keyboard::Modifiers::SHIFT;
+        let _ = app.handle_studio_event(StudioEvent::SelectLayer(l1));
+        app.modifiers = keyboard::Modifiers::empty();
+        assert_eq!(selected_count(&session), 3);
+
+        // Bulk Group wraps all selected layers into 1 group.
+        app.exec("t.grp", CommandInvocation::new("painter.layer.group", json!({})));
+        let group_children = session
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.slot::<PainterDocumentSlot>().ok().and_then(|s| {
+                    s.active_doc().and_then(|d| {
+                        d.layers.iter().find_map(|l| match &l.kind {
+                            LayerKind::Group { children, .. } => Some(children.len()),
+                            _ => None,
+                        })
+                    })
+                })
+            })
+            .unwrap_or(0);
+        assert_eq!(group_children, 3, "Ctrl+G must group all multi-selected layers");
+        Ok(())
+    }
+
+    #[test]
     fn dialog_slider_drag_debounces_preview_until_latest_tick() -> photon_cz_engine::Result<()> {
         let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [800.0, 600.0]);

@@ -22,9 +22,28 @@ fn resolve_target_id(args: &Value, active_id: Option<u64>) -> Result<u64> {
 pub fn handle_layer_duplicate(session: &mut Session, args: &Value) -> Result<Value> {
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
-    let id = resolve_target_id(args, doc.active_layer_id)?;
-    let new_id = duplicate_layer(doc, id).map_err(EngineError::Failed)?;
-    Ok(json!({ "layer_id": new_id, "source_id": id, "layer_count": doc.layers.len() }))
+    if let Some(id) = args.get("id").and_then(Value::as_u64) {
+        let new_id = duplicate_layer(doc, id).map_err(EngineError::Failed)?;
+        return Ok(json!({ "layer_id": new_id, "source_id": id, "layer_count": doc.layers.len() }));
+    }
+    let sel = doc.move_layer_ids().to_vec();
+    if sel.len() <= 1 {
+        let id = resolve_target_id(args, doc.active_layer_id)?;
+        let new_id = duplicate_layer(doc, id).map_err(EngineError::Failed)?;
+        return Ok(json!({ "layer_id": new_id, "source_id": id, "layer_count": doc.layers.len() }));
+    }
+    let mut new_ids = Vec::with_capacity(sel.len());
+    for &id in &sel {
+        if let Ok(nid) = duplicate_layer(doc, id) {
+            new_ids.push(nid);
+        }
+    }
+    if new_ids.is_empty() {
+        return Err(EngineError::Failed("no layers duplicated".into()));
+    }
+    doc.active_layer_id = new_ids.first().copied();
+    doc.move_layer_selection = new_ids.clone();
+    Ok(json!({ "layer_id": new_ids[0], "layer_ids": new_ids, "layer_count": doc.layers.len() }))
 }
 
 pub fn handle_layer_merge_down(session: &mut Session, args: &Value) -> Result<Value> {
@@ -55,10 +74,14 @@ pub fn handle_layer_group(session: &mut Session, args: &Value) -> Result<Value> 
     let name = args.get("name").and_then(Value::as_str).map(str::to_string);
     let ids: Vec<u64> = if let Some(arr) = args.get("ids").and_then(Value::as_array) {
         arr.iter().filter_map(Value::as_u64).collect()
+    } else if let Some(id) = args.get("id").and_then(Value::as_u64) {
+        vec![id]
     } else {
-        vec![resolve_target_id(args, doc.active_layer_id)?]
+        let sel = doc.move_layer_ids().to_vec();
+        if sel.is_empty() { vec![resolve_target_id(args, doc.active_layer_id)?] } else { sel }
     };
     let group_id = group_layers(doc, &ids, name).map_err(EngineError::Failed)?;
+    doc.move_layer_selection.clear();
     Ok(json!({ "group_id": group_id, "layer_count": doc.layers.len() }))
 }
 
@@ -73,19 +96,39 @@ pub fn handle_layer_ungroup(session: &mut Session, args: &Value) -> Result<Value
 pub fn handle_layer_toggle_lock(session: &mut Session, args: &Value) -> Result<Value> {
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
-    let id = resolve_target_id(args, doc.active_layer_id)?;
+    let explicit_id = args.get("id").and_then(Value::as_u64);
+    let ids: Vec<u64> = if let Some(id) = explicit_id {
+        vec![id]
+    } else {
+        let sel = doc.move_layer_ids().to_vec();
+        if sel.is_empty() { vec![resolve_target_id(args, doc.active_layer_id)?] } else { sel }
+    };
+    let primary_id = ids[0];
     let locked = args.get("locked").and_then(Value::as_bool);
-    let next = set_layer_lock(doc, id, locked).map_err(EngineError::Failed)?;
-    Ok(json!({ "layer_id": id, "locked": next }))
+    let next = set_layer_lock(doc, primary_id, locked).map_err(EngineError::Failed)?;
+    for &id in ids.iter().skip(1) {
+        let _ = set_layer_lock(doc, id, Some(next));
+    }
+    Ok(json!({ "layer_id": primary_id, "layer_ids": ids, "locked": next }))
 }
 
 pub fn handle_layer_toggle_lock_alpha(session: &mut Session, args: &Value) -> Result<Value> {
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
-    let id = resolve_target_id(args, doc.active_layer_id)?;
+    let explicit_id = args.get("id").and_then(Value::as_u64);
+    let ids: Vec<u64> = if let Some(id) = explicit_id {
+        vec![id]
+    } else {
+        let sel = doc.move_layer_ids().to_vec();
+        if sel.is_empty() { vec![resolve_target_id(args, doc.active_layer_id)?] } else { sel }
+    };
+    let primary_id = ids[0];
     let lock_alpha = args.get("lock_alpha").and_then(Value::as_bool);
-    let next = set_layer_lock_alpha(doc, id, lock_alpha).map_err(EngineError::Failed)?;
-    Ok(json!({ "layer_id": id, "lock_alpha": next }))
+    let next = set_layer_lock_alpha(doc, primary_id, lock_alpha).map_err(EngineError::Failed)?;
+    for &id in ids.iter().skip(1) {
+        let _ = set_layer_lock_alpha(doc, id, Some(next));
+    }
+    Ok(json!({ "layer_id": primary_id, "layer_ids": ids, "lock_alpha": next }))
 }
 
 pub fn handle_layer_reorder(session: &mut Session, args: &Value) -> Result<Value> {

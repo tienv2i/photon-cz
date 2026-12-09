@@ -496,7 +496,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "x": { "type": "number" },
                     "y": { "type": "number" },
                     "target": { "type": "string", "enum": ["layer", "group"] },
-                    "select": { "type": "boolean" }
+                    "select": { "type": "boolean" },
+                    "toggle": { "type": "boolean" }
                 }
             }),
             has_active_doc,
@@ -514,7 +515,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "x0": { "type": "number" },
                     "y0": { "type": "number" },
                     "x1": { "type": "number" },
-                    "y1": { "type": "number" }
+                    "y1": { "type": "number" },
+                    "add": { "type": "boolean" }
                 }
             }),
             has_active_doc,

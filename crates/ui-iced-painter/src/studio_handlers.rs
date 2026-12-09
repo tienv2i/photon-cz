@@ -698,18 +698,26 @@ impl PainterApp {
     fn handle_layer_studio_event(&mut self, ev: StudioEvent) {
         match ev {
             StudioEvent::SelectLayer(id) => {
+                let mode = if self.modifiers.shift() {
+                    "range"
+                } else if self.modifiers.command() {
+                    "toggle"
+                } else {
+                    "replace"
+                };
                 let now = std::time::Instant::now();
-                let dbl = self.renaming_layer.is_none()
+                let dbl = mode == "replace"
+                    && self.renaming_layer.is_none()
                     && self
                         .last_layer_click
                         .as_ref()
                         .is_some_and(|(prev, t)| *prev == id && now.duration_since(*t).as_millis() <= 400);
-                self.last_layer_click = Some((id, now));
+                self.last_layer_click = if mode == "replace" { Some((id, now)) } else { None };
                 self.exec(
                     "layers.select",
                     CommandInvocation::new(
                         "painter.layer.select",
-                        serde_json::json!({ "id": id, "target": "content" }),
+                        serde_json::json!({ "id": id, "target": "content", "mode": mode }),
                     ),
                 );
                 if dbl {

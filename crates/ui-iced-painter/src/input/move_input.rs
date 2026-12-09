@@ -36,7 +36,11 @@ impl PainterApp {
                 "canvas.move.pick",
                 CommandInvocation::new(
                     "painter.layer.pickAt",
-                    serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                    serde_json::json!({
+                        "x": ev.doc_pos[0],
+                        "y": ev.doc_pos[1],
+                        "toggle": self.modifiers.shift(),
+                    }),
                 ),
             );
             if hit.is_none_or(|result| result["layer_id"].is_null()) {
@@ -186,7 +190,8 @@ impl PainterApp {
         let (Some(doc), Some(mv)) = (docs.active_doc(), ws.active_move.as_ref()) else {
             return false;
         };
-        mv.doc_id == doc.id && mv.layers.len() == 1 && crate::gpu_cache::can_gpu_move_preview(doc, mv.layer_id)
+        let moving_ids: Vec<u64> = mv.layers.iter().map(|l| l.id).collect();
+        mv.doc_id == doc.id && crate::gpu_cache::can_gpu_move_preview_ids(doc, &moving_ids)
     }
 
     fn can_preview_selection_float(&self) -> bool {

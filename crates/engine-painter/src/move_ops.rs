@@ -115,6 +115,7 @@ pub fn handle_layer_pick_at(session: &mut Session, args: &Value) -> Result<Value
     let default_target = session.slot::<PainterState>().map_or(MoveAutoTarget::Layer, |ws| ws.move_auto_target);
     let target = args.get("target").and_then(Value::as_str).and_then(MoveAutoTarget::from_id).unwrap_or(default_target);
     let select = args.get("select").and_then(Value::as_bool).unwrap_or(true);
+    let toggle = args.get("toggle").and_then(Value::as_bool).unwrap_or(false);
 
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
@@ -124,17 +125,31 @@ pub fn handle_layer_pick_at(session: &mut Session, args: &Value) -> Result<Value
         .then(|| pick_in_stack(&doc.layers, x, y, bounds, target == MoveAutoTarget::Group))
         .flatten();
     let hit = candidate.and_then(|(id, locked)| (!locked).then_some(id));
-    if select
-        && let Some(id) = hit
-        && !doc.move_layer_ids().contains(&id)
-    {
-        doc.move_layer_selection.clear();
-        doc.active_layer_id = Some(id);
-        doc.set_edit_target(LayerEditTarget::Content);
+    if select && let Some(id) = hit {
+        if toggle {
+            let mut sel = doc.move_layer_ids().to_vec();
+            if let Some(pos) = sel.iter().position(|&x| x == id) {
+                if sel.len() > 1 {
+                    sel.remove(pos);
+                }
+            } else {
+                sel.insert(0, id);
+            }
+            doc.active_layer_id = sel.first().copied();
+            doc.move_layer_selection = if sel.len() > 1 { sel } else { Vec::new() };
+            doc.set_edit_target(LayerEditTarget::Content);
+        } else if !doc.move_layer_ids().contains(&id) {
+            doc.move_layer_selection.clear();
+            doc.active_layer_id = Some(id);
+            doc.set_edit_target(LayerEditTarget::Content);
+        }
     }
-    Ok(
-        json!({ "layer_id": hit, "selected": select && hit.is_some(), "blocked": candidate.is_some_and(|(_, locked)| locked) }),
-    )
+    Ok(json!({
+        "layer_id": hit,
+        "selected": select && hit.is_some(),
+        "selected_ids": doc.move_layer_ids(),
+        "blocked": candidate.is_some_and(|(_, locked)| locked),
+    }))
 }
 
 fn collect_marquee_layers(layers: &[LayerNode], rect: PixelRect, groups: bool, ids: &mut Vec<u64>) {
@@ -153,16 +168,23 @@ fn collect_marquee_layers(layers: &[LayerNode], rect: PixelRect, groups: bool, i
 
 pub fn handle_layer_select_rect(session: &mut Session, args: &Value) -> Result<Value> {
     let rect = crate::selection_handlers::parse_rect_arg(args, "painter.layer.selectRect")?;
+    let add = args.get("add").and_then(Value::as_bool).unwrap_or(false);
     let groups = session.slot::<PainterState>()?.move_auto_target == MoveAutoTarget::Group;
     let doc = session.slot_mut::<PainterDocumentSlot>()?.active_doc_mut().ok_or_else(no_doc)?;
-    let mut ids = Vec::new();
-    collect_marquee_layers(&doc.layers, rect.intersect(&PixelRect::from_size(doc.size)), groups, &mut ids);
+    let mut ids = if add { doc.move_layer_ids().to_vec() } else { Vec::new() };
+    let mut newly_hit = Vec::new();
+    collect_marquee_layers(&doc.layers, rect.intersect(&PixelRect::from_size(doc.size)), groups, &mut newly_hit);
+    for id in newly_hit {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
     if let Some(&id) = ids.first() {
         doc.active_layer_id = Some(id);
         doc.set_edit_target(LayerEditTarget::Content);
     }
-    doc.move_layer_selection = ids;
-    Ok(json!({ "layer_ids": doc.move_layer_selection }))
+    doc.move_layer_selection = if ids.len() > 1 { ids } else { Vec::new() };
+    Ok(json!({ "layer_ids": doc.move_layer_ids() }))
 }
 
 impl AlignMode {
