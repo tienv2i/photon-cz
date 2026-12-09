@@ -6,6 +6,9 @@
 
 use std::path::PathBuf;
 
+pub mod clipboard;
+pub use clipboard::{ClipboardRgbaImage, SystemClipboard, sanitize_straight_rgba8};
+
 /// Extension filter entry passed to the native OS / portal file chooser.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileFilterSpec {

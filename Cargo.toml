@@ -24,6 +24,7 @@ iced = { version = "0.14", default-features = false, features = ["wgpu", "crisp"
 egui = { version = "0.38", default-features = false }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "wayland", "x11"] }
 rfd = "0.18"
+arboard = { version = "3", features = ["image-data", "wayland-data-control"] }
 rhai = { version = "1.27", default-features = false, features = ["std", "serde", "sync", "no_module", "no_custom_syntax"] }
 
 # Internal workspace crates
