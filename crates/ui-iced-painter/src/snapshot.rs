@@ -1182,7 +1182,16 @@ pub(crate) fn project_vector_overlay(
     doc: &PainterDocument,
     ws: &PainterState,
 ) -> (Vec<VectorOverlayKnot>, Vec<VectorWireSegment>, Vec<VectorWireSegment>) {
-    let (mut knots, mut wires) = if ws.active_tool == PainterTool::PathSelect {
+    let show_vector_overlay = matches!(
+        ws.active_tool,
+        PainterTool::PathSelect
+            | PainterTool::DirectSelect
+            | PainterTool::AddAnchor
+            | PainterTool::DeleteAnchor
+            | PainterTool::ConvertPoint
+    );
+    let show_handles = matches!(ws.active_tool, PainterTool::DirectSelect | PainterTool::ConvertPoint);
+    let (mut knots, mut wires) = if show_vector_overlay {
         doc.active_layer_id
             .and_then(|lid| {
                 let LayerKind::Vector(vec_data) = &doc.layer(lid)?.kind else {
@@ -1218,8 +1227,8 @@ pub(crate) fn project_vector_overlay(
                                 .is_some_and(|s| s.layer_id == lid && s.subpath_idx == si && s.knot_idx == ki);
                         knots.push(VectorOverlayKnot {
                             anchor: k.anchor,
-                            in_ctrl: k.in_ctrl,
-                            out_ctrl: k.out_ctrl,
+                            in_ctrl: if show_handles { k.in_ctrl } else { k.anchor },
+                            out_ctrl: if show_handles { k.out_ctrl } else { k.anchor },
                             selected: is_sel,
                             smooth: k.smooth,
                         });

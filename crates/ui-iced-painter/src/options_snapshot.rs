@@ -170,7 +170,132 @@ pub(crate) fn build_options_bar(
         PainterTool::CurvaturePen => {
             build_pen_options(ws, has_doc, has_vector, can_rasterize, true, doc.and_then(|d| d.active_vector), tr)
         }
+        PainterTool::AddAnchor | PainterTool::DeleteAnchor | PainterTool::ConvertPoint => {
+            let vec_ready = has_doc && has_vector;
+            vec![
+                OptionControlSpec::IconAction {
+                    id: "pen.sub.swap".to_string(),
+                    icon: IconId::Swap,
+                    tooltip: tr("painter.shape.swap_fill_stroke"),
+                    command_id: "painter.shape.swapFillStroke".to_string(),
+                    params: json!({}),
+                    active: false,
+                    enabled: true,
+                },
+                OptionControlSpec::IconAction {
+                    id: "pen.sub.brush".to_string(),
+                    icon: IconId::Brush,
+                    tooltip: tr("painter.path.stroke_with_brush"),
+                    command_id: "painter.path.strokeWithBrush".to_string(),
+                    params: json!({ "simulate_pressure": true }),
+                    active: false,
+                    enabled: vec_ready,
+                },
+                OptionControlSpec::IconAction {
+                    id: "pen.sub.to_sel".to_string(),
+                    icon: IconId::Marquee,
+                    tooltip: tr("painter.pen.to_selection"),
+                    command_id: "painter.path.toSelection".to_string(),
+                    params: json!({}),
+                    active: false,
+                    enabled: vec_ready,
+                },
+                OptionControlSpec::IconAction {
+                    id: "pen.sub.rasterize".to_string(),
+                    icon: IconId::Layers,
+                    tooltip: tr("painter.menu.layer.rasterize"),
+                    command_id: "painter.layer.rasterize".to_string(),
+                    params: json!({}),
+                    active: false,
+                    enabled: has_doc && can_rasterize,
+                },
+            ]
+        }
         PainterTool::PathSelect => {
+            let vec_ready = has_doc && has_vector;
+            let live_cmd = if vec_ready { "painter.shape.updateLive" } else { "painter.shape.set" };
+            let stroke_val = if ws.shape_stroke_enabled { ws.shape_stroke_width } else { 0.0 };
+            vec![
+                OptionControlSpec::IconAction {
+                    id: "path.fill_toggle".to_string(),
+                    icon: IconId::Fill,
+                    tooltip: tr("painter.shape.toggle_fill"),
+                    command_id: live_cmd.to_string(),
+                    params: json!({ "fill_enabled": !ws.shape_fill_enabled }),
+                    active: ws.shape_fill_enabled,
+                    enabled: true,
+                },
+                vector_color_picker_btn("path.fill_color", true, ws, doc.and_then(|d| d.active_vector), tr),
+                OptionControlSpec::IconAction {
+                    id: "path.stroke_toggle".to_string(),
+                    icon: IconId::Paths,
+                    tooltip: tr("painter.shape.toggle_stroke"),
+                    command_id: live_cmd.to_string(),
+                    params: json!({ "stroke_enabled": !ws.shape_stroke_enabled }),
+                    active: ws.shape_stroke_enabled,
+                    enabled: true,
+                },
+                vector_color_picker_btn("path.stroke_color", false, ws, doc.and_then(|d| d.active_vector), tr),
+                OptionControlSpec::IconAction {
+                    id: "path.swap_fill_stroke".to_string(),
+                    icon: IconId::Swap,
+                    tooltip: tr("painter.shape.swap_fill_stroke"),
+                    command_id: "painter.shape.swapFillStroke".to_string(),
+                    params: json!({}),
+                    active: false,
+                    enabled: true,
+                },
+                sized_scrubber(
+                    "path.stroke_width",
+                    tr("painter.shape.stroke"),
+                    format!("{stroke_val:.0} px"),
+                    (stroke_val, 0.0, 64.0, 1.0),
+                    92.0,
+                    (live_cmd, "stroke_width"),
+                    true,
+                ),
+                OptionControlSpec::Divider,
+                path_op_dropdown("path.op", ws.shape_path_op, tr),
+                OptionControlSpec::Divider,
+                OptionControlSpec::IconAction {
+                    id: "path.stroke_brush".to_string(),
+                    icon: IconId::Brush,
+                    tooltip: tr("painter.path.stroke_with_brush"),
+                    command_id: "painter.path.strokeWithBrush".to_string(),
+                    params: json!({ "simulate_pressure": true }),
+                    active: false,
+                    enabled: vec_ready,
+                },
+                OptionControlSpec::IconAction {
+                    id: "path.fill_raster".to_string(),
+                    icon: IconId::Fill,
+                    tooltip: tr("painter.path.fill_to_raster"),
+                    command_id: "painter.path.fillToRaster".to_string(),
+                    params: json!({}),
+                    active: false,
+                    enabled: vec_ready,
+                },
+                OptionControlSpec::IconAction {
+                    id: "path.to_sel".to_string(),
+                    icon: IconId::Marquee,
+                    tooltip: tr("painter.pen.to_selection"),
+                    command_id: "painter.path.toSelection".to_string(),
+                    params: json!({}),
+                    active: false,
+                    enabled: vec_ready,
+                },
+                OptionControlSpec::IconAction {
+                    id: "path.rasterize".to_string(),
+                    icon: IconId::Layers,
+                    tooltip: tr("painter.menu.layer.rasterize"),
+                    command_id: "painter.layer.rasterize".to_string(),
+                    params: json!({}),
+                    active: false,
+                    enabled: has_doc && can_rasterize,
+                },
+            ]
+        }
+        PainterTool::DirectSelect => {
             let has_node = has_doc && has_vector && ws.selected_path_node.is_some();
             let vec_ready = has_doc && has_vector;
             vec![
@@ -291,82 +416,6 @@ pub(crate) fn build_options_bar(
                     params: json!({}),
                     active: false,
                     enabled: vec_ready && has_node,
-                },
-                OptionControlSpec::Divider,
-                OptionControlSpec::IconAction {
-                    id: "path.fill_toggle".to_string(),
-                    icon: IconId::Fill,
-                    tooltip: tr("painter.shape.toggle_fill"),
-                    command_id: if vec_ready { "painter.shape.updateLive" } else { "painter.shape.set" }.to_string(),
-                    params: json!({ "fill_enabled": !ws.shape_fill_enabled }),
-                    active: ws.shape_fill_enabled,
-                    enabled: true,
-                },
-                vector_color_picker_btn("path.fill_color", true, ws, doc.and_then(|d| d.active_vector), tr),
-                OptionControlSpec::IconAction {
-                    id: "path.stroke_toggle".to_string(),
-                    icon: IconId::Paths,
-                    tooltip: tr("painter.shape.toggle_stroke"),
-                    command_id: if vec_ready { "painter.shape.updateLive" } else { "painter.shape.set" }.to_string(),
-                    params: json!({ "stroke_enabled": !ws.shape_stroke_enabled }),
-                    active: ws.shape_stroke_enabled,
-                    enabled: true,
-                },
-                vector_color_picker_btn("path.stroke_color", false, ws, doc.and_then(|d| d.active_vector), tr),
-                OptionControlSpec::IconAction {
-                    id: "path.swap_fill_stroke".to_string(),
-                    icon: IconId::Swap,
-                    tooltip: tr("painter.shape.swap_fill_stroke"),
-                    command_id: "painter.shape.swapFillStroke".to_string(),
-                    params: json!({}),
-                    active: false,
-                    enabled: true,
-                },
-                sized_scrubber(
-                    "path.stroke_width",
-                    tr("painter.shape.stroke"),
-                    format!("{:.0} px", if ws.shape_stroke_enabled { ws.shape_stroke_width } else { 0.0 }),
-                    (if ws.shape_stroke_enabled { ws.shape_stroke_width } else { 0.0 }, 0.0, 64.0, 1.0),
-                    92.0,
-                    (if vec_ready { "painter.shape.updateLive" } else { "painter.shape.set" }, "stroke_width"),
-                    true,
-                ),
-                OptionControlSpec::Divider,
-                OptionControlSpec::IconAction {
-                    id: "path.stroke_brush".to_string(),
-                    icon: IconId::Brush,
-                    tooltip: tr("painter.path.stroke_with_brush"),
-                    command_id: "painter.path.strokeWithBrush".to_string(),
-                    params: json!({ "simulate_pressure": true }),
-                    active: false,
-                    enabled: vec_ready,
-                },
-                OptionControlSpec::IconAction {
-                    id: "path.fill_raster".to_string(),
-                    icon: IconId::Fill,
-                    tooltip: tr("painter.path.fill_to_raster"),
-                    command_id: "painter.path.fillToRaster".to_string(),
-                    params: json!({}),
-                    active: false,
-                    enabled: vec_ready,
-                },
-                OptionControlSpec::IconAction {
-                    id: "path.to_sel".to_string(),
-                    icon: IconId::Marquee,
-                    tooltip: tr("painter.pen.to_selection"),
-                    command_id: "painter.path.toSelection".to_string(),
-                    params: json!({}),
-                    active: false,
-                    enabled: vec_ready,
-                },
-                OptionControlSpec::IconAction {
-                    id: "path.rasterize".to_string(),
-                    icon: IconId::Layers,
-                    tooltip: tr("painter.menu.layer.rasterize"),
-                    command_id: "painter.layer.rasterize".to_string(),
-                    params: json!({}),
-                    active: false,
-                    enabled: has_doc && can_rasterize,
                 },
             ]
         }

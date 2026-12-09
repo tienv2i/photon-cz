@@ -135,6 +135,10 @@ pub const ALL_ICONS: &[IconId] = &[
     IconId::SelectSubtract,
     IconId::SelectIntersect,
     IconId::LassoMagnetic,
+    IconId::DirectSelect,
+    IconId::AddAnchor,
+    IconId::DeleteAnchor,
+    IconId::ConvertPoint,
 ];
 
 /// Returns normalized `[0.0..1.0]` vector primitives describing `icon`.
@@ -381,6 +385,30 @@ fn studio_primitives(icon: IconId, w: f32) -> Vec<IconPrimitive> {
             IconPrimitive::Segment { a: [0.23, 0.46], b: [0.23, 0.20], width: w },
             IconPrimitive::Segment { a: [0.77, 0.46], b: [0.77, 0.20], width: w },
             IconPrimitive::Segment { a: [0.50, 0.73], b: [0.40, 0.88], width: w },
+        ],
+        IconId::DirectSelect => vec![
+            // Hollow white-arrow outline matching Photoshop Direct Selection Tool.
+            IconPrimitive::Segment { a: [0.26, 0.16], b: [0.26, 0.82], width: w },
+            IconPrimitive::Segment { a: [0.26, 0.16], b: [0.76, 0.62], width: w },
+            IconPrimitive::Segment { a: [0.76, 0.62], b: [0.47, 0.62], width: w },
+            IconPrimitive::Segment { a: [0.47, 0.62], b: [0.26, 0.82], width: w },
+        ],
+        IconId::AddAnchor => vec![
+            IconPrimitive::Segment { a: [0.18, 0.74], b: [0.54, 0.20], width: w },
+            IconPrimitive::Segment { a: [0.54, 0.20], b: [0.70, 0.46], width: w },
+            IconPrimitive::Segment { a: [0.18, 0.74], b: [0.50, 0.64], width: w },
+            IconPrimitive::Segment { a: [0.64, 0.74], b: [0.90, 0.74], width: 0.085 },
+            IconPrimitive::Segment { a: [0.77, 0.61], b: [0.77, 0.87], width: 0.085 },
+        ],
+        IconId::DeleteAnchor => vec![
+            IconPrimitive::Segment { a: [0.18, 0.74], b: [0.54, 0.20], width: w },
+            IconPrimitive::Segment { a: [0.54, 0.20], b: [0.70, 0.46], width: w },
+            IconPrimitive::Segment { a: [0.18, 0.74], b: [0.50, 0.64], width: w },
+            IconPrimitive::Segment { a: [0.62, 0.74], b: [0.90, 0.74], width: 0.09 },
+        ],
+        IconId::ConvertPoint => vec![
+            IconPrimitive::Segment { a: [0.22, 0.82], b: [0.50, 0.22], width: 0.105 },
+            IconPrimitive::Segment { a: [0.50, 0.22], b: [0.78, 0.82], width: 0.105 },
         ],
         IconId::Lasso => vec![
             IconPrimitive::CircleStroke { center: [0.50, 0.43], radius: 0.26, width: w },

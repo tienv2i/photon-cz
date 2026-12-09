@@ -43,8 +43,12 @@ pub enum PainterTool {
     Dodge,
     Pen,
     CurvaturePen,
+    AddAnchor,
+    DeleteAnchor,
+    ConvertPoint,
     Type,
     PathSelect,
+    DirectSelect,
     Shape,
     Hand,
     RotateView,
@@ -70,8 +74,12 @@ impl PainterTool {
         Self::Dodge,
         Self::Pen,
         Self::CurvaturePen,
+        Self::AddAnchor,
+        Self::DeleteAnchor,
+        Self::ConvertPoint,
         Self::Type,
         Self::PathSelect,
+        Self::DirectSelect,
         Self::Shape,
         Self::Hand,
         Self::RotateView,
@@ -97,8 +105,12 @@ impl PainterTool {
             Self::Dodge => "dodge",
             Self::Pen => "pen",
             Self::CurvaturePen => "curvature_pen",
+            Self::AddAnchor => "add_anchor",
+            Self::DeleteAnchor => "delete_anchor",
+            Self::ConvertPoint => "convert_point",
             Self::Type => "type",
             Self::PathSelect => "path_select",
+            Self::DirectSelect => "direct_select",
             Self::Shape => "shape",
             Self::Hand => "hand",
             Self::RotateView => "rotate_view",
@@ -114,6 +126,7 @@ impl PainterTool {
         match self {
             Self::Move => IconId::Move,
             Self::PathSelect => IconId::PathSelect,
+            Self::DirectSelect => IconId::DirectSelect,
             Self::MarqueeRect => IconId::Marquee,
             Self::Lasso => IconId::Lasso,
             Self::QuickSelect => IconId::Wand,
@@ -130,6 +143,9 @@ impl PainterTool {
             Self::Dodge => IconId::Dodge,
             Self::Pen => IconId::Pen,
             Self::CurvaturePen => IconId::Pen,
+            Self::AddAnchor => IconId::AddAnchor,
+            Self::DeleteAnchor => IconId::DeleteAnchor,
+            Self::ConvertPoint => IconId::ConvertPoint,
             Self::Type => IconId::Text,
             Self::Shape => IconId::Shape,
             Self::Hand => IconId::Hand,
@@ -156,9 +172,13 @@ impl PainterTool {
             Self::Blur => "",
             Self::Dodge => "O",
             Self::Pen => "P",
-            Self::CurvaturePen => "",
+            Self::CurvaturePen => "Shift+P",
+            Self::AddAnchor => "Shift+P",
+            Self::DeleteAnchor => "Shift+P",
+            Self::ConvertPoint => "Shift+P",
             Self::Type => "T",
             Self::PathSelect => "A",
+            Self::DirectSelect => "Shift+A",
             Self::Shape => "U",
             Self::Hand => "H",
             Self::RotateView => "R",
@@ -185,8 +205,12 @@ impl PainterTool {
             Self::Dodge => "painter.tool.dodge",
             Self::Pen => "painter.tool.pen",
             Self::CurvaturePen => "painter.tool.curvature_pen",
+            Self::AddAnchor => "painter.tool.add_anchor",
+            Self::DeleteAnchor => "painter.tool.delete_anchor",
+            Self::ConvertPoint => "painter.tool.convert_point",
             Self::Type => "painter.tool.type",
             Self::PathSelect => "painter.tool.path_select",
+            Self::DirectSelect => "painter.tool.direct_select",
             Self::Shape => "painter.tool.shape",
             Self::Hand => "painter.tool.hand",
             Self::RotateView => "painter.tool.rotate",
@@ -214,7 +238,7 @@ pub const TOOL_SECTIONS: &[&[PainterTool]] = &[
         PainterTool::Blur,
         PainterTool::Dodge,
     ],
-    &[PainterTool::Pen, PainterTool::CurvaturePen, PainterTool::Type, PainterTool::PathSelect, PainterTool::Shape],
+    &[PainterTool::Pen, PainterTool::Type, PainterTool::PathSelect, PainterTool::Shape],
     &[PainterTool::Hand, PainterTool::RotateView, PainterTool::Zoom],
 ];
 
@@ -935,6 +959,10 @@ pub struct PainterState {
     pub(crate) magnetic_cache: Option<crate::selection_magnetic::Cache>,
     #[serde(default = "default_brush_slot_tool")]
     pub last_brush_slot_tool: PainterTool,
+    #[serde(default = "default_pen_slot_tool")]
+    pub last_pen_slot_tool: PainterTool,
+    #[serde(default = "default_path_slot_tool")]
+    pub last_path_slot_tool: PainterTool,
     pub swatches: Vec<SwatchColor>,
     pub quick_mask: bool,
     pub screen_mode: ScreenMode,
@@ -1109,6 +1137,14 @@ const fn default_brush_slot_tool() -> PainterTool {
     PainterTool::Brush
 }
 
+const fn default_pen_slot_tool() -> PainterTool {
+    PainterTool::Pen
+}
+
+const fn default_path_slot_tool() -> PainterTool {
+    PainterTool::PathSelect
+}
+
 impl Default for PainterState {
     fn default() -> Self {
         let mut group_tabs = BTreeMap::new();
@@ -1178,6 +1214,8 @@ impl Default for PainterState {
             color_range_preview: None,
             refine_preview: None,
             last_brush_slot_tool: PainterTool::Brush,
+            last_pen_slot_tool: PainterTool::Pen,
+            last_path_slot_tool: PainterTool::PathSelect,
             swatches: default_studio_swatches(),
             quick_mask: false,
             screen_mode: ScreenMode::Standard,

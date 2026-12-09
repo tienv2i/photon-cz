@@ -168,6 +168,10 @@ pub enum IconId {
     SelectSubtract = 115,
     SelectIntersect = 116,
     LassoMagnetic = 117,
+    DirectSelect = 118,
+    AddAnchor = 119,
+    DeleteAnchor = 120,
+    ConvertPoint = 121,
 }
 
 impl IconId {

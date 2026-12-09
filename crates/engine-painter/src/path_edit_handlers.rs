@@ -237,18 +237,43 @@ pub fn handle_path_select_node(session: &mut Session, args: &Value) -> Result<Va
         }
         Ok(())
     };
-    if let (Some(si), Some(ki)) =
-        (args.get("subpath_idx").and_then(Value::as_u64), args.get("knot_idx").and_then(Value::as_u64))
-    {
+    if let Some(si) = args.get("subpath_idx").and_then(Value::as_u64) {
         let si = si as usize;
-        let ki = ki as usize;
-        let valid = vec_data.path.subpaths.get(si).is_some_and(|s| ki < s.knots.len());
-        if !valid {
-            return Err(invalid("painter.path.selectNode", "subpath/knot index out of range"));
+        let whole_subpath = args.get("whole_subpath").and_then(Value::as_bool).unwrap_or(false);
+        if whole_subpath {
+            let Some(sub) = vec_data.path.subpaths.get(si) else {
+                return Err(invalid("painter.path.selectNode", "subpath index out of range"));
+            };
+            let ws = session.slot_mut::<PainterState>()?;
+            if !additive {
+                ws.selected_path_nodes.clear();
+            }
+            for ki in 0..sub.knots.len() {
+                let node = SelectedPathNode { layer_id, subpath_idx: si, knot_idx: ki };
+                if !ws.selected_path_nodes.contains(&node) {
+                    ws.selected_path_nodes.push(node);
+                }
+            }
+            ws.selected_path_node = ws.selected_path_nodes.first().copied();
+            return Ok(json!({
+                "hit": true,
+                "layer_id": layer_id,
+                "subpath_idx": si,
+                "selected_count": ws.selected_path_nodes.len(),
+            }));
         }
-        let node = SelectedPathNode { layer_id, subpath_idx: si, knot_idx: ki };
-        apply_selection(session, Some(node))?;
-        return Ok(json!({ "hit": true, "layer_id": layer_id, "subpath_idx": si, "knot_idx": ki, "handle": "anchor" }));
+        if let Some(ki) = args.get("knot_idx").and_then(Value::as_u64) {
+            let ki = ki as usize;
+            let valid = vec_data.path.subpaths.get(si).is_some_and(|s| ki < s.knots.len());
+            if !valid {
+                return Err(invalid("painter.path.selectNode", "subpath/knot index out of range"));
+            }
+            let node = SelectedPathNode { layer_id, subpath_idx: si, knot_idx: ki };
+            apply_selection(session, Some(node))?;
+            return Ok(
+                json!({ "hit": true, "layer_id": layer_id, "subpath_idx": si, "knot_idx": ki, "handle": "anchor" }),
+            );
+        }
     }
 
     let x = num_arg(args, "x").ok_or_else(|| invalid("painter.path.selectNode", "missing `x`"))?;

@@ -602,10 +602,13 @@ fn cursor_interaction(tool: PainterTool) -> mouse::Interaction {
         | PainterTool::Crop
         | PainterTool::Pen
         | PainterTool::CurvaturePen
+        | PainterTool::AddAnchor
+        | PainterTool::DeleteAnchor
+        | PainterTool::ConvertPoint
         | PainterTool::Shape => mouse::Interaction::Crosshair,
         PainterTool::Type => mouse::Interaction::Text,
         PainterTool::Zoom => mouse::Interaction::Pointer,
         PainterTool::Move => mouse::Interaction::Move,
-        PainterTool::PathSelect | PainterTool::RotateView => mouse::Interaction::Idle,
+        PainterTool::PathSelect | PainterTool::DirectSelect | PainterTool::RotateView => mouse::Interaction::Idle,
     }
 }

@@ -493,7 +493,7 @@ impl PainterApp {
         } else if self.rotating_view {
             Some(mouse::Interaction::Pointer)
         } else if self.eyedropping
-            || (self.snapshot.active_tool == PainterTool::PathSelect
+            || (self.snapshot.active_tool == PainterTool::DirectSelect
                 && self.snapshot.path_edit_mode != photon_cz_engine::painter::PathEditSubMode::Select)
         {
             Some(mouse::Interaction::Crosshair)
@@ -4136,6 +4136,7 @@ mod tests {
         use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
         let (session, mut app) = path_select_app();
+        app.exec("t.direct", CommandInvocation::new("painter.tool.select", json!({ "tool": "direct_select" })));
         let stage_size = Size::new(800.0, 800.0);
         let ptr = |kind, doc_pos: [f64; 2]| StagePointerEvent {
             kind,
@@ -4166,6 +4167,7 @@ mod tests {
         use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
         let (session, mut app) = path_select_app();
+        app.exec("t.direct", CommandInvocation::new("painter.tool.select", json!({ "tool": "direct_select" })));
         let stage_size = Size::new(800.0, 800.0);
         let ptr = |kind, doc_pos: [f64; 2]| StagePointerEvent {
             kind,

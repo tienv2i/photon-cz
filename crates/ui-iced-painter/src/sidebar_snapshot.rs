@@ -156,6 +156,60 @@ fn build_tool_slot(
             ];
             ToolSlotSpec { active: ws.active_tool == t, active_item: items[0].clone(), group_items: items }
         }
+        PainterTool::Pen => {
+            let items = vec![
+                tool_item("pen", None, IconId::Pen, tr("painter.tool.pen"), "P"),
+                tool_item("curvature_pen", None, IconId::Pen, tr("painter.tool.curvature_pen"), "Shift+P"),
+                tool_item("add_anchor", None, IconId::AddAnchor, tr("painter.tool.add_anchor"), "Shift+P"),
+                tool_item("delete_anchor", None, IconId::DeleteAnchor, tr("painter.tool.delete_anchor"), "Shift+P"),
+                tool_item("convert_point", None, IconId::ConvertPoint, tr("painter.tool.convert_point"), "Shift+P"),
+            ];
+            let shown = if matches!(
+                ws.active_tool,
+                PainterTool::Pen
+                    | PainterTool::CurvaturePen
+                    | PainterTool::AddAnchor
+                    | PainterTool::DeleteAnchor
+                    | PainterTool::ConvertPoint
+            ) {
+                ws.active_tool
+            } else {
+                ws.last_pen_slot_tool
+            };
+            let idx = match shown {
+                PainterTool::CurvaturePen => 1,
+                PainterTool::AddAnchor => 2,
+                PainterTool::DeleteAnchor => 3,
+                PainterTool::ConvertPoint => 4,
+                _ => 0,
+            };
+            ToolSlotSpec {
+                active: matches!(
+                    ws.active_tool,
+                    PainterTool::Pen
+                        | PainterTool::CurvaturePen
+                        | PainterTool::AddAnchor
+                        | PainterTool::DeleteAnchor
+                        | PainterTool::ConvertPoint
+                ),
+                active_item: items[idx].clone(),
+                group_items: items,
+            }
+        }
+        PainterTool::PathSelect => {
+            let items = vec![
+                tool_item("path_select", None, IconId::PathSelect, tr("painter.tool.path_select"), "A"),
+                tool_item("direct_select", None, IconId::DirectSelect, tr("painter.tool.direct_select"), "Shift+A"),
+            ];
+            let is_direct = ws.active_tool == PainterTool::DirectSelect
+                || (ws.active_tool != PainterTool::PathSelect && ws.last_path_slot_tool == PainterTool::DirectSelect);
+            let idx = usize::from(is_direct);
+            ToolSlotSpec {
+                active: matches!(ws.active_tool, PainterTool::PathSelect | PainterTool::DirectSelect),
+                active_item: items[idx].clone(),
+                group_items: items,
+            }
+        }
         PainterTool::Brush => {
             let items = vec![
                 tool_item("brush", None, IconId::Brush, tr("painter.tool.brush"), "B"),

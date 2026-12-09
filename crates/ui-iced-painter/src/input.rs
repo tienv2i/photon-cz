@@ -532,7 +532,11 @@ impl PainterApp {
                 );
             }
             PainterTool::Move => self.begin_move_gesture(ev),
-            PainterTool::PathSelect => self.begin_path_select_gesture(ev),
+            PainterTool::PathSelect => self.begin_whole_path_select_gesture(ev),
+            PainterTool::DirectSelect => self.begin_path_select_gesture(ev),
+            PainterTool::AddAnchor => self.on_add_anchor_press(ev),
+            PainterTool::DeleteAnchor => self.on_delete_anchor_press(ev),
+            PainterTool::ConvertPoint => self.on_convert_point_press(ev),
             PainterTool::MarqueeRect | PainterTool::Crop | PainterTool::Shape | PainterTool::Gradient => {
                 if self.snapshot.active_tool == PainterTool::MarqueeRect
                     && !self.modifiers.shift()
@@ -787,8 +791,10 @@ impl PainterApp {
         if self.object_tool_active() && self.drag_box.is_none() && self.quick_select_draft.points.is_empty() {
             self.queue_object_hover(ev.doc_pos);
         }
-        if self.snapshot.active_tool == PainterTool::PathSelect
-            && !self.editing_path_node
+        if matches!(
+            self.snapshot.active_tool,
+            PainterTool::DirectSelect | PainterTool::AddAnchor | PainterTool::ConvertPoint
+        ) && !self.editing_path_node
             && !self.bending_path_segment
             && !self.moving_path_nodes
             && self.drag_box.is_none()
@@ -797,6 +803,181 @@ impl PainterApp {
             self.update_path_hover(ev.doc_pos);
         }
         Task::none()
+    }
+
+    /// Photoshop Black Arrow (`PathSelect`): selects and drags whole subpaths without distorting nodes.
+    fn begin_whole_path_select_gesture(&mut self, ev: StagePointerEvent) {
+        let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+        let tol = pen_anchor_grab_radius(zoom);
+        let can_vec = self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer);
+        let hit = if can_vec {
+            self.session.lock().ok().and_then(|mut g| {
+                g.execute(CommandInvocation::new(
+                    "painter.path.hitTest",
+                    serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1], "tolerance": tol }),
+                ))
+                .ok()
+            })
+        } else {
+            None
+        };
+        let kind = hit.as_ref().and_then(|h| h.data.get("kind").and_then(serde_json::Value::as_str)).unwrap_or("none");
+        let si = hit.as_ref().and_then(|h| h.data.get("subpath_idx").and_then(serde_json::Value::as_u64));
+        if matches!(kind, "node" | "segment" | "handle")
+            && let Some(sub_idx) = si
+        {
+            self.exec(
+                "canvas.path.select_subpath",
+                CommandInvocation::new(
+                    "painter.path.selectNode",
+                    serde_json::json!({
+                        "subpath_idx": sub_idx,
+                        "whole_subpath": true,
+                        "additive": self.modifiers.shift(),
+                    }),
+                ),
+            );
+            self.exec(
+                "canvas.path.subpath_move_begin",
+                CommandInvocation::new(
+                    "painter.path.moveNodesBegin",
+                    serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                ),
+            );
+            let started = self
+                .session
+                .lock()
+                .ok()
+                .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.active_multi_node_edit.is_some()))
+                .unwrap_or(false);
+            if started {
+                self.moving_path_nodes = true;
+                self.last_path_step_at = None;
+                self.last_path_step_pos = Some(ev.doc_pos);
+            }
+        } else if can_vec {
+            self.drag_box = Some(DragBox {
+                tool: PainterTool::PathSelect,
+                start: ev.doc_pos,
+                end: ev.doc_pos,
+                op: self.selection_gesture_op(),
+            });
+        } else {
+            self.move_start_doc_pos = Some(ev.doc_pos);
+        }
+    }
+
+    /// Photoshop Add Anchor Point tool (`Pen` flyout): inserts a de Casteljau anchor on the clicked segment.
+    fn on_add_anchor_press(&mut self, ev: StagePointerEvent) {
+        let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+        let tol = pen_anchor_grab_radius(zoom);
+        let hit = self.session.lock().ok().and_then(|mut g| {
+            g.execute(CommandInvocation::new(
+                "painter.path.hitTest",
+                serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1], "tolerance": tol }),
+            ))
+            .ok()
+        });
+        if hit.as_ref().and_then(|h| h.data.get("kind").and_then(serde_json::Value::as_str)) == Some("segment") {
+            let si = hit.as_ref().and_then(|h| h.data.get("subpath_idx").and_then(serde_json::Value::as_u64));
+            self.exec(
+                "canvas.pen.add_anchor",
+                CommandInvocation::new(
+                    "painter.path.insertAnchorOnSegment",
+                    serde_json::json!({ "subpath_idx": si, "x": ev.doc_pos[0], "y": ev.doc_pos[1], "tolerance": tol }),
+                ),
+            );
+        }
+    }
+
+    /// Photoshop Delete Anchor Point tool (`Pen` flyout): deletes the clicked anchor directly.
+    fn on_delete_anchor_press(&mut self, ev: StagePointerEvent) {
+        let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+        let tol = pen_anchor_grab_radius(zoom);
+        let hit = self.session.lock().ok().and_then(|mut g| {
+            g.execute(CommandInvocation::new(
+                "painter.path.hitTest",
+                serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1], "tolerance": tol }),
+            ))
+            .ok()
+        });
+        if hit.as_ref().and_then(|h| h.data.get("kind").and_then(serde_json::Value::as_str)) == Some("node") {
+            let si = hit.as_ref().and_then(|h| h.data.get("subpath_idx").and_then(serde_json::Value::as_u64));
+            let ki = hit.as_ref().and_then(|h| h.data.get("knot_idx").and_then(serde_json::Value::as_u64));
+            self.exec(
+                "canvas.pen.delete_anchor",
+                CommandInvocation::new(
+                    "painter.path.deleteNode",
+                    serde_json::json!({ "subpath_idx": si, "knot_idx": ki }),
+                ),
+            );
+        }
+    }
+
+    /// Photoshop Convert Point tool (`Pen` flyout): drag handle to break tangent; drag anchor for symmetric handles; click anchor for sharp corner.
+    fn on_convert_point_press(&mut self, ev: StagePointerEvent) {
+        let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+        let tol = pen_anchor_grab_radius(zoom);
+        let handle_tol = path_handle_grab_radius(zoom);
+        let hit = self.session.lock().ok().and_then(|mut g| {
+            g.execute(CommandInvocation::new(
+                "painter.path.hitTest",
+                serde_json::json!({
+                    "x": ev.doc_pos[0],
+                    "y": ev.doc_pos[1],
+                    "tolerance": tol,
+                    "handle_tolerance": handle_tol,
+                }),
+            ))
+            .ok()
+        });
+        let kind = hit.as_ref().and_then(|h| h.data.get("kind").and_then(serde_json::Value::as_str)).unwrap_or("none");
+        let si = hit.as_ref().and_then(|h| h.data.get("subpath_idx").and_then(serde_json::Value::as_u64));
+        let ki = hit.as_ref().and_then(|h| h.data.get("knot_idx").and_then(serde_json::Value::as_u64));
+        let handle_name =
+            hit.as_ref().and_then(|h| h.data.get("handle").and_then(serde_json::Value::as_str)).unwrap_or("anchor");
+        if matches!(kind, "handle" | "node") {
+            if kind == "node" {
+                // Click-without-drag collapses to sharp corner immediately; dragging pulls symmetric smooth handles.
+                self.exec(
+                    "canvas.convert.select",
+                    CommandInvocation::new(
+                        "painter.path.selectNode",
+                        serde_json::json!({ "subpath_idx": si, "knot_idx": ki, "additive": false }),
+                    ),
+                );
+                self.exec(
+                    "canvas.convert.sharp",
+                    CommandInvocation::new("painter.path.setNodeMode", serde_json::json!({ "mode": "sharp" })),
+                );
+            }
+            self.exec(
+                "canvas.convert.begin",
+                CommandInvocation::new(
+                    "painter.path.moveNodeBegin",
+                    serde_json::json!({
+                        "subpath_idx": si,
+                        "knot_idx": ki,
+                        "handle": if kind == "handle" { handle_name } else { "anchor" },
+                        "x": ev.doc_pos[0],
+                        "y": ev.doc_pos[1],
+                        "tolerance": if kind == "handle" { handle_tol } else { tol },
+                        "break_smooth": true,
+                    }),
+                ),
+            );
+            let started = self
+                .session
+                .lock()
+                .ok()
+                .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.active_path_edit.is_some()))
+                .unwrap_or(false);
+            if started {
+                self.editing_path_node = true;
+                self.last_path_step_at = None;
+                self.last_path_step_pos = Some(ev.doc_pos);
+            }
+        }
     }
 
     fn begin_path_select_gesture(&mut self, ev: StagePointerEvent) {
@@ -1219,7 +1400,7 @@ impl PainterApp {
             let bw = (b[0] - a[0]).abs();
             let bh = (b[1] - a[1]).abs();
             if bw >= 2.0 || bh >= 2.0 || (tool == PainterTool::MarqueeRect && bw >= 1.0 && bh >= 1.0) {
-                if tool == PainterTool::PathSelect {
+                if matches!(tool, PainterTool::PathSelect | PainterTool::DirectSelect) {
                     self.exec(
                         "canvas.path.marquee_select",
                         CommandInvocation::new(

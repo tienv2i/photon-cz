@@ -698,16 +698,43 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
     // A tool the user picks while a Color Picker is open stands; it is not restored on close.
     crate::color_picker::tool::on_explicit_select(session)?;
 
-    {
+    let cycle = args.get("cycle").and_then(Value::as_bool) == Some(true);
+    let tool = {
         let ws = session.slot_mut::<PainterState>()?;
-        ws.active_tool = tool;
-        if matches!(tool, PainterTool::Brush | PainterTool::Eraser) {
-            ws.last_brush_slot_tool = tool;
+        let eff_tool = if cycle && tool == PainterTool::Pen {
+            match ws.active_tool {
+                PainterTool::Pen => PainterTool::CurvaturePen,
+                PainterTool::CurvaturePen => PainterTool::AddAnchor,
+                PainterTool::AddAnchor => PainterTool::DeleteAnchor,
+                PainterTool::DeleteAnchor => PainterTool::ConvertPoint,
+                _ => PainterTool::Pen,
+            }
+        } else if cycle && tool == PainterTool::PathSelect {
+            if ws.active_tool == PainterTool::PathSelect { PainterTool::DirectSelect } else { PainterTool::PathSelect }
+        } else {
+            tool
+        };
+        ws.active_tool = eff_tool;
+        ws.path_edit_mode = crate::tools::PathEditSubMode::Select;
+        if matches!(eff_tool, PainterTool::Brush | PainterTool::Eraser) {
+            ws.last_brush_slot_tool = eff_tool;
+        } else if matches!(
+            eff_tool,
+            PainterTool::Pen
+                | PainterTool::CurvaturePen
+                | PainterTool::AddAnchor
+                | PainterTool::DeleteAnchor
+                | PainterTool::ConvertPoint
+        ) {
+            ws.last_pen_slot_tool = eff_tool;
+        } else if matches!(eff_tool, PainterTool::PathSelect | PainterTool::DirectSelect) {
+            ws.last_path_slot_tool = eff_tool;
         }
-    }
+        eff_tool
+    };
     if let Some(sub) = args.get("sub_mode").and_then(Value::as_str) {
         apply_tool_sub_mode(session, tool, sub)?;
-    } else if args.get("cycle").and_then(Value::as_bool) == Some(true) {
+    } else if cycle {
         cycle_tool_sub_mode(session, tool)?;
     }
 

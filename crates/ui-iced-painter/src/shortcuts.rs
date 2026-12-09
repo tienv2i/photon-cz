@@ -247,7 +247,7 @@ impl PainterApp {
                 return Task::none();
             }
             if cmd.id == "painter.layer.duplicate"
-                && self.snapshot.active_tool == PainterTool::PathSelect
+                && self.snapshot.active_tool == PainterTool::DirectSelect
                 && self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer)
             {
                 self.exec(
@@ -265,15 +265,16 @@ impl PainterApp {
         if self.snapshot.splash_open {
             return;
         }
-        let path_nodes_selected = self.snapshot.active_tool == PainterTool::PathSelect
-            && self.snapshot.canvas_control_scheme.path_delete_removes_nodes()
-            && (self.snapshot.selected_path_node.is_some()
-                || self
-                    .session
-                    .lock()
-                    .ok()
-                    .and_then(|g| g.slot::<PainterState>().ok().map(|ws| !ws.selected_path_nodes.is_empty()))
-                    .unwrap_or(false));
+        let path_nodes_selected =
+            matches!(self.snapshot.active_tool, PainterTool::PathSelect | PainterTool::DirectSelect)
+                && self.snapshot.canvas_control_scheme.path_delete_removes_nodes()
+                && (self.snapshot.selected_path_node.is_some()
+                    || self
+                        .session
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.slot::<PainterState>().ok().map(|ws| !ws.selected_path_nodes.is_empty()))
+                        .unwrap_or(false));
         if path_nodes_selected {
             self.exec("key.delete.path_node", CommandInvocation::new("painter.path.deleteNode", serde_json::json!({})));
         } else if !self.snapshot.pen_knots.is_empty() {
@@ -297,7 +298,7 @@ impl PainterApp {
         if self.close_toolbar_popover() {
             return;
         }
-        if self.snapshot.active_tool == PainterTool::PathSelect
+        if self.snapshot.active_tool == PainterTool::DirectSelect
             && self.snapshot.path_edit_mode != photon_cz_engine::painter::PathEditSubMode::Select
         {
             self.exec(
@@ -418,7 +419,7 @@ impl PainterApp {
         let step = if mods.shift() { 10.0 } else { (1.0 / zoom).floor().max(1.0) };
         let dx = ux * step;
         let dy = uy * step;
-        if self.snapshot.active_tool == PainterTool::PathSelect
+        if matches!(self.snapshot.active_tool, PainterTool::PathSelect | PainterTool::DirectSelect)
             && self.snapshot.canvas_control_scheme.path_arrow_nudges_nodes()
             && (self.snapshot.selected_path_node.is_some()
                 || self
@@ -606,10 +607,14 @@ pub(crate) fn shortcut_command_with_scheme(
         "o" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "dodge" }))),
         "i" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "eyedropper" }))),
         "p" if mods.shift() => {
-            Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "curvature_pen" })))
+            Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "pen", "cycle": true })))
         }
         "p" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "pen" }))),
         "t" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "type" }))),
+        "a" if mods.shift() => Some(CommandInvocation::new(
+            "painter.tool.select",
+            serde_json::json!({ "tool": "path_select", "cycle": true }),
+        )),
         "a" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "path_select" }))),
         "u" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "shape" }))),
         "h" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "hand" }))),
