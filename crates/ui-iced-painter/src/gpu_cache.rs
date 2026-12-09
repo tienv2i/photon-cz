@@ -469,9 +469,12 @@ pub(crate) fn sync_stroke_canvas_only(
     if let Some(ws) = ws_state
         && let Some(mv) = active_move
     {
-        if ws.move_show_transform && ws.active_tool == photon_cz_engine::PainterTool::Move {
-            snap.move_show_transform_box_uv =
-                mv.last_bounds.map(|bounds| photon_cz_engine::painter::move_ops::layer_bounds_uv(doc, bounds));
+        if ws.active_tool == photon_cz_engine::PainterTool::Move {
+            let box_uv = mv.last_bounds.map(|bounds| photon_cz_engine::painter::move_ops::layer_bounds_uv(doc, bounds));
+            snap.move_selection_box_uv = box_uv;
+            if ws.move_show_transform {
+                snap.move_show_transform_box_uv = box_uv;
+            }
         }
         for guide in &mut snap.guides {
             guide.snapped = ws.snap_enabled

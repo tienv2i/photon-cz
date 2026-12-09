@@ -421,7 +421,10 @@ impl PainterApp {
                 [(x0 as f32) / doc_w, (y0 as f32) / doc_h, (x1 as f32) / doc_w, (y1 as f32) / doc_h]
             })
             .or_else(|| {
-                self.snapshot.move_show_transform_box_uv.filter(|_| self.snapshot.move_transform_controls().is_none())
+                self.snapshot
+                    .move_selection_box_uv
+                    .or(self.snapshot.move_show_transform_box_uv)
+                    .filter(|_| self.snapshot.move_transform_controls().is_none())
             });
         let preview_line_uv = self.drag_box.filter(|b| b.tool == PainterTool::Gradient).map(|b| {
             (

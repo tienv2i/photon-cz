@@ -204,6 +204,7 @@ pub struct PainterSnapshot {
     pub krita_canvas_mode: bool,
     pub has_floating_selection: bool,
     pub move_auto_select: bool,
+    pub move_selection_box_uv: Option<[f32; 4]>,
     pub move_show_transform_box_uv: Option<[f32; 4]>,
     pub fit_zoom_hint: f32,
     pub guides: Vec<StageGuide>,
@@ -383,6 +384,7 @@ impl Default for PainterSnapshot {
             krita_canvas_mode: true,
             has_floating_selection: false,
             move_auto_select: true,
+            move_selection_box_uv: None,
             move_show_transform_box_uv: None,
             fit_zoom_hint: 1.0,
             guides: Vec::new(),
@@ -819,22 +821,20 @@ impl PainterSnapshot {
             } else {
                 (Vec::new(), Vec::new(), Vec::new())
             };
-        let move_show_transform_box_uv = if doc_visible
-            && ws.move_show_transform
-            && ws.active_tool == PainterTool::Move
-            && ws.active_transform.is_none()
-        {
-            docs.active_doc().and_then(|d| {
-                let is_raster = d.active_layer().is_some_and(|l| matches!(l.kind, LayerKind::Raster(_)));
-                if is_raster && let Some(sel_bounds) = d.selection.as_ref().and_then(|s| s.bounds()) {
-                    Some(photon_cz_engine::painter::move_ops::layer_bounds_uv(d, sel_bounds))
-                } else {
-                    photon_cz_engine::painter::move_ops::active_layer_bounds_uv(d)
-                }
-            })
-        } else {
-            None
-        };
+        let move_selection_box_uv =
+            if doc_visible && ws.active_tool == PainterTool::Move && ws.active_transform.is_none() {
+                docs.active_doc().and_then(|d| {
+                    let is_raster = d.active_layer().is_some_and(|l| matches!(l.kind, LayerKind::Raster(_)));
+                    if is_raster && let Some(sel_bounds) = d.selection.as_ref().and_then(|s| s.bounds()) {
+                        Some(photon_cz_engine::painter::move_ops::layer_bounds_uv(d, sel_bounds))
+                    } else {
+                        photon_cz_engine::painter::move_ops::active_layer_bounds_uv(d)
+                    }
+                })
+            } else {
+                None
+            };
+        let move_show_transform_box_uv = ws.move_show_transform.then_some(move_selection_box_uv).flatten();
         // Deferred outline/float drags only record the integer delta, so expose it as a
         // document-UV offset for the GPU marching ants (and keep guide snap flags live across
         // full refreshes).
@@ -995,6 +995,7 @@ impl PainterSnapshot {
             has_floating_selection: doc_visible
                 && ws.active_float.as_ref().is_some_and(|f| Some(f.doc_id) == docs.active_id),
             move_auto_select: ws.move_auto_select,
+            move_selection_box_uv,
             move_show_transform_box_uv,
             fit_zoom_hint: 1.0,
             guides,
