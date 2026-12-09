@@ -72,6 +72,42 @@ impl ShapeKind {
     }
 }
 
+/// Handle constraint mode for a [`VectorKnot`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeHandleMode {
+    /// Sharp corner with both handles collapsed onto the anchor.
+    #[default]
+    Sharp,
+    /// Cusp / broken corner: handles move independently without collinearity lock.
+    Cusp,
+    /// Smooth collinear tangent: opposite handles stay 180° aligned with independent lengths.
+    Smooth,
+    /// Symmetric tangent: opposite handles stay 180° aligned with equal lengths.
+    Symmetric,
+}
+
+impl NodeHandleMode {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Sharp => "sharp",
+            Self::Cusp => "cusp",
+            Self::Smooth => "smooth",
+            Self::Symmetric => "symmetric",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "sharp" | "corner" => Some(Self::Sharp),
+            "cusp" | "broken" => Some(Self::Cusp),
+            "smooth" | "collinear" => Some(Self::Smooth),
+            "symmetric" | "sym" => Some(Self::Symmetric),
+            _ => None,
+        }
+    }
+}
+
 /// Cubic Bézier anchor vertex in document pixel coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VectorKnot {
@@ -79,15 +115,28 @@ pub struct VectorKnot {
     pub in_ctrl: [f64; 2],
     pub out_ctrl: [f64; 2],
     pub smooth: bool,
+    #[serde(default)]
+    pub symmetric: bool,
 }
 
 impl VectorKnot {
     pub const fn corner(x: f64, y: f64) -> Self {
-        Self { anchor: [x, y], in_ctrl: [x, y], out_ctrl: [x, y], smooth: false }
+        Self { anchor: [x, y], in_ctrl: [x, y], out_ctrl: [x, y], smooth: false, symmetric: false }
     }
 
     pub const fn smooth_pt(anchor: [f64; 2], in_ctrl: [f64; 2], out_ctrl: [f64; 2]) -> Self {
-        Self { anchor, in_ctrl, out_ctrl, smooth: true }
+        Self { anchor, in_ctrl, out_ctrl, smooth: true, symmetric: false }
+    }
+
+    /// Infers the effective [`NodeHandleMode`] from handle geometry and constraint flags.
+    pub fn handle_mode(&self) -> NodeHandleMode {
+        if self.smooth {
+            if self.symmetric { NodeHandleMode::Symmetric } else { NodeHandleMode::Smooth }
+        } else {
+            let in_len = (self.in_ctrl[0] - self.anchor[0]).hypot(self.in_ctrl[1] - self.anchor[1]);
+            let out_len = (self.out_ctrl[0] - self.anchor[0]).hypot(self.out_ctrl[1] - self.anchor[1]);
+            if in_len > 1.0 || out_len > 1.0 { NodeHandleMode::Cusp } else { NodeHandleMode::Sharp }
+        }
     }
 
     pub fn translate(&mut self, dx: f64, dy: f64) {
@@ -423,6 +472,7 @@ impl VectorLayerData {
                                 (k.out_ctrl[1] - f64::from(bbox.y0)) * inv,
                             ],
                             smooth: k.smooth,
+                            symmetric: k.symmetric,
                         })
                         .collect(),
                     closed: sub.closed,
@@ -590,6 +640,7 @@ fn build_rounded_rect(x: f64, y: f64, w: f64, h: f64, r: f64, op: PathOp) -> Vec
         in_ctrl: inc,
         out_ctrl: out,
         smooth: false,
+        symmetric: false,
     };
     knots.push(arc_knot([x + r, y], [x + r - k, y], [x + r, y]));
     knots.push(arc_knot([x1 - r, y], [x1 - r, y], [x1 - r + k, y]));

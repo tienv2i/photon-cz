@@ -723,14 +723,26 @@ fn bez_path_to_subpaths(bez: &BezPath) -> Vec<VectorSubpath> {
                 if let Some(last) = cur.last_mut() {
                     last.out_ctrl = c1;
                 }
-                cur.push(VectorKnot { anchor: [p.x, p.y], in_ctrl: c2, out_ctrl: [p.x, p.y], smooth: false });
+                cur.push(VectorKnot {
+                    anchor: [p.x, p.y],
+                    in_ctrl: c2,
+                    out_ctrl: [p.x, p.y],
+                    smooth: false,
+                    symmetric: false,
+                });
                 cur_pt = p;
             }
             PathEl::CurveTo(c1, c2, p) => {
                 if let Some(last) = cur.last_mut() {
                     last.out_ctrl = [c1.x, c1.y];
                 }
-                cur.push(VectorKnot { anchor: [p.x, p.y], in_ctrl: [c2.x, c2.y], out_ctrl: [p.x, p.y], smooth: false });
+                cur.push(VectorKnot {
+                    anchor: [p.x, p.y],
+                    in_ctrl: [c2.x, c2.y],
+                    out_ctrl: [p.x, p.y],
+                    smooth: false,
+                    symmetric: false,
+                });
                 cur_pt = p;
             }
             PathEl::ClosePath => {
@@ -777,7 +789,13 @@ fn transform_subpath(sub: &VectorSubpath, xf: Affine) -> VectorSubpath {
             let a = xf * Point::new(k.anchor[0], k.anchor[1]);
             let ic = xf * Point::new(k.in_ctrl[0], k.in_ctrl[1]);
             let oc = xf * Point::new(k.out_ctrl[0], k.out_ctrl[1]);
-            VectorKnot { anchor: [a.x, a.y], in_ctrl: [ic.x, ic.y], out_ctrl: [oc.x, oc.y], smooth: k.smooth }
+            VectorKnot {
+                anchor: [a.x, a.y],
+                in_ctrl: [ic.x, ic.y],
+                out_ctrl: [oc.x, oc.y],
+                smooth: k.smooth,
+                symmetric: k.symmetric,
+            }
         })
         .collect();
     VectorSubpath { knots, closed: sub.closed, op: sub.op }

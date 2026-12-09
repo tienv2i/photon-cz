@@ -215,3 +215,145 @@ fn hit_test_prioritizes_selected_handle_over_anchor_and_segment() -> Result<()> 
     assert_eq!(hit.data.get("handle"), Some(&json!("out")));
     Ok(())
 }
+
+#[test]
+fn node_modes_sharp_cusp_smooth_symmetric_and_handle_drag_constraints() -> Result<()> {
+    let mut session = rect_session()?;
+    session.execute(CommandInvocation::new(
+        "painter.path.selectNode",
+        json!({ "subpath_idx": 0, "knot_idx": 0, "additive": false }),
+    ))?;
+
+    // 1. Symmetric: collinear + equal lengths.
+    session.execute(CommandInvocation::new("painter.path.setNodeMode", json!({ "mode": "symmetric" })))?;
+    let k_sym = vector_layer_knots(&session)?[0][0];
+    assert!(k_sym.smooth && k_sym.symmetric);
+    let in_len = (k_sym.in_ctrl[0] - k_sym.anchor[0]).hypot(k_sym.in_ctrl[1] - k_sym.anchor[1]);
+    let out_len = (k_sym.out_ctrl[0] - k_sym.anchor[0]).hypot(k_sym.out_ctrl[1] - k_sym.anchor[1]);
+    assert!((in_len - out_len).abs() < 1e-6 && out_len > 2.0);
+
+    // Dragging out_ctrl on a Symmetric node mirrors length onto in_ctrl.
+    session.execute(CommandInvocation::new(
+        "painter.path.moveNodeBegin",
+        json!({ "subpath_idx": 0, "knot_idx": 0, "handle": "out", "x": k_sym.out_ctrl[0], "y": k_sym.out_ctrl[1] }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.path.moveNodeEnd",
+        json!({ "x": k_sym.out_ctrl[0] + 20.0, "y": k_sym.out_ctrl[1] }),
+    ))?;
+    let k_drag = vector_layer_knots(&session)?[0][0];
+    let in_len2 = (k_drag.in_ctrl[0] - k_drag.anchor[0]).hypot(k_drag.in_ctrl[1] - k_drag.anchor[1]);
+    let out_len2 = (k_drag.out_ctrl[0] - k_drag.anchor[0]).hypot(k_drag.out_ctrl[1] - k_drag.anchor[1]);
+    assert!((in_len2 - out_len2).abs() < 1e-5, "symmetric drag must keep handle lengths equal");
+
+    // 2. Smooth (collinear, non-symmetric).
+    session.execute(CommandInvocation::new("painter.path.setNodeMode", json!({ "mode": "smooth" })))?;
+    let k_sm = vector_layer_knots(&session)?[0][0];
+    assert!(k_sm.smooth && !k_sm.symmetric);
+
+    // 3. Cusp (broken tangent): keeps handles but unlocks collinearity.
+    session.execute(CommandInvocation::new("painter.path.setNodeMode", json!({ "mode": "cusp" })))?;
+    let k_cusp = vector_layer_knots(&session)?[0][0];
+    assert!(!k_cusp.smooth && !k_cusp.symmetric);
+    assert!((k_cusp.out_ctrl[0] - k_cusp.anchor[0]).hypot(k_cusp.out_ctrl[1] - k_cusp.anchor[1]) > 2.0);
+
+    // 4. Sharp corner: collapses both handles onto anchor.
+    session.execute(CommandInvocation::new("painter.path.setNodeMode", json!({ "mode": "sharp" })))?;
+    let k_sharp = vector_layer_knots(&session)?[0][0];
+    assert!(!k_sharp.smooth && !k_sharp.symmetric);
+    assert_eq!(k_sharp.in_ctrl, k_sharp.anchor);
+    assert_eq!(k_sharp.out_ctrl, k_sharp.anchor);
+
+    session.undo()?;
+    assert_eq!(vector_layer_knots(&session)?[0][0], k_cusp);
+    Ok(())
+}
+
+#[test]
+fn path_topology_subdivide_cut_break_join_and_reverse_work_with_undo() -> Result<()> {
+    let mut session = rect_session()?;
+    // Select nodes 0 and 1, then subdivide -> adds 1 midpoint between them (4 -> 5 knots).
+    session.execute(CommandInvocation::new(
+        "painter.path.selectNode",
+        json!({ "subpath_idx": 0, "knot_idx": 0, "additive": false }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.path.selectNode",
+        json!({ "subpath_idx": 0, "knot_idx": 1, "additive": true }),
+    ))?;
+    let sub = session.execute(CommandInvocation::new("painter.path.subdivide", json!({})))?;
+    assert_eq!(sub.data["inserted"], json!(1));
+    assert_eq!(vector_layer_knots(&session)?[0].len(), 5);
+
+    // Cut at node 0 on closed subpath -> opens subpath (5 -> 6 knots, closed = false).
+    session.execute(CommandInvocation::new(
+        "painter.path.selectNode",
+        json!({ "subpath_idx": 0, "knot_idx": 0, "additive": false }),
+    ))?;
+    let cut = session.execute(CommandInvocation::new("painter.path.cutAtNode", json!({})))?;
+    assert_eq!(cut.data["cut"], json!(true));
+    assert_eq!(vector_layer_knots(&session)?[0].len(), 6);
+
+    // Cut at interior node 2 on open subpath -> splits into 2 open subpaths!
+    session.execute(CommandInvocation::new(
+        "painter.path.selectNode",
+        json!({ "subpath_idx": 0, "knot_idx": 2, "additive": false }),
+    ))?;
+    let cut2 = session.execute(CommandInvocation::new("painter.path.cutAtNode", json!({})))?;
+    assert_eq!(cut2.data["subpaths"], json!(2));
+    assert_eq!(vector_layer_knots(&session)?.len(), 2);
+
+    // Join the 2 open subpaths back into 1 continuous subpath!
+    session.execute(CommandInvocation::new(
+        "painter.path.selectNode",
+        json!({ "subpath_idx": 0, "knot_idx": 2, "additive": false }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.path.selectNode",
+        json!({ "subpath_idx": 1, "knot_idx": 0, "additive": true }),
+    ))?;
+    let joined = session.execute(CommandInvocation::new("painter.path.joinNodes", json!({})))?;
+    assert_eq!(joined.data["joined"], json!(true));
+    assert_eq!(vector_layer_knots(&session)?.len(), 1);
+
+    // Break segment between nodes 1 and 2 on open subpath -> splits into 2 subpaths without that segment.
+    session.execute(CommandInvocation::new(
+        "painter.path.selectNode",
+        json!({ "subpath_idx": 0, "knot_idx": 1, "additive": false }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.path.selectNode",
+        json!({ "subpath_idx": 0, "knot_idx": 2, "additive": true }),
+    ))?;
+    let brk = session.execute(CommandInvocation::new("painter.path.breakSegment", json!({})))?;
+    assert_eq!(brk.data["broken"], json!(true));
+    assert_eq!(vector_layer_knots(&session)?.len(), 2);
+
+    // Reverse subpath 0 swaps first & last anchor.
+    let first_before = vector_layer_knots(&session)?[0][0].anchor;
+    let last_before = vector_layer_knots(&session)?[0].last().map(|k| k.anchor);
+    session.execute(CommandInvocation::new(
+        "painter.path.selectNode",
+        json!({ "subpath_idx": 0, "knot_idx": 0, "additive": false }),
+    ))?;
+    let rev = session.execute(CommandInvocation::new("painter.path.reverse", json!({})))?;
+    assert_eq!(rev.data["reversed"], json!(1));
+    assert_eq!(Some(vector_layer_knots(&session)?[0][0].anchor), last_before);
+    assert_eq!(vector_layer_knots(&session)?[0].last().map(|k| k.anchor), Some(first_before));
+
+    session.undo()?;
+    assert_eq!(vector_layer_knots(&session)?[0][0].anchor, first_before);
+    Ok(())
+}
+
+fn vector_layer_knots(session: &Session) -> Result<Vec<Vec<crate::shapes::VectorKnot>>> {
+    let docs = session.slot::<crate::PainterDocumentSlot>()?;
+    let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+    let lid = doc.active_layer_id.ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no layer".into()))?;
+    let crate::LayerKind::Vector(ref data) =
+        doc.layer(lid).ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing layer".into()))?.kind
+    else {
+        return Err(photon_cz_engine_core::EngineError::Failed("not vector".into()));
+    };
+    Ok(data.path.subpaths.iter().map(|s| s.knots.clone()).collect())
+}

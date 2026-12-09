@@ -44,6 +44,7 @@ pub mod path_edit_handlers;
 pub mod path_multi_ops;
 #[cfg(test)]
 mod path_multi_ops_tests;
+pub mod path_topology_ops;
 pub mod pdf;
 #[cfg(test)]
 mod pen_curve_tests;
@@ -151,7 +152,7 @@ pub use retouch::{
 };
 pub use selection::{SelectOp, SelectionMask};
 pub use selection_wand::{SampleBuffer, magic_wand_mask, quick_select_mask};
-pub use shapes::{LiveShapeSpec, ShapeKind, ShapeStroke, VectorLayerData};
+pub use shapes::{LiveShapeSpec, NodeHandleMode, ShapeKind, ShapeStroke, VectorLayerData};
 pub use sidebar_ops::{
     ChannelMask, DEFAULT_SNAP_THRESHOLD_PX, Guide, SavedPath, snap_coord_to_guides, snap_point_to_guides,
 };

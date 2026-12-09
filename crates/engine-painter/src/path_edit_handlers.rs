@@ -135,6 +135,7 @@ fn apply_node_delta(knot: &mut VectorKnot, handle: PathHandleKind, dx: f64, dy: 
             let len = dx.hypot(dy);
             if len > 1e-4 {
                 knot.smooth = true;
+                knot.symmetric = true;
                 knot.out_ctrl = [knot.anchor[0] + dx, knot.anchor[1] + dy];
                 knot.in_ctrl = [knot.anchor[0] - dx, knot.anchor[1] - dy];
             }
@@ -144,13 +145,14 @@ fn apply_node_delta(knot: &mut VectorKnot, handle: PathHandleKind, dx: f64, dy: 
             knot.in_ctrl[1] += dy;
             if break_smooth {
                 knot.smooth = false;
+                knot.symmetric = false;
             } else if knot.smooth {
                 let vx = knot.anchor[0] - knot.in_ctrl[0];
                 let vy = knot.anchor[1] - knot.in_ctrl[1];
                 let vlen = vx.hypot(vy);
                 if vlen > 1e-4 {
                     let opp_len = (knot.out_ctrl[0] - knot.anchor[0]).hypot(knot.out_ctrl[1] - knot.anchor[1]);
-                    let target_len = if opp_len > 1e-4 { opp_len } else { vlen };
+                    let target_len = if knot.symmetric || opp_len <= 1e-4 { vlen } else { opp_len };
                     knot.out_ctrl = [knot.anchor[0] + vx / vlen * target_len, knot.anchor[1] + vy / vlen * target_len];
                 }
             }
@@ -160,13 +162,14 @@ fn apply_node_delta(knot: &mut VectorKnot, handle: PathHandleKind, dx: f64, dy: 
             knot.out_ctrl[1] += dy;
             if break_smooth {
                 knot.smooth = false;
+                knot.symmetric = false;
             } else if knot.smooth {
                 let vx = knot.anchor[0] - knot.out_ctrl[0];
                 let vy = knot.anchor[1] - knot.out_ctrl[1];
                 let vlen = vx.hypot(vy);
                 if vlen > 1e-4 {
                     let opp_len = (knot.in_ctrl[0] - knot.anchor[0]).hypot(knot.in_ctrl[1] - knot.anchor[1]);
-                    let target_len = if opp_len > 1e-4 { opp_len } else { vlen };
+                    let target_len = if knot.symmetric || opp_len <= 1e-4 { vlen } else { opp_len };
                     knot.in_ctrl = [knot.anchor[0] + vx / vlen * target_len, knot.anchor[1] + vy / vlen * target_len];
                 }
             }

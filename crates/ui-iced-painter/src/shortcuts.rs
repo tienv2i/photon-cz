@@ -246,6 +246,16 @@ impl PainterApp {
                 self.exec_brush_resize("shortcut", cmd);
                 return Task::none();
             }
+            if cmd.id == "painter.layer.duplicate"
+                && self.snapshot.active_tool == PainterTool::PathSelect
+                && self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer)
+            {
+                self.exec(
+                    "shortcut.path_join",
+                    CommandInvocation::new("painter.path.joinNodes", serde_json::json!({})),
+                );
+                return Task::none();
+            }
             self.exec("shortcut", cmd);
         }
         Task::none()
