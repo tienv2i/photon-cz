@@ -2,7 +2,7 @@ use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
 use serde_json::json;
 
 use super::{cmd, cmd_schema, has_active_doc};
-use crate::{handlers, paint_handlers, transform_handlers};
+use crate::{gradient_handlers, gradient_presets, handlers, paint_handlers, transform_handlers};
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
@@ -219,20 +219,93 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             paint_handlers::handle_brushes_reset,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.gradient.set",
             "Set Gradient Options",
-            "Update gradient kind, preset, reverse, or opacity",
+            "Update gradient kind, mode, preset, stops, alpha stops, reverse, opacity, dither, transparency, method, or blend mode",
+            json!({
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["linear", "radial", "angle", "reflected", "diamond"] },
+                    "mode": { "type": "string", "enum": ["gradient", "classic"] },
+                    "preset": { "type": "string" },
+                    "reverse": { "type": "boolean" },
+                    "opacity": { "type": "number", "minimum": 1.0, "maximum": 100.0 },
+                    "dither": { "type": "boolean" },
+                    "transparency": { "type": "boolean" },
+                    "method": { "type": "string", "enum": ["perceptual", "linear", "classic"] },
+                    "blend_mode": { "type": "string", "enum": ["normal", "multiply", "screen", "overlay", "darken", "lighten", "soft_light", "behind", "clear"] },
+                    "stops": { "type": "array" },
+                    "alpha_stops": { "type": "array" }
+                }
+            }),
             always_enabled,
-            paint_handlers::handle_gradient_set,
+            gradient_handlers::handle_gradient_set,
+            false,
+        ),
+        cmd_schema(
+            "painter.gradient.preset.select",
+            "Select Gradient Preset",
+            "Apply a built-in or custom gradient preset to active gradient stops",
+            json!({
+                "type": "object",
+                "required": ["id"],
+                "properties": { "id": { "type": "string" } }
+            }),
+            always_enabled,
+            gradient_presets::handle_gradient_preset_select,
+            false,
+        ),
+        cmd_schema(
+            "painter.gradient.preset.save",
+            "Save Gradient Preset",
+            "Save current gradient stops as a custom preset",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "category": { "type": "string", "enum": ["basics", "sky", "warm", "neon", "monochrome", "custom"] }
+                }
+            }),
+            always_enabled,
+            gradient_presets::handle_gradient_preset_save,
+            false,
+        ),
+        cmd_schema(
+            "painter.gradient.preset.delete",
+            "Delete Gradient Preset",
+            "Delete a custom gradient preset",
+            json!({
+                "type": "object",
+                "required": ["id"],
+                "properties": { "id": { "type": "string" } }
+            }),
+            always_enabled,
+            gradient_presets::handle_gradient_preset_delete,
+            false,
+        ),
+        cmd_schema(
+            "painter.gradient.preset.rename",
+            "Rename Gradient Preset",
+            "Rename a custom gradient preset",
+            json!({
+                "type": "object",
+                "required": ["id", "name"],
+                "properties": {
+                    "id": { "type": "string" },
+                    "name": { "type": "string" }
+                }
+            }),
+            always_enabled,
+            gradient_presets::handle_gradient_preset_rename,
             false,
         ),
         cmd(
             "painter.tool.gradient",
             "Gradient Fill",
-            "Apply a linear, radial, angle, reflected, or diamond gradient on active raster layer",
+            "Apply a multi-stop linear, radial, angle, reflected, or diamond gradient on active raster layer or mask",
             has_active_doc,
-            paint_handlers::handle_tool_gradient,
+            gradient_handlers::handle_tool_gradient,
             true,
         ),
         cmd_schema(

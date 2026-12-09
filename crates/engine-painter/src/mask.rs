@@ -10,9 +10,10 @@ use std::sync::Arc;
 use photon_cz_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
+use crate::color::composite_pixel;
 use crate::geom::{PixelRect, PixelSize};
-use crate::gradient::{GradientKind, GradientParams};
-use crate::paint::{ActiveStrokeSession, BrushParams, StrokePoint};
+use crate::gradient::{GradientAxis, GradientParams, sample_gradient_stops, triangular_dither_offset};
+use crate::paint::{ActiveStrokeSession, BrushBlendMode, BrushParams, StrokePoint};
 use crate::quick_mask::luma01;
 use crate::selection::SelectionMask;
 use crate::surface::{TILE_SIZE, TiledSurface};
@@ -328,7 +329,7 @@ impl LayerMask {
         clipped
     }
 
-    /// Applies a grayscale linear/radial/reflected/angle/diamond gradient directly into the mask.
+    /// Applies a multi-stop grayscale linear/radial/reflected/angle/diamond gradient directly into the mask.
     pub fn apply_gradient(
         &mut self,
         size: PixelSize,
@@ -336,48 +337,54 @@ impl LayerMask {
         selection: Option<&SelectionMask>,
     ) -> PixelRect {
         let op = params.opacity.clamp(0.0, 1.0);
+        let Some(axis) = GradientAxis::from_endpoints(params.x0, params.y0, params.x1, params.y1) else {
+            return PixelRect::EMPTY;
+        };
         if op <= 0.0 || size.width == 0 || size.height == 0 {
             return PixelRect::EMPTY;
         }
-        let c0 = luma01(params.start) * 255.0;
-        let c1 = luma01(params.end) * 255.0;
-        let dx = params.x1 - params.x0;
-        let dy = params.y1 - params.y0;
-        let len_sq = (dx * dx + dy * dy).max(1e-6);
-        let len = len_sq.sqrt();
+        let mask_blend = match params.blend_mode {
+            BrushBlendMode::Behind | BrushBlendMode::Clear => BrushBlendMode::Normal,
+            other => other,
+        }
+        .to_layer_blend();
 
         let bounds = selection.and_then(SelectionMask::bounds).unwrap_or_else(|| PixelRect::from_size(size));
         let clipped = bounds.intersect(&PixelRect::from_size(size));
         for wy in clipped.y0..clipped.y1 {
+            let fy = f64::from(wy) + 0.5;
             for wx in clipped.x0..clipped.x1 {
                 let sel_f = selection.map_or(1.0, |m| m.coverage_at(wx, wy));
                 if sel_f <= 0.0 {
                     continue;
                 }
-                let px = wx as f64 + 0.5 - params.x0;
-                let py = wy as f64 + 0.5 - params.y0;
-                let mut t = match params.kind {
-                    GradientKind::Linear => ((px * dx + py * dy) / len_sq).clamp(0.0, 1.0) as f32,
-                    GradientKind::Radial => ((px * px + py * py).sqrt() / len).clamp(0.0, 1.0) as f32,
-                    GradientKind::Reflected => ((px * dx + py * dy).abs() / len_sq).clamp(0.0, 1.0) as f32,
-                    GradientKind::Angle => {
-                        let base = dy.atan2(dx);
-                        let a = (py.atan2(px) - base).rem_euclid(std::f64::consts::TAU);
-                        (a / std::f64::consts::TAU) as f32
-                    }
-                    GradientKind::Diamond => {
-                        let ux = (px * dx + py * dy).abs() / len_sq;
-                        let uy = (-px * dy + py * dx).abs() / len_sq;
-                        (ux + uy).clamp(0.0, 1.0) as f32
-                    }
-                };
-                if params.reverse {
-                    t = 1.0 - t;
+                let fx = f64::from(wx) + 0.5;
+                let t = params.eval_t(fx, fy, &axis);
+                let sample = sample_gradient_stops(
+                    &params.stops,
+                    &params.alpha_stops,
+                    params.fg,
+                    params.bg,
+                    t,
+                    params.method,
+                    params.transparency,
+                );
+                let src_a = (sample[3] * op * sel_f).clamp(0.0, 1.0);
+                if src_a <= 1e-5 {
+                    continue;
                 }
-                let target = c0 + (c1 - c0) * t;
-                let a = op * sel_f;
-                let cur = f32::from(self.raw_byte_at(wx, wy));
-                let next = (cur + (target - cur) * a).round().clamp(0.0, 255.0) as u8;
+                let dither = if params.dither { triangular_dither_offset(wx, wy) / 255.0 } else { 0.0 };
+                let luma = (0.2126 * sample[0] + 0.7152 * sample[1] + 0.0722 * sample[2] + dither).clamp(0.0, 1.0);
+                let cur = f32::from(self.raw_byte_at(wx, wy)) / 255.0;
+                let blended = composite_pixel(
+                    mask_blend,
+                    [cur, cur, cur, 1.0],
+                    [luma, luma, luma, src_a],
+                    1.0,
+                    wx as u32,
+                    wy as u32,
+                );
+                let next = (blended[0] * 255.0).round().clamp(0.0, 255.0) as u8;
                 self.write_raw_byte(wx, wy, next);
             }
         }

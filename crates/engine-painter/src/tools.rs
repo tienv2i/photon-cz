@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::doc::LayerKind;
 use crate::float_selection::{ActiveSelectionMove, FloatingSelection};
 use crate::geom::PixelRect;
-use crate::gradient::{GradientKind, GradientPreset};
+use crate::gradient::{AlphaStop, GradientKind, GradientMethod, GradientPreset, GradientStop, GradientToolMode};
+use crate::gradient_presets::{GradientPresetDef, default_gradient_presets};
 use crate::inline_text::ActiveInlineTextSession;
 use crate::mask::{ActiveLayerMaskStroke, LayerMask};
 use crate::paint::{ActiveStrokeSession, BrushBlendMode, BrushTipShape};
@@ -1095,11 +1096,29 @@ pub struct PainterState {
     #[serde(default)]
     pub gradient_kind: GradientKind,
     #[serde(default)]
+    pub gradient_mode: GradientToolMode,
+    #[serde(default)]
     pub gradient_preset: GradientPreset,
+    #[serde(default = "default_gradient_stops")]
+    pub gradient_stops: Vec<GradientStop>,
+    #[serde(default = "default_gradient_alpha_stops")]
+    pub gradient_alpha_stops: Vec<AlphaStop>,
     #[serde(default)]
     pub gradient_reverse: bool,
     #[serde(default = "default_gradient_opacity")]
     pub gradient_opacity: f32,
+    #[serde(default = "default_true")]
+    pub gradient_dither: bool,
+    #[serde(default = "default_true")]
+    pub gradient_transparency: bool,
+    #[serde(default)]
+    pub gradient_method: GradientMethod,
+    #[serde(default)]
+    pub gradient_blend_mode: BrushBlendMode,
+    #[serde(default = "default_gradient_presets")]
+    pub gradient_presets: Vec<GradientPresetDef>,
+    #[serde(default)]
+    pub active_gradient_preset_id: Option<String>,
     #[serde(default = "default_quick_select_tolerance")]
     pub quick_select_tolerance: u8,
     #[serde(default = "default_true")]
@@ -1190,6 +1209,14 @@ const fn default_type_line_height() -> f32 {
 
 const fn default_gradient_opacity() -> f32 {
     100.0
+}
+
+fn default_gradient_stops() -> Vec<GradientStop> {
+    vec![GradientStop::fg(0.0), GradientStop::bg(1.0)]
+}
+
+fn default_gradient_alpha_stops() -> Vec<AlphaStop> {
+    vec![AlphaStop::new(0.0, 1.0), AlphaStop::new(1.0, 1.0)]
 }
 
 const fn default_quick_select_tolerance() -> u8 {
@@ -1332,9 +1359,18 @@ impl Default for PainterState {
             brush_presets: default_brush_presets(),
             active_brush_preset_id: Some("hard_round".to_string()),
             gradient_kind: GradientKind::Linear,
+            gradient_mode: GradientToolMode::Classic,
             gradient_preset: GradientPreset::FgToBg,
+            gradient_stops: default_gradient_stops(),
+            gradient_alpha_stops: default_gradient_alpha_stops(),
             gradient_reverse: false,
             gradient_opacity: default_gradient_opacity(),
+            gradient_dither: true,
+            gradient_transparency: true,
+            gradient_method: GradientMethod::Perceptual,
+            gradient_blend_mode: BrushBlendMode::Normal,
+            gradient_presets: default_gradient_presets(),
+            active_gradient_preset_id: Some("fg_bg".to_string()),
             quick_select_tolerance: default_quick_select_tolerance(),
             quick_select_contiguous: true,
             selection_anti_alias: true,

@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 
 use crate::doc::PainterDocumentSlot;
 use crate::geom::PixelRect;
-use crate::gradient::{GradientKind, GradientParams, GradientPreset, apply_gradient_surface};
 use crate::paint::{
     ActiveStrokeSession, BrushBlendMode, BrushParams, BrushTipShape, DEFAULT_BRUSH_SEED, FillConfig, StrokePoint,
     eyedrop_document_pixel, flood_fill_surface,
@@ -756,94 +755,6 @@ pub fn handle_symmetry_set(session: &mut Session, args: &Value) -> Result<Value>
         "segments": segments,
         "center": center,
     }))
-}
-
-pub fn handle_gradient_set(session: &mut Session, args: &Value) -> Result<Value> {
-    let ws = session.slot_mut::<PainterState>()?;
-    if let Some(raw_kind) = args.get("kind").and_then(Value::as_str) {
-        ws.gradient_kind = GradientKind::from_id(raw_kind)
-            .ok_or_else(|| invalid("painter.gradient.set", format!("unknown gradient kind `{raw_kind}`")))?;
-    }
-    if let Some(raw_preset) = args.get("preset").and_then(Value::as_str) {
-        ws.gradient_preset = GradientPreset::from_id(raw_preset)
-            .ok_or_else(|| invalid("painter.gradient.set", format!("unknown gradient preset `{raw_preset}`")))?;
-    }
-    if let Some(rev) = args.get("reverse").and_then(Value::as_bool) {
-        ws.gradient_reverse = rev;
-    }
-    if let Some(op) = args.get("opacity").and_then(Value::as_f64) {
-        ws.gradient_opacity = (op as f32).clamp(1.0, 100.0);
-    }
-    Ok(json!({
-        "kind": ws.gradient_kind.id(),
-        "preset": ws.gradient_preset.id(),
-        "reverse": ws.gradient_reverse,
-        "opacity": ws.gradient_opacity,
-    }))
-}
-
-pub fn handle_tool_gradient(session: &mut Session, args: &Value) -> Result<Value> {
-    let x0 = args.get("x0").and_then(Value::as_f64).ok_or_else(|| invalid("painter.tool.gradient", "missing `x0`"))?;
-    let y0 = args.get("y0").and_then(Value::as_f64).ok_or_else(|| invalid("painter.tool.gradient", "missing `y0`"))?;
-    let x1 = args.get("x1").and_then(Value::as_f64).ok_or_else(|| invalid("painter.tool.gradient", "missing `x1`"))?;
-    let y1 = args.get("y1").and_then(Value::as_f64).ok_or_else(|| invalid("painter.tool.gradient", "missing `y1`"))?;
-
-    let (doc_id, layer_id) = active_doc_and_layer(session)?;
-    let (kind, mut start, mut end, reverse, opacity) = {
-        let ws = session.slot::<PainterState>()?;
-        let kind = args.get("kind").and_then(Value::as_str).and_then(GradientKind::from_id).unwrap_or(ws.gradient_kind);
-        let preset =
-            args.get("preset").and_then(Value::as_str).and_then(GradientPreset::from_id).unwrap_or(ws.gradient_preset);
-        let (def_s, def_e) = preset.endpoints(ws.fg_color, ws.bg_color);
-        let start = args.get("start_color").and_then(parse_rgba).unwrap_or(def_s);
-        let end = args.get("end_color").and_then(parse_rgba).unwrap_or(def_e);
-        let reverse = args.get("reverse").and_then(Value::as_bool).unwrap_or(ws.gradient_reverse);
-        let opacity = args
-            .get("opacity")
-            .and_then(Value::as_f64)
-            .map_or(ws.gradient_opacity / 100.0, |v| (v as f32 / 100.0).clamp(0.01, 1.0));
-        (kind, start, end, reverse, opacity)
-    };
-    if let Some(mode) = session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.color_mode) {
-        start = crate::color_mode_ops::constrain_rgba_for_mode(start, mode);
-        end = crate::color_mode_ops::constrain_rgba_for_mode(end, mode);
-    }
-
-    let (dirty, revision) = {
-        let docs = session.slot_mut::<PainterDocumentSlot>()?;
-        let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-        let doc_size = doc.size;
-        let mask = doc.selection.clone();
-        let lock_alpha = doc.layer(layer_id).is_some_and(|l| l.lock_alpha);
-        let channel_mask = doc.channel_write_mask();
-        let grad_params =
-            GradientParams { x0, y0, x1, y1, kind, start, end, reverse, opacity, lock_alpha, channel_mask };
-        let rect = if let Some(ch) = doc.active_alpha_channel_mut() {
-            ch.surface.apply_gradient(doc_size, &grad_params, mask.as_ref())
-        } else if doc.is_editing_mask() {
-            let layer =
-                doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed(format!("layer {layer_id} not found")))?;
-            if layer.locked {
-                return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
-            }
-            let lmask = layer
-                .mask
-                .as_mut()
-                .ok_or_else(|| EngineError::Failed(format!("layer `{}` has no layer mask", layer.name)))?;
-            lmask.apply_gradient(doc_size, &grad_params, mask.as_ref())
-        } else {
-            let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
-            apply_gradient_surface(surf, doc_size, mask.as_ref(), grad_params)
-        };
-        if !rect.is_empty() {
-            doc.touch();
-        }
-        (rect, doc.revision)
-    };
-
-    let ws = session.slot_mut::<PainterState>()?;
-    record_dirty(ws, doc_id, revision, dirty);
-    Ok(json!({ "layer_id": layer_id, "kind": kind.id(), "dirty": dirty_json(dirty) }))
 }
 
 pub fn handle_brushes_select(session: &mut Session, args: &Value) -> Result<Value> {
