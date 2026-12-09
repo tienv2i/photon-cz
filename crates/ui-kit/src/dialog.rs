@@ -153,6 +153,7 @@ pub struct DialogViewModel {
     pub active_tab: Option<String>,
     pub fields: Vec<DialogFieldModel>,
     pub error: Option<String>,
+    pub progress: Option<(u8, String)>,
     pub show_live_preview: bool,
     pub live_preview: bool,
     pub live_preview_label: String,
@@ -219,6 +220,7 @@ impl DialogViewModel {
             .collect();
 
         let error = dialog.error.as_ref().map(|e| format!("{}: {e}", ui.tr("ui.error.prefix")));
+        let progress = dialog.progress.as_ref().map(|p| (p.percent.min(100), ui.tr(&p.label_key)));
         let mut left_buttons = Vec::new();
         let mut right_buttons = Vec::new();
         for b in &dialog.buttons {
@@ -241,6 +243,7 @@ impl DialogViewModel {
             active_tab,
             fields,
             error,
+            progress,
             show_live_preview: dialog.show_live_preview,
             live_preview: dialog.live_preview,
             live_preview_label: ui.tr("ui.button.live_preview"),

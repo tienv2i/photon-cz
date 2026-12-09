@@ -26,12 +26,14 @@ pub(crate) struct QuickRefineOptions {
 }
 
 /// Refines a binary/soft subject mask using PhotoCraft's guided edge matting pass.
+/// Returns `None` if cooperatively cancelled.
 pub(crate) fn refine_subject_mask(
     base: &SelectionMask,
     size: PixelSize,
     read: &dyn Fn(i32, i32) -> [u8; 4],
     opts: QuickRefineOptions,
-) -> SelectionMask {
+    cancelled: &dyn Fn() -> bool,
+) -> Option<SelectionMask> {
     let params = refine::RefineParams {
         radius: opts.radius,
         smart_radius: opts.smart_radius,
@@ -42,5 +44,8 @@ pub(crate) fn refine_subject_mask(
         ..refine::RefineParams::default()
     };
     let edge = edge_brush::EdgeBrush::default();
-    refine::refine(base, &edge, size, read, &params, &|| false).unwrap_or_else(|| base.clone())
+    if cancelled() {
+        return None;
+    }
+    Some(refine::refine(base, &edge, size, read, &params, cancelled).unwrap_or_else(|| base.clone()))
 }

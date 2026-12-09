@@ -348,6 +348,7 @@ impl PainterApp {
             window::close_requests().map(PainterMsg::WindowCloseRequested),
             if self.snapshot.color_range_active
                 || self.snapshot.refine_controls.is_some()
+                || self.snapshot.ui_dialog.as_ref().is_some_and(|d| d.progress.is_some())
                 || (self.object_tool_active() && self.snapshot.object_finder)
                 || (self.window_focused
                     && self.snapshot.show_selection_edges
@@ -843,7 +844,25 @@ impl PainterApp {
         if self.snapshot.refine_controls.is_some() {
             self.poll_refine_preview();
         }
+        self.poll_remove_bg_preview();
         self.tick_object_finder();
+    }
+
+    fn poll_remove_bg_preview(&mut self) {
+        let (applied, progress_changed) = self
+            .session
+            .lock()
+            .ok()
+            .map_or((false, false), |mut session| photon_cz_engine::painter::poll_remove_bg_preview(&mut session));
+        if progress_changed
+            && let Ok(guard) = self.session.lock()
+            && let Ok(ui) = guard.slot::<photon_cz_engine::UiState>()
+        {
+            self.snapshot.ui_dialog = photon_cz_ui_kit::DialogViewModel::from_active(ui);
+        }
+        if applied {
+            crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
+        }
     }
 
     fn poll_color_range_preview(&mut self) {

@@ -717,6 +717,8 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.remove_bg.title", "Remove Background", "Xóa nền"),
     ("painter.remove_bg.sample_all", "Sample All Layers", "Lấy mẫu mọi lớp"),
     ("painter.remove_bg.refine", "Refine Edges", "Tinh chỉnh viền"),
+    ("painter.remove_bg.finding", "Finding subject…", "Đang tìm chủ thể…"),
+    ("painter.remove_bg.refining", "Refining edges…", "Đang tinh chỉnh viền…"),
     ("painter.props.shadows", "Shadows", "Vùng tối"),
     ("painter.props.midtones", "Midtones", "Trung tính"),
     ("painter.props.highlights", "Highlights", "Vùng sáng"),

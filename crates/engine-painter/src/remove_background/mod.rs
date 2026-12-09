@@ -1,11 +1,15 @@
-//! Remove Background algorithm & interactive dialog (`L2`, zero GUI).
+//! Remove Background algorithm & non-blocking async dialog (`L2`, zero GUI).
 //!
 //! Ported from PhotoCraft `layer.removeBackground` (`cutout_cmds.rs`, v0.24.4):
 //! Select Subject (scoped to the layer's content bounds with opaque-object-on-transparency
 //! fallback) + guided edge refinement, applied non-destructively as a `LayerMask`.
 
+mod worker;
+
+use std::sync::Arc;
+
 use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec};
+use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, UiState};
 use serde_json::{Value, json};
 
 use crate::channels::ChannelTarget;
@@ -18,6 +22,9 @@ use crate::selection_matting::{QuickRefineOptions, refine_subject_mask};
 use crate::selection_segment::{Interrupt, Region, Sampler, select_subject_with};
 use crate::surface::TiledSurface;
 use crate::tools::PainterState;
+
+pub(crate) use worker::PreviewWorker;
+use worker::{RemoveBgJob, RemoveBgProgress};
 
 pub const DIALOG_KIND: &str = "painter.layer.removeBackground";
 
@@ -36,20 +43,19 @@ pub struct ActiveRemoveBgSession {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct RemoveBgParams {
-    sample_all_layers: bool,
-    refine: bool,
-    radius: f32,
-    smart_radius: bool,
-    smooth: f32,
-    feather: f32,
-    contrast: f32,
-    shift_edge: f32,
+pub(crate) struct RemoveBgParams {
+    pub(crate) sample_all_layers: bool,
+    pub(crate) refine: bool,
+    pub(crate) radius: f32,
+    pub(crate) smart_radius: bool,
+    pub(crate) smooth: f32,
+    pub(crate) feather: f32,
+    pub(crate) contrast: f32,
+    pub(crate) shift_edge: f32,
 }
 
 impl Default for RemoveBgParams {
     fn default() -> Self {
-        // PhotoCraft `REFINE` defaults: narrow smart radius + light smoothing/feather/contrast.
         Self {
             sample_all_layers: false,
             refine: true,
@@ -119,7 +125,6 @@ impl Sampler for LayerOrDocSampler<'_> {
     }
 }
 
-/// Validates that the target layer exists, is a raster layer, and is unlocked.
 fn validate_raster_layer(doc: &PainterDocument, layer_id: u64) -> Result<&TiledSurface> {
     let layer = doc.layer(layer_id).ok_or_else(|| EngineError::Failed("no active layer selected".into()))?;
     if layer.locked {
@@ -131,8 +136,6 @@ fn validate_raster_layer(doc: &PainterDocument, layer_id: u64) -> Result<&TiledS
     }
 }
 
-/// Search area: the layer's own content bounds within the canvas when `sample_all == false`
-/// (prevents a smaller placed photo from standing out as a whole rectangle against empty canvas).
 fn subject_area(surface: &TiledSurface, canvas: PixelRect, sample_all: bool) -> PixelRect {
     if sample_all {
         return canvas;
@@ -143,7 +146,6 @@ fn subject_area(surface: &TiledSurface, canvas: PixelRect, sample_all: bool) -> 
     }
 }
 
-/// Returns `true` when every pixel of `surface` inside `area` is fully opaque (`alpha == 255`).
 fn fills_opaque(surface: &TiledSurface, area: PixelRect) -> bool {
     if area.is_empty() {
         return false;
@@ -158,19 +160,26 @@ fn fills_opaque(surface: &TiledSurface, area: PixelRect) -> bool {
     true
 }
 
-/// Runs PhotoCraft's `find_subject`: Select Subject over `area`, falling back to full-canvas
-/// detection for a single opaque object filling its own bounds on a transparent layer.
-fn find_subject(doc: &PainterDocument, layer_id: u64, sample_all: bool) -> Result<Option<(SelectionMask, bool)>> {
+pub(crate) fn find_subject_cancellable(
+    doc: &PainterDocument,
+    layer_id: u64,
+    sample_all: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<(SelectionMask, bool)>> {
     let surface = validate_raster_layer(doc, layer_id)?;
     let canvas = PixelRect::from_size(doc.size);
     let area = subject_area(surface, canvas, sample_all);
     let sampler = LayerOrDocSampler { doc, layer_surface: Some(surface), sample_all };
-    if let Ok(Some(region)) = select_subject_with(&sampler, area, &Interrupt::NONE) {
+    let ctl = Interrupt { cancel: cancelled };
+    if let Ok(Some(region)) = select_subject_with(&sampler, area, &ctl) {
         return Ok(Some((region.to_mask(false), false)));
+    }
+    if cancelled() {
+        return Ok(None);
     }
     if area != canvas
         && fills_opaque(surface, area)
-        && let Ok(Some(found)) = select_subject_with(&sampler, canvas, &Interrupt::NONE)
+        && let Ok(Some(found)) = select_subject_with(&sampler, canvas, &ctl)
     {
         let found_mask = found.to_mask(false);
         let near = found.bbox.intersect(&area);
@@ -184,12 +193,13 @@ fn find_subject(doc: &PainterDocument, layer_id: u64, sample_all: bool) -> Resul
     Ok(None)
 }
 
-fn refine_if_needed(
+pub(crate) fn refine_if_needed_cancellable(
     doc: &PainterDocument,
     layer_id: u64,
     base: &SelectionMask,
     exact: bool,
     params: RemoveBgParams,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<SelectionMask> {
     if !params.refine || exact {
         return Ok(base.clone());
@@ -197,7 +207,7 @@ fn refine_if_needed(
     let surface = validate_raster_layer(doc, layer_id)?;
     let sampler = LayerOrDocSampler { doc, layer_surface: Some(surface), sample_all: params.sample_all_layers };
     let read = |x: i32, y: i32| sampler.read_rgba8(x, y);
-    Ok(refine_subject_mask(
+    refine_subject_mask(
         base,
         doc.size,
         &read,
@@ -209,7 +219,9 @@ fn refine_if_needed(
             contrast: params.contrast,
             shift_edge: params.shift_edge,
         },
-    ))
+        cancelled,
+    )
+    .ok_or_else(|| EngineError::Failed("cancelled".into()))
 }
 
 fn doc_by_id(slot: &PainterDocumentSlot, id: u64) -> Option<&PainterDocument> {
@@ -220,7 +232,21 @@ fn doc_by_id_mut(slot: &mut PainterDocumentSlot, id: u64) -> Option<&mut Painter
     slot.documents.iter_mut().find(|d| d.id == id)
 }
 
+fn set_dialog_progress(session: &mut Session, progress: Option<photon_cz_engine_ui::DialogProgress>) {
+    if let Ok(ui) = session.slot_mut::<UiState>()
+        && let Some(dlg) = ui.dialogs.iter_mut().rev().find(|d| d.kind == DIALOG_KIND)
+        && dlg.progress != progress
+    {
+        dlg.progress = progress;
+        ui.bump_revision();
+    }
+}
+
 fn restore_active_session(session: &mut Session, clear_state: bool) {
+    if let Ok(worker) = session.slot_mut::<PreviewWorker>() {
+        worker.cancel();
+    }
+    set_dialog_progress(session, None);
     let active = {
         let Ok(ws) = session.slot_mut::<PainterState>() else { return };
         if clear_state { ws.active_remove_bg.take() } else { ws.active_remove_bg.clone() }
@@ -281,7 +307,7 @@ fn field_spec(key: &str, label_key: &str, kind: DialogFieldKind) -> DialogFieldS
     DialogFieldSpec { key: key.into(), label: String::new(), label_key: Some(label_key.into()), kind, disabled: false }
 }
 
-/// Opens the Remove Background modal dialog with live preview.
+/// Opens the Remove Background modal dialog and starts an async background preview job.
 pub fn handle_dialog_open(session: &mut Session, _args: &Value) -> Result<Value> {
     restore_active_session(session, true);
     let active_session = {
@@ -331,7 +357,6 @@ pub fn handle_dialog_open(session: &mut Session, _args: &Value) -> Result<Value>
             DialogFieldKind::Number { min: -100.0, max: 100.0, step: 1.0 },
         ),
     ];
-    let _ = handle_preview(session, &fields);
     session.execute(CommandInvocation::new(
         "ui.dialog.open",
         json!({
@@ -343,15 +368,16 @@ pub fn handle_dialog_open(session: &mut Session, _args: &Value) -> Result<Value>
             "cancel_command": "painter.layer.removeBackground.cancel",
             "show_live_preview": true,
             "live_preview": true,
-            "fields": fields,
+            "fields": fields.clone(),
             "field_specs": specs,
             "buttons": dialog_buttons(),
         }),
     ))?;
+    let _ = handle_preview(session, &fields);
     Ok(json!({ "opened": DIALOG_KIND }))
 }
 
-/// Live preview handler: updates the active layer mask without creating an Undo entry.
+/// Submits a non-blocking async Remove Background preview job on the worker thread.
 pub fn handle_preview(session: &mut Session, args: &Value) -> Result<Value> {
     if args.get("live_preview").and_then(Value::as_bool) == Some(false) {
         restore_active_session(session, false);
@@ -361,40 +387,70 @@ pub fn handle_preview(session: &mut Session, args: &Value) -> Result<Value> {
         return Ok(json!({ "preview": false }));
     };
     let params = RemoveBgParams::from_value(args);
-    let subject = match &st.subject_cache {
-        Some((cached_all, found)) if *cached_all == params.sample_all_layers => found.clone(),
-        _ => {
-            let found = {
-                let slot = session.slot::<PainterDocumentSlot>()?;
-                let doc = doc_by_id(slot, st.doc_id).ok_or_else(|| EngineError::Failed("no active document".into()))?;
-                find_subject(doc, st.layer_id, params.sample_all_layers)?
-            };
-            if let Some(active) = session.slot_mut::<PainterState>()?.active_remove_bg.as_mut() {
-                active.subject_cache = Some((params.sample_all_layers, found.clone()));
-            }
-            found
-        }
+    let cached_subject = match &st.subject_cache {
+        Some((cached_all, Some(pair))) if *cached_all == params.sample_all_layers => Some(pair.clone()),
+        _ => None,
     };
-    let Some((base, exact)) = subject else {
-        restore_active_session(session, false);
-        return Ok(json!({ "preview": true, "found": false }));
-    };
-    let refined = {
+    let doc_clone = {
         let slot = session.slot::<PainterDocumentSlot>()?;
         let doc = doc_by_id(slot, st.doc_id).ok_or_else(|| EngineError::Failed("no active document".into()))?;
-        refine_if_needed(doc, st.layer_id, &base, exact, params)?
+        doc.clone()
     };
-    let mask = LayerMask::from_selection(&refined);
-    if let Some(doc) = doc_by_id_mut(session.slot_mut::<PainterDocumentSlot>()?, st.doc_id) {
-        if let Some(layer) = doc.layer_mut(st.layer_id) {
-            layer.mask = Some(mask);
-        }
-        doc.touch();
-    }
-    Ok(json!({ "preview": true, "found": true }))
+    let progress = {
+        let worker = session.slot_mut::<PreviewWorker>()?;
+        let _ = worker.submit(RemoveBgJob {
+            doc: doc_clone,
+            doc_id: st.doc_id,
+            layer_id: st.layer_id,
+            params,
+            cached_subject,
+            progress: Arc::new(RemoveBgProgress::default()),
+        });
+        worker.progress()
+    };
+    set_dialog_progress(session, progress);
+    Ok(json!({ "preview": true, "queued": true }))
 }
 
-/// Cancels an open Remove Background dialog and restores the pre-dialog layer mask cleanly.
+/// Polls the background Remove Background worker, syncing dialog progress and applying finished masks.
+/// Returns `(mask_applied, progress_changed)`.
+pub fn poll_remove_bg_preview(session: &mut Session) -> (bool, bool) {
+    let completed = session.slot::<PreviewWorker>().ok().and_then(PreviewWorker::poll);
+    if let Some(res) = completed {
+        if let Ok(ws) = session.slot_mut::<PainterState>()
+            && let Some(active) = ws.active_remove_bg.as_mut()
+            && active.doc_id == res.doc_id
+            && active.layer_id == res.layer_id
+        {
+            active.subject_cache = Some((res.sample_all_layers, res.subject));
+        }
+        if let Some(refined) = res.refined {
+            let mask = LayerMask::from_selection(&refined);
+            if let Ok(slot) = session.slot_mut::<PainterDocumentSlot>()
+                && let Some(doc) = doc_by_id_mut(slot, res.doc_id)
+            {
+                if let Some(layer) = doc.layer_mut(res.layer_id) {
+                    layer.mask = Some(mask);
+                }
+                doc.touch();
+            }
+            set_dialog_progress(session, None);
+            return (true, true);
+        }
+        restore_active_session(session, false);
+        return (true, true);
+    }
+    let progress = session.slot::<PreviewWorker>().ok().and_then(PreviewWorker::progress);
+    let changed = session.slot::<UiState>().ok().is_some_and(|ui| {
+        ui.dialogs.iter().rev().find(|d| d.kind == DIALOG_KIND).is_some_and(|d| d.progress != progress)
+    });
+    if changed {
+        set_dialog_progress(session, progress);
+    }
+    (false, changed)
+}
+
+/// Cancels an open Remove Background dialog, aborts any in-flight worker job, and restores the mask.
 pub fn handle_cancel(session: &mut Session, _args: &Value) -> Result<Value> {
     restore_active_session(session, true);
     Ok(json!({ "cancelled": true }))
@@ -402,10 +458,13 @@ pub fn handle_cancel(session: &mut Session, _args: &Value) -> Result<Value> {
 
 /// Commits Remove Background as a single undoable step (works from both dialog OK and headless CLI/MCP).
 pub fn handle_apply(session: &mut Session, args: &Value) -> Result<Value> {
+    if let Ok(worker) = session.slot_mut::<PreviewWorker>() {
+        worker.cancel();
+    }
+    set_dialog_progress(session, None);
     let cached = session.slot_mut::<PainterState>()?.active_remove_bg.take();
     let params = RemoveBgParams::from_value(args);
     let (doc_id, layer_id, pre_subject) = if let Some(st) = cached {
-        // Restore original state before applying so Undo captures the pre-dialog mask cleanly.
         if let Some(doc) = doc_by_id_mut(session.slot_mut::<PainterDocumentSlot>()?, st.doc_id) {
             if let Some(layer) = doc.layer_mut(st.layer_id) {
                 layer.mask = st.orig_mask;
@@ -433,10 +492,10 @@ pub fn handle_apply(session: &mut Session, args: &Value) -> Result<Value> {
         let _ = validate_raster_layer(doc, layer_id)?;
         let (base, exact) = match pre_subject {
             Some(pair) => pair,
-            None => find_subject(doc, layer_id, params.sample_all_layers)?
+            None => find_subject_cancellable(doc, layer_id, params.sample_all_layers, &|| false)?
                 .ok_or_else(|| EngineError::Failed("no subject found".into()))?,
         };
-        let refined = refine_if_needed(doc, layer_id, &base, exact, params)?;
+        let refined = refine_if_needed_cancellable(doc, layer_id, &base, exact, params, &|| false)?;
         let bounds = refined.bounds().map_or([0, 0, 0, 0], |b| [b.x0, b.y0, b.width() as i32, b.height() as i32]);
         (refined, bounds)
     };
@@ -458,6 +517,8 @@ pub fn handle_apply(session: &mut Session, args: &Value) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use photon_cz_engine_core::registry::Install;
     use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
     use photon_cz_engine_ui::{Locale, UiState};
@@ -491,12 +552,24 @@ mod tests {
         Ok(lid)
     }
 
+    fn wait_for_preview(session: &mut Session) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            let (applied, _) = super::poll_remove_bg_preview(session);
+            if applied {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
     #[test]
-    fn remove_background_dialog_previews_cancels_confirms_and_undoes() -> Result<()> {
+    fn remove_background_async_dialog_previews_cancels_confirms_and_undoes() -> Result<()> {
         let mut session = test_session();
         let lid = paint_disc_scene(&mut session, 120, 96)?;
 
-        // Open dialog: previews mask live and exposes localized labels in En + Vi.
+        // Open dialog: returns immediately with progress and finishes asynchronously on worker.
         session.execute(CommandInvocation::new("painter.dialog.removeBackground", json!({})))?;
         {
             let ui = session.slot::<UiState>()?;
@@ -515,11 +588,16 @@ mod tests {
                     }
                 }
             }
+        }
+        assert!(wait_for_preview(&mut session), "async remove background preview must complete");
+        {
             let doc = session
                 .slot::<PainterDocumentSlot>()?
                 .active_doc()
                 .ok_or_else(|| EngineError::Failed("no doc".into()))?;
-            assert!(doc.layer(lid).and_then(|l| l.mask.as_ref()).is_some(), "live preview must attach mask");
+            assert!(doc.layer(lid).and_then(|l| l.mask.as_ref()).is_some(), "async preview must attach mask");
+            let ui = session.slot::<UiState>()?;
+            assert!(ui.dialogs.last().and_then(|d| d.progress.as_ref()).is_none(), "progress clears when ready");
         }
 
         // Cancel restores pre-dialog mask (None).
@@ -534,7 +612,9 @@ mod tests {
 
         // Re-open, tweak slider, and confirm -> subject revealed, background hidden, mask targeted.
         session.execute(CommandInvocation::new("painter.dialog.removeBackground", json!({})))?;
+        assert!(wait_for_preview(&mut session));
         session.execute(CommandInvocation::new("ui.dialog.setField", json!({ "field": "smooth", "value": 15.0 })))?;
+        assert!(wait_for_preview(&mut session));
         session.execute(CommandInvocation::new("ui.dialog.confirm", json!({})))?;
         {
             let doc = session

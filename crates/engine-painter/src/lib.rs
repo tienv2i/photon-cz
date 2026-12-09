@@ -58,6 +58,7 @@ pub mod preview_worker;
 pub mod psd;
 pub mod quick_mask;
 pub mod remove_background;
+pub use remove_background::poll_remove_bg_preview;
 pub mod retouch;
 pub mod retouch_handlers;
 #[cfg(test)]
@@ -209,6 +210,7 @@ pub fn register(install: &mut Install) {
     install.add_slot::<selection_segment::ObjectFinderCache>();
     install.add_slot::<selection_color_range::PreviewWorker>();
     install.add_slot::<selection_matting::PreviewWorker>();
+    install.add_slot::<remove_background::PreviewWorker>();
     install.add_slot::<RetouchState>();
     install.add_slot::<TileSpillStore>();
     install.add_table(("painter", commands::build_painter_commands));

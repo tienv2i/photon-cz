@@ -846,6 +846,40 @@ fn dialog_model_card<'a>(
             );
         }
     }
+    if let Some((pct, label)) = model.progress {
+        let filled = u16::from(pct.clamp(1, 100));
+        let empty = 100u16.saturating_sub(filled);
+        let mut track =
+            row![container(space::horizontal()).width(Length::FillPortion(filled)).height(Length::Fixed(4.0)).style(
+                move |_| container::Style {
+                    background: Some(tokens.accent.into()),
+                    border: Border { radius: tokens.raw.radius_sm.into(), ..Border::default() },
+                    ..container::Style::default()
+                },
+            ),]
+            .width(Length::Fill);
+        if empty > 0 {
+            track =
+                track.push(container(space::horizontal()).width(Length::FillPortion(empty)).height(Length::Fixed(4.0)));
+        }
+        let bar = container(track).width(Length::Fill).height(Length::Fixed(4.0)).style(move |_| container::Style {
+            background: Some(tokens.surface_alt.into()),
+            border: Border { radius: tokens.raw.radius_sm.into(), ..Border::default() },
+            ..container::Style::default()
+        });
+        body = body.push(
+            column![
+                row![
+                    text(label).size(metrics.label_font_size).color(tokens.text_muted),
+                    space::horizontal(),
+                    text(format!("{pct}%")).size(metrics.label_font_size).color(tokens.text_muted),
+                ]
+                .align_y(Alignment::Center),
+                bar,
+            ]
+            .spacing(4),
+        );
+    }
     if let Some(err) = model.error {
         body = body.push(text(err).size(metrics.label_font_size).color(tokens.danger));
     }

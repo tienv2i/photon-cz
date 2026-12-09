@@ -49,6 +49,53 @@
 
 ---
 
+## Wave 2.5: Complete Multi-Select Object / Layer + GPU-First Multi-Move Preview
+
+**Goal**: Complete multi-layer / multi-object selection across both Layers Panel and Canvas (`Move` tool), make all bulk layer commands respect `doc.move_layer_ids()`, and eliminate CPU stalls during multi-layer drags via GPU quad compositing.
+
+### Scope
+- **Selection Mechanics (`L2` + `L6`)**:
+  - `painter.layer.select` gains `mode: "replace" | "toggle" | "range"` (Ctrl+Click toggles layer in/out of `move_layer_selection`; Shift+Click selects contiguous visible range in Layers Panel).
+  - `painter.layer.pickAt` gains `toggle: bool` (Shift+Click on canvas toggles clicked layer/object in/out of selection without clearing existing selection).
+  - `painter.layer.selectRect` gains `add: bool` (Shift+Marquee drag adds intersecting layers into existing selection).
+- **Bulk Layer Commands (`L2`)**:
+  - `painter.layer.group` (`Ctrl+G`): defaults to all `doc.move_layer_ids()` when `ids` not explicitly supplied.
+  - `painter.layer.duplicate` (`Ctrl+J`): duplicates all selected layers in 1 atomic Undo step and selects the duplicates.
+  - `painter.layer.delete`: deletes all unlocked selected layers in 1 atomic Undo step.
+  - `painter.layer.setVisibility`, `painter.layer.setOpacity`, `painter.layer.setBlendMode`, `painter.layer.toggleLock`: apply across all selected layers when `id` is omitted.
+- **GPU-First Preview & Tool Interactions (`L2` + `L6`)**:
+  - Extend `build_move_gpu_preview` (`gpu_cache.rs`) from `mv.layers.len() == 1` to **any number of moving layers** (`mv.layers.len() >= 1`): composite all moving layers into one GPU quad (`layer_quad`) and static layers into `below_overview` / `above_overview` → 120+ FPS GPU offset drag for multi-object moves, CPU commit once on release.
+  - Compute union bounding box for `move_show_transform_box_uv` when multiple layers are selected.
+  - Ensure single-layer pixel tools (`Brush`, `Eraser`, `Fill`, `Gradient`, `Remove Background`) operate cleanly on primary `active_layer_id` without corrupting secondary selected layers.
+
+### DoD
+- Ctrl+Click / Shift+Click in Layers Panel and Shift+Click / Shift+Marquee on Canvas work cleanly across all 3 `CanvasControlScheme` modes.
+- Bulk Group, Duplicate, Delete, Visibility, Opacity, Blend Mode, Lock, Move, Align, Distribute, Boolean all operate on multi-selected layers in 1 Undo step.
+- Multi-layer Move uses GPU quad preview during drag (`0` full composite rebuilds mid-drag).
+- Headless + UI regression tests pass and `cargo xtask ci` is green.
+
+---
+
+## Wave 2.6: Shape Flyout on ToolRail & Per-Corner Rounding Mode
+
+**Goal**: Expose all Shape sub-tools (`Rectangle`, `Rounded Rect`, `Ellipse`, `Triangle`, `Polygon`, `Star`, `Line`) as a ToolRail flyout (`U` / `Shift+U`) and support independent per-corner radii `[TL, TR, BR, BL]` with a Linked/Unlinked toggle.
+
+### Scope
+- **Engine (`L2` `shapes.rs`, `tools.rs`, `vector_handlers.rs`)**:
+  - Extend `LiveShapeSpec`, `ShapeBuildSpec`, and `PainterState` with `corner_radii: [f64; 4]` (`[TL, TR, BR, BL]`, backwards-compatible serde default from `corner_radius`) and `shape_corners_linked: bool` (default `true`).
+  - Implement `build_rounded_rect_corners(x, y, w, h, radii, op)` with proportional CSS-spec clamping so adjacent radii never overlap.
+  - Support updating `corner_radii` & `corners_linked` live on both tool state and active `LiveShapeSpec` vector layer (single Undo on commit; GPU polyline preview during drag).
+- **UI (`L5`/`L6` `sidebar_snapshot.rs`, `options_snapshot.rs`, `shortcuts.rs`, `i18n.rs`)**:
+  - Add `PainterTool::Shape` flyout group in `build_tool_slot` containing all 7 shape kinds (`sub_mode` dispatch + `Shift+U` cycling + active shape icon on ToolRail).
+  - Add `Link Corners` toggle + per-corner scrubbers (`TL`, `TR`, `BR`, `BL` when unlinked, single `Radius` when linked) in Shape Options Bar for `Rectangle` / `RoundedRect` with full En/Vi i18n.
+
+### DoD
+- Shape ToolRail slot opens flyout with all 7 shapes and `Shift+U` cycles shapes cleanly.
+- Per-corner radii `[TL, TR, BR, BL]` clamp cleanly and render accurately in both GPU preview and rasterized vector cache.
+- Headless + UI tests pass and `cargo xtask ci` is green.
+
+---
+
 ## Wave 3: Hybrid Brush + Pen Toolset — Phase 1 (`Vector Brush` + Live Brush Stroke)
 
 **Goal**: Unify Brush feel with Pen editability on `LayerKind::Vector` without bloating ToolRail slots.

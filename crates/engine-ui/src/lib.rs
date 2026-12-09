@@ -291,6 +291,13 @@ impl DialogTabSpec {
 }
 
 /// Logical state of one open dialog managed by the engine.
+/// Live progress indicator attached to a non-blocking async dialog (e.g. Remove Background).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialogProgress {
+    pub percent: u8,
+    pub label_key: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DialogState {
     pub id: u64,
@@ -319,6 +326,8 @@ pub struct DialogState {
     pub buttons: Vec<DialogButton>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<DialogProgress>,
 }
 
 impl DialogState {

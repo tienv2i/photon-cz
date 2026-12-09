@@ -203,6 +203,7 @@ pub(crate) fn cmd_dialog_open(s: &mut Session, params: &Value) -> Result<Value> 
         cancel_command: p.cancel_command,
         buttons,
         error: None,
+        progress: None,
     };
     ui.dialogs.push(dialog.clone());
     ui.bump_revision();
