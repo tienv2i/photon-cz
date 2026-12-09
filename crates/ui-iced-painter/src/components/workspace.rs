@@ -125,6 +125,25 @@ pub fn view<'a>(
         window_size,
         PainterMsg::Studio,
     );
+    let center_with_overlay = match snap.right_sidebar.active_flyout_id.as_deref() {
+        Some(id) if id == photon_cz_ui_kit::BRUSH_SETTINGS_FLYOUT_ID || id == photon_cz_ui_kit::BRUSHES_FLYOUT_ID => {
+            let tab = if id == photon_cz_ui_kit::BRUSHES_FLYOUT_ID {
+                photon_cz_ui_kit::BrushPanelTab::Presets
+            } else {
+                photon_cz_ui_kit::BrushPanelTab::Settings
+            };
+            photon_cz_ui_iced_kit::floating_brush_panel_overlay(
+                tokens,
+                center_with_overlay,
+                &snap.brushes_panel,
+                tab,
+                snap.brush_panel_section,
+                window_size,
+                PainterMsg::Studio,
+            )
+        }
+        _ => center_with_overlay,
+    };
     let main_row = if snap.right_sidebar.floating {
         row![tool_rail, center_with_overlay].height(Length::Fill).width(Length::Fill)
     } else {

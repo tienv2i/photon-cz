@@ -732,6 +732,7 @@ impl PainterApp {
             rename_ref,
             self.bg_popup_open,
         );
+        self.snapshot.brush_panel_section = self.brush_panel_section;
         self.snapshot.apply_tab_context(self.tab_context_menu);
         self.tab_context_menu = self.snapshot.tab_context_menu;
         self.snapshot.apply_layer_context(self.layer_context_menu);

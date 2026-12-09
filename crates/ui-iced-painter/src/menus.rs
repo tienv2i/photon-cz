@@ -1859,7 +1859,7 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                     act(
                         "window.brush_settings",
                         "painter.menu.window.brush_settings",
-                        "",
+                        "F5",
                         "painter.view.toggleSidebarFlyout",
                         json!({ "id": "brush_settings" }),
                         true,

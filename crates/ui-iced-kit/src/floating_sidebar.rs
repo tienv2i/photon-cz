@@ -89,6 +89,9 @@ pub fn right_sidebar_overlay<'a, Message: 'a>(
         let Some(fid) = spec.active_flyout_id.as_deref() else {
             return base;
         };
+        if fid == photon_cz_ui_kit::BRUSH_SETTINGS_FLYOUT_ID || fid == photon_cz_ui_kit::BRUSHES_FLYOUT_ID {
+            return base;
+        }
         let Some(tab) = find_panel_tab(spec, fid) else {
             return base;
         };

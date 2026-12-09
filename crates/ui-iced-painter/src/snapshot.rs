@@ -165,6 +165,8 @@ pub struct PainterSnapshot {
     pub options_bar: OptionsBarSpec,
     pub tool_rail: ToolRailSpec,
     pub right_sidebar: RightSidebarSpec,
+    pub brushes_panel: BrushesPanelSpec,
+    pub brush_panel_section: photon_cz_ui_kit::BrushSettingsSection,
     pub open_menu_id: Option<String>,
     pub hovered_submenu_id: Option<String>,
     pub open_tool_flyout_id: Option<String>,
@@ -339,6 +341,8 @@ impl Default for PainterSnapshot {
                 toggle_floating_tooltip: String::new(),
                 pin_tooltip: String::new(),
             },
+            brushes_panel: BrushesPanelSpec::default(),
+            brush_panel_section: photon_cz_ui_kit::BrushSettingsSection::TipShape,
             open_menu_id: None,
             hovered_submenu_id: None,
             open_tool_flyout_id: None,
@@ -842,6 +846,7 @@ impl PainterSnapshot {
         };
         let tool_rail = build_tool_rail(ws, retouch, ui.canvas_control_scheme, &tr);
         let right_sidebar = build_right_sidebar(docs, ws, &session.history_entries(), cache_hints.histogram, &tr);
+        let brushes_panel = crate::sidebar_snapshot::build_brushes_spec(ws, &tr);
 
         let window_title = match &active_doc {
             Some(doc) if !splash_open => {
@@ -923,6 +928,8 @@ impl PainterSnapshot {
             options_bar,
             tool_rail,
             right_sidebar,
+            brushes_panel,
+            brush_panel_section: photon_cz_ui_kit::BrushSettingsSection::TipShape,
             open_menu_id,
             hovered_submenu_id,
             open_tool_flyout_id,

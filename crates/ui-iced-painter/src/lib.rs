@@ -119,6 +119,7 @@ struct PainterApp {
     layer_filter_open: bool,
     layer_filter_query: String,
     bg_popup_open: bool,
+    brush_panel_section: photon_cz_ui_kit::BrushSettingsSection,
     renaming_layer: Option<(u64, String)>,
     system_dialogs: SystemDialogManager,
     system_clipboard: SystemClipboard,
@@ -219,6 +220,7 @@ impl PainterApp {
             layer_filter_open: false,
             layer_filter_query: String::new(),
             bg_popup_open: false,
+            brush_panel_section: photon_cz_ui_kit::BrushSettingsSection::TipShape,
             renaming_layer: None,
             system_dialogs: SystemDialogManager::new(),
             #[cfg(test)]

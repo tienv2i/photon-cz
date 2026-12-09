@@ -1127,7 +1127,7 @@ pub struct BrushDynamicsUiSpec {
 }
 
 /// View-model for an interactive Studio Brushes preset panel & canvas right-click Brush Picker (`L4`, zero GUI).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BrushesPanelSpec {
     pub add_tooltip: String,
     pub delete_tooltip: String,

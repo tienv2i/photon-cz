@@ -92,6 +92,19 @@ impl PainterApp {
         true
     }
 
+    fn select_brush_panel_tab(&mut self, tab: photon_cz_ui_kit::BrushPanelTab) {
+        let id = match tab {
+            photon_cz_ui_kit::BrushPanelTab::Settings => photon_cz_ui_kit::BRUSH_SETTINGS_FLYOUT_ID,
+            photon_cz_ui_kit::BrushPanelTab::Presets => photon_cz_ui_kit::BRUSHES_FLYOUT_ID,
+        };
+        if self.snapshot.right_sidebar.active_flyout_id.as_deref() != Some(id) {
+            self.exec(
+                "brush_panel.tab",
+                CommandInvocation::new("painter.view.toggleSidebarFlyout", serde_json::json!({ "id": id })),
+            );
+        }
+    }
+
     pub(crate) fn handle_studio_event(&mut self, ev: StudioEvent) -> Task<PainterMsg> {
         if self.system_dialogs.is_open() {
             return Task::none();
@@ -485,11 +498,20 @@ impl PainterApp {
                 );
                 Task::none()
             }
-            StudioEvent::CloseSidebarFlyout => {
+            StudioEvent::CloseSidebarFlyout | StudioEvent::CloseBrushPanel => {
                 self.exec(
                     "sidebar.flyout.close",
                     CommandInvocation::new("painter.view.toggleSidebarFlyout", serde_json::json!({})),
                 );
+                Task::none()
+            }
+            StudioEvent::SelectBrushPanelTab(tab) => {
+                self.select_brush_panel_tab(tab);
+                Task::none()
+            }
+            StudioEvent::SelectBrushSection(sec) => {
+                self.brush_panel_section = sec;
+                self.snapshot.brush_panel_section = sec;
                 Task::none()
             }
             StudioEvent::OpenRecentFile(path) => {

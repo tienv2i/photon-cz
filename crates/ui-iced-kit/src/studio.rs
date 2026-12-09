@@ -116,6 +116,9 @@ pub enum StudioEvent {
     LayerRenameCancel,
     SelectBrushPreset(String),
     AddBrushPreset,
+    SelectBrushPanelTab(photon_cz_ui_kit::BrushPanelTab),
+    SelectBrushSection(photon_cz_ui_kit::BrushSettingsSection),
+    CloseBrushPanel,
     DeleteBrushPreset(String),
     ResetBrushPresets,
     CloseBrushPicker,
@@ -2155,6 +2158,13 @@ pub fn brush_picker_overlay<'a, Message: Clone + 'a>(
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+pub(crate) fn brushes_panel_body_pub<'a>(
+    tokens: ThemeTokens,
+    brushes: &'a BrushesPanelSpec,
+) -> Element<'a, StudioEvent> {
+    brushes_panel_body(tokens, brushes)
 }
 
 fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) -> Element<'a, StudioEvent> {

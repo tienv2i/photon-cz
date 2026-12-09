@@ -3,6 +3,7 @@
 //! Provides unified [`ThemeTokens`], embedded `Noto Sans` font (zero system `fontdb`), [`ImageStage`],
 //! modal dialog chrome, floating capsule pill bar, and `ui-kit`-backed controls with zero Viewer/Editor coupling.
 
+pub mod brush_panel;
 pub mod brush_popover;
 pub mod brush_settings;
 mod brush_settings_controls;
@@ -36,6 +37,7 @@ pub use photon_cz_ui_kit::{
 };
 use serde_json::Value;
 
+pub use brush_panel::{compute_brush_panel_size, floating_brush_panel_overlay};
 pub use brush_popover::{brush_popover_content, brush_tip_preview_widget};
 pub use brush_settings::{brush_settings_panel_body, brush_stroke_preview};
 pub use floating_sidebar::{compute_floating_panel_size, right_sidebar_overlay};
