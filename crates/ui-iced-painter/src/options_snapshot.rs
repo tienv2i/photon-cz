@@ -1984,16 +1984,45 @@ pub(crate) fn build_shape_options(
         checked: ws.shape_add_to_active,
         enabled: true,
     });
-    if ws.shape_kind == ShapeKind::RoundedRect {
-        controls.push(sized_scrubber(
-            "shape.radius",
-            tr("painter.shape.radius"),
-            format!("{:.0} px", ws.shape_corner_radius),
-            (ws.shape_corner_radius, 0.0, 80.0, 2.0),
-            92.0,
-            (live_cmd, "corner_radius"),
-            true,
-        ));
+    if matches!(ws.shape_kind, ShapeKind::Rectangle | ShapeKind::RoundedRect) {
+        controls.push(OptionControlSpec::IconAction {
+            id: "shape.corners_linked".to_string(),
+            icon: IconId::LinkChain,
+            tooltip: tr("painter.shape.corners_linked"),
+            command_id: live_cmd.to_string(),
+            params: json!({ "corners_linked": !ws.shape_corners_linked }),
+            active: ws.shape_corners_linked,
+            enabled: true,
+        });
+        if ws.shape_corners_linked {
+            controls.push(sized_scrubber(
+                "shape.radius",
+                tr("painter.shape.radius"),
+                format!("{:.0} px", ws.shape_corner_radius),
+                (ws.shape_corner_radius, 0.0, 200.0, 2.0),
+                96.0,
+                (live_cmd, "corner_radius"),
+                true,
+            ));
+        } else {
+            let corners = [
+                ("shape.corner_tl", "painter.shape.corner.tl", "corner_tl", ws.shape_corner_radii[0]),
+                ("shape.corner_tr", "painter.shape.corner.tr", "corner_tr", ws.shape_corner_radii[1]),
+                ("shape.corner_br", "painter.shape.corner.br", "corner_br", ws.shape_corner_radii[2]),
+                ("shape.corner_bl", "painter.shape.corner.bl", "corner_bl", ws.shape_corner_radii[3]),
+            ];
+            for (id, label_key, param_key, val) in corners {
+                controls.push(sized_scrubber(
+                    id,
+                    tr(label_key),
+                    format!("{val:.0}"),
+                    (val, 0.0, 200.0, 2.0),
+                    82.0,
+                    (live_cmd, param_key),
+                    true,
+                ));
+            }
+        }
     } else if matches!(ws.shape_kind, ShapeKind::Polygon | ShapeKind::Star) {
         controls.push(sized_scrubber(
             "shape.sides",

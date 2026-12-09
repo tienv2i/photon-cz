@@ -736,6 +736,11 @@ fn apply_tool_sub_mode(session: &mut Session, tool: PainterTool, raw_sub: &str) 
                 .ok_or_else(|| invalid("painter.tool.select", format!("unknown dodge sub_mode `{raw_sub}`")))?;
             session.slot_mut::<RetouchState>()?.dodge_mode = mode;
         }
+        PainterTool::Shape => {
+            let kind = crate::shapes::ShapeKind::from_id(raw_sub)
+                .ok_or_else(|| invalid("painter.tool.select", format!("unknown shape sub_mode `{raw_sub}`")))?;
+            session.slot_mut::<PainterState>()?.shape_kind = kind;
+        }
         _ => {}
     }
     Ok(())
@@ -783,6 +788,12 @@ fn cycle_tool_sub_mode(session: &mut Session, tool: PainterTool) -> Result<()> {
                 ToneMode::Burn => ToneMode::Sponge,
                 ToneMode::Sponge => ToneMode::Dodge,
             };
+        }
+        PainterTool::Shape => {
+            let ws = session.slot_mut::<PainterState>()?;
+            let all = crate::shapes::ShapeKind::ALL;
+            let idx = all.iter().position(|&k| k == ws.shape_kind).unwrap_or(0);
+            ws.shape_kind = all[(idx + 1) % all.len()];
         }
         _ => {}
     }

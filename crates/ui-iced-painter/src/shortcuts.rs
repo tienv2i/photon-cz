@@ -738,6 +738,9 @@ pub(crate) fn shortcut_command_with_scheme(
             serde_json::json!({ "tool": "path_select", "cycle": true }),
         )),
         "a" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "path_select" }))),
+        "u" if mods.shift() => {
+            Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "shape", "cycle": true })))
+        }
         "u" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "shape" }))),
         "h" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "hand" }))),
         "r" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "rotate_view" }))),
@@ -822,4 +825,25 @@ fn doc_modifier_shortcut(ch: &str, shift: bool, alt: bool) -> Option<(&'static s
         _ => return None,
     };
     Some(pair)
+}
+
+#[cfg(test)]
+mod shape_shortcut_tests {
+    use iced::keyboard;
+
+    use super::*;
+
+    #[test]
+    fn shift_u_cycles_shape_flyout_tool() {
+        let inv = shortcut_command_with_scheme(
+            &keyboard::Key::Character("u".into()),
+            keyboard::Modifiers::SHIFT,
+            true,
+            false,
+            photon_cz_engine::CanvasControlScheme::Krita,
+        );
+        assert_eq!(inv.as_ref().map(|c| c.id.as_str()), Some("painter.tool.select"));
+        assert_eq!(inv.as_ref().map(|c| &c.params["tool"]), Some(&serde_json::json!("shape")));
+        assert_eq!(inv.as_ref().map(|c| &c.params["cycle"]), Some(&serde_json::json!(true)));
+    }
 }

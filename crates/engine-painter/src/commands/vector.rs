@@ -30,6 +30,12 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                 "type": "object",
                 "properties": {
                     "corner_radius": { "type": "number" },
+                    "corners_linked": { "type": "boolean" },
+                    "corner_radii": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+                    "corner_tl": { "type": "number" },
+                    "corner_tr": { "type": "number" },
+                    "corner_br": { "type": "number" },
+                    "corner_bl": { "type": "number" },
                     "sides": { "type": "integer", "minimum": 3, "maximum": 64 },
                     "star_inner_ratio": { "type": "number", "minimum": 0.1, "maximum": 0.95 },
                     "fill_enabled": { "type": "boolean" },

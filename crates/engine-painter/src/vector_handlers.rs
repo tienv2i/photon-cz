@@ -36,8 +36,34 @@ pub fn handle_shape_set(session: &mut Session, args: &Value) -> Result<Value> {
         ws.shape_kind =
             ShapeKind::from_id(raw).ok_or_else(|| invalid("painter.shape.set", format!("unknown shape `{raw}`")))?;
     }
+    if let Some(linked) = args.get("corners_linked").and_then(Value::as_bool) {
+        ws.shape_corners_linked = linked;
+        if linked {
+            let r = ws.shape_corner_radius;
+            ws.shape_corner_radii = [r; 4];
+        }
+    }
     if let Some(r) = args.get("corner_radius").and_then(Value::as_f64) {
-        ws.shape_corner_radius = (r as f32).clamp(0.0, 200.0);
+        let clamped = (r as f32).clamp(0.0, 200.0);
+        ws.shape_corner_radius = clamped;
+        ws.shape_corner_radii = [clamped; 4];
+    }
+    if let Some(arr) = args.get("corner_radii").and_then(Value::as_array)
+        && arr.len() == 4
+    {
+        for (i, v) in arr.iter().enumerate() {
+            if let Some(x) = v.as_f64() {
+                ws.shape_corner_radii[i] = (x as f32).clamp(0.0, 200.0);
+            }
+        }
+        ws.shape_corner_radius = ws.shape_corner_radii[0];
+        ws.shape_corners_linked = false;
+    }
+    for (i, key) in ["corner_tl", "corner_tr", "corner_br", "corner_bl"].into_iter().enumerate() {
+        if let Some(v) = args.get(key).and_then(Value::as_f64) {
+            ws.shape_corner_radii[i] = (v as f32).clamp(0.0, 200.0);
+            ws.shape_corners_linked = false;
+        }
     }
     if let Some(s) = args.get("sides").and_then(Value::as_u64) {
         ws.shape_sides = (s as u32).clamp(3, 64);
@@ -89,6 +115,8 @@ pub fn handle_shape_set(session: &mut Session, args: &Value) -> Result<Value> {
     Ok(json!({
         "kind": ws.shape_kind.id(),
         "corner_radius": ws.shape_corner_radius,
+        "corner_radii": ws.shape_corner_radii,
+        "corners_linked": ws.shape_corners_linked,
         "sides": ws.shape_sides,
         "star_inner_ratio": ws.shape_star_inner_ratio,
         "fill_enabled": ws.shape_fill_enabled,
@@ -107,7 +135,7 @@ pub fn handle_shape_set(session: &mut Session, args: &Value) -> Result<Value> {
 /// Live-updates the active vector layer's parametric `LiveShapeSpec` and/or stroke & fill styling (undoable).
 pub fn handle_shape_update_live(session: &mut Session, args: &Value) -> Result<Value> {
     let _ = handle_shape_set(session, args)?;
-    let (fg_color, bg_color, ws_stroke) = {
+    let (fg_color, bg_color, ws_stroke, ws_radii, ws_linked) = {
         let ws = session.slot::<PainterState>()?;
         (
             ws.fg_color,
@@ -122,6 +150,8 @@ pub fn handle_shape_update_live(session: &mut Session, args: &Value) -> Result<V
                 dash: ws.shape_stroke_dash,
                 arrowhead: ws.shape_arrowhead,
             },
+            ws.shape_corner_radii.map(f64::from),
+            ws.shape_corners_linked,
         )
     };
     let (doc_id, rev, dirty, layer_id, has_live) = {
@@ -140,7 +170,18 @@ pub fn handle_shape_update_live(session: &mut Session, args: &Value) -> Result<V
         let old_dirty = vector_data_dirty_rect(data, doc_size);
         if let Some(ref mut live) = data.live_shape {
             if let Some(r) = args.get("corner_radius").and_then(Value::as_f64) {
-                live.corner_radius = r.clamp(0.0, 200.0);
+                let c = r.clamp(0.0, 200.0);
+                live.corner_radius = c;
+                live.corner_radii = Some([c; 4]);
+            }
+            if args.get("corner_radii").is_some()
+                || args.get("corner_tl").is_some()
+                || args.get("corner_tr").is_some()
+                || args.get("corner_br").is_some()
+                || args.get("corner_bl").is_some()
+                || args.get("corners_linked").is_some()
+            {
+                live.corner_radii = if ws_linked { Some([live.corner_radius; 4]) } else { Some(ws_radii) };
             }
             if let Some(s) = args.get("sides").and_then(Value::as_u64) {
                 live.sides = (s as u32).clamp(3, 64);
@@ -309,7 +350,7 @@ pub fn handle_shape_create(session: &mut Session, args: &Value) -> Result<Value>
     let mut y1 =
         args.get("y1").and_then(Value::as_f64).ok_or_else(|| invalid("painter.shape.create", "missing `y1`"))?;
 
-    let (kind, corner_radius, sides, op, fill_color, stroke, add_to_active) = {
+    let (kind, corner_radius, corner_radii, sides, op, fill_color, stroke, add_to_active) = {
         let ws = session.slot::<PainterState>()?;
         if ws.snap_enabled
             && ws.show_guides
@@ -323,6 +364,22 @@ pub fn handle_shape_create(session: &mut Session, args: &Value) -> Result<Value>
         let kind = args.get("kind").and_then(Value::as_str).and_then(ShapeKind::from_id).unwrap_or(ws.shape_kind);
         let corner_radius =
             args.get("corner_radius").and_then(Value::as_f64).unwrap_or(f64::from(ws.shape_corner_radius));
+        let corner_radii = if let Some(arr) = args.get("corner_radii").and_then(Value::as_array)
+            && arr.len() == 4
+        {
+            Some([
+                arr[0].as_f64().unwrap_or(corner_radius).clamp(0.0, 200.0),
+                arr[1].as_f64().unwrap_or(corner_radius).clamp(0.0, 200.0),
+                arr[2].as_f64().unwrap_or(corner_radius).clamp(0.0, 200.0),
+                arr[3].as_f64().unwrap_or(corner_radius).clamp(0.0, 200.0),
+            ])
+        } else if !ws.shape_corners_linked && matches!(kind, ShapeKind::Rectangle | ShapeKind::RoundedRect) {
+            Some(ws.shape_corner_radii.map(f64::from))
+        } else if kind == ShapeKind::RoundedRect {
+            Some([corner_radius; 4])
+        } else {
+            None
+        };
         let sides = args.get("sides").and_then(Value::as_u64).map_or(ws.shape_sides, |s| s as u32);
         let op = args.get("path_op").and_then(Value::as_str).and_then(PathOp::from_key).unwrap_or(ws.shape_path_op);
         let fill_color = if args.get("fill_enabled").and_then(Value::as_bool).unwrap_or(ws.shape_fill_enabled)
@@ -369,7 +426,7 @@ pub fn handle_shape_create(session: &mut Session, args: &Value) -> Result<Value>
             },
         });
         let add_to_active = args.get("add_to_active").and_then(Value::as_bool).unwrap_or(ws.shape_add_to_active);
-        (kind, corner_radius, sides, op, fill_color, stroke, add_to_active)
+        (kind, corner_radius, corner_radii, sides, op, fill_color, stroke, add_to_active)
     };
     let star_ratio = args
         .get("star_ratio")
@@ -377,9 +434,27 @@ pub fn handle_shape_create(session: &mut Session, args: &Value) -> Result<Value>
         .and_then(Value::as_f64)
         .unwrap_or_else(|| session.slot::<PainterState>().map_or(0.45, |ws| f64::from(ws.shape_star_inner_ratio)));
 
-    let live_spec =
-        LiveShapeSpec { kind, bounds: [x0, y0, x1, y1], corner_radius, sides, star_inner_ratio: star_ratio, op };
-    let sub = build_shape_subpath(ShapeBuildSpec { kind, x0, y0, x1, y1, corner_radius, sides, star_ratio, op });
+    let live_spec = LiveShapeSpec {
+        kind,
+        bounds: [x0, y0, x1, y1],
+        corner_radius,
+        corner_radii,
+        sides,
+        star_inner_ratio: star_ratio,
+        op,
+    };
+    let sub = build_shape_subpath(ShapeBuildSpec {
+        kind,
+        x0,
+        y0,
+        x1,
+        y1,
+        corner_radius,
+        corner_radii,
+        sides,
+        star_ratio,
+        op,
+    });
     let label = format!("{} Shape", kind.label());
     let (layer_id, subpath_count) =
         upsert_vector_subpath(session, sub, fill_color, stroke, Some(live_spec), &label, add_to_active)?;

@@ -1007,6 +1007,12 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.brush.section.scattering", "Scattering", "Phân tán"),
     ("painter.brush.section.color_transfer", "Color & Transfer", "Màu sắc & Độ phủ"),
     ("painter.brush.preview_label", "Stroke Preview", "Xem trước nét vẽ"),
+    // Wave 2.6 — Shape Per-Corner Rounding
+    ("painter.shape.corners_linked", "Link Corner Radii", "Khóa bán kính 4 góc"),
+    ("painter.shape.corner.tl", "TL", "T-Trái"),
+    ("painter.shape.corner.tr", "TR", "T-Phải"),
+    ("painter.shape.corner.br", "BR", "D-Phải"),
+    ("painter.shape.corner.bl", "BL", "D-Trái"),
 ];
 
 #[cfg(test)]

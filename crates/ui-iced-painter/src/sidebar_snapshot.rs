@@ -224,6 +224,34 @@ fn build_tool_slot(
                 group_items: items,
             }
         }
+        PainterTool::Shape => {
+            use photon_cz_engine::painter::ShapeKind;
+            let shape_icon = |kind: ShapeKind| match kind {
+                ShapeKind::Ellipse => IconId::MarqueeEllipse,
+                ShapeKind::Line => IconId::Paths,
+                _ => IconId::Shape,
+            };
+            let items: Vec<ToolItemSpec> = ShapeKind::ALL
+                .iter()
+                .enumerate()
+                .map(|(i, &kind)| {
+                    let shortcut = if i == 0 { "U" } else { "Shift+U" };
+                    tool_item(
+                        "shape",
+                        Some(kind.id()),
+                        shape_icon(kind),
+                        tr(&format!("painter.shape.kind.{}", kind.id())),
+                        shortcut,
+                    )
+                })
+                .collect();
+            let idx = ShapeKind::ALL.iter().position(|&k| k == ws.shape_kind).unwrap_or(0);
+            ToolSlotSpec {
+                active: ws.active_tool == PainterTool::Shape,
+                active_item: items[idx].clone(),
+                group_items: items,
+            }
+        }
         _ => {
             let item = tool_item(t.id(), None, t.icon(), tr(t.label_key()), t.shortcut());
             ToolSlotSpec { active: t == ws.active_tool, active_item: item.clone(), group_items: vec![item] }

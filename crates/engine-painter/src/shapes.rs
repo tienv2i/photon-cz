@@ -330,6 +330,8 @@ pub struct LiveShapeSpec {
     pub kind: ShapeKind,
     pub bounds: [f64; 4],
     pub corner_radius: f64,
+    #[serde(default)]
+    pub corner_radii: Option<[f64; 4]>,
     pub sides: u32,
     pub star_inner_ratio: f64,
     #[serde(default)]
@@ -345,6 +347,7 @@ impl LiveShapeSpec {
             x1: self.bounds[2],
             y1: self.bounds[3],
             corner_radius: self.corner_radius,
+            corner_radii: self.corner_radii,
             sides: self.sides,
             star_ratio: self.star_inner_ratio,
             op: self.op,
@@ -593,6 +596,7 @@ pub struct ShapeBuildSpec {
     pub x1: f64,
     pub y1: f64,
     pub corner_radius: f64,
+    pub corner_radii: Option<[f64; 4]>,
     pub sides: u32,
     pub star_ratio: f64,
     pub op: PathOp,
@@ -606,11 +610,22 @@ pub fn build_shape_subpath(spec: ShapeBuildSpec) -> VectorSubpath {
     let h = (spec.y1 - spec.y0).abs().max(1.0);
 
     match spec.kind {
-        ShapeKind::Rectangle => VectorSubpath::polygon(
-            &[(min_x, min_y), (min_x + w, min_y), (min_x + w, min_y + h), (min_x, min_y + h)],
-            spec.op,
-        ),
-        ShapeKind::RoundedRect => build_rounded_rect(min_x, min_y, w, h, spec.corner_radius, spec.op),
+        ShapeKind::Rectangle => {
+            if let Some(radii) = spec.corner_radii
+                && radii.iter().any(|&r| r > 0.5)
+            {
+                build_rounded_rect_corners(min_x, min_y, w, h, radii, spec.op)
+            } else {
+                VectorSubpath::polygon(
+                    &[(min_x, min_y), (min_x + w, min_y), (min_x + w, min_y + h), (min_x, min_y + h)],
+                    spec.op,
+                )
+            }
+        }
+        ShapeKind::RoundedRect => {
+            let radii = spec.corner_radii.unwrap_or([spec.corner_radius; 4]);
+            build_rounded_rect_corners(min_x, min_y, w, h, radii, spec.op)
+        }
         ShapeKind::Ellipse => build_ellipse(min_x, min_y, w, h, spec.op),
         ShapeKind::Polygon => build_polygon(min_x, min_y, w, h, spec.sides.clamp(3, 64), 1.0, spec.op),
         ShapeKind::Star => {
@@ -627,14 +642,27 @@ pub fn build_shape_subpath(spec: ShapeBuildSpec) -> VectorSubpath {
     }
 }
 
-fn build_rounded_rect(x: f64, y: f64, w: f64, h: f64, r: f64, op: PathOp) -> VectorSubpath {
-    let r = r.max(0.0).min(w * 0.5).min(h * 0.5);
-    if r <= 0.5 {
+/// Builds a rectangle with independent per-corner radii `[TL, TR, BR, BL]` using CSS-spec proportional clamping.
+fn build_rounded_rect_corners(x: f64, y: f64, w: f64, h: f64, raw_radii: [f64; 4], op: PathOp) -> VectorSubpath {
+    let mut r = raw_radii.map(|v| v.max(0.0));
+    let scale = [
+        if r[0] + r[1] > 1e-6 { w / (r[0] + r[1]) } else { 1.0 },
+        if r[3] + r[2] > 1e-6 { w / (r[3] + r[2]) } else { 1.0 },
+        if r[0] + r[3] > 1e-6 { h / (r[0] + r[3]) } else { 1.0 },
+        if r[1] + r[2] > 1e-6 { h / (r[1] + r[2]) } else { 1.0 },
+    ]
+    .into_iter()
+    .fold(1.0_f64, f64::min);
+    if scale < 1.0 {
+        for v in &mut r {
+            *v *= scale;
+        }
+    }
+    let [r_tl, r_tr, r_br, r_bl] = r;
+    if r.iter().all(|&v| v <= 0.5) {
         return VectorSubpath::polygon(&[(x, y), (x + w, y), (x + w, y + h), (x, y + h)], op);
     }
-    let k = r * KAPPA;
     let (x1, y1) = (x + w, y + h);
-    let mut knots = Vec::with_capacity(8);
     let arc_knot = |anc: [f64; 2], inc: [f64; 2], out: [f64; 2]| VectorKnot {
         anchor: anc,
         in_ctrl: inc,
@@ -642,14 +670,38 @@ fn build_rounded_rect(x: f64, y: f64, w: f64, h: f64, r: f64, op: PathOp) -> Vec
         smooth: false,
         symmetric: false,
     };
-    knots.push(arc_knot([x + r, y], [x + r - k, y], [x + r, y]));
-    knots.push(arc_knot([x1 - r, y], [x1 - r, y], [x1 - r + k, y]));
-    knots.push(arc_knot([x1, y + r], [x1, y + r - k], [x1, y + r]));
-    knots.push(arc_knot([x1, y1 - r], [x1, y1 - r], [x1, y1 - r + k]));
-    knots.push(arc_knot([x1 - r, y1], [x1 - r + k, y1], [x1 - r, y1]));
-    knots.push(arc_knot([x + r, y1], [x + r, y1], [x + r - k, y1]));
-    knots.push(arc_knot([x, y1 - r], [x, y1 - r + k], [x, y1 - r]));
-    knots.push(arc_knot([x, y + r], [x, y + r], [x, y + r - k]));
+    let mut knots = Vec::with_capacity(8);
+    // Top-left corner
+    if r_tl > 0.5 {
+        knots.push(arc_knot([x + r_tl, y], [x + r_tl * (1.0 - KAPPA), y], [x + r_tl, y]));
+    } else {
+        knots.push(VectorKnot::corner(x, y));
+    }
+    // Top-right corner
+    if r_tr > 0.5 {
+        knots.push(arc_knot([x1 - r_tr, y], [x1 - r_tr, y], [x1 - r_tr * (1.0 - KAPPA), y]));
+        knots.push(arc_knot([x1, y + r_tr], [x1, y + r_tr * (1.0 - KAPPA)], [x1, y + r_tr]));
+    } else {
+        knots.push(VectorKnot::corner(x1, y));
+    }
+    // Bottom-right corner
+    if r_br > 0.5 {
+        knots.push(arc_knot([x1, y1 - r_br], [x1, y1 - r_br], [x1, y1 - r_br * (1.0 - KAPPA)]));
+        knots.push(arc_knot([x1 - r_br, y1], [x1 - r_br * (1.0 - KAPPA), y1], [x1 - r_br, y1]));
+    } else {
+        knots.push(VectorKnot::corner(x1, y1));
+    }
+    // Bottom-left corner
+    if r_bl > 0.5 {
+        knots.push(arc_knot([x + r_bl, y1], [x + r_bl, y1], [x + r_bl * (1.0 - KAPPA), y1]));
+        knots.push(arc_knot([x, y1 - r_bl], [x, y1 - r_bl * (1.0 - KAPPA)], [x, y1 - r_bl]));
+    } else {
+        knots.push(VectorKnot::corner(x, y1));
+    }
+    // Closing tangent into top-left arc
+    if r_tl > 0.5 {
+        knots.push(arc_knot([x, y + r_tl], [x, y + r_tl], [x, y + r_tl * (1.0 - KAPPA)]));
+    }
     VectorSubpath { knots, closed: true, op }
 }
 
@@ -682,4 +734,50 @@ fn build_polygon(x: f64, y: f64, w: f64, h: f64, sides: u32, star_ratio: f64, op
         })
         .collect();
     VectorSubpath::polygon(&pts, op)
+}
+
+#[cfg(test)]
+mod per_corner_tests {
+    use super::*;
+
+    #[test]
+    fn rounded_rect_supports_per_corner_radii_and_proportional_clamping() {
+        // Mixed corners: TL rounded, TR sharp (0), BR rounded, BL sharp (0)
+        let sub = build_shape_subpath(ShapeBuildSpec {
+            kind: ShapeKind::Rectangle,
+            x0: 0.0,
+            y0: 0.0,
+            x1: 100.0,
+            y1: 60.0,
+            corner_radius: 0.0,
+            corner_radii: Some([20.0, 0.0, 15.0, 0.0]),
+            sides: 5,
+            star_ratio: 0.45,
+            op: PathOp::Combine,
+        });
+        assert!(sub.closed);
+        // 2 rounded corners (2 knots each) + 2 sharp corners (1 knot each) = 6 knots
+        assert_eq!(sub.knots.len(), 6);
+        assert!(sub.knots.iter().any(|k| (k.anchor[0] - 100.0).abs() < 1e-6 && k.anchor[1].abs() < 1e-6));
+        assert!(sub.knots.iter().any(|k| k.anchor[0].abs() < 1e-6 && (k.anchor[1] - 60.0).abs() < 1e-6));
+
+        // Oversized radii must proportionally clamp inside 100x60 without self-intersection
+        let clamped = build_shape_subpath(ShapeBuildSpec {
+            kind: ShapeKind::RoundedRect,
+            x0: 0.0,
+            y0: 0.0,
+            x1: 100.0,
+            y1: 60.0,
+            corner_radius: 10.0,
+            corner_radii: Some([80.0, 80.0, 80.0, 80.0]),
+            sides: 5,
+            star_ratio: 0.45,
+            op: PathOp::Combine,
+        });
+        assert!(clamped.closed);
+        for k in &clamped.knots {
+            assert!(k.anchor[0] >= -1e-6 && k.anchor[0] <= 100.0 + 1e-6);
+            assert!(k.anchor[1] >= -1e-6 && k.anchor[1] <= 60.0 + 1e-6);
+        }
+    }
 }

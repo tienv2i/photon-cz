@@ -1063,6 +1063,10 @@ pub struct PainterState {
     pub shape_kind: ShapeKind,
     #[serde(default = "default_shape_corner_radius")]
     pub shape_corner_radius: f32,
+    #[serde(default = "default_shape_corner_radii")]
+    pub shape_corner_radii: [f32; 4],
+    #[serde(default = "default_true")]
+    pub shape_corners_linked: bool,
     #[serde(default = "default_shape_sides")]
     pub shape_sides: u32,
     #[serde(default = "default_shape_star_inner_ratio")]
@@ -1193,6 +1197,10 @@ pub struct PainterState {
 
 const fn default_shape_corner_radius() -> f32 {
     16.0
+}
+
+const fn default_shape_corner_radii() -> [f32; 4] {
+    [16.0; 4]
 }
 
 const fn default_shape_sides() -> u32 {
@@ -1350,6 +1358,8 @@ impl Default for PainterState {
             recent_files: Vec::new(),
             shape_kind: ShapeKind::Rectangle,
             shape_corner_radius: default_shape_corner_radius(),
+            shape_corner_radii: default_shape_corner_radii(),
+            shape_corners_linked: true,
             shape_sides: default_shape_sides(),
             shape_star_inner_ratio: default_shape_star_inner_ratio(),
             shape_fill_enabled: true,

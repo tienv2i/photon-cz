@@ -1057,6 +1057,8 @@ fn push_shape_preview_lines(
     doc_h: f32,
     out: &mut Vec<([f32; 2], [f32; 2])>,
 ) {
+    let corner_radii =
+        if snapshot.shape_corners_linked { None } else { Some(snapshot.shape_corner_radii.map(f64::from)) };
     let sub =
         photon_cz_engine::painter::shapes::build_shape_subpath(photon_cz_engine::painter::shapes::ShapeBuildSpec {
             kind: snapshot.shape_kind,
@@ -1065,6 +1067,7 @@ fn push_shape_preview_lines(
             x1: b[0],
             y1: b[1],
             corner_radius: f64::from(snapshot.shape_corner_radius),
+            corner_radii,
             sides: snapshot.shape_sides,
             star_ratio: f64::from(snapshot.shape_star_inner_ratio),
             op: photon_cz_engine::painter::vector::PathOp::Combine,
