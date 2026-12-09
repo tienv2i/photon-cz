@@ -682,7 +682,7 @@ impl PainterSnapshot {
             .active_pen
             .as_ref()
             .filter(|p| active_doc.as_ref().is_some_and(|d| d.id == p.doc_id))
-            .map_or_else(Vec::new, |p| p.points.clone());
+            .map_or_else(Vec::new, |p| p.knots.iter().map(|k| k.anchor).collect());
         let selected_path_node = ws.selected_path_node.filter(|sel| {
             doc_visible
                 && docs.active_doc().is_some_and(|d| {

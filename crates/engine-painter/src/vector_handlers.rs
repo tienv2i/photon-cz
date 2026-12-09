@@ -192,17 +192,29 @@ fn upsert_vector_subpath(
     Ok((layer_id, count))
 }
 
+fn parse_point2(val: &Value) -> Option<[f64; 2]> {
+    let arr = val.as_array()?;
+    Some([arr.first()?.as_f64()?, arr.get(1)?.as_f64()?])
+}
+
+fn knot_from_args(x: f64, y: f64, args: &Value) -> VectorKnot {
+    let in_ctrl = args.get("in_ctrl").and_then(parse_point2).unwrap_or([x, y]);
+    let out_ctrl = args.get("out_ctrl").and_then(parse_point2).unwrap_or([x, y]);
+    let smooth = args.get("smooth").and_then(Value::as_bool).unwrap_or(false);
+    VectorKnot { anchor: [x, y], in_ctrl, out_ctrl, smooth }
+}
+
 pub fn handle_pen_begin(session: &mut Session, args: &Value) -> Result<Value> {
     let doc_id = {
         let slot = session.slot::<PainterDocumentSlot>()?;
         slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?.id
     };
-    let mut points = Vec::new();
+    let mut knots = Vec::new();
     if let (Some(x), Some(y)) = (args.get("x").and_then(Value::as_f64), args.get("y").and_then(Value::as_f64)) {
-        points.push([x, y]);
+        knots.push(knot_from_args(x, y, args));
     }
-    let count = points.len();
-    session.slot_mut::<PainterState>()?.active_pen = Some(ActivePenSession { doc_id, points });
+    let count = knots.len();
+    session.slot_mut::<PainterState>()?.active_pen = Some(ActivePenSession { doc_id, knots });
     Ok(json!({ "points": count }))
 }
 
@@ -218,38 +230,88 @@ pub fn handle_pen_add_point(session: &mut Session, args: &Value) -> Result<Value
     if ws.snap_enabled && ws.show_guides && !guides.is_empty() {
         (x, y) = snap_point_to_guides(x, y, &guides, DEFAULT_SNAP_THRESHOLD_PX);
     }
-    let pen = ws.active_pen.get_or_insert_with(|| ActivePenSession { doc_id, points: Vec::new() });
+    let knot = knot_from_args(x, y, args);
+    let pen = ws.active_pen.get_or_insert_with(|| ActivePenSession { doc_id, knots: Vec::new() });
     if pen.doc_id != doc_id {
-        *pen = ActivePenSession { doc_id, points: Vec::new() };
+        *pen = ActivePenSession { doc_id, knots: Vec::new() };
     }
-    pen.points.push([x, y]);
-    Ok(json!({ "points": pen.points.len() }))
+    pen.knots.push(knot);
+    Ok(json!({ "points": pen.knots.len() }))
+}
+
+pub fn handle_pen_drag_handle(session: &mut Session, args: &Value) -> Result<Value> {
+    let x = args.get("x").and_then(Value::as_f64).ok_or_else(|| invalid("painter.pen.dragHandle", "missing `x`"))?;
+    let y = args.get("y").and_then(Value::as_f64).ok_or_else(|| invalid("painter.pen.dragHandle", "missing `y`"))?;
+    let break_smooth = args.get("break_smooth").and_then(Value::as_bool).unwrap_or(false);
+    let doc_id = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?.id
+    };
+    let ws = session.slot_mut::<PainterState>()?;
+    let pen = ws
+        .active_pen
+        .as_mut()
+        .filter(|p| p.doc_id == doc_id && !p.knots.is_empty())
+        .ok_or_else(|| EngineError::Failed("no active pen path".to_string()))?;
+    let last = pen.knots.last_mut().ok_or_else(|| EngineError::Failed("no active pen path".to_string()))?;
+    last.out_ctrl = [x, y];
+    if break_smooth {
+        last.smooth = false;
+    } else {
+        last.in_ctrl = [2.0 * last.anchor[0] - x, 2.0 * last.anchor[1] - y];
+        last.smooth = true;
+    }
+    let anchor = last.anchor;
+    let in_ctrl = last.in_ctrl;
+    let out_ctrl = last.out_ctrl;
+    let smooth = last.smooth;
+    let count = pen.knots.len();
+    Ok(json!({
+        "points": count,
+        "anchor": anchor,
+        "in_ctrl": in_ctrl,
+        "out_ctrl": out_ctrl,
+        "smooth": smooth,
+    }))
+}
+
+pub fn handle_pen_pop_point(session: &mut Session, _args: &Value) -> Result<Value> {
+    let doc_id = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?.id
+    };
+    let ws = session.slot_mut::<PainterState>()?;
+    let Some(pen) = ws.active_pen.as_mut().filter(|p| p.doc_id == doc_id) else {
+        return Ok(json!({ "points": 0, "removed": false }));
+    };
+    let removed = pen.knots.pop().is_some();
+    let remaining = pen.knots.len();
+    if remaining == 0 {
+        ws.active_pen = None;
+    }
+    Ok(json!({ "points": remaining, "removed": removed }))
 }
 
 pub fn handle_pen_close(session: &mut Session, args: &Value) -> Result<Value> {
-    let explicit_pts: Option<Vec<[f64; 2]>> = args.get("points").and_then(Value::as_array).map(|arr| {
-        arr.iter()
-            .filter_map(|p| {
-                let a = p.as_array()?;
-                Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?])
-            })
-            .collect()
-    });
+    let explicit_pts: Option<Vec<[f64; 2]>> =
+        args.get("points").and_then(Value::as_array).map(|arr| arr.iter().filter_map(parse_point2).collect());
     let closed = args.get("closed").and_then(Value::as_bool).unwrap_or(true);
-    let pen_pts = if let Some(pts) = explicit_pts {
+    let knots = if let Some(pts) = explicit_pts {
+        if pts.len() < 2 {
+            return Err(invalid("painter.pen.close", "pen path needs at least 2 anchor points"));
+        }
         session.slot_mut::<PainterState>()?.active_pen = None;
-        pts
+        pts.into_iter().map(|[x, y]| VectorKnot::corner(x, y)).collect()
     } else {
-        session
-            .slot_mut::<PainterState>()?
-            .active_pen
-            .take()
-            .ok_or_else(|| EngineError::Failed("no active pen path".to_string()))?
-            .points
+        let ws = session.slot_mut::<PainterState>()?;
+        let Some(pen) = ws.active_pen.as_ref() else {
+            return Err(EngineError::Failed("no active pen path".to_string()));
+        };
+        if pen.knots.len() < 2 {
+            return Err(invalid("painter.pen.close", "pen path needs at least 2 anchor points"));
+        }
+        ws.active_pen.take().map_or_else(Vec::new, |p| p.knots)
     };
-    if pen_pts.len() < 2 {
-        return Err(invalid("painter.pen.close", "pen path needs at least 2 anchor points"));
-    }
     let (path_op, fill, stroke, add_to_active) = {
         let ws = session.slot::<PainterState>()?;
         let fill = if closed && ws.shape_fill_enabled { Some(ws.fg_color) } else { None };
@@ -260,7 +322,6 @@ pub fn handle_pen_close(session: &mut Session, args: &Value) -> Result<Value> {
         });
         (ws.shape_path_op, fill, stroke, ws.shape_add_to_active)
     };
-    let knots = pen_pts.into_iter().map(|[x, y]| VectorKnot::corner(x, y)).collect();
     let sub = VectorSubpath { knots, closed, op: path_op };
     let (layer_id, _) = upsert_vector_subpath(session, sub, fill, stroke, "Pen Path", add_to_active)?;
     Ok(json!({ "layer_id": layer_id, "closed": closed }))

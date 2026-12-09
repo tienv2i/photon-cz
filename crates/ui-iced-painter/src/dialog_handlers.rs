@@ -546,7 +546,7 @@ impl PainterApp {
                     ws.active_pen
                         .as_ref()
                         .filter(|p| active_id == Some(p.doc_id))
-                        .map_or_else(Vec::new, |p| p.points.clone()),
+                        .map_or_else(Vec::new, |p| p.knots.iter().map(|k| k.anchor).collect()),
                 );
             }
         }

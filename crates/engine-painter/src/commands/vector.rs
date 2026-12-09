@@ -30,12 +30,49 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             vector_handlers::handle_pen_begin,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.pen.addPoint",
             "Add Pen Anchor",
-            "Append an anchor point to the live Pen path",
+            "Append an anchor knot (with optional Bézier handles) to the live Pen path",
+            json!({
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "in_ctrl": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+                    "out_ctrl": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+                    "smooth": { "type": "boolean" }
+                }
+            }),
             has_active_doc,
             vector_handlers::handle_pen_add_point,
+            false,
+        ),
+        cmd_schema(
+            "painter.pen.dragHandle",
+            "Drag Pen Handle",
+            "Adjust the cubic Bézier handles of the most recent Pen anchor knot",
+            json!({
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "break_smooth": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            vector_handlers::handle_pen_drag_handle,
+            false,
+        ),
+        cmd_schema(
+            "painter.pen.popPoint",
+            "Remove Last Pen Anchor",
+            "Remove the most recently added anchor knot from the live Pen path",
+            json!({ "type": "object", "properties": {} }),
+            has_active_doc,
+            vector_handlers::handle_pen_pop_point,
             false,
         ),
         cmd(

@@ -859,3 +859,99 @@ fn next_edit_commits_float_before_mutating_document() -> Result<()> {
     assert_eq!(doc.selection.as_ref().and_then(crate::SelectionMask::bounds).map(|b| b.x0), Some(20));
     Ok(())
 }
+
+#[test]
+fn pen_tool_bezier_drag_handle_and_undo() -> Result<()> {
+    let mut s = boot_painter_session();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 120, "height": 120 })))?;
+    s.execute(CommandInvocation::new("painter.colors.set", json!({ "color": [220, 40, 40, 255] })))?;
+    s.execute(CommandInvocation::new(
+        "painter.shape.set",
+        json!({ "fill_enabled": true, "stroke_enabled": false, "add_to_active": false }),
+    ))?;
+
+    // Build a closed arch whose top edge bows upward via cubic Bézier handles:
+    // anchor 0 at (20, 80) with out_ctrl dragged up to (20, 10) -> symmetric in_ctrl at (20, 150)
+    s.execute(CommandInvocation::new("painter.pen.addPoint", json!({ "x": 20.0, "y": 80.0 })))?;
+    let drag1 = s.execute(CommandInvocation::new(
+        "painter.pen.dragHandle",
+        json!({ "x": 20.0, "y": 10.0, "break_smooth": false }),
+    ))?;
+    assert_eq!(drag1.data.get("smooth"), Some(&json!(true)));
+    assert_eq!(drag1.data.get("in_ctrl"), Some(&json!([20.0, 150.0])));
+    assert_eq!(drag1.data.get("out_ctrl"), Some(&json!([20.0, 10.0])));
+
+    // anchor 1 at (100, 80): first drag smoothly so in_ctrl goes up to (100, 10), then Alt-drag out_ctrl to (100, 80)
+    s.execute(CommandInvocation::new("painter.pen.addPoint", json!({ "x": 100.0, "y": 80.0 })))?;
+    s.execute(CommandInvocation::new(
+        "painter.pen.dragHandle",
+        json!({ "x": 100.0, "y": 150.0, "break_smooth": false }),
+    ))?;
+    let drag2 = s.execute(CommandInvocation::new(
+        "painter.pen.dragHandle",
+        json!({ "x": 100.0, "y": 80.0, "break_smooth": true }),
+    ))?;
+    assert_eq!(drag2.data.get("smooth"), Some(&json!(false)));
+    assert_eq!(drag2.data.get("in_ctrl"), Some(&json!([100.0, 10.0])));
+    assert_eq!(drag2.data.get("out_ctrl"), Some(&json!([100.0, 80.0])));
+
+    // Test popPoint removes an accidental extra anchor
+    s.execute(CommandInvocation::new("painter.pen.addPoint", json!({ "x": 60.0, "y": 110.0 })))?;
+    let pop = s.execute(CommandInvocation::new("painter.pen.popPoint", json!({})))?;
+    assert_eq!(pop.data.get("points"), Some(&json!(2)));
+    assert_eq!(pop.data.get("removed"), Some(&json!(true)));
+
+    // Add bottom-right and bottom-left corners to close cleanly below y=80
+    s.execute(CommandInvocation::new("painter.pen.addPoint", json!({ "x": 100.0, "y": 100.0 })))?;
+    s.execute(CommandInvocation::new("painter.pen.addPoint", json!({ "x": 20.0, "y": 100.0 })))?;
+
+    // Save active pen path as a work path and verify it preserves the Bézier handles
+    s.execute(CommandInvocation::new("painter.paths.save", json!({ "name": "Arch" })))?;
+    let saved_out_ctrl = s
+        .slot::<PainterDocumentSlot>()?
+        .active_doc()
+        .and_then(|d| d.saved_paths.first())
+        .and_then(|p| p.path.subpaths.first())
+        .and_then(|sub| sub.knots.first())
+        .map(|k| k.out_ctrl);
+    assert_eq!(saved_out_ctrl, Some([20.0, 10.0]));
+
+    // Commit pen path to Vector layer
+    let close_out = s.execute(CommandInvocation::new("painter.pen.close", json!({ "closed": true })))?;
+    let layer_id = close_out.data.get("layer_id").and_then(serde_json::Value::as_u64).unwrap_or(0);
+    assert!(layer_id > 0);
+    assert!(s.slot::<PainterState>()?.active_pen.is_none());
+
+    // The cubic Bézier between (20,80) [out=(20,10)] and (100,80) [in=(100,10)] peaks at y = 27.5 at x = 60.
+    // A straight polygon between y=80 anchors would be empty at (60, 45); the curved Bézier must be filled!
+    let doc = s.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+    let crate::LayerKind::Vector(ref vec_data) =
+        doc.layer(layer_id).ok_or_else(|| EngineError::Failed("missing vector layer".into()))?.kind
+    else {
+        return Err(EngineError::Failed("expected Vector layer".into()));
+    };
+    let mid_arc_px = vec_data.cache.read_pixel(60, 45);
+    assert_eq!(mid_arc_px, [220, 40, 40, 255], "expected curved Bézier interior pixel to be filled");
+    assert_eq!(vec_data.path.subpaths[0].knots[0].out_ctrl, [20.0, 10.0]);
+    assert!(!vec_data.path.subpaths[0].knots[1].smooth);
+
+    // Undo / Redo removes and restores the vector layer cleanly
+    s.undo()?;
+    assert!(
+        s.slot::<PainterDocumentSlot>()?.active_doc().and_then(|d| d.layer(layer_id)).is_none(),
+        "undo should remove committed pen vector layer"
+    );
+    s.redo()?;
+    assert!(
+        s.slot::<PainterDocumentSlot>()?.active_doc().and_then(|d| d.layer(layer_id)).is_some(),
+        "redo should restore committed pen vector layer"
+    );
+
+    // Backward compatibility: explicit `points` array on `painter.pen.close`
+    let compat = s.execute(CommandInvocation::new(
+        "painter.pen.close",
+        json!({ "points": [[10.0, 10.0], [30.0, 10.0], [20.0, 30.0]], "closed": true }),
+    ))?;
+    assert!(compat.data.get("layer_id").and_then(serde_json::Value::as_u64).is_some());
+    Ok(())
+}

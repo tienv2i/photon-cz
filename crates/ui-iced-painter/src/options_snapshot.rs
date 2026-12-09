@@ -1330,7 +1330,7 @@ pub(crate) fn build_pen_options(
         });
     }
     controls.push(OptionControlSpec::Divider);
-    let can_close = ws.active_pen.as_ref().is_some_and(|p| p.points.len() >= 2);
+    let can_close = ws.active_pen.as_ref().is_some_and(|p| p.knots.len() >= 2);
     controls.push(OptionControlSpec::Action {
         id: "pen.close".to_string(),
         label: tr("painter.pen.close"),

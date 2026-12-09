@@ -15,7 +15,7 @@ use crate::inline_text::ActiveInlineTextSession;
 use crate::mask::{ActiveLayerMaskStroke, LayerMask};
 use crate::paint::{ActiveStrokeSession, BrushBlendMode, BrushTipShape};
 use crate::quick_mask::ActiveMaskStroke;
-use crate::shapes::{ShapeKind, VectorLayerData};
+use crate::shapes::{ShapeKind, VectorKnot, VectorLayerData};
 use crate::surface::TiledSurface;
 use crate::text::TextAlign;
 use crate::transform::ActiveTransformSession;
@@ -482,11 +482,11 @@ pub struct ActiveMoveSession {
     pub deferred: bool,
 }
 
-/// Live in-progress Pen anchor points (`Pen` tool) before committing to `LayerKind::Vector`.
+/// Live in-progress Pen anchor knots (`Pen` tool) before committing to `LayerKind::Vector`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActivePenSession {
     pub doc_id: u64,
-    pub points: Vec<[f64; 2]>,
+    pub knots: Vec<VectorKnot>,
 }
 
 /// Kind of active modal adjustment/filter preview session.

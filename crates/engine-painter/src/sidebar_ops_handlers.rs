@@ -181,7 +181,7 @@ fn path_from_points_arg(args: &Value) -> Option<VectorPath> {
 }
 
 pub fn handle_paths_save(session: &mut Session, args: &Value) -> Result<Value> {
-    let active_pen_pts = session.slot::<PainterState>()?.active_pen.as_ref().map(|p| (p.doc_id, p.points.clone()));
+    let active_pen_knots = session.slot::<PainterState>()?.active_pen.as_ref().map(|p| (p.doc_id, p.knots.clone()));
     let explicit_name =
         args.get("name").and_then(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let explicit_path = path_from_points_arg(args);
@@ -191,11 +191,10 @@ pub fn handle_paths_save(session: &mut Session, args: &Value) -> Result<Value> {
 
     let vector_path = if let Some(p) = explicit_path {
         p
-    } else if let Some((pen_doc_id, pts)) = active_pen_pts
+    } else if let Some((pen_doc_id, knots)) = active_pen_knots
         && pen_doc_id == doc.id
-        && pts.len() >= 2
+        && knots.len() >= 2
     {
-        let knots = pts.into_iter().map(|[x, y]| VectorKnot::corner(x, y)).collect();
         VectorPath {
             subpaths: vec![VectorSubpath { knots, closed: true, op: PathOp::Combine }],
             fill_rule: FillRule::NonZero,

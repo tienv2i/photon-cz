@@ -24,6 +24,7 @@ pub(crate) fn finish_previous_move(session: &mut Session, command: &CommandSpec)
                 | "painter.select.outlineMoveBegin"
                 | "painter.select.float"
                 | "painter.pen.begin"
+                | "painter.pen.addPoint"
                 | "painter.text.inline.begin"
                 | "painter.path.moveNodeBegin"
                 | "painter.doc.close"
