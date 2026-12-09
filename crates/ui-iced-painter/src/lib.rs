@@ -332,6 +332,7 @@ impl PainterApp {
     fn subscription(&self) -> Subscription<PainterMsg> {
         Subscription::batch([
             Subscription::run(rpc_wakeup_stream),
+            Subscription::run(preview_wakeup_stream),
             system_font_scale_subscription().map(PainterMsg::SystemScaleChanged),
             window::resize_events().map(|(_, size)| PainterMsg::StageResized(size)),
             window::close_requests().map(PainterMsg::WindowCloseRequested),
@@ -654,13 +655,11 @@ impl PainterApp {
                 if self.window_focused {
                     self.selection_phase = (self.selection_phase + 18.0 * 0.055) % 10.0;
                 }
-                if self.snapshot.color_range_active {
-                    self.poll_color_range_preview();
-                }
-                if self.snapshot.refine_controls.is_some() {
-                    self.poll_refine_preview();
-                }
-                self.tick_object_finder();
+                self.poll_async_previews();
+                Task::none()
+            }
+            PainterMsg::PreviewReady => {
+                self.poll_async_previews();
                 Task::none()
             }
             PainterMsg::WindowFocused(focused) => {
@@ -812,6 +811,16 @@ impl PainterApp {
         }
     }
 
+    fn poll_async_previews(&mut self) {
+        if self.snapshot.color_range_active {
+            self.poll_color_range_preview();
+        }
+        if self.snapshot.refine_controls.is_some() {
+            self.poll_refine_preview();
+        }
+        self.tick_object_finder();
+    }
+
     fn poll_color_range_preview(&mut self) {
         let preview = self
             .session
@@ -928,6 +937,17 @@ fn filter_subscription_event(ev: Event, id: window::Id, pointer_bits: &AtomicU64
         Event::Window(window::Event::Rescaled(_)) => Some(PainterMsg::WindowRescaled(id)),
         _ => None,
     }
+}
+
+fn preview_wakeup_stream() -> impl iced::futures::Stream<Item = PainterMsg> {
+    let (sender, receiver) = iced::futures::channel::mpsc::channel(4);
+    let tx = Arc::new(Mutex::new(sender));
+    photon_cz_engine::painter::preview_worker::register_preview_wake(Arc::new(move || {
+        if let Ok(mut s) = tx.lock() {
+            let _ = s.try_send(PainterMsg::PreviewReady);
+        }
+    }));
+    receiver
 }
 
 fn selection_tick_stream() -> impl iced::futures::Stream<Item = PainterMsg> {
@@ -4529,6 +4549,39 @@ mod tests {
             .live_gradient_widget_overlay()
             .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected widget after commit".into()))?;
         assert!((committed.end_uv[0] - 0.70).abs() < 1e-3);
+        Ok(())
+    }
+
+    #[test]
+    fn phase1_live_preview_dialog_field_hot_path_skips_full_snapshot_rebuild() -> photon_cz_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
+        app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })));
+        app.exec("t.bc", CommandInvocation::new("painter.dialog.brightnessContrast", json!({})));
+        let dlg_id = app
+            .snapshot
+            .ui_dialog
+            .as_ref()
+            .map(|d| d.id)
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected brightnessContrast dialog".into()))?;
+
+        // Mutate a sentinel field on menu_bar to prove hot-path does NOT call full refresh_snapshot().
+        app.snapshot.menu_bar.menus.clear();
+        assert!(app.exec_dialog_field_hot(dlg_id, "brightness", &json!(25.0)));
+        assert!(app.snapshot.menu_bar.menus.is_empty(), "hot-path must not rebuild MenuBar");
+        let val = app
+            .snapshot
+            .ui_dialog
+            .as_ref()
+            .and_then(|d| d.fields.iter().find(|f| f.key == "brightness"))
+            .map(|f| f.number_value);
+        assert_eq!(val, Some(25.0));
+
+        // Duplicate value is deduplicated cleanly.
+        assert!(app.exec_dialog_field_hot(dlg_id, "brightness", &json!(25.0)));
+
+        // PreviewReady message runs cleanly without error.
+        let _ = app.update(crate::PainterMsg::PreviewReady);
         Ok(())
     }
 }

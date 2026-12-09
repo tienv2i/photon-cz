@@ -439,6 +439,22 @@ fn slot_or<'a, T: Default + 'static>(session: &'a CoreSession, fallback: &'a mut
     session.slot::<T>().unwrap_or_else(|_| fallback.get_or_insert_with(T::default))
 }
 
+/// Projects `RefineControls` from the active `painter.select.refineEdge` dialog without a full snapshot rebuild.
+pub(crate) fn project_refine_controls(ui: &UiState) -> Option<crate::input::refine::RefineControls> {
+    ui.dialogs.last().filter(|dialog| dialog.kind == "painter.select.refineEdge").map(|dialog| {
+        let get = |key| dialog.fields.get(key);
+        let text = |key, default: &str| get(key).and_then(serde_json::Value::as_str).unwrap_or(default).to_string();
+        crate::input::refine::RefineControls {
+            dialog_id: dialog.id,
+            tool: text("tool", "edge_brush"),
+            view: text("view", "overlay"),
+            show_edge: get("show_edge").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            show_original: get("show_original").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            brush_size: get("brush_size").and_then(serde_json::Value::as_f64).unwrap_or(24.0).clamp(1.0, 500.0) as f32,
+        }
+    })
+}
+
 impl PainterSnapshot {
     pub fn from_session(
         session: &CoreSession,
@@ -674,21 +690,7 @@ impl PainterSnapshot {
         let new_doc_dialog = build_new_doc_dialog_spec(docs, clipboard_dims, &tr);
         let color_picker = crate::color_picker_snapshot::build(ui, ws, tr);
         let ui_dialog = if color_picker.is_some() { None } else { DialogViewModel::from_active(ui) };
-        let refine_controls =
-            ui.dialogs.last().filter(|dialog| dialog.kind == "painter.select.refineEdge").map(|dialog| {
-                let get = |key| dialog.fields.get(key);
-                let text =
-                    |key, default: &str| get(key).and_then(serde_json::Value::as_str).unwrap_or(default).to_string();
-                crate::input::refine::RefineControls {
-                    dialog_id: dialog.id,
-                    tool: text("tool", "edge_brush"),
-                    view: text("view", "overlay"),
-                    show_edge: get("show_edge").and_then(serde_json::Value::as_bool).unwrap_or(false),
-                    show_original: get("show_original").and_then(serde_json::Value::as_bool).unwrap_or(false),
-                    brush_size: get("brush_size").and_then(serde_json::Value::as_f64).unwrap_or(24.0).clamp(1.0, 500.0)
-                        as f32,
-                }
-            });
+        let refine_controls = project_refine_controls(ui);
         let color_range_active = ui.dialogs.last().is_some_and(|d| d.kind == "painter.select.colorRange");
         let (color_range_overlay, color_range_thumbnail) = if color_range_active {
             cache_hints.color_range_handles.unwrap_or_else(|| {

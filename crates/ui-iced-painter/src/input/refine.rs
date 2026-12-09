@@ -67,7 +67,7 @@ impl PainterApp {
     fn refine_move(&mut self, ui: &RefineControls, ev: StagePointerEvent) {
         if let Some(prev) = self.refine_gesture.pan_at.replace(ev.stage_pos) {
             let delta = ev.stage_pos - prev;
-            self.exec(
+            self.exec_view_only(
                 "refine.pan",
                 CommandInvocation::new("painter.view.pan", json!({ "dx": delta.x, "dy": delta.y })),
             );
@@ -88,7 +88,7 @@ impl PainterApp {
     }
 
     fn refine_zoom(&mut self, ev: StagePointerEvent, delta: f32) {
-        self.exec(
+        self.exec_view_only(
             "refine.zoom",
             CommandInvocation::new(
                 "painter.view.zoomStep",
@@ -102,19 +102,19 @@ impl PainterApp {
     }
 
     fn submit_refine_edit(&mut self, ui: &RefineControls, transient: bool) {
-        self.exec(
-            "refine.stroke",
-            CommandInvocation::new(
-                "painter.select.refineEdge.edit",
-                json!({
-                    "tool": ui.tool,
-                    "points": self.refine_gesture.points,
-                    "size": ui.brush_size,
-                    "subtract": self.refine_gesture.subtract,
-                    "transient": transient,
-                }),
-            ),
+        let cmd = CommandInvocation::new(
+            "painter.select.refineEdge.edit",
+            json!({
+                "tool": ui.tool,
+                "points": self.refine_gesture.points,
+                "size": ui.brush_size,
+                "subtract": self.refine_gesture.subtract,
+                "transient": transient,
+            }),
         );
+        if let Ok(mut guard) = self.session.lock() {
+            let _ = guard.execute(cmd);
+        }
     }
 
     pub(crate) fn handle_refine_shortcut(&mut self, key: &keyboard::Key, mods: keyboard::Modifiers) -> bool {
@@ -137,15 +137,17 @@ impl PainterApp {
     }
 
     fn set_refine_field(&mut self, dialog_id: u64, field: &str, value: Value) {
-        self.exec(
-            "refine.field",
-            CommandInvocation::new(
-                "ui.dialog.setField",
-                json!({
-                    "dialog_id": dialog_id, "field": field, "value": value,
-                }),
-            ),
-        );
+        if !self.exec_dialog_field_hot(dialog_id, field, &value) {
+            self.exec(
+                "refine.field",
+                CommandInvocation::new(
+                    "ui.dialog.setField",
+                    json!({
+                        "dialog_id": dialog_id, "field": field, "value": value,
+                    }),
+                ),
+            );
+        }
     }
 }
 

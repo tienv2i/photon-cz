@@ -31,6 +31,7 @@ pub enum PainterMsg {
     KeyReleased { key: keyboard::Key, modifiers: keyboard::Modifiers },
     ModifiersChanged(keyboard::Modifiers),
     SelectionAnimationTick,
+    PreviewReady,
     WindowFocused(bool),
     StageResized(Size),
     WindowRescaled(iced::window::Id),

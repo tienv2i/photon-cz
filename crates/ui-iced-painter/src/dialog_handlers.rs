@@ -225,16 +225,65 @@ impl PainterApp {
         }
     }
 
+    /// Hot-path handler for live-preview dialog field changes (`adjust.*`, `filter.*`, `refineEdge`, `colorRange`).
+    ///
+    /// Deduplicates identical values, executes `ui.dialog.setField`, and updates ONLY `ui_dialog`,
+    /// `refine_controls`, and canvas preview tiles — never rebuilding `MenuBar`, `Sidebar`,
+    /// thumbnails, or histogram. Returns `true` when handled on the hot path.
+    pub(crate) fn exec_dialog_field_hot(&mut self, dialog_id: u64, field: &str, value: &serde_json::Value) -> bool {
+        let is_live_dlg = |d: &photon_cz_engine::DialogState| {
+            d.preview_command.as_deref() == Some("painter.filter.preview")
+                || d.kind == "painter.select.refineEdge"
+                || d.kind == "painter.select.colorRange"
+        };
+        let (is_filter_preview, unchanged) = {
+            let Ok(guard) = self.session.lock() else {
+                return false;
+            };
+            let Ok(ui) = guard.slot::<photon_cz_engine::UiState>() else {
+                return false;
+            };
+            let Some(dlg) = ui.dialogs.last().filter(|d| d.id == dialog_id && is_live_dlg(d)) else {
+                return false;
+            };
+            let same = dlg.fields.get(field).is_some_and(|cur| match (cur.as_f64(), value.as_f64()) {
+                (Some(a), Some(b)) => (a - b).abs() <= 1e-6,
+                _ => cur == value,
+            });
+            (dlg.preview_command.as_deref() == Some("painter.filter.preview"), same)
+        };
+        if unchanged {
+            return true;
+        }
+        let cmd = CommandInvocation::new(
+            "ui.dialog.setField",
+            serde_json::json!({ "dialog_id": dialog_id, "field": field, "value": value }),
+        );
+        if let Ok(mut guard) = self.session.lock() {
+            let _ = guard.execute(cmd);
+            if let Ok(ui) = guard.slot::<photon_cz_engine::UiState>() {
+                self.snapshot.ui_dialog = photon_cz_ui_kit::DialogViewModel::from_active(ui);
+                self.snapshot.refine_controls = crate::snapshot::project_refine_controls(ui);
+            }
+        }
+        if is_filter_preview {
+            crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
+        }
+        true
+    }
+
     pub(crate) fn handle_kit_event(&mut self, ev: KitEvent) -> Task<PainterMsg> {
         match ev {
             KitEvent::DialogFieldChanged { dialog_id, field, value, .. } => {
-                self.exec(
-                    "ui_dialog.field",
-                    CommandInvocation::new(
-                        "ui.dialog.setField",
-                        serde_json::json!({ "dialog_id": dialog_id, "field": field, "value": value }),
-                    ),
-                );
+                if !self.exec_dialog_field_hot(dialog_id, &field, &value) {
+                    self.exec(
+                        "ui_dialog.field",
+                        CommandInvocation::new(
+                            "ui.dialog.setField",
+                            serde_json::json!({ "dialog_id": dialog_id, "field": field, "value": value }),
+                        ),
+                    );
+                }
             }
             KitEvent::DialogLivePreviewToggled { dialog_id, enabled, .. } => {
                 self.exec(
