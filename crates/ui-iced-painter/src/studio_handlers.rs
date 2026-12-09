@@ -310,7 +310,10 @@ impl PainterApp {
                 {
                     obj.insert("tolerance".to_string(), serde_json::json!(tol.round().clamp(0.0, 255.0) as u64));
                 }
+                let sync_cmd = command_id.clone();
+                let sync_params = params.clone();
                 self.exec("menu.or.bar", CommandInvocation::new(command_id, params));
+                self.maybe_sync_active_gradient_layer(&sync_cmd, &sync_params);
                 Task::none()
             }
             StudioEvent::SelectTool(id) => self.select_tool_item(id, None),
@@ -350,6 +353,8 @@ impl PainterApp {
             | StudioEvent::GradientEditorSetMidpoint { .. }
             | StudioEvent::GradientEditorSetHex(_)
             | StudioEvent::GradientEditorSetColor(_)
+            | StudioEvent::GradientEditorOpenColorPicker
+            | StudioEvent::GradientEditorSetStopSource(_)
             | StudioEvent::GradientEditorSetAlpha(_)
             | StudioEvent::GradientEditorToggleReverse
             | StudioEvent::GradientEditorPresetName(_)

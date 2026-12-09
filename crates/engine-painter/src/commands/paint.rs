@@ -332,6 +332,22 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             gradient_layer::handle_gradient_layer_update,
             false,
         ),
+        cmd(
+            "painter.gradient.layer.setStopColor",
+            "Set Gradient Layer Stop Color",
+            "Update a single color stop of a Gradient Fill layer",
+            has_active_doc,
+            gradient_layer::handle_gradient_layer_set_stop_color,
+            true,
+        ),
+        cmd(
+            "painter.gradient.editor.acceptStopColor",
+            "Accept Gradient Editor Stop Color",
+            "Commit receiver for picking a gradient editor stop color without mutating FG/BG",
+            always_enabled,
+            gradient_handlers::handle_gradient_editor_accept_stop_color,
+            false,
+        ),
         cmd_schema(
             "painter.transform.begin",
             "Free Transform",

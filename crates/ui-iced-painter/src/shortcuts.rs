@@ -163,7 +163,7 @@ impl PainterApp {
                         self.handle_gradient_editor_event(&photon_cz_ui_iced_kit::StudioEvent::GradientEditorCancel);
                         return Task::none();
                     }
-                    if self.cancel_gradient_widget_drag() {
+                    if self.cancel_gradient_drag_box() || self.cancel_gradient_widget_drag() {
                         return Task::none();
                     }
                     self.handle_escape_shortcut();

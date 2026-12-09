@@ -119,7 +119,10 @@ struct PainterApp {
     brush_popover_filter: String,
     gradient_popover_filter: String,
     gradient_editor: Option<gradient_editor_state::GradientEditorDraft>,
+    gradient_stop_picker: Option<(usize, photon_cz_engine::painter::StopColor, photon_cz_engine::Rgba8)>,
     gradient_canvas_drag: Option<gradient_canvas_drag::GradientCanvasDrag>,
+    gradient_redraw_origin: Option<(u64, [f64; 2], [f64; 2])>,
+    last_grad_stop_click: Option<(usize, Instant)>,
     last_stroke_doc_pos: Option<[f64; 2]>,
     layer_filter_open: bool,
     layer_filter_query: String,
@@ -224,7 +227,10 @@ impl PainterApp {
             brush_popover_filter: String::new(),
             gradient_popover_filter: String::new(),
             gradient_editor: None,
+            gradient_stop_picker: None,
             gradient_canvas_drag: None,
+            gradient_redraw_origin: None,
+            last_grad_stop_click: None,
             last_stroke_doc_pos: None,
             layer_filter_open: false,
             layer_filter_query: String::new(),
@@ -4528,11 +4534,17 @@ mod tests {
         assert!((gw.end_uv[0] - 0.90).abs() < 1e-3);
         assert_eq!(gw.stops.len(), 2);
 
-        // Click on the axis midpoint adds a 3rd stop.
-        assert!(app.try_begin_gradient_widget_drag([50.0, 50.0]));
+        // Click off-midpoint on the axis adds a 3rd stop.
+        assert!(app.try_begin_gradient_widget_drag([30.0, 50.0]));
         assert_eq!(app.live_gradient_widget_overlay().map_or(0, |w| w.stops.len()), 3);
+        app.commit_gradient_widget_drag();
 
-        // Grab end endpoint, drag with Shift (45° snap), then Esc cancels cleanly!
+        // Click on the midpoint diamond between stop 0 (0.0) and stop 1 (0.25) -> x = 20.0 -> drag it!
+        assert!(app.try_begin_gradient_widget_drag([20.0, 50.0]));
+        app.update_gradient_widget_drag([24.0, 50.0]);
+        app.commit_gradient_widget_drag();
+
+        // Grab end endpoint, drag, then Esc cancels cleanly!
         assert!(app.try_begin_gradient_widget_drag([90.0, 50.0]));
         app.update_gradient_widget_drag([80.0, 70.0]);
         assert!(app.cancel_gradient_widget_drag());
@@ -4549,6 +4561,168 @@ mod tests {
             .live_gradient_widget_overlay()
             .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected widget after commit".into()))?;
         assert!((committed.end_uv[0] - 0.70).abs() < 1e-3);
+        Ok(())
+    }
+
+    #[test]
+    fn gradient_editor_and_canvas_stop_color_picker_stack_preview_cancel_and_commit() -> photon_cz_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 720.0]);
+        app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })));
+        app.exec("t.fg", CommandInvocation::new("painter.colors.set", json!({ "target": "fg", "color": "#ff0000" })));
+
+        // Open Gradient Editor -> click Pick Color on stop 0 (which is FG).
+        let _ = app.handle_studio_event(StudioEvent::OpenGradientEditor);
+        let _ = app.handle_studio_event(StudioEvent::GradientEditorOpenColorPicker);
+        assert!(app.snapshot.gradient_editor.is_some(), "Gradient Editor stays open behind picker");
+        assert!(app.snapshot.color_picker.is_some(), "Child Color Picker stacks on top");
+
+        // Live adjust color inside picker -> Gradient Editor updates without touching FG!
+        app.exec("t.pick", CommandInvocation::new("painter.colorPicker.set", json!({ "hex": "#11AA44" })));
+        let ed_live = app
+            .snapshot
+            .gradient_editor
+            .as_ref()
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected editor".into()))?;
+        assert_eq!(ed_live.selected_stop_rgba, [0x11, 0xAA, 0x44, 255]);
+        assert_eq!(ed_live.selected_stop_source, "fixed");
+
+        // Cancel child Color Picker -> restores StopColor::Foreground on stop 0!
+        let pid = app.snapshot.color_picker.as_ref().map_or(0, |p| p.dialog_id);
+        app.exec("t.cancel", CommandInvocation::new("ui.dialog.cancel", json!({ "dialog_id": pid })));
+        assert!(app.snapshot.color_picker.is_none());
+        let ed_restored = app
+            .snapshot
+            .gradient_editor
+            .as_ref()
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected editor after picker cancel".into()))?;
+        assert_eq!(ed_restored.selected_stop_source, "fg");
+        assert_eq!(ed_restored.selected_stop_rgba, [255, 0, 0, 255]);
+
+        // Re-open Color Picker, set green, Commit -> Gradient Editor retains green, FG remains red!
+        let _ = app.handle_studio_event(StudioEvent::GradientEditorOpenColorPicker);
+        app.exec("t.pick2", CommandInvocation::new("painter.colorPicker.set", json!({ "hex": "#2277DD" })));
+        let pid2 = app.snapshot.color_picker.as_ref().map_or(0, |p| p.dialog_id);
+        app.exec("t.commit", CommandInvocation::new("ui.dialog.confirm", json!({ "dialog_id": pid2 })));
+        assert!(app.snapshot.color_picker.is_none());
+        let ed_committed = app
+            .snapshot
+            .gradient_editor
+            .as_ref()
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected editor after picker commit".into()))?;
+        assert_eq!(ed_committed.selected_stop_rgba, [0x22, 0x77, 0xDD, 255]);
+        let _ = app.handle_studio_event(StudioEvent::GradientEditorConfirm);
+        if let Ok(g) = session.lock()
+            && let Ok(ws) = g.slot::<photon_cz_engine::PainterState>()
+        {
+            assert_eq!(ws.fg_color, photon_cz_engine::Rgba8::rgb(255, 0, 0), "FG must not be overwritten");
+            assert_eq!(
+                ws.gradient_stops[0].color.resolve(ws.fg_color, ws.bg_color),
+                photon_cz_engine::Rgba8::rgb(0x22, 0x77, 0xDD)
+            );
+        }
+
+        // Double-click canvas stop 0 on an active GradientFill layer opens Color Picker for that layer stop.
+        app.exec("t.tool", CommandInvocation::new("painter.tool.select", json!({ "tool": "gradient" })));
+        app.exec(
+            "t.add",
+            CommandInvocation::new(
+                "painter.layer.addGradientFill",
+                json!({ "x0": 8.0, "y0": 32.0, "x1": 56.0, "y1": 32.0 }),
+            ),
+        );
+        assert!(app.try_begin_gradient_widget_drag([8.0, 32.0]));
+        app.commit_gradient_widget_drag();
+        assert!(app.try_begin_gradient_widget_drag([8.0, 32.0]));
+        assert!(app.snapshot.color_picker.is_some(), "double-click on canvas stop opens Color Picker");
+        Ok(())
+    }
+
+    #[test]
+    fn gradient_tool_streams_live_gpu_preview_redraws_active_layer_and_syncs_options() -> photon_cz_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
+        app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })));
+        app.exec("t.tool", CommandInvocation::new("painter.tool.select", json!({ "tool": "gradient" })));
+        assert!(app.is_live_gradient_mode(), "PhotoCraft parity defaults Gradient tool to Live mode");
+
+        // Dragging on empty doc streams live preview quad before release with zero new layers committed yet.
+        app.try_begin_active_gradient_redraw();
+        app.drag_box = Some(crate::input::selection::DragBox {
+            tool: PainterTool::Gradient,
+            start: [8.0, 32.0],
+            end: [56.0, 32.0],
+            op: photon_cz_engine::SelectOp::Replace,
+        });
+        app.step_gradient_drag_box([8.0, 32.0], [56.0, 32.0]);
+        assert!(
+            app.gpu_cache.as_ref().is_some_and(|c| c.gradient_preview_quad.is_some()),
+            "must render live gradient preview quad during drag"
+        );
+        assert!(app.live_gradient_widget_overlay().is_some(), "live gradient axis widget shows during drag");
+
+        app.drag_box = None;
+        app.finish_gradient_drag_box([8.0, 32.0], [56.0, 32.0], 48.0, 0.0);
+        assert!(
+            app.gpu_cache.as_ref().is_some_and(|c| c.gradient_preview_quad.is_none()),
+            "preview quad clears on release"
+        );
+        let layers_after_create = session
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.slot::<photon_cz_engine::PainterDocumentSlot>()
+                    .ok()
+                    .and_then(|d| d.active_doc().map(|doc| doc.layers.len()))
+            })
+            .unwrap_or(0);
+        assert_eq!(layers_after_create, 2, "must create 1 GradientFill layer on release");
+
+        // Now active layer IS GradientFill: new canvas drag redraws it instead of duplicating, and Esc restores.
+        app.try_begin_active_gradient_redraw();
+        app.step_gradient_drag_box([4.0, 12.0], [60.0, 52.0]);
+        assert!(app.cancel_gradient_drag_box());
+        let restored = app
+            .snapshot
+            .active_gradient_layer
+            .as_ref()
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected active gradient layer".into()))?;
+        assert!((restored.start[0] - 8.0).abs() < 1e-3);
+
+        // Redraw commit updates same layer without creating a 3rd layer.
+        app.try_begin_active_gradient_redraw();
+        app.step_gradient_drag_box([16.0, 16.0], [48.0, 48.0]);
+        app.finish_gradient_drag_box([16.0, 16.0], [48.0, 48.0], 32.0, 32.0);
+        let layers_after_redraw = session
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.slot::<photon_cz_engine::PainterDocumentSlot>()
+                    .ok()
+                    .and_then(|d| d.active_doc().map(|doc| doc.layers.len()))
+            })
+            .unwrap_or(0);
+        assert_eq!(layers_after_redraw, 2, "redrawing active GradientFill must not spawn duplicate layer");
+
+        // Options bar visual change (Radial + Reverse) syncs active GradientFill layer directly.
+        let _ = app.handle_studio_event(StudioEvent::RunCommand {
+            command_id: "painter.gradient.set".to_string(),
+            params: json!({ "kind": "radial", "reverse": true }),
+        });
+        let (layer_kind, layer_rev) = session
+            .lock()
+            .ok()
+            .and_then(|g| {
+                let docs = g.slot::<photon_cz_engine::PainterDocumentSlot>().ok()?;
+                let layer = docs.active_doc()?.active_layer()?;
+                match &layer.kind {
+                    photon_cz_engine::LayerKind::GradientFill(gd) => Some((gd.kind, gd.reverse)),
+                    _ => None,
+                }
+            })
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected synced GradientFill".into()))?;
+        assert_eq!(layer_kind, photon_cz_engine::painter::GradientKind::Radial);
+        assert!(layer_rev);
         Ok(())
     }
 

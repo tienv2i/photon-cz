@@ -62,8 +62,8 @@ impl GradientKind {
 #[serde(rename_all = "snake_case")]
 pub enum GradientToolMode {
     #[default]
-    Classic,
     Gradient,
+    Classic,
 }
 
 impl GradientToolMode {

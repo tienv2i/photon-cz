@@ -1,7 +1,7 @@
 //! L6 draft state & interaction handlers for the Gradient Editor Dialog (`Pattern C`).
 
-use photon_cz_engine::painter::{AlphaStop, GradientStop, StopColor, sample_gradient_stops};
-use photon_cz_engine::{CommandInvocation, PainterState, Rgba8};
+use photon_cz_engine::painter::{AlphaStop, GradientLayerData, GradientStop, StopColor, sample_gradient_stops};
+use photon_cz_engine::{CommandInvocation, LayerKind, PainterDocumentSlot, PainterState, Rgba8};
 use photon_cz_ui_iced_kit::StudioEvent;
 use photon_cz_ui_kit::{
     GradientEditorAlphaStopSpec, GradientEditorSpec, GradientSwatchStopSpec, format_hex_rgb, parse_hex_color,
@@ -21,29 +21,41 @@ pub(crate) struct GradientEditorDraft {
     pub selected_index: usize,
     pub hex_input: String,
     pub preset_name: String,
+    /// When opened while a live `GradientFill` layer is active, keeps its original data for live preview + Cancel restore.
+    pub target_layer_orig: Option<(u64, GradientLayerData)>,
 }
 
 impl GradientEditorDraft {
-    pub(crate) fn open_from_state(ws: &PainterState) -> Self {
-        let stops = if ws.gradient_stops.len() >= 2 {
+    pub(crate) fn open_from_state(ws: &PainterState, target_layer: Option<(u64, GradientLayerData)>) -> Self {
+        let stops = if let Some((_, ref gd)) = target_layer
+            && gd.stops.len() >= 2
+        {
+            gd.stops.clone()
+        } else if ws.gradient_stops.len() >= 2 {
             ws.gradient_stops.clone()
         } else {
             vec![GradientStop::fg(0.0), GradientStop::bg(1.0)]
         };
-        let alpha_stops = if ws.gradient_alpha_stops.len() >= 2 {
+        let alpha_stops = if let Some((_, ref gd)) = target_layer
+            && gd.alpha_stops.len() >= 2
+        {
+            gd.alpha_stops.clone()
+        } else if ws.gradient_alpha_stops.len() >= 2 {
             ws.gradient_alpha_stops.clone()
         } else {
             vec![AlphaStop::new(0.0, 1.0), AlphaStop::new(1.0, 1.0)]
         };
+        let reverse = target_layer.as_ref().map_or(ws.gradient_reverse, |(_, gd)| gd.reverse);
         let first_c = stops[0].color.resolve(ws.fg_color, ws.bg_color);
         Self {
             stops,
             alpha_stops,
-            reverse: ws.gradient_reverse,
+            reverse,
             selected_is_alpha: false,
             selected_index: 0,
             hex_input: format_hex_rgb(first_c),
             preset_name: String::new(),
+            target_layer_orig: target_layer,
         }
     }
 
@@ -195,6 +207,14 @@ impl GradientEditorDraft {
         let popover = build_gradient_popover_spec(ws, tr);
         let can_delete_selected =
             if self.selected_is_alpha { self.alpha_stops.len() > 2 } else { self.stops.len() > 2 };
+        let selected_stop = if !self.selected_is_alpha { self.stops.get(self.selected_index) } else { None };
+        let selected_rgba = selected_stop.map_or(ws.fg_color, |s| s.color.resolve(ws.fg_color, ws.bg_color));
+        let selected_stop_source = match selected_stop.map(|s| s.color) {
+            Some(StopColor::Foreground) => "fg",
+            Some(StopColor::Background) => "bg",
+            _ => "fixed",
+        }
+        .to_string();
         GradientEditorSpec {
             title: tr("painter.gradient.editor.title"),
             preset_name: self.preset_name.clone(),
@@ -206,6 +226,15 @@ impl GradientEditorDraft {
             selected_is_alpha: self.selected_is_alpha,
             selected_index: self.selected_index,
             hex_input: self.hex_input.clone(),
+            selected_stop_rgba: [selected_rgba.r, selected_rgba.g, selected_rgba.b, selected_rgba.a],
+            selected_stop_source,
+            pick_color_tooltip: tr("painter.gradient.stop.pick_color"),
+            source_label: tr("painter.gradient.stop.source"),
+            source_options: vec![
+                ("fixed".to_string(), tr("painter.gradient.stop.source.fixed")),
+                ("fg".to_string(), tr("painter.gradient.stop.source.fg")),
+                ("bg".to_string(), tr("painter.gradient.stop.source.bg")),
+            ],
             can_delete_selected,
             color_label: tr("painter.gradient.stop.color"),
             opacity_label: tr("painter.gradient.stop.opacity"),
@@ -221,6 +250,28 @@ impl GradientEditorDraft {
     }
 }
 
+pub(crate) fn serialize_stops_json(stops: &[GradientStop]) -> Value {
+    Value::Array(
+        stops
+            .iter()
+            .map(|s| {
+                let color = match s.color {
+                    StopColor::Foreground => json!("fg"),
+                    StopColor::Background => json!("bg"),
+                    StopColor::Fixed(c) => json!([c.r, c.g, c.b, c.a]),
+                };
+                json!({ "pos": s.pos, "color": color, "midpoint": s.midpoint })
+            })
+            .collect(),
+    )
+}
+
+pub(crate) fn serialize_alpha_stops_json(alpha_stops: &[AlphaStop]) -> Value {
+    Value::Array(
+        alpha_stops.iter().map(|s| json!({ "pos": s.pos, "alpha": s.alpha, "midpoint": s.midpoint })).collect(),
+    )
+}
+
 impl PainterApp {
     /// Handles all Gradient Editor Dialog events; returns `true` when consumed.
     pub(crate) fn handle_gradient_editor_event(&mut self, ev: &StudioEvent) -> bool {
@@ -230,27 +281,64 @@ impl PainterApp {
                 if let Ok(guard) = self.session.lock()
                     && let Ok(ws) = guard.slot::<PainterState>()
                 {
-                    self.gradient_editor = Some(GradientEditorDraft::open_from_state(ws));
+                    let active_grad = (ws.gradient_mode == photon_cz_engine::GradientToolMode::Gradient)
+                        .then(|| {
+                            let docs = guard.slot::<PainterDocumentSlot>().ok()?;
+                            let layer = docs.active_doc()?.active_layer()?;
+                            if !layer.locked
+                                && layer.visible
+                                && let LayerKind::GradientFill(ref gd) = layer.kind
+                            {
+                                Some((layer.id, gd.clone()))
+                            } else {
+                                None
+                            }
+                        })
+                        .flatten();
+                    self.gradient_editor = Some(GradientEditorDraft::open_from_state(ws, active_grad));
                     self.dialog_pos = None;
                     self.dialog_size = None;
                 }
                 self.refresh_snapshot();
             }
             StudioEvent::GradientEditorCancel => {
-                self.gradient_editor = None;
+                if let Some(draft) = self.gradient_editor.take() {
+                    self.gradient_stop_picker = None;
+                    if let Some((lid, orig)) = draft.target_layer_orig {
+                        self.preview_gradient_layer_data(lid, &orig.stops, &orig.alpha_stops, orig.reverse);
+                    }
+                }
                 self.dialog_pos = None;
                 self.dialog_size = None;
                 self.refresh_snapshot();
             }
             StudioEvent::GradientEditorConfirm => {
+                self.gradient_stop_picker = None;
                 if let Some(draft) = self.gradient_editor.take() {
+                    let stops_json = draft.stops_json();
+                    let alphas_json = draft.alpha_stops_json();
                     let params = json!({
-                        "stops": draft.stops_json(),
-                        "alpha_stops": draft.alpha_stops_json(),
+                        "stops": stops_json,
+                        "alpha_stops": alphas_json,
                         "reverse": draft.reverse,
                     });
                     self.dialog_pos = None;
                     self.dialog_size = None;
+                    if let Some((lid, orig)) = draft.target_layer_orig {
+                        self.preview_gradient_layer_data(lid, &orig.stops, &orig.alpha_stops, orig.reverse);
+                        self.exec(
+                            "grad.editor.layer_commit",
+                            CommandInvocation::new(
+                                "painter.layer.updateGradientFill",
+                                json!({
+                                    "layer_id": lid,
+                                    "stops": stops_json,
+                                    "alpha_stops": alphas_json,
+                                    "reverse": draft.reverse,
+                                }),
+                            ),
+                        );
+                    }
                     self.exec("grad.editor.ok", CommandInvocation::new("painter.gradient.set", params));
                 }
             }
@@ -310,6 +398,52 @@ impl PainterApp {
                     }
                 });
             }
+            StudioEvent::GradientEditorOpenColorPicker => {
+                let open_info = self.gradient_editor.as_ref().and_then(|draft| {
+                    if draft.selected_is_alpha {
+                        return None;
+                    }
+                    let stop = draft.stops.get(draft.selected_index)?;
+                    let (fg, bg) = self
+                        .session
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.slot::<PainterState>().ok().map(|w| (w.fg_color, w.bg_color)))?;
+                    let rgba = stop.color.resolve(fg, bg);
+                    Some((draft.selected_index, stop.color, rgba))
+                });
+                if let Some((stop_idx, orig_color, rgba)) = open_info {
+                    self.gradient_stop_picker = Some((stop_idx, orig_color, rgba));
+                    self.exec(
+                        "grad.editor.open_picker",
+                        CommandInvocation::new(
+                            "painter.colorPicker.open",
+                            json!({
+                                "color": [rgba.r, rgba.g, rgba.b, rgba.a],
+                                "title_key": "painter.colorPicker.title_stop",
+                                "preview_command": "painter.gradient.editor.acceptStopColor",
+                                "defer_tool_switch": true,
+                            }),
+                        ),
+                    );
+                }
+            }
+            StudioEvent::GradientEditorSetStopSource(source) => {
+                let src = source.as_str();
+                self.mutate_gradient_draft(|d, ws| {
+                    if d.selected_is_alpha {
+                        return;
+                    }
+                    if let Some(st) = d.stops.get_mut(d.selected_index) {
+                        st.color = match src {
+                            "fg" => StopColor::Foreground,
+                            "bg" => StopColor::Background,
+                            _ => StopColor::Fixed(st.color.resolve(ws.fg_color, ws.bg_color)),
+                        };
+                        d.sync_hex(ws.fg_color, ws.bg_color);
+                    }
+                });
+            }
             StudioEvent::GradientEditorSetAlpha(alpha) => {
                 self.mutate_gradient_draft(|d, _| {
                     if d.selected_is_alpha
@@ -343,13 +477,137 @@ impl PainterApp {
         let Some(draft) = self.gradient_editor.as_mut() else {
             return;
         };
-        if let Ok(guard) = self.session.lock()
+        let preview_payload = if let Ok(guard) = self.session.lock()
             && let Ok(ws) = guard.slot::<PainterState>()
             && let Ok(ui) = guard.slot::<photon_cz_engine::UiState>()
         {
             f(draft, ws);
             let tr = |k: &str| ui.i18n.tr(ui.locale, k);
             self.snapshot.gradient_editor = Some(draft.to_spec(ws, &tr));
+            draft
+                .target_layer_orig
+                .as_ref()
+                .map(|(lid, _)| (*lid, draft.stops.clone(), draft.alpha_stops.clone(), draft.reverse))
+        } else {
+            None
+        };
+        if let Some((lid, stops, alphas, rev)) = preview_payload {
+            self.preview_gradient_layer_data(lid, &stops, &alphas, rev);
+        }
+    }
+
+    pub(crate) fn preview_gradient_layer_data(
+        &mut self,
+        layer_id: u64,
+        stops: &[GradientStop],
+        alpha_stops: &[AlphaStop],
+        reverse: bool,
+    ) {
+        let params = json!({
+            "layer_id": layer_id,
+            "stops": serialize_stops_json(stops),
+            "alpha_stops": serialize_alpha_stops_json(alpha_stops),
+            "reverse": reverse,
+        });
+        if let Ok(mut guard) = self.session.lock() {
+            let _ = guard.execute(CommandInvocation::new("painter.layer.previewGradientFill", params));
+        }
+        crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
+    }
+
+    pub(crate) fn sync_gradient_stop_picker_command(&mut self, cmd_id: &str) {
+        let Some((stop_idx, orig_color, _)) = self.gradient_stop_picker else {
+            return;
+        };
+        match cmd_id {
+            "ui.dialog.confirm" | "painter.colorPicker.commit" => {
+                self.gradient_stop_picker = None;
+            }
+            "ui.dialog.cancel" | "painter.colorPicker.close" => {
+                self.gradient_stop_picker = None;
+                self.mutate_gradient_draft(|d, ws| {
+                    if let Some(st) = d.stops.get_mut(stop_idx) {
+                        st.color = orig_color;
+                        d.sync_hex(ws.fg_color, ws.bg_color);
+                    }
+                });
+            }
+            "ui.dialog.reset" => {
+                let resolved = self
+                    .session
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.slot::<PainterState>().ok().map(|ws| orig_color.resolve(ws.fg_color, ws.bg_color)))
+                    .unwrap_or_else(|| Rgba8::rgb(0, 0, 0));
+                self.gradient_stop_picker = Some((stop_idx, orig_color, resolved));
+                self.mutate_gradient_draft(|d, ws| {
+                    if let Some(st) = d.stops.get_mut(stop_idx) {
+                        st.color = orig_color;
+                        d.sync_hex(ws.fg_color, ws.bg_color);
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn sync_gradient_stop_picker_live(&mut self) {
+        let Some((stop_idx, orig_color, last_rgba)) = self.gradient_stop_picker else {
+            return;
+        };
+        let Some(picker) = self.snapshot.color_picker.as_ref() else {
+            self.gradient_stop_picker = None;
+            return;
+        };
+        let pending = picker.color;
+        if pending != last_rgba {
+            self.gradient_stop_picker = Some((stop_idx, orig_color, pending));
+            self.mutate_gradient_draft(|d, ws| {
+                if let Some(st) = d.stops.get_mut(stop_idx) {
+                    st.color = StopColor::Fixed(pending);
+                    d.sync_hex(ws.fg_color, ws.bg_color);
+                }
+            });
+        }
+    }
+
+    /// Syncs visual Options Bar / preset updates directly onto an active live `GradientFill` layer (1 Undo entry).
+    pub(crate) fn maybe_sync_active_gradient_layer(&mut self, command_id: &str, params: &Value) {
+        let is_visual_grad_set = command_id == "painter.gradient.set"
+            && params.as_object().is_some_and(|obj| {
+                ["kind", "preset", "reverse", "dither", "transparency", "method", "stops", "alpha_stops"]
+                    .iter()
+                    .any(|k| obj.contains_key(*k))
+            });
+        if !is_visual_grad_set && command_id != "painter.gradient.preset.select" {
+            return;
+        }
+        if !self.is_live_gradient_mode() {
+            return;
+        }
+        let Some(summary) = self.snapshot.active_gradient_layer.clone() else {
+            return;
+        };
+        let sync_params = self.session.lock().ok().and_then(|g| {
+            let ws = g.slot::<PainterState>().ok()?;
+            let docs = g.slot::<PainterDocumentSlot>().ok()?;
+            let layer = docs.active_doc()?.layer(summary.layer_id)?;
+            if layer.locked || !layer.visible || !matches!(layer.kind, LayerKind::GradientFill(_)) {
+                return None;
+            }
+            Some(json!({
+                "layer_id": summary.layer_id,
+                "kind": ws.gradient_kind.id(),
+                "reverse": ws.gradient_reverse,
+                "dither": ws.gradient_dither,
+                "transparency": ws.gradient_transparency,
+                "method": ws.gradient_method.id(),
+                "stops": serialize_stops_json(&ws.gradient_stops),
+                "alpha_stops": serialize_alpha_stops_json(&ws.gradient_alpha_stops),
+            }))
+        });
+        if let Some(p) = sync_params {
+            self.exec("grad.options.layer_sync", CommandInvocation::new("painter.layer.updateGradientFill", p));
         }
     }
 }

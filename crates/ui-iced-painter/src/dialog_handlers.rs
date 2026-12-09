@@ -467,6 +467,7 @@ impl PainterApp {
         {
             self.push_session_clipboard_to_system();
         }
+        self.sync_gradient_stop_picker_command(&cmd_id);
         self.refresh_snapshot();
         output
     }
@@ -719,13 +720,14 @@ impl PainterApp {
         } else {
             self.snapshot.gradient_editor = None;
         }
+        self.sync_gradient_stop_picker_live();
         let next_dialog_id = self
             .snapshot
             .new_doc_dialog
             .as_ref()
             .map(|_| u64::MAX)
-            .or_else(|| self.snapshot.gradient_editor.as_ref().map(|_| u64::MAX - 1))
             .or_else(|| self.snapshot.color_picker.as_ref().map(|picker| picker.dialog_id))
+            .or_else(|| self.snapshot.gradient_editor.as_ref().map(|_| u64::MAX - 1))
             .or_else(|| self.snapshot.ui_dialog.as_ref().map(|dialog| dialog.id));
         if next_dialog_id != self.last_dialog_id {
             self.last_dialog_id = next_dialog_id;

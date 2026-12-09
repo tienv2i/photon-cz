@@ -20,7 +20,7 @@ use super::fields::{FIELD_OPENING, field_color, find_dialog};
 
 /// Commands that edit the active document and therefore have a meaningful canvas preview.
 /// Preset editors and FG/BG pickers deliberately stay out of this list.
-pub const PREVIEW_COMMANDS: &[&str] = &["painter.text.recolor"];
+pub const PREVIEW_COMMANDS: &[&str] = &["painter.text.recolor", "painter.gradient.layer.setStopColor"];
 /// Preview keys carry this bit so they can never equal a committed document's key (`0`).
 const TAG: u64 = 1_u64 << 60;
 

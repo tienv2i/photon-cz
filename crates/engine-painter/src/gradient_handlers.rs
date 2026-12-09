@@ -266,3 +266,9 @@ pub fn handle_tool_gradient(session: &mut Session, args: &Value) -> Result<Value
     ws.record_dirty(doc_id, revision, Some(dirty));
     Ok(json!({ "layer_id": layer_id, "kind": kind.id(), "dirty": dirty_json(dirty) }))
 }
+
+/// No-op commit receiver used when Color Picker edits a dialog draft stop without altering FG/BG.
+pub fn handle_gradient_editor_accept_stop_color(_session: &mut Session, args: &Value) -> Result<Value> {
+    let color = args.get("color").cloned().unwrap_or(Value::Null);
+    Ok(json!({ "color": color }))
+}

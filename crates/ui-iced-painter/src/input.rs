@@ -550,6 +550,9 @@ impl PainterApp {
                 {
                     return Task::none();
                 }
+                if self.snapshot.active_tool == PainterTool::Gradient {
+                    self.try_begin_active_gradient_redraw();
+                }
                 if self.snapshot.active_tool == PainterTool::MarqueeRect
                     && !self.modifiers.shift()
                     && !self.modifiers.alt()
@@ -683,6 +686,33 @@ impl PainterApp {
         Task::none()
     }
 
+    fn step_drag_box_move(&mut self, doc_pos: [f64; 2], prev_doc: Option<[f64; 2]>) {
+        let grad_line = if let Some(DragBox { tool, start, end, .. }) = &mut self.drag_box {
+            if self.space_held
+                && let Some(prev) = prev_doc
+            {
+                let dx = doc_pos[0] - prev[0];
+                let dy = doc_pos[1] - prev[1];
+                start[0] += dx;
+                start[1] += dy;
+                end[0] += dx;
+                end[1] += dy;
+            } else {
+                *end = if matches!(*tool, PainterTool::MarqueeRect | PainterTool::Shape) {
+                    doc_pos
+                } else {
+                    constrain_drag_end(*tool, *start, doc_pos, self.modifiers.shift())
+                };
+            }
+            (*tool == PainterTool::Gradient).then_some((*start, *end))
+        } else {
+            None
+        };
+        if let Some((ga, gb)) = grad_line {
+            self.step_gradient_drag_box(ga, gb);
+        }
+    }
+
     pub(crate) fn on_stage_move(&mut self, ev: StagePointerEvent) -> Task<PainterMsg> {
         if self.gradient_canvas_drag.is_some() {
             self.last_doc_pointer = Some(ev.doc_pos);
@@ -762,25 +792,10 @@ impl PainterApp {
         } else if self.step_path_gesture(ev) {
         } else if let Some(start) = self.move_start_doc_pos {
             self.handle_move_drag(start, ev.doc_pos);
-        } else if let Some(start) = self.selection_outline_start_doc_pos {
-            self.handle_selection_outline_drag(start, ev.doc_pos);
-        } else if let Some(DragBox { tool, start, end, .. }) = &mut self.drag_box {
-            if self.space_held
-                && let Some(prev) = prev_doc
-            {
-                let dx = ev.doc_pos[0] - prev[0];
-                let dy = ev.doc_pos[1] - prev[1];
-                start[0] += dx;
-                start[1] += dy;
-                end[0] += dx;
-                end[1] += dy;
-            } else {
-                *end = if matches!(*tool, PainterTool::MarqueeRect | PainterTool::Shape) {
-                    ev.doc_pos
-                } else {
-                    constrain_drag_end(*tool, *start, ev.doc_pos, self.modifiers.shift())
-                };
-            }
+        } else if let Some(selection_drag) = self.selection_outline_start_doc_pos {
+            self.handle_selection_outline_drag(selection_drag, ev.doc_pos);
+        } else if self.drag_box.is_some() {
+            self.step_drag_box_move(ev.doc_pos, prev_doc);
         } else if self.magnetic_lasso.is_active() {
             self.magnetic_move(ev.doc_pos);
         } else if !self.lasso_draft.points.is_empty() && self.snapshot.lasso_mode == LassoMode::Freehand {
@@ -1422,7 +1437,9 @@ impl PainterApp {
             };
             let bw = (b[0] - a[0]).abs();
             let bh = (b[1] - a[1]).abs();
-            if bw >= 2.0 || bh >= 2.0 || (tool == PainterTool::MarqueeRect && bw >= 1.0 && bh >= 1.0) {
+            if tool == PainterTool::Gradient {
+                self.finish_gradient_drag_box(a, b, bw, bh);
+            } else if bw >= 2.0 || bh >= 2.0 || (tool == PainterTool::MarqueeRect && bw >= 1.0 && bh >= 1.0) {
                 if matches!(tool, PainterTool::PathSelect | PainterTool::DirectSelect) {
                     self.exec(
                         "canvas.path.marquee_select",
@@ -1459,8 +1476,6 @@ impl PainterApp {
                             serde_json::json!({ "x0": sa[0], "y0": sa[1], "x1": sb[0], "y1": sb[1] }),
                         ),
                     );
-                } else if tool == PainterTool::Gradient {
-                    self.apply_gradient_drag_box(a, b);
                 } else if tool == PainterTool::MarqueeRect && bw >= 1.0 && bh >= 1.0 {
                     let shape = if self.snapshot.marquee_mode == MarqueeMode::Ellipse { "ellipse" } else { "rect" };
                     self.exec(

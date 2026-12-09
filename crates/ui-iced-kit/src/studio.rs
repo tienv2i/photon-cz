@@ -53,6 +53,8 @@ pub enum StudioEvent {
     GradientEditorSetMidpoint { is_alpha: bool, index: usize, midpoint: f32 },
     GradientEditorSetHex(String),
     GradientEditorSetColor(Rgba8),
+    GradientEditorOpenColorPicker,
+    GradientEditorSetStopSource(String),
     GradientEditorSetAlpha(f32),
     GradientEditorToggleReverse,
     GradientEditorPresetName(String),

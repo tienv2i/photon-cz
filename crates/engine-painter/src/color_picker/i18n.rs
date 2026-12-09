@@ -4,6 +4,7 @@ pub const COLOR_PICKER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.colorPicker.title_fg", "Color Picker (Foreground)", "Bảng chọn màu (Màu chính)"),
     ("painter.colorPicker.title_bg", "Color Picker (Background)", "Bảng chọn màu (Màu nền)"),
     ("painter.colorPicker.title_text", "Color Picker (Text)", "Bảng chọn màu (Văn bản)"),
+    ("painter.colorPicker.title_stop", "Color Picker (Gradient Stop)", "Bảng chọn màu (Điểm dừng)"),
     ("painter.colorPicker.hex", "Hex", "Hex"),
     ("painter.colorPicker.model", "Model", "Mô hình màu"),
     ("painter.colorPicker.model.hsb", "HSB", "HSB"),

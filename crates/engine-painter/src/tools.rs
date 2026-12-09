@@ -1369,7 +1369,7 @@ impl Default for PainterState {
             brush_presets: default_brush_presets(),
             active_brush_preset_id: Some("hard_round".to_string()),
             gradient_kind: GradientKind::Linear,
-            gradient_mode: GradientToolMode::Classic,
+            gradient_mode: GradientToolMode::Gradient,
             gradient_preset: GradientPreset::FgToBg,
             gradient_stops: default_gradient_stops(),
             gradient_alpha_stops: default_gradient_alpha_stops(),

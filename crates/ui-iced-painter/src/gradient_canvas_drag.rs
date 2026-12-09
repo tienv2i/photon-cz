@@ -32,6 +32,7 @@ pub enum GradientCanvasHit {
     StartEndpoint,
     EndEndpoint,
     ColorStop(usize),
+    Midpoint(usize),
     AxisAddStop(f32),
 }
 
@@ -41,12 +42,14 @@ pub fn hit_test_gradient_widget(
     start: [f64; 2],
     end: [f64; 2],
     stops: &[(f32, Rgba8)],
+    midpoints: &[f32],
     doc_pos: [f64; 2],
     zoom: f32,
 ) -> Option<GradientCanvasHit> {
     let z = f64::from(zoom.max(0.05));
     let end_r = 12.0 / z;
     let stop_r = 10.0 / z;
+    let mid_r = 9.0 / z;
     let line_r = 8.0 / z;
 
     let dist_sq = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2);
@@ -69,7 +72,15 @@ pub fn hit_test_gradient_widget(
         }
     }
 
-    // 3. Axis line segment -> click to add a new stop at projected `t`.
+    // 3. Color midpoint diamonds between consecutive stops.
+    for (idx, &mid_pos) in midpoints.iter().enumerate() {
+        let mp = [start[0] + dx * f64::from(mid_pos), start[1] + dy * f64::from(mid_pos)];
+        if dist_sq(doc_pos, mp) <= mid_r * mid_r {
+            return Some(GradientCanvasHit::Midpoint(idx));
+        }
+    }
+
+    // 4. Axis line segment -> click to add a new stop at projected `t`.
     let len_sq = dx * dx + dy * dy;
     if len_sq > 1e-4 {
         let t = (((doc_pos[0] - start[0]) * dx + (doc_pos[1] - start[1]) * dy) / len_sq).clamp(0.0, 1.0);
@@ -86,6 +97,7 @@ pub(crate) enum GradientDragMode {
     StartEndpoint,
     EndEndpoint,
     ColorStop(usize),
+    Midpoint(usize),
 }
 
 /// Active on-canvas drag session for a live `LayerKind::GradientFill` layer.
@@ -159,10 +171,41 @@ impl PainterApp {
                 active_stop,
             });
         }
+        if let Some(drag) = self.drag_box
+            && drag.tool == photon_cz_engine::PainterTool::Gradient
+            && self.gradient_redraw_origin.is_none()
+            && self.is_live_gradient_mode()
+            && (drag.end[0] - drag.start[0]).hypot(drag.end[1] - drag.start[1]) >= 2.0
+            && let Ok(guard) = self.session.lock()
+            && let Ok(ws) = guard.slot::<PainterState>()
+        {
+            let stops: Vec<(f32, Rgba8)> =
+                ws.gradient_stops.iter().map(|s| (s.pos, s.color.resolve(ws.fg_color, ws.bg_color))).collect();
+            let midpoints: Vec<f32> = ws
+                .gradient_stops
+                .windows(2)
+                .map(|win| win[0].pos + (win[1].pos - win[0].pos) * win[0].midpoint)
+                .collect();
+            return Some(StageGradientWidget {
+                start_uv: [drag.start[0] as f32 / w, drag.start[1] as f32 / h],
+                end_uv: [drag.end[0] as f32 / w, drag.end[1] as f32 / h],
+                stops,
+                midpoints,
+                active_stop: None,
+            });
+        }
         let g = self.snapshot.active_gradient_layer.as_ref()?;
+        let (start, end) = if self.gradient_redraw_origin.is_some()
+            && let Some(drag) = self.drag_box
+            && drag.tool == photon_cz_engine::PainterTool::Gradient
+        {
+            (drag.start, drag.end)
+        } else {
+            (g.start, g.end)
+        };
         Some(StageGradientWidget {
-            start_uv: [g.start[0] as f32 / w, g.start[1] as f32 / h],
-            end_uv: [g.end[0] as f32 / w, g.end[1] as f32 / h],
+            start_uv: [start[0] as f32 / w, start[1] as f32 / h],
+            end_uv: [end[0] as f32 / w, end[1] as f32 / h],
             stops: g.stops.clone(),
             midpoints: g.midpoints.clone(),
             active_stop: None,
@@ -176,7 +219,9 @@ impl PainterApp {
         };
         let zoom =
             self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(self.snapshot.fit_zoom_hint);
-        let Some(hit) = hit_test_gradient_widget(summary.start, summary.end, &summary.stops, doc_pos, zoom) else {
+        let Some(hit) =
+            hit_test_gradient_widget(summary.start, summary.end, &summary.stops, &summary.midpoints, doc_pos, zoom)
+        else {
             return false;
         };
         let data = self.session.lock().ok().and_then(|g| {
@@ -193,6 +238,9 @@ impl PainterApp {
 
         match hit {
             GradientCanvasHit::StartEndpoint => {
+                if self.try_open_canvas_stop_picker(0, summary.layer_id, &gd) {
+                    return true;
+                }
                 self.gradient_canvas_drag = Some(GradientCanvasDrag {
                     layer_id: summary.layer_id,
                     mode: GradientDragMode::StartEndpoint,
@@ -210,6 +258,10 @@ impl PainterApp {
                 true
             }
             GradientCanvasHit::EndEndpoint => {
+                let end_idx = gd.stops.len().saturating_sub(1);
+                if self.try_open_canvas_stop_picker(end_idx, summary.layer_id, &gd) {
+                    return true;
+                }
                 self.gradient_canvas_drag = Some(GradientCanvasDrag {
                     layer_id: summary.layer_id,
                     mode: GradientDragMode::EndEndpoint,
@@ -227,9 +279,30 @@ impl PainterApp {
                 true
             }
             GradientCanvasHit::ColorStop(idx) => {
+                if self.try_open_canvas_stop_picker(idx, summary.layer_id, &gd) {
+                    return true;
+                }
                 self.gradient_canvas_drag = Some(GradientCanvasDrag {
                     layer_id: summary.layer_id,
                     mode: GradientDragMode::ColorStop(idx),
+                    orig_start: gd.start,
+                    orig_end: gd.end,
+                    orig_stops: gd.stops.clone(),
+                    cur_start: gd.start,
+                    cur_end: gd.end,
+                    cur_stops: gd.stops,
+                    fg: gd.fg,
+                    bg: gd.bg,
+                    last_doc_pos: doc_pos,
+                    deleted_stop: false,
+                });
+                true
+            }
+            GradientCanvasHit::Midpoint(idx) => {
+                self.last_grad_stop_click = None;
+                self.gradient_canvas_drag = Some(GradientCanvasDrag {
+                    layer_id: summary.layer_id,
+                    mode: GradientDragMode::Midpoint(idx),
                     orig_start: gd.start,
                     orig_end: gd.end,
                     orig_stops: gd.stops.clone(),
@@ -268,6 +341,7 @@ impl PainterApp {
 
     /// Hot-path live preview update during gradient widget drag (never calls `refresh_snapshot()`).
     pub(crate) fn update_gradient_widget_drag(&mut self, doc_pos: [f64; 2]) {
+        self.last_grad_stop_click = None;
         let zoom =
             self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(self.snapshot.fit_zoom_hint);
         let shift = self.modifiers.shift();
@@ -321,6 +395,20 @@ impl PainterApp {
                         }
                     }
                 }
+                GradientDragMode::Midpoint(idx) => {
+                    let ax = drag.cur_end[0] - drag.cur_start[0];
+                    let ay = drag.cur_end[1] - drag.cur_start[1];
+                    let len_sq = ax * ax + ay * ay;
+                    if len_sq > 1e-4 && idx + 1 < drag.cur_stops.len() {
+                        let t = (((doc_pos[0] - drag.cur_start[0]) * ax + (doc_pos[1] - drag.cur_start[1]) * ay)
+                            / len_sq)
+                            .clamp(0.0, 1.0) as f32;
+                        let s0 = drag.cur_stops[idx].pos;
+                        let s1 = drag.cur_stops[idx + 1].pos;
+                        let span = (s1 - s0).max(1e-4);
+                        drag.cur_stops[idx].midpoint = ((t - s0) / span).clamp(0.05, 0.95);
+                    }
+                }
             }
         }
 
@@ -368,6 +456,7 @@ impl PainterApp {
 
     /// Cancels an in-progress on-canvas gradient drag (`Esc`) and restores original state cleanly.
     pub(crate) fn cancel_gradient_widget_drag(&mut self) -> bool {
+        self.last_grad_stop_click = None;
         let Some(drag) = self.gradient_canvas_drag.take() else {
             return false;
         };
@@ -402,6 +491,126 @@ impl PainterApp {
             .ok()
             .and_then(|g| g.slot::<PainterState>().ok().map(|w| w.gradient_mode == GradientToolMode::Gradient))
             .unwrap_or(false)
+    }
+
+    fn try_open_canvas_stop_picker(&mut self, stop_idx: usize, layer_id: u64, gd: &GradientLayerData) -> bool {
+        let now = std::time::Instant::now();
+        let dbl = self
+            .last_grad_stop_click
+            .is_some_and(|(prev_i, t)| prev_i == stop_idx && now.duration_since(t).as_millis() <= 400);
+        if dbl {
+            self.last_grad_stop_click = None;
+            if let Some(stop) = gd.stops.get(stop_idx) {
+                let rgba = stop.color.resolve(gd.fg, gd.bg);
+                self.exec(
+                    "grad.canvas.pick_stop_color",
+                    CommandInvocation::new(
+                        "painter.colorPicker.open",
+                        json!({
+                            "color": [rgba.r, rgba.g, rgba.b, rgba.a],
+                            "title_key": "painter.colorPicker.title_stop",
+                            "preview_command": "painter.gradient.layer.setStopColor",
+                            "preview_params": { "layer": layer_id, "stop_idx": stop_idx },
+                            "defer_tool_switch": true,
+                        }),
+                    ),
+                );
+            }
+            return true;
+        }
+        self.last_grad_stop_click = Some((stop_idx, now));
+        false
+    }
+
+    /// Records active `GradientFill` layer origin when starting a new canvas drag in Live mode so dragging redraws it instead of duplicating.
+    pub(crate) fn try_begin_active_gradient_redraw(&mut self) {
+        self.gradient_redraw_origin = None;
+        if !self.is_live_gradient_mode() {
+            return;
+        }
+        let Some(summary) = self.snapshot.active_gradient_layer.as_ref() else {
+            return;
+        };
+        let unlocked_visible = self.session.lock().ok().is_some_and(|g| {
+            g.slot::<PainterDocumentSlot>()
+                .ok()
+                .and_then(|d| d.active_doc()?.layer(summary.layer_id))
+                .is_some_and(|l| l.visible && !l.locked && matches!(l.kind, LayerKind::GradientFill(_)))
+        });
+        if unlocked_visible {
+            self.gradient_redraw_origin = Some((summary.layer_id, summary.start, summary.end));
+        }
+    }
+
+    /// Streams live pixels while dragging a new or redrawn gradient stroke across the canvas (zero Undo pollution).
+    pub(crate) fn step_gradient_drag_box(&mut self, a: [f64; 2], b: [f64; 2]) {
+        if (b[0] - a[0]).hypot(b[1] - a[1]) < 2.0 {
+            crate::gpu_cache::sync_live_gradient_preview(&self.session, &mut self.gpu_cache, None);
+            return;
+        }
+        if let Some((layer_id, _, _)) = self.gradient_redraw_origin {
+            let params = json!({ "layer_id": layer_id, "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1] });
+            if let Ok(mut guard) = self.session.lock() {
+                let _ = guard.execute(CommandInvocation::new("painter.layer.previewGradientFill", params));
+            }
+            self.sync_active_doc_tiles_only();
+        } else {
+            crate::gpu_cache::sync_live_gradient_preview(&self.session, &mut self.gpu_cache, Some((a, b)));
+        }
+    }
+
+    /// Finalizes a canvas gradient drag (`Released`), committing one atomic Undo step (redraw or create).
+    pub(crate) fn finish_gradient_drag_box(&mut self, a: [f64; 2], b: [f64; 2], bw: f64, bh: f64) {
+        crate::gpu_cache::sync_live_gradient_preview(&self.session, &mut self.gpu_cache, None);
+        if let Some((layer_id, orig_start, orig_end)) = self.gradient_redraw_origin.take() {
+            let restore = json!({
+                "layer_id": layer_id,
+                "x0": orig_start[0],
+                "y0": orig_start[1],
+                "x1": orig_end[0],
+                "y1": orig_end[1],
+            });
+            if let Ok(mut guard) = self.session.lock() {
+                let _ = guard.execute(CommandInvocation::new("painter.layer.previewGradientFill", restore));
+            }
+            if bw >= 2.0 || bh >= 2.0 {
+                self.exec(
+                    "grad.canvas.redraw",
+                    CommandInvocation::new(
+                        "painter.layer.updateGradientFill",
+                        json!({ "layer_id": layer_id, "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1] }),
+                    ),
+                );
+            } else {
+                self.refresh_snapshot();
+            }
+        } else if bw >= 2.0 || bh >= 2.0 {
+            self.apply_gradient_drag_box(a, b);
+        }
+    }
+
+    /// Cancels an active canvas gradient stroke drag (`Escape`), dropping GPU preview & restoring active layer.
+    pub(crate) fn cancel_gradient_drag_box(&mut self) -> bool {
+        let was_grad_box = self.drag_box.is_some_and(|d| d.tool == photon_cz_engine::PainterTool::Gradient);
+        if !was_grad_box && self.gradient_redraw_origin.is_none() {
+            return false;
+        }
+        self.drag_box = None;
+        crate::gpu_cache::sync_live_gradient_preview(&self.session, &mut self.gpu_cache, None);
+        if let Some((layer_id, orig_start, orig_end)) = self.gradient_redraw_origin.take() {
+            let restore = json!({
+                "layer_id": layer_id,
+                "x0": orig_start[0],
+                "y0": orig_start[1],
+                "x1": orig_end[0],
+                "y1": orig_end[1],
+            });
+            if let Ok(mut guard) = self.session.lock() {
+                let _ = guard.execute(CommandInvocation::new("painter.layer.previewGradientFill", restore));
+            }
+            self.refresh_snapshot();
+        }
+        true
     }
 
     /// Refreshes only the GPU composite tiles of the active document (zero Menu/Sidebar/Histogram rebuild).

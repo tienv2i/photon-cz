@@ -4,13 +4,14 @@ use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
 use iced::advanced::widget::Tree;
 use iced::advanced::{Clipboard, Renderer as _, Shell, Widget};
-use iced::widget::{button, column, container, row, scrollable, slider, text, text_input};
+use iced::widget::{button, column, container, row, scrollable, slider, text, text_input, tooltip};
 use iced::{Alignment, Border, Color, Element, Event, Length, Point, Rectangle, Size, Theme, mouse, touch};
 use photon_cz_engine_ui::{ButtonVariant, IconId, Rgba8};
 use photon_cz_ui_kit::{GradientEditorAlphaStopSpec, GradientEditorSpec, GradientSwatchStopSpec};
 
 use crate::gradient_swatch::gradient_swatch_widget;
 use crate::kit::divider;
+use crate::overlay_tooltip::overlay_safe_tooltip;
 use crate::pill::vector_icon_widget;
 use crate::studio::StudioEvent;
 use crate::theme::{ThemeTokens, to_iced_color};
@@ -440,30 +441,72 @@ pub fn gradient_editor_dialog_card<'a>(
             .align_y(Alignment::Center),
         );
     } else {
+        let sel_rgba = Rgba8::rgba(
+            spec.selected_stop_rgba[0],
+            spec.selected_stop_rgba[1],
+            spec.selected_stop_rgba[2],
+            spec.selected_stop_rgba[3],
+        );
+        let swatch_preview =
+            container(text("")).width(Length::Fixed(34.0)).height(Length::Fixed(22.0)).style(move |_| {
+                container::Style {
+                    background: Some(to_iced_color(sel_rgba).into()),
+                    border: Border { color: tokens.border, width: 1.0, radius: tokens.raw.radius_sm.into() },
+                    ..container::Style::default()
+                }
+            });
+        let main_swatch_btn = overlay_safe_tooltip(
+            button(swatch_preview)
+                .padding(1)
+                .style(move |_, status| tokens.button_style(status, ButtonVariant::Secondary, false))
+                .on_press(StudioEvent::GradientEditorOpenColorPicker),
+            container(text(spec.pick_color_tooltip.clone()).size(tokens.raw.font_size_sm).color(tokens.text))
+                .padding([3, 7])
+                .style(move |_| tokens.panel_style()),
+            tooltip::Position::Top,
+            4.0,
+        );
+        let picker_icon_btn = overlay_safe_tooltip(
+            button(container(vector_icon_widget(IconId::ColorPalette, 14.0, tokens.text)).center_x(24).center_y(24))
+                .padding(0)
+                .width(Length::Fixed(24.0))
+                .height(Length::Fixed(24.0))
+                .style(move |_, status| tokens.button_style(status, ButtonVariant::Ghost, false))
+                .on_press(StudioEvent::GradientEditorOpenColorPicker),
+            container(text(spec.pick_color_tooltip.clone()).size(tokens.raw.font_size_sm).color(tokens.text))
+                .padding([3, 7])
+                .style(move |_| tokens.panel_style()),
+            tooltip::Position::Top,
+            4.0,
+        );
+
         let quick_palette = [
             Rgba8::rgb(0, 0, 0),
             Rgba8::rgb(255, 255, 255),
             Rgba8::rgb(235, 51, 73),
             Rgba8::rgb(244, 156, 44),
             Rgba8::rgb(245, 224, 71),
-            Rgba8::rgb(56, 201, 108),
             Rgba8::rgb(48, 128, 240),
-            Rgba8::rgb(162, 68, 236),
         ];
         let mut swatch_row = row![
-            text(spec.color_label.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted),
+            text(spec.color_label.clone())
+                .size(tokens.raw.font_size_sm)
+                .color(tokens.text_muted)
+                .width(Length::Fixed(104.0)),
+            main_swatch_btn,
+            picker_icon_btn,
             text_input("#RRGGBB", &spec.hex_input)
                 .on_input(StudioEvent::GradientEditorSetHex)
                 .size(tokens.raw.font_size_sm)
                 .padding([3, 6])
-                .width(Length::Fixed(86.0))
+                .width(Length::Fixed(80.0))
                 .style(move |_, status| tokens.input_style(status)),
         ]
         .spacing(6)
         .align_y(Alignment::Center);
         for c in quick_palette {
             swatch_row = swatch_row.push(
-                button(container(text("")).width(Length::Fixed(18.0)).height(Length::Fixed(18.0)).style(move |_| {
+                button(container(text("")).width(Length::Fixed(16.0)).height(Length::Fixed(16.0)).style(move |_| {
                     container::Style {
                         background: Some(to_iced_color(c).into()),
                         border: Border { color: tokens.border, width: 1.0, radius: 3.0.into() },
@@ -476,6 +519,26 @@ pub fn gradient_editor_dialog_card<'a>(
             );
         }
         details = details.push(swatch_row);
+
+        let mut source_row = row![
+            text(spec.source_label.clone())
+                .size(tokens.raw.font_size_sm)
+                .color(tokens.text_muted)
+                .width(Length::Fixed(104.0)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+        for (src_id, src_label) in &spec.source_options {
+            let active = spec.selected_stop_source == *src_id;
+            let key = src_id.clone();
+            source_row = source_row.push(
+                button(text(src_label.clone()).size(tokens.raw.font_size_sm).wrapping(text::Wrapping::None))
+                    .padding([3, 10])
+                    .style(move |_, status| tokens.button_style(status, ButtonVariant::Secondary, active))
+                    .on_press(StudioEvent::GradientEditorSetStopSource(key)),
+            );
+        }
+        details = details.push(source_row);
     }
 
     details = details.push(

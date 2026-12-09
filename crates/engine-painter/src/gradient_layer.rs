@@ -289,3 +289,34 @@ pub fn handle_gradient_layer_update(session: &mut Session, args: &Value) -> Resu
     session.slot_mut::<PainterState>()?.record_dirty(doc_id, revision, None);
     Ok(json!({ "layer_id": layer_id }))
 }
+
+/// Updates a single color stop of a [`LayerKind::GradientFill`] layer (supports live Color Picker preview & undoable commit).
+pub fn handle_gradient_layer_set_stop_color(session: &mut Session, args: &Value) -> Result<Value> {
+    let cmd = "painter.gradient.layer.setStopColor";
+    let stop_idx =
+        args.get("stop_idx").and_then(Value::as_u64).ok_or_else(|| invalid(cmd, "missing `stop_idx`"))? as usize;
+    let color = args.get("color").and_then(parse_rgba).ok_or_else(|| invalid(cmd, "missing/invalid `color`"))?;
+    let (doc_id, layer_id, revision) = {
+        let docs = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let doc_size = doc.size;
+        let lid = args
+            .get("layer")
+            .or_else(|| args.get("layer_id"))
+            .and_then(Value::as_u64)
+            .or(doc.active_layer_id)
+            .ok_or_else(|| EngineError::Failed("no active layer selected".to_string()))?;
+        let layer = doc.layer_mut(lid).ok_or_else(|| EngineError::Failed(format!("layer {lid} not found")))?;
+        let LayerKind::GradientFill(ref mut data) = layer.kind else {
+            return Err(EngineError::Failed(format!("layer {lid} is not a GradientFill layer")));
+        };
+        let stop =
+            data.stops.get_mut(stop_idx).ok_or_else(|| invalid(cmd, format!("stop index {stop_idx} out of range")))?;
+        stop.color = StopColor::Fixed(color);
+        data.rebuild_cache(doc_size);
+        doc.touch();
+        (doc.id, lid, doc.revision)
+    };
+    session.slot_mut::<PainterState>()?.record_dirty(doc_id, revision, None);
+    Ok(json!({ "layer_id": layer_id, "stop_idx": stop_idx }))
+}

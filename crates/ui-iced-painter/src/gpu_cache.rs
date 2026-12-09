@@ -9,11 +9,12 @@ use photon_cz_engine::painter::RetouchState;
 use photon_cz_engine::painter::float_selection::FloatingSelection;
 use photon_cz_engine::painter::surface::TILE_SIZE;
 use photon_cz_engine::painter::transform::warp_src_point;
+use photon_cz_engine::painter::{GradientLayerData, PixelSize};
 use photon_cz_engine::{
-    ActiveTransformSession, BlendMode, ChannelMask, ChannelTarget, CommandInvocation, DIRTY_TILE_SIZE, LayerKind,
-    LayerMask, LayerNode, MipLevel, PainterDocument, PainterDocumentSlot, PainterState, PixelRect, RgbHistogram256,
-    TiledSurface, TransformMatrix, TransformResample, TransformTarget, TransformTargetKind, UiState,
-    alpha_display_signature, build_document_composite, compose_channel_display_pixel, flatten_slice,
+    ActiveTransformSession, BlendMode, ChannelMask, ChannelTarget, CommandInvocation, DIRTY_TILE_SIZE,
+    GradientToolMode, LayerKind, LayerMask, LayerNode, MipLevel, PainterDocument, PainterDocumentSlot, PainterState,
+    PixelRect, RgbHistogram256, TiledSurface, TransformMatrix, TransformResample, TransformTarget, TransformTargetKind,
+    UiState, alpha_display_signature, build_document_composite, compose_channel_display_pixel, flatten_slice,
     update_composite_dirty_tiles,
 };
 use photon_cz_ui_iced_kit::{LayerThumbMap, StageAnchorMarker, StageLayerQuad, StageTransformQuad, StageWarpGrid};
@@ -108,6 +109,7 @@ pub(crate) struct CachedGpuDocument {
     pub(crate) move_preview: Option<MoveGpuPreview>,
     pub(crate) transform_preview: Option<TransformGpuPreview>,
     pub(crate) vector_edit_preview: Option<VectorEditGpuPreview>,
+    pub(crate) gradient_preview_quad: Option<StageLayerQuad>,
     pub(crate) transform_sel_runs: Option<Vec<([f32; 2], [f32; 2])>>,
     pub(crate) histogram: Option<(u64, u64, RgbHistogram256)>,
     color_range_handles: Option<CachedColorRangeHandles>,
@@ -807,6 +809,7 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
         move_preview: None,
         transform_preview: None,
         vector_edit_preview: None,
+        gradient_preview_quad: None,
         transform_sel_runs: None,
         histogram: None,
         color_range_handles: None,
@@ -1605,7 +1608,8 @@ impl CachedGpuDocument {
             return (&vp.below_tiles, vp.layer_quad.clone().into_iter().collect(), vp.above_quads.clone(), None);
         }
         let Some(mp) = &self.move_preview else {
-            return (&self.tile_handles, Vec::new(), Vec::new(), None);
+            let above = self.gradient_preview_quad.iter().cloned().collect();
+            return (&self.tile_handles, Vec::new(), above, None);
         };
         let dw = doc_w.max(1) as f32;
         let dh = doc_h.max(1) as f32;
@@ -1682,6 +1686,54 @@ fn display_pixel(
     let alpha = u16::from(disp[3]);
     let channel = |v: u8| ((u16::from(v) * alpha + background * (255 - alpha) + 127) / 255) as u8;
     [channel(disp[0]), channel(disp[1]), channel(disp[2]), 255]
+}
+
+/// Renders a proxy-resolution live gradient preview quad during drag (0 Undo entries; committed on release).
+pub(crate) fn sync_live_gradient_preview(
+    session: &SharedSession,
+    gpu_cache: &mut Option<CachedGpuDocument>,
+    line: Option<([f64; 2], [f64; 2])>,
+) {
+    let Some((a, b)) = line else {
+        if let Some(c) = gpu_cache.as_mut() {
+            c.gradient_preview_quad = None;
+        }
+        return;
+    };
+    let payload = session.lock().ok().and_then(|guard| {
+        let ws = guard.slot::<PainterState>().ok()?;
+        let docs = guard.slot::<PainterDocumentSlot>().ok()?;
+        let doc = docs.active_doc()?;
+        let max_dim = doc.size.width.max(doc.size.height).max(1);
+        let scale = (1024.0 / f64::from(max_dim)).min(1.0);
+        let pw = ((f64::from(doc.size.width) * scale).round() as u32).clamp(1, 1024);
+        let ph = ((f64::from(doc.size.height) * scale).round() as u32).clamp(1, 1024);
+        let is_classic = ws.gradient_mode == GradientToolMode::Classic;
+        let opacity = if is_classic { (ws.gradient_opacity / 100.0).clamp(0.01, 1.0) } else { 1.0 };
+        let preview_size = PixelSize { width: pw, height: ph };
+        let data =
+            GradientLayerData::from_state(ws, [a[0] * scale, a[1] * scale], [b[0] * scale, b[1] * scale], preview_size);
+        let mut rgba = data.cache.to_rgba8(pw, ph);
+        if is_classic && let Some(sel) = doc.selection.as_ref() {
+            for y in 0..ph {
+                let sy = (f64::from(y) / scale).floor() as i32;
+                for x in 0..pw {
+                    let sx = (f64::from(x) / scale).floor() as i32;
+                    let m = u16::from(sel.byte_at(sx, sy));
+                    let idx = ((y * pw + x) * 4) as usize + 3;
+                    rgba[idx] = ((u16::from(rgba[idx]) * m + 127) / 255) as u8;
+                }
+            }
+        }
+        Some((doc.id, pw, ph, opacity, rgba))
+    });
+    let Some((doc_id, pw, ph, opacity, rgba)) = payload else {
+        return;
+    };
+    if let Some(c) = gpu_cache.as_mut().filter(|c| c.doc_id == doc_id) {
+        c.gradient_preview_quad =
+            Some(StageLayerQuad { handle: make_sync_handle(pw, ph, &rgba), rect_uv: [0.0, 0.0, 1.0, 1.0], opacity });
+    }
 }
 
 pub(crate) fn color_range_handles(
