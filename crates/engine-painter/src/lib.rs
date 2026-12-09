@@ -72,6 +72,7 @@ pub mod selection_ops;
 mod selection_stroke_fill;
 pub use selection_extra_handlers::can_reselect;
 pub use selection_stroke_fill::can_fill as can_fill_selection;
+pub mod path_paint_ops;
 #[cfg(test)]
 mod selection_tests;
 pub mod selection_wand;

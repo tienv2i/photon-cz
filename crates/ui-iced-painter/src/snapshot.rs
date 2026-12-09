@@ -50,6 +50,16 @@ pub struct ActiveDocSummary {
     pub symmetry_mode: SymmetryMode,
     /// Active Text layer's id and color, so Type options can open the picker on it.
     pub active_text: Option<ActiveTextSummary>,
+    /// Active Vector layer's id and fill/stroke colors, so vector toolbars can live-recolor it.
+    pub active_vector: Option<ActiveVectorSummary>,
+}
+
+/// Projected Vector layer fill/stroke color targets for Shape/Pen/PathSelect toolbars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActiveVectorSummary {
+    pub layer_id: u64,
+    pub fill_color: Option<Rgba8>,
+    pub stroke_color: Option<Rgba8>,
 }
 
 /// Projected Text layer color target for the Type options toolbar.
@@ -453,6 +463,14 @@ impl PainterSnapshot {
                 LayerKind::Text(data) => Some(ActiveTextSummary { layer_id: layer.id, color: data.color }),
                 _ => None,
             });
+            let active_vector = active_layer.and_then(|layer| match &layer.kind {
+                LayerKind::Vector(v) => Some(ActiveVectorSummary {
+                    layer_id: layer.id,
+                    fill_color: v.fill_color,
+                    stroke_color: v.stroke.filter(|s| s.enabled).map(|s| s.color),
+                }),
+                _ => None,
+            });
             ActiveDocSummary {
                 id: doc.id,
                 title: doc.title.clone(),
@@ -480,6 +498,7 @@ impl PainterSnapshot {
                 can_rasterize: matches!(active_kind, Some(LayerKind::Vector(_) | LayerKind::Text(_))),
                 symmetry_mode: doc.symmetry_mode,
                 active_text,
+                active_vector,
             }
         });
 

@@ -966,6 +966,22 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         has_doc && flags.has_vector_layer,
                     ),
                     act(
+                        "layer.path.stroke_with_brush",
+                        "painter.path.stroke_with_brush",
+                        "",
+                        "painter.path.strokeWithBrush",
+                        json!({ "simulate_pressure": true }),
+                        has_doc && flags.has_vector_layer,
+                    ),
+                    act(
+                        "layer.path.fill_to_raster",
+                        "painter.path.fill_to_raster",
+                        "",
+                        "painter.path.fillToRaster",
+                        json!({}),
+                        has_doc && flags.has_vector_layer,
+                    ),
+                    act(
                         "layer.pen.finish_open",
                         "painter.pen.finish_open",
                         "Enter",

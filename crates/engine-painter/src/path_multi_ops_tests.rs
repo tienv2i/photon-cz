@@ -368,6 +368,88 @@ fn interactive_add_delete_submode_and_direct_delete_node_without_selection() -> 
     Ok(())
 }
 
+#[test]
+fn vector_recolor_stroke_with_brush_and_fill_to_raster_work_headlessly() -> Result<()> {
+    let mut session = rect_session()?;
+    let vec_id = session
+        .slot::<crate::PainterDocumentSlot>()?
+        .active_doc()
+        .and_then(|d| d.active_layer_id)
+        .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no active layer".into()))?;
+
+    // 1. Live recolor fill & stroke on Vector layer.
+    session.execute(CommandInvocation::new(
+        "painter.shape.recolor",
+        json!({ "layer": vec_id, "target": "fill", "color": [10, 200, 80, 255] }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.shape.recolor",
+        json!({ "layer": vec_id, "target": "stroke", "color": [220, 30, 40, 255] }),
+    ))?;
+    {
+        let docs = session.slot::<crate::PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let crate::LayerKind::Vector(ref data) =
+            doc.layer(vec_id).ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no layer".into()))?.kind
+        else {
+            return Err(photon_cz_engine_core::EngineError::Failed("not vector".into()));
+        };
+        assert_eq!(data.fill_color, Some(photon_cz_engine_ui::Rgba8::rgba(10, 200, 80, 255)));
+        assert_eq!(data.stroke.map(|s| s.color), Some(photon_cz_engine_ui::Rgba8::rgba(220, 30, 40, 255)));
+    }
+
+    // 2. Stroke Path with Brush creates a non-destructive Raster layer above the Vector layer with brush dabs.
+    let brushed = session.execute(CommandInvocation::new(
+        "painter.path.strokeWithBrush",
+        json!({ "simulate_pressure": true, "size": 10.0 }),
+    ))?;
+    let brush_layer_id = brushed.data["layer_id"]
+        .as_u64()
+        .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing layer_id".into()))?;
+    assert_ne!(brush_layer_id, vec_id, "must preserve original Vector layer");
+    assert!(brushed.data["dabs"].as_u64().unwrap_or(0) > 0, "Brush Engine must stamp dabs along path");
+    {
+        let docs = session.slot::<crate::PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        assert!(doc.layer(vec_id).is_some(), "original Vector layer remains intact");
+        let crate::LayerKind::Raster(ref surf) = doc
+            .layer(brush_layer_id)
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing brush layer".into()))?
+            .kind
+        else {
+            return Err(photon_cz_engine_core::EngineError::Failed("expected Raster layer".into()));
+        };
+        assert!(surf.read_pixel(40, 20)[3] > 0, "brush stroke must paint along top edge of path");
+    }
+
+    // Undo removes the created brush-stroke layer cleanly.
+    session.undo()?;
+    assert!(
+        session.slot::<crate::PainterDocumentSlot>()?.active_doc().is_some_and(|d| d.layer(brush_layer_id).is_none())
+    );
+
+    // 3. Fill Path to Raster creates a filled Raster layer non-destructively.
+    let filled =
+        session.execute(CommandInvocation::new("painter.path.fillToRaster", json!({ "color": [0, 120, 255, 255] })))?;
+    let fill_layer_id = filled.data["layer_id"]
+        .as_u64()
+        .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing fill layer_id".into()))?;
+    assert_ne!(fill_layer_id, vec_id);
+    {
+        let docs = session.slot::<crate::PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let crate::LayerKind::Raster(ref surf) = doc
+            .layer(fill_layer_id)
+            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing fill layer".into()))?
+            .kind
+        else {
+            return Err(photon_cz_engine_core::EngineError::Failed("expected Raster layer".into()));
+        };
+        assert_eq!(surf.read_pixel(50, 50), [0, 120, 255, 255]);
+    }
+    Ok(())
+}
+
 fn vector_layer_knots(session: &Session) -> Result<Vec<Vec<crate::shapes::VectorKnot>>> {
     let docs = session.slot::<crate::PainterDocumentSlot>()?;
     let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;

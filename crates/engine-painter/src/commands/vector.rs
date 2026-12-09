@@ -64,6 +64,58 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             vector_handlers::handle_shape_swap_fill_stroke,
             true,
         ),
+        cmd_schema(
+            "painter.shape.recolor",
+            "Recolor Vector Fill or Stroke",
+            "Live-recolor Fill or Stroke on the active or specified Vector layer",
+            json!({
+                "type": "object",
+                "required": ["color"],
+                "properties": {
+                    "target": { "type": "string", "enum": ["fill", "stroke"] },
+                    "color": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 }, "minItems": 4, "maxItems": 4 },
+                    "layer": { "type": "integer", "minimum": 1 }
+                }
+            }),
+            has_active_doc,
+            crate::path_paint_ops::handle_shape_recolor,
+            true,
+        ),
+        cmd_schema(
+            "painter.path.strokeWithBrush",
+            "Stroke Path with Brush",
+            "Paint the active Vector layer or Work Path along its Bézier contour using the live Brush Engine",
+            json!({
+                "type": "object",
+                "properties": {
+                    "simulate_pressure": { "type": "boolean" },
+                    "new_layer": { "type": "boolean" },
+                    "path_id": { "type": "integer", "minimum": 1 },
+                    "size": { "type": "number" },
+                    "opacity": { "type": "number" },
+                    "hardness": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            crate::path_paint_ops::handle_path_stroke_with_brush,
+            true,
+        ),
+        cmd_schema(
+            "painter.path.fillToRaster",
+            "Fill Path to Raster Layer",
+            "Fill the active Vector layer or Work Path onto a Raster layer without modifying the Vector layer",
+            json!({
+                "type": "object",
+                "properties": {
+                    "new_layer": { "type": "boolean" },
+                    "path_id": { "type": "integer", "minimum": 1 },
+                    "color": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 }, "minItems": 4, "maxItems": 4 }
+                }
+            }),
+            has_active_doc,
+            crate::path_paint_ops::handle_path_fill_to_raster,
+            true,
+        ),
         cmd(
             "painter.pen.begin",
             "Begin Pen Path",
