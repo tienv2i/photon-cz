@@ -197,7 +197,7 @@ impl PainterApp {
             .and_then(|d| d.zoom_override)
             .unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size))
             .max(0.05);
-        let snap_radius = (10.0 / f64::from(zoom)).clamp(4.0, 32.0);
+        let snap_radius = pen_anchor_grab_radius(zoom);
         let dist_to = |p: &[f64; 2]| (ev.doc_pos[0] - p[0]).hypot(ev.doc_pos[1] - p[1]);
         let now = Instant::now();
         let double_click = !self.snapshot.pen_knots.is_empty()
@@ -801,14 +801,20 @@ impl PainterApp {
 
     fn begin_path_select_gesture(&mut self, ev: StagePointerEvent) {
         let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
-        let tol = (10.0 / f64::from(zoom)).clamp(4.0, 48.0);
+        let tol = pen_anchor_grab_radius(zoom);
+        let handle_tol = path_handle_grab_radius(zoom);
         let scheme = self.snapshot.canvas_control_scheme;
         let can_multi = self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer);
         let hit = if can_multi {
             self.session.lock().ok().and_then(|mut g| {
                 g.execute(CommandInvocation::new(
                     "painter.path.hitTest",
-                    serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1], "tolerance": tol }),
+                    serde_json::json!({
+                        "x": ev.doc_pos[0],
+                        "y": ev.doc_pos[1],
+                        "tolerance": tol,
+                        "handle_tolerance": handle_tol,
+                    }),
                 ))
                 .ok()
             })
@@ -818,8 +824,41 @@ impl PainterApp {
         let kind = hit.as_ref().and_then(|h| h.data.get("kind").and_then(serde_json::Value::as_str)).unwrap_or("none");
         let si = hit.as_ref().and_then(|h| h.data.get("subpath_idx").and_then(serde_json::Value::as_u64));
         let ki = hit.as_ref().and_then(|h| h.data.get("knot_idx").and_then(serde_json::Value::as_u64));
+        let handle_name =
+            hit.as_ref().and_then(|h| h.data.get("handle").and_then(serde_json::Value::as_str)).unwrap_or("anchor");
         let seg = hit.as_ref().and_then(|h| h.data.get("segment_idx").and_then(serde_json::Value::as_u64));
         let t = hit.as_ref().and_then(|h| h.data.get("t").and_then(serde_json::Value::as_f64));
+
+        if kind == "handle" {
+            let break_smooth = self.modifiers.alt() && scheme.path_alt_converts_handle();
+            self.exec(
+                "canvas.path.handle_begin",
+                CommandInvocation::new(
+                    "painter.path.moveNodeBegin",
+                    serde_json::json!({
+                        "subpath_idx": si,
+                        "knot_idx": ki,
+                        "handle": handle_name,
+                        "x": ev.doc_pos[0],
+                        "y": ev.doc_pos[1],
+                        "tolerance": handle_tol,
+                        "break_smooth": break_smooth,
+                    }),
+                ),
+            );
+            let started = self
+                .session
+                .lock()
+                .ok()
+                .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.active_path_edit.is_some()))
+                .unwrap_or(false);
+            if started {
+                self.editing_path_node = true;
+                self.last_path_step_at = None;
+                self.last_path_step_pos = Some(ev.doc_pos);
+            }
+            return;
+        }
 
         if kind == "node" && scheme.path_shift_toggles_selection() && self.modifiers.shift() {
             self.exec(
@@ -1024,11 +1063,17 @@ impl PainterApp {
 
     fn update_path_hover(&mut self, doc_pos: [f64; 2]) {
         let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
-        let tol = (10.0 / f64::from(zoom)).clamp(4.0, 48.0);
+        let tol = pen_anchor_grab_radius(zoom);
+        let handle_tol = path_handle_grab_radius(zoom);
         let hit = self.session.lock().ok().and_then(|mut g| {
             g.execute(CommandInvocation::new(
                 "painter.path.hitTest",
-                serde_json::json!({ "x": doc_pos[0], "y": doc_pos[1], "tolerance": tol }),
+                serde_json::json!({
+                    "x": doc_pos[0],
+                    "y": doc_pos[1],
+                    "tolerance": tol,
+                    "handle_tolerance": handle_tol,
+                }),
             ))
             .ok()
         });
@@ -1695,5 +1740,32 @@ pub(crate) fn constrain_drag_end(tool: PainterTool, start: [f64; 2], pos: [f64; 
             [start[0] + side * dx.signum(), start[1] + side * dy.signum()]
         }
         _ => pos,
+    }
+}
+
+/// Screen-space grab radius (`13 px`, within `12–14 px`) converted to document units for anchor hit-testing.
+pub(crate) fn pen_anchor_grab_radius(zoom: f32) -> f64 {
+    (13.0 / f64::from(zoom.max(0.05))).clamp(5.0, 56.0)
+}
+
+/// Screen-space grab radius (`11 px`, within `10–12 px`) converted to document units for Bézier handle hit-testing.
+pub(crate) fn path_handle_grab_radius(zoom: f32) -> f64 {
+    (11.0 / f64::from(zoom.max(0.05))).clamp(4.5, 48.0)
+}
+
+#[cfg(test)]
+mod vector_grab_radius_tests {
+    use super::{path_handle_grab_radius, pen_anchor_grab_radius};
+
+    #[test]
+    fn anchor_and_handle_grab_radii_scale_with_zoom_and_clamp() {
+        assert!((pen_anchor_grab_radius(1.0) - 13.0).abs() < 1e-6);
+        assert!((path_handle_grab_radius(1.0) - 11.0).abs() < 1e-6);
+        assert!((pen_anchor_grab_radius(2.0) - 6.5).abs() < 1e-6);
+        assert!((path_handle_grab_radius(2.0) - 5.5).abs() < 1e-6);
+        assert!(pen_anchor_grab_radius(10.0) >= 5.0);
+        assert!(path_handle_grab_radius(10.0) >= 4.5);
+        assert!(pen_anchor_grab_radius(0.05) <= 56.0);
+        assert!(path_handle_grab_radius(0.05) <= 48.0);
     }
 }

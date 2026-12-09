@@ -56,13 +56,50 @@ pub(super) fn nodes_value(nodes: &[SelectedPathNode]) -> Value {
     )
 }
 
-/// Hit-tests nodes and segment bodies in document space without mutating session state.
+/// Hit-tests handles (priority 1), anchors (priority 2), and segment bodies (priority 3) in document space.
 pub fn handle_path_hit_test(session: &mut Session, args: &Value) -> Result<Value> {
     let (_, layer_id, data) = active_vector_layer(session)?;
     let x = num_arg(args, "x").ok_or_else(|| invalid("painter.path.hitTest", "missing `x`"))?;
     let y = num_arg(args, "y").ok_or_else(|| invalid("painter.path.hitTest", "missing `y`"))?;
     let tol = num_arg(args, "tolerance").unwrap_or(10.0).max(1.0);
+    let handle_tol = num_arg(args, "handle_tolerance").unwrap_or(tol).max(1.0);
 
+    // Priority 1: Bézier control handles on currently selected nodes.
+    let selected_nodes = {
+        let ws = session.slot::<PainterState>()?;
+        let mut nodes = ws.selected_path_nodes.clone();
+        if let Some(primary) = ws.selected_path_node
+            && !nodes.contains(&primary)
+        {
+            nodes.push(primary);
+        }
+        nodes
+    };
+    let mut best_handle: Option<(f64, usize, usize, &'static str)> = None;
+    for sel in &selected_nodes {
+        if sel.layer_id != layer_id {
+            continue;
+        }
+        let Some(knot) = data.path.subpaths.get(sel.subpath_idx).and_then(|s| s.knots.get(sel.knot_idx)) else {
+            continue;
+        };
+        for (ctrl, name) in [(knot.in_ctrl, "in"), (knot.out_ctrl, "out")] {
+            if (ctrl[0] - knot.anchor[0]).hypot(ctrl[1] - knot.anchor[1]) <= 1.5 {
+                continue;
+            }
+            let d = (x - ctrl[0]).hypot(y - ctrl[1]);
+            if d <= handle_tol && best_handle.is_none_or(|(bd, _, _, _)| d < bd) {
+                best_handle = Some((d, sel.subpath_idx, sel.knot_idx, name));
+            }
+        }
+    }
+    if let Some((_, si, ki, handle)) = best_handle {
+        return Ok(json!({
+            "kind": "handle", "layer_id": layer_id, "subpath_idx": si, "knot_idx": ki, "handle": handle,
+        }));
+    }
+
+    // Priority 2: Anchor nodes across all subpaths.
     let mut best: Option<(f64, usize, usize)> = None;
     for (si, sub) in data.path.subpaths.iter().enumerate() {
         for (ki, knot) in sub.knots.iter().enumerate() {

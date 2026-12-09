@@ -166,51 +166,57 @@ pub(crate) fn build_options_bar(
         PainterTool::PathSelect => {
             let has_node = has_doc && has_vector && ws.selected_path_node.is_some();
             vec![
-                OptionControlSpec::Action {
+                OptionControlSpec::IconAction {
                     id: "path.smooth".to_string(),
-                    label: tr("painter.path.toggle_smooth"),
+                    icon: IconId::Pen,
+                    tooltip: tr("painter.path.toggle_smooth"),
                     command_id: "painter.path.toggleSmooth".to_string(),
                     params: json!({}),
                     active: false,
                     enabled: has_node,
                 },
-                OptionControlSpec::Action {
+                OptionControlSpec::IconAction {
                     id: "path.del_node".to_string(),
-                    label: tr("painter.path.delete_node"),
+                    icon: IconId::Trash,
+                    tooltip: format!("{} (Del)", tr("painter.path.delete_node")),
                     command_id: "painter.path.deleteNode".to_string(),
                     params: json!({}),
                     active: false,
                     enabled: has_node,
                 },
                 OptionControlSpec::Divider,
-                OptionControlSpec::Action {
+                OptionControlSpec::IconAction {
                     id: "path.select_all".to_string(),
-                    label: tr("painter.path.select_all_nodes"),
+                    icon: IconId::SelectAdd,
+                    tooltip: tr("painter.path.select_all_nodes"),
                     command_id: "painter.path.selectAll".to_string(),
                     params: json!({}),
                     active: false,
                     enabled: has_doc && has_vector,
                 },
-                OptionControlSpec::Action {
+                OptionControlSpec::IconAction {
                     id: "path.deselect".to_string(),
-                    label: tr("painter.path.deselect_nodes"),
+                    icon: IconId::Cancel,
+                    tooltip: tr("painter.path.deselect_nodes"),
                     command_id: "painter.path.deselectNodes".to_string(),
                     params: json!({}),
                     active: false,
                     enabled: has_doc && has_vector && has_node,
                 },
                 OptionControlSpec::Divider,
-                OptionControlSpec::Action {
+                OptionControlSpec::IconAction {
                     id: "path.to_sel".to_string(),
-                    label: tr("painter.pen.to_selection"),
+                    icon: IconId::Marquee,
+                    tooltip: tr("painter.pen.to_selection"),
                     command_id: "painter.path.toSelection".to_string(),
                     params: json!({}),
                     active: false,
                     enabled: has_doc && has_vector,
                 },
-                OptionControlSpec::Action {
+                OptionControlSpec::IconAction {
                     id: "path.rasterize".to_string(),
-                    label: tr("painter.menu.layer.rasterize"),
+                    icon: IconId::Layers,
+                    tooltip: tr("painter.menu.layer.rasterize"),
                     command_id: "painter.layer.rasterize".to_string(),
                     params: json!({}),
                     active: false,
@@ -233,16 +239,44 @@ pub(crate) fn build_options_bar(
         controls = selection;
     }
     let (active_tool_icon, active_tool_label) = active_tool_header(ws, retouch, tr);
+    let is_pen_tool = matches!(ws.active_tool, PainterTool::Pen | PainterTool::CurvaturePen);
+    let can_finish_pen = has_doc && ws.active_pen.as_ref().is_some_and(|p| p.knots.len() >= 2);
+    let can_cancel_pen = has_doc && ws.active_pen.is_some();
+    let (show_commit_cancel, commit_label, commit_enabled, cancel_enabled, secondary_commit) = if is_pen_tool {
+        let curve = ws.active_tool == PainterTool::CurvaturePen;
+        (
+            true,
+            tr("painter.pen.finish_open"),
+            can_finish_pen,
+            can_cancel_pen,
+            Some(photon_cz_ui_kit::SessionExtraActionSpec {
+                icon: IconId::Paths,
+                label: tr("painter.pen.close"),
+                command_id: "painter.pen.close".to_string(),
+                params: json!({ "closed": true, "curve": curve }),
+                enabled: can_finish_pen,
+            }),
+        )
+    } else {
+        (
+            matches!(ws.active_tool, PainterTool::Crop) || ws.active_pen.is_some() || ws.active_inline_text.is_some(),
+            tr("painter.options.commit"),
+            true,
+            true,
+            None,
+        )
+    };
     OptionsBarSpec {
         home_tooltip: tr("painter.splash.home"),
         active_tool_icon,
         active_tool_label,
         controls,
-        show_commit_cancel: matches!(ws.active_tool, PainterTool::Crop)
-            || ws.active_pen.is_some()
-            || ws.active_inline_text.is_some(),
-        commit_label: tr("painter.options.commit"),
+        show_commit_cancel,
+        commit_label,
         cancel_label: tr("painter.options.cancel"),
+        commit_enabled,
+        cancel_enabled,
+        secondary_commit,
     }
 }
 
@@ -1002,6 +1036,9 @@ fn build_transform_options_bar(
         show_commit_cancel: true,
         commit_label: tr("painter.transform.commit"),
         cancel_label: tr("painter.transform.cancel"),
+        commit_enabled: true,
+        cancel_enabled: true,
+        secondary_commit: None,
     }
 }
 
@@ -1464,50 +1501,63 @@ pub(crate) fn build_pen_options(
     has_doc: bool,
     has_vector: bool,
     can_rasterize: bool,
-    curve: bool,
+    _curve: bool,
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<OptionControlSpec> {
-    let can_close = ws.active_pen.as_ref().is_some_and(|p| p.knots.len() >= 2);
-    let curve_param = curve;
+    let stroke_val = if ws.shape_stroke_enabled { ws.shape_stroke_width } else { 0.0 };
     vec![
-        path_op_dropdown("pen.op", ws.shape_path_op, tr),
+        OptionControlSpec::IconAction {
+            id: "pen.fill".to_string(),
+            icon: IconId::Fill,
+            tooltip: tr("painter.shape.toggle_fill"),
+            command_id: "painter.shape.set".to_string(),
+            params: json!({ "fill_enabled": !ws.shape_fill_enabled }),
+            active: ws.shape_fill_enabled,
+            enabled: true,
+        },
+        OptionControlSpec::IconAction {
+            id: "pen.stroke_toggle".to_string(),
+            icon: IconId::Paths,
+            tooltip: tr("painter.shape.toggle_stroke"),
+            command_id: "painter.shape.set".to_string(),
+            params: json!({ "stroke_enabled": !ws.shape_stroke_enabled }),
+            active: ws.shape_stroke_enabled,
+            enabled: true,
+        },
+        sized_scrubber(
+            "pen.stroke_width",
+            tr("painter.shape.stroke"),
+            format!("{stroke_val:.0} px"),
+            (stroke_val, 1.0, 64.0, 1.0),
+            96.0,
+            ("painter.shape.set", "stroke_width"),
+            true,
+        ),
         OptionControlSpec::Divider,
-        OptionControlSpec::Action {
-            id: "pen.finish_open".to_string(),
-            label: tr("painter.pen.finish_open"),
-            command_id: "painter.pen.finishOpen".to_string(),
-            params: json!({ "curve": curve_param }),
-            active: false,
-            enabled: has_doc && can_close,
-        },
-        OptionControlSpec::Action {
-            id: "pen.close".to_string(),
-            label: tr("painter.pen.close"),
-            command_id: "painter.pen.close".to_string(),
-            params: json!({ "closed": true, "curve": curve_param }),
-            active: false,
-            enabled: has_doc && can_close,
-        },
-        OptionControlSpec::Toggle {
+        path_op_dropdown("pen.op", ws.shape_path_op, tr),
+        OptionControlSpec::IconAction {
             id: "pen.rubber_band".to_string(),
-            label: tr("painter.pen.rubber_band"),
+            icon: IconId::Pen,
+            tooltip: tr("painter.pen.rubber_band"),
             command_id: "painter.pen.setOptions".to_string(),
             params: json!({ "rubber_band": !ws.pen_rubber_band }),
-            checked: ws.pen_rubber_band,
+            active: ws.pen_rubber_band,
             enabled: true,
         },
         OptionControlSpec::Divider,
-        OptionControlSpec::Action {
+        OptionControlSpec::IconAction {
             id: "pen.to_sel".to_string(),
-            label: tr("painter.pen.to_selection"),
+            icon: IconId::Marquee,
+            tooltip: tr("painter.pen.to_selection"),
             command_id: "painter.path.toSelection".to_string(),
             params: json!({}),
             active: false,
             enabled: has_doc && has_vector,
         },
-        OptionControlSpec::Action {
+        OptionControlSpec::IconAction {
             id: "pen.rasterize".to_string(),
-            label: tr("painter.menu.layer.rasterize"),
+            icon: IconId::Layers,
+            tooltip: tr("painter.menu.layer.rasterize"),
             command_id: "painter.layer.rasterize".to_string(),
             params: json!({}),
             active: false,
@@ -1608,4 +1658,47 @@ pub(crate) fn build_type_options(
         enabled: has_doc && can_rasterize,
     });
     controls
+}
+
+#[cfg(test)]
+mod wave25_options_tests {
+    use super::*;
+
+    #[test]
+    fn pen_and_path_select_options_follow_icon_first_and_session_taxonomy() {
+        let tr = |k: &str| k.to_string();
+        let mut ws = PainterState::default();
+        ws.active_tool = PainterTool::Pen;
+        let retouch = RetouchState::default();
+        let spec = build_options_bar(&ws, &retouch, None, "Noto Sans", None, &tr);
+        assert!(spec.show_commit_cancel, "Pen keeps session actions pinned on right without layout jump");
+        assert!(!spec.commit_enabled, "Finish Open Path disabled until >= 2 knots");
+        assert!(!spec.cancel_enabled, "Cancel disabled when no active pen");
+        assert!(spec.secondary_commit.as_ref().is_some_and(|s| !s.enabled));
+        assert!(
+            spec.controls.iter().all(|c| !matches!(c, OptionControlSpec::Action { .. })),
+            "Pen toolbar should not contain bulky text Action buttons"
+        );
+        assert!(
+            spec.controls.iter().any(|c| matches!(c, OptionControlSpec::IconAction { id, .. } if id == "pen.fill"))
+        );
+        assert!(
+            spec.controls
+                .iter()
+                .any(|c| matches!(c, OptionControlSpec::IconAction { id, .. } if id == "pen.stroke_toggle"))
+        );
+        assert!(
+            spec.controls
+                .iter()
+                .any(|c| matches!(c, OptionControlSpec::Scrubber { id, .. } if id == "pen.stroke_width"))
+        );
+
+        ws.active_tool = PainterTool::PathSelect;
+        let path_spec = build_options_bar(&ws, &retouch, None, "Noto Sans", None, &tr);
+        assert!(!path_spec.show_commit_cancel);
+        assert!(
+            path_spec.controls.iter().all(|c| !matches!(c, OptionControlSpec::Action { .. })),
+            "PathSelect toolbar should use IconAction buttons"
+        );
+    }
 }

@@ -943,8 +943,9 @@ pub(crate) fn build_vector_overlay_uv(
     wire_segments: &[([f64; 2], [f64; 2])],
     doc_w: f32,
     doc_h: f32,
-) -> (UvSegmentList, Vec<StageAnchorMarker>) {
+) -> (UvSegmentList, UvSegmentList, Vec<StageAnchorMarker>) {
     let mut lines = Vec::with_capacity(wire_segments.len() + 4);
+    let mut handle_arms = Vec::new();
     let mut markers = Vec::new();
     let to_uv = |p: [f64; 2]| [(p[0] as f32) / doc_w, (p[1] as f32) / doc_h];
     for &(a, b) in wire_segments {
@@ -957,18 +958,18 @@ pub(crate) fn build_vector_overlay_uv(
             let in_dist = (k.in_ctrl[0] - k.anchor[0]).hypot(k.in_ctrl[1] - k.anchor[1]);
             if in_dist > 1.5 {
                 let h_uv = to_uv(k.in_ctrl);
-                lines.push((a_uv, h_uv));
+                handle_arms.push((a_uv, h_uv));
                 markers.push(StageAnchorMarker { pos_uv: h_uv, selected: false, is_handle: true, smooth: false });
             }
             let out_dist = (k.out_ctrl[0] - k.anchor[0]).hypot(k.out_ctrl[1] - k.anchor[1]);
             if out_dist > 1.5 {
                 let h_uv = to_uv(k.out_ctrl);
-                lines.push((a_uv, h_uv));
+                handle_arms.push((a_uv, h_uv));
                 markers.push(StageAnchorMarker { pos_uv: h_uv, selected: false, is_handle: true, smooth: false });
             }
         }
     }
-    (lines, markers)
+    (lines, handle_arms, markers)
 }
 
 fn downsample_rgba_box2x(src: &[u8], w: u32, h: u32) -> (Vec<u8>, u32, u32) {

@@ -290,6 +290,9 @@ impl Default for PainterSnapshot {
                 show_commit_cancel: false,
                 commit_label: "Commit".to_string(),
                 cancel_label: "Cancel".to_string(),
+                commit_enabled: true,
+                cancel_enabled: true,
+                secondary_commit: None,
             },
             tool_rail: ToolRailSpec {
                 two_columns: true,

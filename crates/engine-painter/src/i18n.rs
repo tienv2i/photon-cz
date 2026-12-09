@@ -274,6 +274,8 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.shape.kind_label", "Shape", "Hình vẽ"),
     ("painter.shape.op_label", "Path Op", "Phép Path"),
     ("painter.shape.stroke", "Stroke", "Viền"),
+    ("painter.shape.toggle_fill", "Toggle Fill", "Bật/tắt tô màu"),
+    ("painter.shape.toggle_stroke", "Toggle Stroke", "Bật/tắt viền"),
     ("painter.shape.radius", "Radius", "Bo góc"),
     ("painter.shape.sides", "Sides", "Số cạnh"),
     ("painter.shape.add_active", "Merge Path", "Gộp Path"),

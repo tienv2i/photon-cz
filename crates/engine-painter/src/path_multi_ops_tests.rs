@@ -186,3 +186,32 @@ fn hit_test_classifies_nodes_and_segment_bodies() -> Result<()> {
     assert_eq!(none.data.get("kind"), Some(&json!("none")));
     Ok(())
 }
+
+#[test]
+fn hit_test_prioritizes_selected_handle_over_anchor_and_segment() -> Result<()> {
+    let mut session = rect_session()?;
+    // Convert anchor 0 into a smooth node with an extended out_ctrl handle, then select it.
+    session.execute(CommandInvocation::new(
+        "painter.path.selectNode",
+        json!({ "subpath_idx": 0, "knot_idx": 0, "additive": false }),
+    ))?;
+    session.execute(CommandInvocation::new("painter.path.toggleSmooth", json!({})))?;
+    let out_ctrl = {
+        let docs = session.slot::<crate::PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let lid = doc.active_layer_id.ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no layer".into()))?;
+        let crate::LayerKind::Vector(ref data) =
+            doc.layer(lid).ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing layer".into()))?.kind
+        else {
+            return Err(photon_cz_engine_core::EngineError::Failed("not vector".into()));
+        };
+        data.path.subpaths[0].knots[0].out_ctrl
+    };
+    let hit = session.execute(CommandInvocation::new(
+        "painter.path.hitTest",
+        json!({ "x": out_ctrl[0], "y": out_ctrl[1], "tolerance": 13.0, "handle_tolerance": 11.0 }),
+    ))?;
+    assert_eq!(hit.data.get("kind"), Some(&json!("handle")));
+    assert_eq!(hit.data.get("handle"), Some(&json!("out")));
+    Ok(())
+}

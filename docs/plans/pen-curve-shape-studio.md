@@ -1,6 +1,6 @@
 # Plan: Hoàn thiện Bộ Công cụ Pen / Curve / Shape & Chỉnh sửa Đường dẫn Vector
 
-- **Status:** Active (Waves 1–2 complete; Wave 3 pending)
+- **Status:** Active (Waves 1–2.5 complete; Wave 3 pending)
 - **Related Plan:** [vector-object-and-path-menus.md](vector-object-and-path-menus.md) (Menu `Object` & `Path`).
 - **References:**
   - `crates/engine-painter/src/{shapes.rs,vector.rs,vector_handlers.rs,path_edit_handlers.rs,commands/vector.rs,tools.rs,i18n.rs}`.
@@ -42,6 +42,26 @@
      - Phân biệt rõ **Corner node (hình vuông)** vs **Smooth node (hình tròn)**, highlight hover segment, hiện tay đòn gọn gàng cho các node đang chọn.
      - Hỗ trợ `Alt+Drag` trực tiếp trên node có sẵn để kéo tách/chuyển đổi handle tại chỗ.
 - **DoD:** Unit tests cho segment bending math, multi-node move/delete + Undo/Redo; không gọi `refresh_snapshot()` trong lúc kéo node/segment; pass `cargo xtask ci`.
+
+---
+
+## Wave 2.5 — Chuẩn hoá Toolbar Pen/Curve/PathSelect & Nâng kích thước Node/Handle (`L4` + `L5` + `L6`)
+- **Mục tiêu:** Đưa Options Toolbar của `Pen`, `CurvaturePen`, `PathSelect` về đúng chuẩn `AGENTS.md` §4.3–4.4 (icon-first, `Ghost` `24×24`, `CompactScrubber`, nhóm session `Commit`/`Cancel` ở mép phải) và phóng to, làm sắc nét các node + tay cầm Bézier trên canvas để dễ nhìn, dễ nắm kéo.
+- **Công việc:**
+  1. **Chuẩn hoá Options Toolbar của `Pen` & `CurvaturePen` (`options_snapshot.rs`)**:
+     - Thêm cụm **Fill / Stroke** ngay trên thanh Pen/Curve (tương đồng với Shape): toggle Fill, toggle Stroke, `CompactScrubber` độ dày `Stroke` (`1..64 px`, rộng đủ cho `En` + `Vi`), và dropdown `Path Op` (`Combine`/`Subtract`/`Intersect`/`Exclude`).
+     - Thay các nút chữ dài `Action` (`To Selection`, `Rasterize`) bằng nút **`IconAction` (`Ghost` `24×24 px`)** kèm tooltip rõ ràng + phím tắt (hoặc đưa vào popover/menu phụ đúng chuẩn progressive disclosure).
+     - Chuyển `Rubber Band` sang `IconAction` toggle (`Ghost` `24×24 px` có trạng thái active) hoặc `Toggle` gọn nhẹ.
+     - Đẩy cụm kết thúc phiên vẽ đường dẫn (**`Finish Open Path`**, **`Close Path`**, **`Cancel`**) về **mép phải Options Toolbar** theo đúng quy tắc Session `Commit`/`Cancel` (`24 px` `Primary`/`Secondary`/`Danger`, chỉ nổi bật khi đang có nét vẽ `active_pen` với `≥ 2` điểm, còn bình thường disable gọn giữ nguyên vị trí không nhảy layout).
+  2. **Chuẩn hoá Options Toolbar của `PathSelect (A)` (`options_snapshot.rs`)**:
+     - Gom các nút chỉnh node (`Smooth / Corner`, `Delete Anchor`, `Select All`, `Deselect`, `Path to Selection`) theo chuẩn **Icon-first `Ghost` `24×24 px`** + tooltip đầy đủ `En`+`Vi` và phím tắt.
+  3. **Phóng to & tăng độ tương phản Node / Tay cầm / Đường dẫn trên Canvas (`image_stage.rs` & `input.rs`)**:
+     - Nâng kích thước hiển thị (hiện chỉ `6–7 px` quá nhỏ và mảnh):
+       - **Anchor node**: `10 px` (active/selected `12 px`, hover `12 px`), viền `2 px` 2 lớp tương phản (viền ngoài tối/trắng + lõi sáng/accent) để nhìn rõ trên cả nền canvas sáng lẫn tối; giữ phân biệt **Smooth (tròn)** vs **Corner (vuông)**.
+       - **Bézier handle**: `8.5 px` (hover/dragging `10 px`), dạng hình tròn đặc/viền rõ kèm **cánh tay handle dày `1.5 px`** (thay vì `1 px` mảnh khó thấy).
+       - **Đường dẫn vector (wireframe) & Rubber-band preview**: dày **`1.75–2.0 px`** có tương phản 2 tông (halo mờ + lõi màu `accent`), vòng tròn báo đóng path (close-ring) `14 px` rõ ràng khi rê vào điểm đầu.
+     - Tăng **vùng hit-test (grab radius)** trên màn hình lên **`12–14 px`** cho anchor và **`10–12 px`** cho handle (ưu tiên handle > anchor > segment) để nắm kéo dễ dàng cả bằng chuột lẫn cảm ứng.
+- **DoD:** Kiểm tra trực quan cả `En` + `Vi`, `Dark` + `Light`, nền canvas trắng & đen, cửa sổ `640×420`; unit tests xác nhận Pen/Curve Options Bar tuân thủ taxonomy nút + hit-test bán kính mới; pass `cargo xtask ci`.
 
 ---
 

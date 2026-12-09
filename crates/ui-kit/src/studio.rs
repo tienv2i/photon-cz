@@ -475,6 +475,20 @@ pub enum OptionControlSpec {
     Divider,
 }
 
+/// Secondary session action rendered beside Commit/Cancel at the far right of [`OptionsBarSpec`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionExtraActionSpec {
+    pub icon: IconId,
+    pub label: String,
+    pub command_id: String,
+    pub params: serde_json::Value,
+    pub enabled: bool,
+}
+
+fn default_true_opt() -> bool {
+    true
+}
+
 /// Pure view-model for the horizontal Options Toolbar above the canvas.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OptionsBarSpec {
@@ -485,6 +499,12 @@ pub struct OptionsBarSpec {
     pub show_commit_cancel: bool,
     pub commit_label: String,
     pub cancel_label: String,
+    #[serde(default = "default_true_opt")]
+    pub commit_enabled: bool,
+    #[serde(default = "default_true_opt")]
+    pub cancel_enabled: bool,
+    #[serde(default)]
+    pub secondary_commit: Option<SessionExtraActionSpec>,
 }
 
 /// Interactive row inside [`LayersPanelSpec`].

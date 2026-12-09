@@ -857,27 +857,6 @@ pub fn themed_options_bar_with_tooltips<'a>(
             ctrl_row.push(option_control_widget_with_tip(tokens, ctrl, tooltip::Position::Bottom, show_tooltips));
     }
 
-    if spec.show_commit_cancel {
-        ctrl_row = ctrl_row
-            .push(vertical_divider(tokens, 16.0))
-            .push(session_action_button(
-                tokens,
-                IconId::Check,
-                &spec.commit_label,
-                ButtonVariant::Primary,
-                "painter.session.commit",
-                show_tooltips,
-            ))
-            .push(session_action_button(
-                tokens,
-                IconId::Cancel,
-                &spec.cancel_label,
-                ButtonVariant::Danger,
-                "painter.session.cancel",
-                show_tooltips,
-            ));
-    }
-
     let scroll_strip =
         scrollable(container(ctrl_row).height(Length::Fixed(m.options_bar_height)).align_y(Alignment::Center))
             .direction(scrollable::Direction::Horizontal(
@@ -886,7 +865,46 @@ pub fn themed_options_bar_with_tooltips<'a>(
             .width(Length::Fill)
             .height(Length::Fixed(m.options_bar_height));
 
-    let strip = container(scroll_strip)
+    let bar_content: Element<'a, StudioEvent> = if spec.show_commit_cancel {
+        let mut session_row = row![vertical_divider(tokens, 16.0)].spacing(5).align_y(Alignment::Center);
+        session_row = session_row.push(session_action_button(
+            tokens,
+            IconId::Check,
+            &spec.commit_label,
+            ButtonVariant::Primary,
+            "painter.session.commit",
+            json!({}),
+            spec.commit_enabled,
+            show_tooltips,
+        ));
+        if let Some(extra) = &spec.secondary_commit {
+            session_row = session_row.push(session_action_button(
+                tokens,
+                extra.icon,
+                &extra.label,
+                ButtonVariant::Secondary,
+                &extra.command_id,
+                extra.params.clone(),
+                extra.enabled,
+                show_tooltips,
+            ));
+        }
+        session_row = session_row.push(session_action_button(
+            tokens,
+            IconId::Cancel,
+            &spec.cancel_label,
+            ButtonVariant::Danger,
+            "painter.session.cancel",
+            json!({}),
+            spec.cancel_enabled,
+            show_tooltips,
+        ));
+        row![scroll_strip, session_row].spacing(6).align_y(Alignment::Center).width(Length::Fill).into()
+    } else {
+        scroll_strip.into()
+    };
+
+    let strip = container(bar_content)
         .width(Length::Fill)
         .height(Length::Fixed(m.options_bar_height))
         .padding([0, 8])
@@ -895,25 +913,32 @@ pub fn themed_options_bar_with_tooltips<'a>(
     column![strip, divider(tokens)].spacing(0).into()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn session_action_button<'a>(
     tokens: ThemeTokens,
     icon: IconId,
     label: &str,
     variant: ButtonVariant,
-    command_id: &'static str,
+    command_id: &str,
+    params: serde_json::Value,
+    enabled: bool,
     show_tooltips: bool,
 ) -> Element<'a, StudioEvent> {
-    let fg = tokens.button_style(button::Status::Active, variant, false).text_color;
+    let status = if enabled { button::Status::Active } else { button::Status::Disabled };
+    let eff_variant = if enabled { variant } else { ButtonVariant::Ghost };
+    let fg = tokens.button_style(status, eff_variant, false).text_color;
     let tip = label.to_string();
     let trimmed = label.trim();
     let btn: Element<'a, StudioEvent> = if trimmed.is_empty() {
-        button(center(vector_icon_widget(icon, 13.0, fg)))
+        let mut b = button(center(vector_icon_widget(icon, 13.0, fg)))
             .width(Length::Fixed(26.0))
             .height(Length::Fixed(24.0))
             .padding(0)
-            .style(move |_, st| tokens.button_style(st, variant, false))
-            .on_press(StudioEvent::RunCommand { command_id: command_id.to_string(), params: json!({}) })
-            .into()
+            .style(move |_, st| tokens.button_style(st, eff_variant, false));
+        if enabled {
+            b = b.on_press(StudioEvent::RunCommand { command_id: command_id.to_string(), params });
+        }
+        b.into()
     } else {
         let inner = container(
             row![
@@ -925,12 +950,14 @@ fn session_action_button<'a>(
         )
         .height(Length::Fill)
         .align_y(Alignment::Center);
-        button(inner)
+        let mut b = button(inner)
             .height(Length::Fixed(24.0))
             .padding([0, 8])
-            .style(move |_, st| tokens.button_style(st, variant, false))
-            .on_press(StudioEvent::RunCommand { command_id: command_id.to_string(), params: json!({}) })
-            .into()
+            .style(move |_, st| tokens.button_style(st, eff_variant, false));
+        if enabled {
+            b = b.on_press(StudioEvent::RunCommand { command_id: command_id.to_string(), params });
+        }
+        b.into()
     };
     with_tip_pos_enabled(tokens, btn, &tip, tooltip::Position::Bottom, show_tooltips)
 }
@@ -2430,6 +2457,9 @@ mod tests {
             show_commit_cancel: false,
             commit_label: String::new(),
             cancel_label: String::new(),
+            commit_enabled: true,
+            cancel_enabled: true,
+            secondary_commit: None,
         };
         let _open = themed_options_bar(tokens, &spec);
 

@@ -389,7 +389,7 @@ impl PainterApp {
         {
             preview_poly_uv.push([(cx as f32) / doc_w, (cy as f32) / doc_h]);
         }
-        let (mut vector_lines_uv, vector_markers_uv) =
+        let (mut vector_lines_uv, vector_handle_arms_uv, vector_markers_uv) =
             build_vector_overlay_uv(&self.snapshot.vector_knots, &self.snapshot.vector_wire_segments, doc_w, doc_h);
         let hovered_vector_lines_uv = self
             .snapshot
@@ -412,7 +412,7 @@ impl PainterApp {
                 .and_then(|d| d.zoom_override)
                 .unwrap_or(self.snapshot.fit_zoom_hint)
                 .max(0.05);
-            let snap_radius = (10.0 / f64::from(zoom)).clamp(4.0, 32.0);
+            let snap_radius = crate::input::pen_anchor_grab_radius(zoom);
             let close_hit = self
                 .snapshot
                 .pen_knots
@@ -451,8 +451,8 @@ impl PainterApp {
                 ));
             }
             if let Some(first) = close_hit {
-                // Close-path affordance: a small ring around the first anchor.
-                let radius = 8.0 / f64::from(zoom);
+                // Close-path affordance: 14 px diameter ring around the first anchor.
+                let radius = 7.0 / f64::from(zoom);
                 let mut ring = Vec::with_capacity(17);
                 for i in 0..=16 {
                     let angle = std::f64::consts::TAU * i as f64 / 16.0;
@@ -518,6 +518,7 @@ impl PainterApp {
             preview_poly_dashed: !self.quick_select_draft.points.is_empty()
                 && self.snapshot.wand_mode == photon_cz_engine::WandToolMode::QuickSelect,
             vector_lines_uv,
+            vector_handle_arms_uv,
             vector_markers_uv,
             hovered_vector_lines_uv,
             new_doc_inputs: &self.new_doc_inputs,
@@ -3564,14 +3565,19 @@ mod tests {
             .controls
             .iter()
             .filter_map(|c| match c {
-                photon_cz_ui_kit::OptionControlSpec::Action { id, .. }
-                | photon_cz_ui_kit::OptionControlSpec::Toggle { id, .. } => Some(id.as_str()),
+                photon_cz_ui_kit::OptionControlSpec::IconAction { id, .. }
+                | photon_cz_ui_kit::OptionControlSpec::Scrubber { id, .. } => Some(id.as_str()),
                 _ => None,
             })
             .collect();
-        for id in ["pen.finish_open", "pen.close", "pen.rubber_band"] {
+        for id in ["pen.fill", "pen.stroke_toggle", "pen.stroke_width", "pen.rubber_band"] {
             assert!(ids.contains(&id), "missing Curvature Pen control `{id}` in {ids:?}");
         }
+        assert!(app.snapshot.options_bar.show_commit_cancel);
+        assert_eq!(
+            app.snapshot.options_bar.secondary_commit.as_ref().map(|s| s.command_id.as_str()),
+            Some("painter.pen.close")
+        );
         let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [30.0, 100.0]));
         let _ = app.handle_stage_pointer(ptr(StagePointerKind::Released(mouse::Button::Left), [30.0, 100.0]));
         let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [80.0, 60.0]));

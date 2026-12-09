@@ -342,8 +342,10 @@ pub struct StageOverlay {
     /// Live Lasso polyline points in normalized image UVs `[u, v]`.
     pub preview_poly_uv: Vec<[f32; 2]>,
     pub preview_poly_dashed: bool,
-    /// Vector Bézier handle arms and guide lines in normalized image UVs.
+    /// Vector path wireframe and rubber-band preview segments in normalized image UVs.
     pub vector_lines_uv: Vec<([f32; 2], [f32; 2])>,
+    /// Vector Bézier control handle arms in normalized image UVs.
+    pub vector_handle_arms_uv: Vec<([f32; 2], [f32; 2])>,
     /// Vector anchor and handle markers in normalized image UVs.
     pub vector_markers_uv: Vec<StageAnchorMarker>,
     /// Hovered Bézier segment body polylines in normalized image UVs.
@@ -1021,15 +1023,19 @@ fn draw_stage_overlay<Renderer>(
             draw_uv_marker(renderer, &m, a, 7.0, true, true, border_col);
             draw_uv_marker(renderer, &m, b, 7.0, false, true, border_col);
         }
-        for &(a, b) in &overlay.hovered_vector_lines_uv {
-            draw_uv_segment(renderer, &m, a, b, Color::WHITE);
-        }
+        let halo_col = Color::from_rgba(0.0, 0.0, 0.0, 0.45);
         for &(a, b) in &overlay.vector_lines_uv {
-            draw_uv_segment(renderer, &m, a, b, Color::from_rgba(border_col.r, border_col.g, border_col.b, 0.85));
+            draw_uv_segment_duo(renderer, &m, a, b, 1.85, border_col, halo_col);
+        }
+        for &(a, b) in &overlay.hovered_vector_lines_uv {
+            draw_uv_segment_duo(renderer, &m, a, b, 2.4, Color::WHITE, halo_col);
+        }
+        let arm_col = Color::from_rgba(border_col.r, border_col.g, border_col.b, 0.92);
+        for &(a, b) in &overlay.vector_handle_arms_uv {
+            draw_uv_segment_duo(renderer, &m, a, b, 1.5, arm_col, Color::from_rgba(0.0, 0.0, 0.0, 0.35));
         }
         for marker in &overlay.vector_markers_uv {
-            let size = if marker.is_handle { 6.0 } else { 7.0 };
-            draw_uv_marker(renderer, &m, marker.pos_uv, size, marker.selected, marker.smooth, border_col);
+            draw_vector_marker(renderer, &m, *marker, border_col);
         }
         if let Some(uv) = overlay.clone_source_uv {
             draw_clone_reticle(renderer, &m, uv);
@@ -1721,14 +1727,87 @@ fn draw_dashed_preview<Renderer: CoreRenderer>(renderer: &mut Renderer, m: &UvMa
 }
 
 fn draw_uv_segment<Renderer: CoreRenderer>(renderer: &mut Renderer, m: &UvMap, a: [f32; 2], b: [f32; 2], color: Color) {
+    draw_uv_segment_width(renderer, m, a, b, 1.5, color);
+}
+
+fn draw_uv_segment_width<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    m: &UvMap,
+    a: [f32; 2],
+    b: [f32; 2],
+    width: f32,
+    color: Color,
+) {
     let (x0, y0) = m.map(a);
     let (x1, y1) = m.map(b);
     let dist = (x1 - x0).hypot(y1 - y0);
-    let steps = (dist / 1.2).ceil().clamp(1.0, 512.0) as usize;
+    let step_px = (width * 0.65).max(1.0);
+    let steps = (dist / step_px).ceil().clamp(1.0, 512.0) as usize;
     for i in 0..=steps {
         let t = (i as f32) / (steps as f32);
-        dot(renderer, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 1.5, color);
+        dot(renderer, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, width, color);
     }
+}
+
+fn draw_uv_segment_duo<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    m: &UvMap,
+    a: [f32; 2],
+    b: [f32; 2],
+    width: f32,
+    core: Color,
+    halo: Color,
+) {
+    draw_uv_segment_width(renderer, m, a, b, width + 1.4, halo);
+    draw_uv_segment_width(renderer, m, a, b, width, core);
+}
+
+fn draw_vector_marker<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    m: &UvMap,
+    marker: StageAnchorMarker,
+    accent: Color,
+) {
+    let size = if marker.is_handle {
+        if marker.selected { 10.0 } else { 8.5 }
+    } else if marker.selected {
+        12.0
+    } else {
+        10.0
+    };
+    let (px, py) = m.map(marker.pos_uv);
+    let round = marker.is_handle || marker.smooth;
+    let outer_size = size + 2.5;
+    let outer_half = outer_size * 0.5;
+    let outer_radius = if round { outer_size * 0.5 } else { 2.0 };
+    // High-contrast dark outer halo so nodes/handles remain legible on both white and dark canvases.
+    renderer.fill_quad(
+        Quad {
+            bounds: Rectangle::new(Point::new(px - outer_half, py - outer_half), Size::new(outer_size, outer_size)),
+            border: Border { color: Color::TRANSPARENT, width: 0.0, radius: outer_radius.into() },
+            shadow: Shadow::default(),
+            snap: true,
+        },
+        Color::from_rgba(0.0, 0.0, 0.0, 0.62),
+    );
+    let half = size * 0.5;
+    let inner_radius = if round { size * 0.5 } else { 1.5 };
+    let (fill, border_color, border_width) = if marker.is_handle {
+        if marker.selected { (Color::WHITE, accent, 2.0) } else { (accent, Color::WHITE, 1.5) }
+    } else if marker.selected {
+        (accent, Color::WHITE, 2.0)
+    } else {
+        (Color::WHITE, accent, 2.0)
+    };
+    renderer.fill_quad(
+        Quad {
+            bounds: Rectangle::new(Point::new(px - half, py - half), Size::new(size, size)),
+            border: Border { color: border_color, width: border_width, radius: inner_radius.into() },
+            shadow: Shadow::default(),
+            snap: true,
+        },
+        fill,
+    );
 }
 
 fn draw_uv_marker<Renderer: CoreRenderer>(
