@@ -9,6 +9,14 @@ use photon_cz_ui_iced_kit::{RULER_THICKNESS_PX, StagePointerEvent, StagePointerK
 use photon_cz_ui_kit::hit_test_transform_handle;
 use photon_cz_ui_kit::transform_overlay::hit_test_warp_handle;
 
+/// PhotoCraft #18681: Scrubby Zoom deadzone (`12 px`) ignoring initial hand jitter before zooming.
+pub(crate) const SCRUBBY_ZOOM_DEADZONE_PX: f32 = 12.0;
+
+#[must_use]
+pub(crate) fn scrubby_zoom_deadzone_delta(dx: f32) -> f32 {
+    if dx.abs() <= SCRUBBY_ZOOM_DEADZONE_PX { 0.0 } else { dx - SCRUBBY_ZOOM_DEADZONE_PX * dx.signum() }
+}
+
 use crate::PainterApp;
 use crate::components::workspace::PainterMsg;
 
@@ -675,7 +683,10 @@ impl PainterApp {
         let prev_doc = self.last_doc_pointer.replace(ev.doc_pos);
         if let Some(prev) = self.last_pointer.replace(ev.stage_pos) {
             if let Some(zd) = self.zooming_drag {
-                let dy = ev.stage_pos.y - zd.start_y;
+                let dy = scrubby_zoom_deadzone_delta(ev.stage_pos.y - zd.start_y);
+                if dy == 0.0 {
+                    return Task::none();
+                }
                 let factor = 2.0f32.powf((-dy / 140.0).clamp(-4.0, 4.0));
                 let next_zoom = (zd.start_zoom * factor).clamp(0.05, 32.0);
                 self.exec_view_only(
@@ -1657,6 +1668,11 @@ impl PainterApp {
             hit_test_transform_handle(ov.corners_doc, ov.handles_doc, ov.rotate_doc, ov.pivot_doc, ev.doc_pos, tol)
         };
         if let Some(handle) = handle {
+            if ov.params.mode == photon_cz_engine::TransformMode::Scale
+                && handle == photon_cz_ui_kit::TransformHandle::Rotate
+            {
+                return true;
+            }
             self.transform_drag = Some(TransformDragState::from_overlay(ov, handle, ev.doc_pos));
         }
         true

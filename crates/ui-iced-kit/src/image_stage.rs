@@ -1472,6 +1472,28 @@ fn draw_brush_cursor<Renderer: CoreRenderer>(
     let dark = Color::from_rgba8(16, 18, 24, 0.85);
     let light = Color::from_rgba8(255, 255, 255, 0.92);
 
+    // PhotoCraft #13602: when brush diameter < 4 px (radius < 2 px), draw a 4-arm crosshair with a center gap.
+    if rx.max(ry) < 2.0 {
+        let gap = 3.0_f32;
+        let arm = 6.0_f32;
+        let arms = [
+            Rectangle::new(Point::new(center.x - gap - arm, center.y - 0.5), Size::new(arm, 1.0)),
+            Rectangle::new(Point::new(center.x + gap, center.y - 0.5), Size::new(arm, 1.0)),
+            Rectangle::new(Point::new(center.x - 0.5, center.y - gap - arm), Size::new(1.0, arm)),
+            Rectangle::new(Point::new(center.x - 0.5, center.y + gap), Size::new(1.0, arm)),
+        ];
+        for r in arms {
+            let outline = Rectangle::new(Point::new(r.x - 0.5, r.y - 0.5), Size::new(r.width + 1.0, r.height + 1.0));
+            renderer.fill_quad(
+                Quad { bounds: outline, border: Border::default(), shadow: Shadow::default(), snap: true },
+                dark,
+            );
+            renderer
+                .fill_quad(Quad { bounds: r, border: Border::default(), shadow: Shadow::default(), snap: true }, light);
+        }
+        return;
+    }
+
     if !spec.is_square && (rx - ry).abs() < 0.75 {
         // Crisp continuous GPU circle using 2 concentric hollow border quads (zero dotted beads).
         let outer_r = rx + 0.75;

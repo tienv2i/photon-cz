@@ -111,6 +111,10 @@ pub(crate) fn compute_transform_drag_params(
     cmd: bool,
 ) -> Option<serde_json::Value> {
     let sp = drag.start_params;
+    // PhotoCraft #21650: Transform -> Scale mode locks out outside-box rotation.
+    if sp.mode == TransformMode::Scale && drag.handle == TransformHandle::Rotate {
+        return None;
+    }
     let kind = resolve_drag_kind(sp.mode, drag.handle, shift, alt, cmd);
     let start = [drag.start_doc_pos[0] + drag.grab_offset[0], drag.start_doc_pos[1] + drag.grab_offset[1]];
     let eff = [cur_doc_pos[0] + drag.grab_offset[0], cur_doc_pos[1] + drag.grab_offset[1]];
@@ -496,5 +500,21 @@ mod tests {
             (v["warp_point_doc"][0].as_f64().unwrap_or(0.0) - (p5[0] + 24.0)).abs() < 1e-6
                 && (v["warp_point_doc"][1].as_f64().unwrap_or(0.0) - p5[1]).abs() < 1e-6
         }));
+    }
+
+    #[test]
+    fn scale_mode_locks_out_outside_rotation_and_scrubby_deadzone_works() {
+        let mut params = TransformParams::identity([150.0, 150.0]);
+        params.mode = TransformMode::Scale;
+        let sess = make_session(params);
+        let ov = build_transform_overlay_snapshot(&sess, 400, 400, 1.0);
+        let drag = TransformDragState::from_overlay(ov, TransformHandle::Rotate, [300.0, 50.0]);
+        assert!(compute_transform_drag_params(drag, [320.0, 120.0], false, false, false).is_none());
+
+        assert_eq!(crate::input::scrubby_zoom_deadzone_delta(0.0), 0.0);
+        assert_eq!(crate::input::scrubby_zoom_deadzone_delta(12.0), 0.0);
+        assert_eq!(crate::input::scrubby_zoom_deadzone_delta(-11.5), 0.0);
+        assert_eq!(crate::input::scrubby_zoom_deadzone_delta(20.0), 8.0);
+        assert_eq!(crate::input::scrubby_zoom_deadzone_delta(-22.0), -10.0);
     }
 }
