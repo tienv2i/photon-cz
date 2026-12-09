@@ -1182,6 +1182,9 @@ fn option_control_widget_with_tip<'a>(
             selected, options, width, command_id, param_key, tooltip: tip, enabled, ..
         } => {
             let labels: Vec<String> = options.iter().map(|(_, lbl)| lbl.clone()).collect();
+            let max_label_w =
+                labels.iter().map(|lbl| photon_cz_ui_kit::estimate_menu_text_width(lbl, 11.5)).fold(0.0_f32, f32::max);
+            let effective_w = width.max(max_label_w + 34.0).min(240.0);
             let sel_label = options
                 .iter()
                 .find(|(k, _)| k == selected)
@@ -1201,7 +1204,7 @@ fn option_control_widget_with_tip<'a>(
                     .height(Length::Fill)
                     .align_y(Alignment::Center),
                 )
-                .width(Length::Fixed(*width))
+                .width(Length::Fixed(effective_w))
                 .height(Length::Fixed(24.0))
                 .padding([0, 7])
                 .align_y(Alignment::Center)
@@ -1215,7 +1218,7 @@ fn option_control_widget_with_tip<'a>(
                 let val_key = opts_owned.iter().find(|(_, lbl)| lbl == &chosen).map_or(chosen, |(k, _)| k.clone());
                 StudioEvent::RunCommand { command_id: cmd.clone(), params: json!({ &key: val_key }) }
             })
-            .width(Length::Fixed(*width))
+            .width(Length::Fixed(effective_w))
             .text_size(11.5)
             .padding([3, 7])
             .style(move |_, st| tokens.pick_list_style(st))

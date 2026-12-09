@@ -636,7 +636,7 @@ pub fn context_popup_menu(
         ContextMenuEntry::Separator => acc + 7.0,
     });
     let screen = ctx.content_rect();
-    let menu_w = m.width.min((screen.width() - 8.0).max(120.0));
+    let menu_w = photon_cz_ui_kit::compute_context_entries_width(entries, tokens.raw.font_size_sm, screen.width());
     let max_h = (screen.height() - 8.0).max(64.0);
     let clamped_h = est_h.min(max_h);
     let pos_x = anchor.x.clamp(screen.left() + 4.0, (screen.right() - menu_w - 4.0).max(screen.left() + 4.0));
