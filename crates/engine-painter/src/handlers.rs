@@ -1078,8 +1078,7 @@ pub fn handle_doc_set_color_mode(session: &mut Session, args: &Value) -> Result<
         .ok_or_else(|| invalid("painter.doc.setColorMode", format!("unsupported color mode `{key}`")))?;
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    doc.color_mode = mode;
-    doc.touch();
+    crate::color_mode_ops::convert_document_to_color_mode(doc, mode);
     Ok(json!({ "color_mode": mode.key(), "label": mode.label() }))
 }
 

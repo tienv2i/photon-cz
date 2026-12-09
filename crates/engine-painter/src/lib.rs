@@ -8,6 +8,7 @@ pub mod alpha_channels;
 mod brush_step4_tests;
 pub mod channels;
 pub mod color;
+pub mod color_mode_ops;
 pub mod color_picker;
 mod commands;
 pub mod compose;
@@ -117,6 +118,10 @@ pub use channels::{
     apply_channel_view_to_rgba, compose_channel_display_pixel, flatten_display_rgba, sample_display_pixel,
 };
 pub use color::BlendMode;
+pub use color_mode_ops::{
+    cmyk_soft_proof_rgb, constrain_rgba_for_mode, constrain_rgba_slice_in_place, convert_document_to_color_mode,
+    rgb_luma_u8, rgb_to_cmyk_u8,
+};
 pub use color_picker::{
     ColorModelId, MAX_RECENT_COLORS, ModelValues, is_web_safe, remember_recent, web_safe_channel, web_safe_snap,
 };

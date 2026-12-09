@@ -116,24 +116,8 @@ pub fn handle_edit_cut(session: &mut Session, _args: &Value) -> Result<Value> {
 }
 
 fn convert_rgba_for_color_mode(rgba: &[u8], mode: ColorMode) -> Vec<u8> {
-    if mode != ColorMode::Grayscale8 {
-        return rgba.to_vec();
-    }
     let mut out = rgba.to_vec();
-    for px in out.as_chunks_mut::<4>().0 {
-        if px[3] == 0 {
-            px[0] = 0;
-            px[1] = 0;
-            px[2] = 0;
-        } else {
-            let luma = (0.2126 * f32::from(px[0]) + 0.7152 * f32::from(px[1]) + 0.0722 * f32::from(px[2]))
-                .round()
-                .clamp(0.0, 255.0) as u8;
-            px[0] = luma;
-            px[1] = luma;
-            px[2] = luma;
-        }
-    }
+    crate::color_mode_ops::constrain_rgba_slice_in_place(&mut out, mode);
     out
 }
 

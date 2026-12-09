@@ -16,7 +16,10 @@ pub use decode::{
     decode_file_with_budget, decode_png_rgba8, downsample_2x_region, downsample_2x_rgba8, extract_padded_tile_rgba8,
     probe_image_dimensions,
 };
-pub use encode::{EXPORT_FORMATS, encode_rgba_image, rotate_and_encode_rgba, rotate_rgba_quadrant, save_rgba8_png};
+pub use encode::{
+    EXPORT_FORMATS, encode_png_grayscale8, encode_png_rgba16, encode_rgba_image, rotate_and_encode_rgba,
+    rotate_rgba_quadrant, save_rgba8_png,
+};
 pub use icns::decode_icns_from_bytes;
 pub use mime::{SUPPORTED_IMAGE_MIME_TYPES, detect_mime_type, mime_from_extension};
 pub use stream::{OverviewAccumulator, stream_file_overview};

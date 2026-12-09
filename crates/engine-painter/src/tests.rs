@@ -284,6 +284,69 @@ fn photoshop_clipboard_paste_non_destructive_and_new_doc_preset() -> Result<()> 
 }
 
 #[test]
+fn color_mode_conversion_constrains_pixels_painting_and_supports_undo() -> Result<()> {
+    let mut session = boot_painter_session();
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 16, "height": 16 })))?;
+    // Paint pure vivid green (0, 255, 0) at (4, 4).
+    session.execute(CommandInvocation::new(
+        "painter.brush.set",
+        json!({ "size": 6.0, "hardness": 100.0, "opacity": 100.0, "color": [0, 255, 0, 255] }),
+    ))?;
+    session.execute(CommandInvocation::new("painter.stroke.apply", json!({ "x": 4.0, "y": 4.0 })))?;
+    let before = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 4.0, "y": 4.0 })))?;
+    assert_eq!(before.data.get("color"), Some(&json!([0, 255, 0, 255])));
+
+    // Convert to Grayscale8 -> pixel becomes neutral luminance (r == g == b == 182).
+    session.execute(CommandInvocation::new("painter.doc.setColorMode", json!({ "mode": "gray8" })))?;
+    let gray_px = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 4.0, "y": 4.0 })))?;
+    assert_eq!(gray_px.data.get("color"), Some(&json!([182, 182, 182, 255])));
+
+    // Painting red on a Grayscale8 document automatically paints grayscale luminance (54, 54, 54).
+    session.execute(CommandInvocation::new(
+        "painter.brush.set",
+        json!({ "size": 6.0, "hardness": 100.0, "opacity": 100.0, "color": [255, 0, 0, 255] }),
+    ))?;
+    session.execute(CommandInvocation::new("painter.stroke.apply", json!({ "x": 12.0, "y": 12.0 })))?;
+    let red_on_gray =
+        session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 12.0, "y": 12.0 })))?;
+    assert_eq!(red_on_gray.data.get("color"), Some(&json!([54, 54, 54, 255])));
+
+    // Undo stroke + Undo setColorMode -> original vivid green is restored!
+    session.undo()?;
+    session.undo()?;
+    let restored = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 4.0, "y": 4.0 })))?;
+    assert_eq!(restored.data.get("color"), Some(&json!([0, 255, 0, 255])));
+
+    // Convert to Cmyk8 -> out-of-gamut neon green visibly soft-proofs into printable CMYK gamut.
+    session.execute(CommandInvocation::new("painter.doc.setColorMode", json!({ "mode": "cmyk8" })))?;
+    let cmyk_px = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 4.0, "y": 4.0 })))?;
+    assert_ne!(cmyk_px.data.get("color"), Some(&json!([0, 255, 0, 255])));
+
+    // Export Rgb16 PNG & Grayscale8 PNG via codecs produces valid PNG headers with expected bit-depth/color-type.
+    let tmp_dir = std::env::temp_dir().join("photon_cz_color_mode_export_test");
+    std::fs::create_dir_all(&tmp_dir).map_err(|e| EngineError::Failed(e.to_string()))?;
+    session.execute(CommandInvocation::new("painter.doc.setColorMode", json!({ "mode": "rgb16" })))?;
+    let png16_path = tmp_dir.join("out16.png");
+    let doc_ref =
+        session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+    crate::io::save_document_to_path(doc_ref, &png16_path, 90)?;
+    let bytes16 = std::fs::read(&png16_path).map_err(|e| EngineError::Failed(e.to_string()))?;
+    // PNG IHDR byte 24 = bit depth (16), byte 25 = color type (6 = RGBA).
+    assert_eq!((bytes16[24], bytes16[25]), (16, 6));
+
+    session.execute(CommandInvocation::new("painter.doc.setColorMode", json!({ "mode": "gray8" })))?;
+    let png_gray_path = tmp_dir.join("out_gray.png");
+    let doc_gray =
+        session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+    crate::io::save_document_to_path(doc_gray, &png_gray_path, 90)?;
+    let bytes_gray = std::fs::read(&png_gray_path).map_err(|e| EngineError::Failed(e.to_string()))?;
+    // PNG IHDR byte 24 = bit depth (8), byte 25 = color type (4 = Grayscale+Alpha).
+    assert_eq!((bytes_gray[24], bytes_gray[25]), (8, 4));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    Ok(())
+}
+
+#[test]
 fn tab_close_commands_work_headlessly() -> Result<()> {
     let mut session = boot_painter_session();
     for name in ["A", "B", "C", "D"] {

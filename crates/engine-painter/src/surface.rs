@@ -35,6 +35,13 @@ impl TiledSurface {
         &self.tiles
     }
 
+    /// Applies an in-place pixel transform to every allocated tile (using COW `Arc::make_mut`).
+    pub fn map_tiles_in_place(&mut self, mut f: impl FnMut(&mut [u8])) {
+        for tile in self.tiles.values_mut() {
+            f(Arc::make_mut(tile).as_mut_slice());
+        }
+    }
+
     /// Returns a shared handle to tile `(tx, ty)` if populated.
     pub fn tile(&self, tx: i32, ty: i32) -> Option<&Arc<Vec<u8>>> {
         self.tiles.get(&(tx, ty))

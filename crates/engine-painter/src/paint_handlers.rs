@@ -167,12 +167,16 @@ pub fn handle_stroke_begin(session: &mut Session, args: &Value) -> Result<Value>
         let (params, subtract) = crate::selection_brush::brush_config(session.slot_mut::<PainterState>()?, args);
         return crate::selection_brush::begin(session, pt, params, subtract);
     }
-    let (params, tool, quick_mask) = {
+    let (mut params, tool, quick_mask) = {
         let ws = session.slot_mut::<PainterState>()?;
         let p = resolve_brush_params(ws, args);
         let t = if p.erase { PainterTool::Eraser } else { PainterTool::Brush };
         (p, t, is_quick_mask_brush(ws, args))
     };
+    if let Some(mode) = session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.color_mode) {
+        params.color = crate::color_mode_ops::constrain_rgba_for_mode(params.color, mode);
+        params.bg_color = crate::color_mode_ops::constrain_rgba_for_mode(params.bg_color, mode);
+    }
     if quick_mask {
         return crate::quick_mask::begin(session, pt, &params);
     }
@@ -351,12 +355,16 @@ pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value>
         let (params, subtract) = crate::selection_brush::brush_config(session.slot_mut::<PainterState>()?, args);
         return crate::selection_brush::apply_all(session, &pts, params, subtract);
     }
-    let (params, tool, quick_mask) = {
+    let (mut params, tool, quick_mask) = {
         let ws = session.slot_mut::<PainterState>()?;
         let p = resolve_brush_params(ws, args);
         let t = if p.erase { PainterTool::Eraser } else { PainterTool::Brush };
         (p, t, is_quick_mask_brush(ws, args))
     };
+    if let Some(mode) = session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.color_mode) {
+        params.color = crate::color_mode_ops::constrain_rgba_for_mode(params.color, mode);
+        params.bg_color = crate::color_mode_ops::constrain_rgba_for_mode(params.bg_color, mode);
+    }
     if quick_mask {
         return crate::quick_mask::apply_stroke(session, &pts, &params);
     }
@@ -405,13 +413,16 @@ pub fn handle_tool_fill(session: &mut Session, args: &Value) -> Result<Value> {
     let tolerance = args.get("tolerance").and_then(Value::as_u64).unwrap_or(24).min(255) as u8;
     let (doc_id, layer_id) = active_doc_and_layer(session)?;
 
-    let (color, opacity) = {
+    let (mut color, opacity) = {
         let ws = session.slot::<PainterState>()?;
         let c = args.get("color").and_then(parse_rgba).unwrap_or(ws.fg_color);
         let o =
             args.get("opacity").and_then(Value::as_f64).map_or(ws.brush_opacity / 100.0, |v| v as f32).clamp(0.0, 1.0);
         (c, o)
     };
+    if let Some(mode) = session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.color_mode) {
+        color = crate::color_mode_ops::constrain_rgba_for_mode(color, mode);
+    }
 
     let (filled, dirty, revision) = {
         let docs = session.slot_mut::<PainterDocumentSlot>()?;
@@ -730,7 +741,7 @@ pub fn handle_tool_gradient(session: &mut Session, args: &Value) -> Result<Value
     let y1 = args.get("y1").and_then(Value::as_f64).ok_or_else(|| invalid("painter.tool.gradient", "missing `y1`"))?;
 
     let (doc_id, layer_id) = active_doc_and_layer(session)?;
-    let (kind, start, end, reverse, opacity) = {
+    let (kind, mut start, mut end, reverse, opacity) = {
         let ws = session.slot::<PainterState>()?;
         let kind = args.get("kind").and_then(Value::as_str).and_then(GradientKind::from_id).unwrap_or(ws.gradient_kind);
         let preset =
@@ -745,6 +756,10 @@ pub fn handle_tool_gradient(session: &mut Session, args: &Value) -> Result<Value
             .map_or(ws.gradient_opacity / 100.0, |v| (v as f32 / 100.0).clamp(0.01, 1.0));
         (kind, start, end, reverse, opacity)
     };
+    if let Some(mode) = session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.color_mode) {
+        start = crate::color_mode_ops::constrain_rgba_for_mode(start, mode);
+        end = crate::color_mode_ops::constrain_rgba_for_mode(end, mode);
+    }
 
     let (dirty, revision) = {
         let docs = session.slot_mut::<PainterDocumentSlot>()?;

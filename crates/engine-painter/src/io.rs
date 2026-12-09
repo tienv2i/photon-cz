@@ -5,7 +5,9 @@ use std::io::{BufReader, Read, Write};
 use std::path::Path;
 
 use image::{DynamicImage, RgbaImage, imageops::FilterType};
-use photon_cz_codecs::{DecodeBudget, decode_file_with_budget, encode_rgba_image};
+use photon_cz_codecs::{
+    DecodeBudget, decode_file_with_budget, encode_png_grayscale8, encode_png_rgba16, encode_rgba_image,
+};
 use photon_cz_engine_core::{EngineError, Result};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -82,9 +84,21 @@ pub fn save_document_to_path(doc: &PainterDocument, path: &Path, quality: u8) ->
     }
     let fmt = normalize_flat_export_format(&ext)?;
     let flat = flatten_document(doc);
-    let img = RgbaImage::from_raw(doc.size.width, doc.size.height, flat)
-        .ok_or_else(|| EngineError::Failed("flattened document buffer size mismatch".to_string()))?;
-    let bytes = encode_rgba_image(&img, fmt, quality)?;
+    let bytes = if fmt == "png" {
+        match doc.color_mode {
+            crate::doc::ColorMode::Grayscale8 => encode_png_grayscale8(doc.size.width, doc.size.height, &flat)?,
+            crate::doc::ColorMode::Rgb16 => encode_png_rgba16(doc.size.width, doc.size.height, &flat)?,
+            _ => {
+                let img = RgbaImage::from_raw(doc.size.width, doc.size.height, flat)
+                    .ok_or_else(|| EngineError::Failed("flattened document buffer size mismatch".to_string()))?;
+                encode_rgba_image(&img, fmt, quality)?
+            }
+        }
+    } else {
+        let img = RgbaImage::from_raw(doc.size.width, doc.size.height, flat)
+            .ok_or_else(|| EngineError::Failed("flattened document buffer size mismatch".to_string()))?;
+        encode_rgba_image(&img, fmt, quality)?
+    };
     write_bytes_atomic(path, &bytes)?;
     Ok(ExportDocumentReport {
         path: path.to_string_lossy().into_owned(),

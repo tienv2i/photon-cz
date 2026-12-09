@@ -104,3 +104,42 @@ pub fn encode_rgba_image(img: &RgbaImage, fmt: &str, quality: u8) -> Result<Vec<
     }
     Ok(out.into_inner())
 }
+
+/// Encodes straight-RGBA8 pixels as a true 8-bit grayscale+alpha (`LA8`) PNG.
+pub fn encode_png_grayscale8(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
+    let expected = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+    if rgba.len() != expected {
+        return Err(EngineError::Failed("grayscale PNG buffer dimension mismatch".to_string()));
+    }
+    let mut la = Vec::with_capacity((width as usize).saturating_mul(height as usize).saturating_mul(2));
+    for px in rgba.as_chunks::<4>().0 {
+        let luma = (0.2126 * f32::from(px[0]) + 0.7152 * f32::from(px[1]) + 0.0722 * f32::from(px[2]))
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        la.push(luma);
+        la.push(px[3]);
+    }
+    let mut out = Cursor::new(Vec::new());
+    PngEncoder::new(&mut out)
+        .write_image(&la, width, height, ExtendedColorType::La8)
+        .map_err(|e| EngineError::Failed(format!("Grayscale PNG encode failed: {e}")))?;
+    Ok(out.into_inner())
+}
+
+/// Encodes straight-RGBA8 pixels as a 16-bit-per-channel (`RGBA16`, big-endian) PNG.
+pub fn encode_png_rgba16(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
+    let expected = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+    if rgba.len() != expected {
+        return Err(EngineError::Failed("16-bit PNG buffer dimension mismatch".to_string()));
+    }
+    let mut buf16 = Vec::with_capacity(expected.saturating_mul(2));
+    for &byte in rgba {
+        let v16 = u16::from(byte) * 257;
+        buf16.extend_from_slice(&v16.to_be_bytes());
+    }
+    let mut out = Cursor::new(Vec::new());
+    PngEncoder::new(&mut out)
+        .write_image(&buf16, width, height, ExtendedColorType::Rgba16)
+        .map_err(|e| EngineError::Failed(format!("16-bit PNG encode failed: {e}")))?;
+    Ok(out.into_inner())
+}
