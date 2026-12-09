@@ -36,6 +36,7 @@ pub enum PainterMsg {
     SystemScaleChanged(f32),
     WindowChrome(photon_cz_ui_iced_kit::WindowChromeEvent),
     SystemDialogFinished(SystemDialogResult),
+    ScreenColorPicked(Option<[u8; 4]>),
     RpcWakeReady(iced::futures::channel::mpsc::Sender<u64>),
     EngineWake,
     DebugScreenshotDone(DebugScreenshotOutcome),

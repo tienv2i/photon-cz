@@ -130,7 +130,41 @@ pub fn handle_path_hit_test(session: &mut Session, args: &Value) -> Result<Value
             "segment_idx": segment, "t": t, "distance": distance, "point": point,
         }));
     }
+
+    if args.get("include_interior").and_then(Value::as_bool).unwrap_or(false) {
+        for (si, sub) in data.path.subpaths.iter().enumerate().rev() {
+            if !sub.closed || sub.knots.len() < 3 {
+                continue;
+            }
+            let (poly, _) = sub.to_polyline(1.5);
+            if point_in_polygon([x, y], &poly) {
+                return Ok(json!({
+                    "kind": "interior", "layer_id": layer_id, "subpath_idx": si,
+                }));
+            }
+        }
+    }
     Ok(json!({ "kind": "none", "layer_id": layer_id }))
+}
+
+fn point_in_polygon(pt: [f64; 2], poly: &[(f64, f64)]) -> bool {
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let (px, py) = (pt[0], pt[1]);
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let (xi, yi) = poly[i];
+        let (xj, yj) = poly[j];
+        let crosses = (yi > py) != (yj > py);
+        if crosses && px < (xj - xi) * (py - yi) / (yj - yi) + xi {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
 }
 
 /// Records the hovered segment for the live canvas overlay (view-only, no document revision).

@@ -285,6 +285,7 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.options.bg_short", "BG", "Phụ"),
     ("painter.colorPicker.open_fg", "Choose Foreground Color", "Chọn màu chính"),
     ("painter.colorPicker.open_bg", "Choose Background Color", "Chọn màu phụ"),
+    ("painter.colorPicker.pick_screen", "Pick Screen Color", "Lấy màu từ màn hình"),
     ("painter.shape.swap_fill_stroke", "Swap Fill & Stroke", "Đổi màu Tô ↔ Viền"),
     ("painter.path.stroke_with_brush", "Stroke Path with Brush", "Vẽ nét cọ theo đường dẫn"),
     ("painter.path.fill_to_raster", "Fill Path to Raster Layer", "Tô đặc đường dẫn ra lớp Raster"),

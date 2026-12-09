@@ -263,6 +263,20 @@ pub fn color_picker_dialog_card<'a>(
         .style(move |_, status| tokens.input_style(status))
         .on_input(StudioEvent::SetPickerHex);
 
+    let screen_picker_btn = tooltip(
+        button(center(crate::kit::vector_icon_widget(photon_cz_engine_ui::IconId::Eyedropper, 14.0, tokens.text)))
+            .width(Length::Fixed(24.0))
+            .height(Length::Fixed(24.0))
+            .padding(0)
+            .style(move |_, st| tokens.button_style(st, photon_cz_engine_ui::ButtonVariant::Ghost, false))
+            .on_press(StudioEvent::PickScreenColor),
+        container(text(spec.labels.pick_screen.clone()).size(tokens.raw.font_size_sm).color(tokens.text))
+            .padding(6)
+            .style(move |_| tokens.panel_style()),
+        tooltip::Position::Top,
+    )
+    .gap(4);
+
     let left = column![
         sv_box(hue_deg, sat, val, GradientTarget::Picker, 176.0),
         hue_bar(hue_deg, sat, val, GradientTarget::Picker),
@@ -270,8 +284,9 @@ pub fn color_picker_dialog_card<'a>(
             text(spec.labels.hex.clone())
                 .size(tokens.raw.font_size_sm)
                 .color(tokens.text_muted)
-                .width(Length::Fixed(40.0)),
+                .width(Length::Fixed(34.0)),
             hex_input,
+            screen_picker_btn,
         ]
         .spacing(6)
         .align_y(Alignment::Center),

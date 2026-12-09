@@ -57,6 +57,7 @@ pub enum StudioEvent {
     SelectPickerSwatch(Rgba8),
     SnapPickerWarning { gamut: bool },
     ResetPicker,
+    PickScreenColor,
     SelectSwatch(Rgba8),
     AddSwatch,
     ToggleQuickMask,

@@ -220,6 +220,153 @@ pub fn save_file_sync(spec: &SystemDialogSpec) -> Option<PathBuf> {
     configure_sync_dialog(spec).save_file()
 }
 
+/// Runs a non-blocking OS screen color picker (XDG Desktop Portal `PickColor` on Linux with fallbacks).
+pub async fn run_pick_screen_color_async() -> Option<[u8; 4]> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(pick_screen_color_sync());
+    });
+    // Poll briefly without blocking the async executor thread.
+    loop {
+        match rx.try_recv() {
+            Ok(res) => return res,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => return None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                std::thread::yield_now();
+                std::thread::sleep(std::time::Duration::from_millis(16));
+            }
+        }
+    }
+}
+
+/// Synchronous OS screen color picker (sanctioned XDG Desktop Portal on Linux with desktop fallbacks).
+pub fn pick_screen_color_sync() -> Option<[u8; 4]> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(rgba) = pick_color_via_xdg_portal() {
+            return Some(rgba);
+        }
+        for (bin, args) in [
+            ("hyprpicker", &["-a", "-n", "-f", "hex"][..]),
+            ("kdialog", &["--getcolor"][..]),
+            ("zenity", &["--color-selection"][..]),
+        ] {
+            if let Ok(out) = std::process::Command::new(bin).args(args).output()
+                && out.status.success()
+                && let Ok(text) = std::str::from_utf8(&out.stdout)
+                && let Some(rgba) = parse_screen_color_output(text)
+            {
+                return Some(rgba);
+            }
+        }
+        None
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn pick_color_via_xdg_portal() -> Option<[u8; 4]> {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    let token = format!(
+        "photoncz_{}",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
+    );
+    let mut monitor = Command::new("gdbus")
+        .args([
+            "monitor",
+            "--session",
+            "--dest",
+            "org.freedesktop.portal.Desktop",
+            "--object-path",
+            "/org/freedesktop/portal/desktop/request",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let call = Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.portal.Desktop",
+            "--object-path",
+            "/org/freedesktop/portal/desktop",
+            "--method",
+            "org.freedesktop.portal.Screenshot.PickColor",
+            "",
+            &format!("{{'handle_token': <'{token}'>}}"),
+        ])
+        .output()
+        .ok();
+    if call.as_ref().is_none_or(|o| !o.status.success()) {
+        let _ = monitor.kill();
+        let _ = monitor.wait();
+        return None;
+    }
+    let stdout = monitor.stdout.take()?;
+    let reader = BufReader::new(stdout);
+    let mut result = None;
+    for line in reader.lines().map_while(Result::ok) {
+        if line.contains(&token) && line.contains("Response") {
+            result = parse_screen_color_output(&line);
+            break;
+        }
+    }
+    let _ = monitor.kill();
+    let _ = monitor.wait();
+    result
+}
+
+/// Parses OS screen color picker outputs: XDG Portal `(r, g, b)` floats, `#RRGGBB`, or `rgb(r,g,b)`.
+pub fn parse_screen_color_output(raw: &str) -> Option<[u8; 4]> {
+    let trimmed = raw.trim();
+    // 1. XDG Portal D-Bus response containing `'color': <(r, g, b)>`.
+    if let Some(idx) = trimmed.find("'color':") {
+        let after = &trimmed[idx + 8..];
+        if let (Some(open), Some(close)) = (after.find('('), after.find(')'))
+            && close > open
+        {
+            let parts: Vec<f64> =
+                after[open + 1..close].split(',').filter_map(|s| s.trim().parse::<f64>().ok()).collect();
+            if parts.len() >= 3 {
+                let to_u8 = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                return Some([to_u8(parts[0]), to_u8(parts[1]), to_u8(parts[2]), 255]);
+            }
+        }
+    }
+    // 2. Hex `#RRGGBB` or `RRGGBB`.
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+        return Some([r, g, b, 255]);
+    }
+    // 3. CSS `rgb(r, g, b)` / `rgba(r, g, b, a)`.
+    if let (Some(open), Some(close)) = (trimmed.find('('), trimmed.rfind(')'))
+        && close > open
+        && trimmed[..open].trim().to_ascii_lowercase().starts_with("rgb")
+    {
+        let parts: Vec<f32> =
+            trimmed[open + 1..close].split(',').filter_map(|s| s.trim().parse::<f32>().ok()).collect();
+        if parts.len() >= 3 {
+            return Some([
+                parts[0].clamp(0.0, 255.0).round() as u8,
+                parts[1].clamp(0.0, 255.0).round() as u8,
+                parts[2].clamp(0.0, 255.0).round() as u8,
+                255,
+            ]);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +394,15 @@ mod tests {
         assert_eq!(t2, Some(2));
         mgr.cancel_active();
         assert!(!mgr.is_open());
+    }
+
+    #[test]
+    fn parses_xdg_portal_hex_and_rgb_screen_color_outputs() {
+        let portal = "/org/freedesktop/portal/desktop/request/1_2/photoncz_1: org.freedesktop.portal.Request.Response (uint32 0, {'color': <(0.5, 0.25, 1.0)>})";
+        assert_eq!(parse_screen_color_output(portal), Some([128, 64, 255, 255]));
+        assert_eq!(parse_screen_color_output("#3a7bd5\n"), Some([0x3a, 0x7b, 0xd5, 255]));
+        assert_eq!(parse_screen_color_output("rgb(10, 200, 80)"), Some([10, 200, 80, 255]));
+        assert_eq!(parse_screen_color_output("cancelled"), None);
     }
 
     #[test]

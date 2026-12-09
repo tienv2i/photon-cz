@@ -184,6 +184,16 @@ fn hit_test_classifies_nodes_and_segment_bodies() -> Result<()> {
     let none = session
         .execute(CommandInvocation::new("painter.path.hitTest", json!({ "x": 300.0, "y": 300.0, "tolerance": 4.0 })))?;
     assert_eq!(none.data.get("kind"), Some(&json!("none")));
+    // Center of rect [20..80, 20..80] is "none" when include_interior is false, and "interior" when true.
+    let no_fill = session
+        .execute(CommandInvocation::new("painter.path.hitTest", json!({ "x": 50.0, "y": 50.0, "tolerance": 4.0 })))?;
+    assert_eq!(no_fill.data.get("kind"), Some(&json!("none")));
+    let fill = session.execute(CommandInvocation::new(
+        "painter.path.hitTest",
+        json!({ "x": 50.0, "y": 50.0, "tolerance": 4.0, "include_interior": true }),
+    ))?;
+    assert_eq!(fill.data.get("kind"), Some(&json!("interior")));
+    assert_eq!(fill.data.get("subpath_idx"), Some(&json!(0)));
     Ok(())
 }
 

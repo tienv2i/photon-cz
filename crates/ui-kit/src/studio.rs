@@ -896,6 +896,7 @@ pub struct ColorPickerLabels {
     pub not_web_safe: String,
     pub swatches: String,
     pub recent: String,
+    pub pick_screen: String,
 }
 
 /// Complete view-model for the Pattern C full Color Picker dialog (`L4`, zero GUI).

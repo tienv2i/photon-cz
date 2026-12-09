@@ -290,6 +290,26 @@ impl PainterApp {
         resolve_ui_scale(self.snapshot.appearance.ui_scale, self.ui_scale_factor)
     }
 
+    fn apply_screen_color_picked(&mut self, picked: Option<[u8; 4]>) {
+        let Some([r, g, b, a]) = picked else {
+            return;
+        };
+        if let Some(dialog_id) = self.snapshot.color_picker.as_ref().map(|p| p.dialog_id) {
+            self.exec(
+                "picker.screen_color",
+                CommandInvocation::new(
+                    "painter.colorPicker.setRgba",
+                    serde_json::json!({ "dialog_id": dialog_id, "color": [r, g, b, a] }),
+                ),
+            );
+        } else {
+            self.exec(
+                "picker.screen_color",
+                CommandInvocation::new("painter.colors.set", serde_json::json!({ "color": [r, g, b, a] })),
+            );
+        }
+    }
+
     fn subscription(&self) -> Subscription<PainterMsg> {
         Subscription::batch([
             Subscription::run(rpc_wakeup_stream),
@@ -629,6 +649,10 @@ impl PainterApp {
             }
             PainterMsg::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers;
+                Task::none()
+            }
+            PainterMsg::ScreenColorPicked(picked) => {
+                self.apply_screen_color_picked(picked);
                 Task::none()
             }
             PainterMsg::SystemDialogFinished(res) => {

@@ -814,7 +814,12 @@ impl PainterApp {
             self.session.lock().ok().and_then(|mut g| {
                 g.execute(CommandInvocation::new(
                     "painter.path.hitTest",
-                    serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1], "tolerance": tol }),
+                    serde_json::json!({
+                        "x": ev.doc_pos[0],
+                        "y": ev.doc_pos[1],
+                        "tolerance": tol,
+                        "include_interior": true,
+                    }),
                 ))
                 .ok()
             })
@@ -823,7 +828,7 @@ impl PainterApp {
         };
         let kind = hit.as_ref().and_then(|h| h.data.get("kind").and_then(serde_json::Value::as_str)).unwrap_or("none");
         let si = hit.as_ref().and_then(|h| h.data.get("subpath_idx").and_then(serde_json::Value::as_u64));
-        if matches!(kind, "node" | "segment" | "handle")
+        if matches!(kind, "node" | "segment" | "handle" | "interior")
             && let Some(sub_idx) = si
         {
             self.exec(

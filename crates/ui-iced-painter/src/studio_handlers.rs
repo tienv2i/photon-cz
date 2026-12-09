@@ -402,6 +402,9 @@ impl PainterApp {
                 );
                 Task::none()
             }
+            StudioEvent::PickScreenColor => {
+                Task::perform(photon_cz_system_dialog::run_pick_screen_color_async(), PainterMsg::ScreenColorPicked)
+            }
             StudioEvent::SnapPickerWarning { gamut } => {
                 let dialog_id = self.snapshot.color_picker.as_ref().map(|p| p.dialog_id);
                 self.exec(

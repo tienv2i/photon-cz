@@ -80,6 +80,7 @@ pub fn build(ui: &UiState, ws: &PainterState, tr: impl Fn(&str) -> String) -> Op
         not_web_safe: tr("painter.colorPicker.not_web_safe"),
         swatches: tr("painter.panel.swatches"),
         recent: tr("painter.colorPicker.recent"),
+        pick_screen: tr("painter.colorPicker.pick_screen"),
     };
     Some(ColorPickerSpec {
         dialog_id: dialog.id,
