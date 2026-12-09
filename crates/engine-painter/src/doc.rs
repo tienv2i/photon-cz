@@ -233,6 +233,9 @@ pub struct PainterDocument {
     pub dpi: u16,
     pub color_mode: ColorMode,
     pub background: Rgba8,
+    /// Hard-locked document canvas backdrop color composited beneath all user layers (`a == 0` = transparent).
+    #[serde(default)]
+    pub background_rgba: [u8; 4],
     pub layers: Vec<LayerNode>,
     pub active_layer_id: Option<u64>,
     #[serde(skip)]
@@ -314,6 +317,7 @@ impl PainterDocument {
             dpi: dpi.max(1),
             color_mode: ColorMode::Rgb8,
             background,
+            background_rgba: [0, 0, 0, 0],
             layers: vec![bg_layer],
             active_layer_id: Some(1),
             move_layer_selection: Vec::new(),
@@ -351,7 +355,8 @@ impl PainterDocument {
         let mut doc = Self::new(id, title, size, draft.ppi.max(1), background);
         doc.color_mode = draft.color_mode;
         if draft.bg_mode == DocBgMode::AsCanvasColor {
-            // Paint directly onto an empty Layer 1 above an implicit canvas color if opaque, or transparent canvas.
+            doc.background_rgba = [background.r, background.g, background.b, background.a];
+            // Paint directly onto an empty Layer 1 above the hard-locked canvas backdrop color.
             if let Some(bg) = doc.layers.first_mut() {
                 bg.name = "Canvas Color".to_string();
             }
@@ -383,6 +388,7 @@ impl PainterDocument {
             dpi: 72,
             color_mode: ColorMode::Rgb8,
             background: Rgba8::rgba(0, 0, 0, 0),
+            background_rgba: [0, 0, 0, 0],
             layers,
             active_layer_id,
             move_layer_selection: Vec::new(),

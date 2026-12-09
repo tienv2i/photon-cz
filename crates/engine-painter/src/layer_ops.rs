@@ -27,6 +27,50 @@ pub enum ReorderAction {
     MoveTo { parent_id: Option<u64>, index: Option<usize> },
 }
 
+/// Computes the next unique auto-numbered name for a cloned background raster layer.
+#[must_use]
+pub fn next_background_clone_name(doc: &PainterDocument) -> String {
+    fn has_name(layers: &[LayerNode], target: &str) -> bool {
+        layers.iter().any(|l| {
+            l.name == target
+                || match &l.kind {
+                    LayerKind::Group { children, .. } => has_name(children, target),
+                    _ => false,
+                }
+        })
+    }
+    if !has_name(&doc.layers, "Background Layer") {
+        return "Background Layer".to_string();
+    }
+    let mut n = 2u32;
+    loop {
+        let candidate = format!("Background Layer {n}");
+        if !has_name(&doc.layers, &candidate) {
+            return candidate;
+        }
+        n = n.saturating_add(1);
+    }
+}
+
+/// Creates a new editable raster layer filled with `doc.background_rgba`, preserving the hard-locked backdrop.
+pub fn clone_background_to_layer(doc: &mut PainterDocument) -> u64 {
+    let bg = doc.background_rgba;
+    let surf = if bg[3] > 0 {
+        TiledSurface::solid_rect(
+            crate::geom::PixelRect::from_size(doc.size),
+            photon_cz_engine_ui::Rgba8::rgba(bg[0], bg[1], bg[2], bg[3]),
+        )
+    } else {
+        TiledSurface::empty()
+    };
+    let name = next_background_clone_name(doc);
+    let id = doc.alloc_layer_id();
+    let layer = LayerNode::new(id, name, LayerKind::Raster(surf));
+    insert_layer_above_active(doc, layer);
+    doc.touch();
+    id
+}
+
 /// Inserts `layer` directly above `doc.active_layer_id` in the same container (Photoshop semantics).
 ///
 /// If the active layer is part of a clipping mask chain, `layer` inherits `clipping_mask = true`

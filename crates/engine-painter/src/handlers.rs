@@ -1082,6 +1082,39 @@ pub fn handle_doc_set_color_mode(session: &mut Session, args: &Value) -> Result<
     Ok(json!({ "color_mode": mode.key(), "label": mode.label() }))
 }
 
+pub fn handle_doc_set_background(session: &mut Session, args: &Value) -> Result<Value> {
+    let arr = args
+        .get("rgba")
+        .and_then(Value::as_array)
+        .filter(|a| a.len() == 4)
+        .ok_or_else(|| invalid("painter.doc.setBackground", "missing `rgba: [r, g, b, a]`"))?;
+    let mut rgba = [0u8; 4];
+    for (i, v) in arr.iter().enumerate() {
+        rgba[i] = v
+            .as_u64()
+            .and_then(|n| u8::try_from(n).ok())
+            .ok_or_else(|| invalid("painter.doc.setBackground", "`rgba` elements must be 0..=255"))?;
+    }
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let c = crate::color_mode_ops::constrain_rgba_for_mode(
+        photon_cz_engine_ui::Rgba8::rgba(rgba[0], rgba[1], rgba[2], rgba[3]),
+        doc.color_mode,
+    );
+    doc.background_rgba = [c.r, c.g, c.b, c.a];
+    doc.background = c;
+    doc.touch();
+    Ok(json!({ "rgba": doc.background_rgba }))
+}
+
+pub fn handle_doc_clone_background_to_layer(session: &mut Session, _args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let id = crate::layer_ops::clone_background_to_layer(doc);
+    let name = doc.layer(id).map_or_else(String::new, |l| l.name.clone());
+    Ok(json!({ "layer_id": id, "name": name, "layer_count": doc.layers.len() }))
+}
+
 fn parse_dim_field(args: &Value, key: &str, fallback: u32) -> u32 {
     args.get(key)
         .and_then(|v| {

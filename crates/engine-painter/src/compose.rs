@@ -102,9 +102,21 @@ pub fn flatten_slice_region(size: crate::geom::PixelSize, layers: &[LayerNode], 
     out
 }
 
-/// Flattens `doc` layers bottom-to-top into straight-alpha `width x height` RGBA8 bytes.
+/// Flattens `doc` layers bottom-to-top over `doc.background_rgba` into straight-alpha `width x height` RGBA8 bytes.
 pub fn flatten_document(doc: &PainterDocument) -> Vec<u8> {
-    flatten_slice(doc.size, &doc.layers)
+    let w = doc.size.width;
+    let h = doc.size.height;
+    let total = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+    let mut canvas = vec![0u8; total];
+    if doc.background_rgba[3] > 0 {
+        for px in canvas.as_chunks_mut::<4>().0 {
+            *px = doc.background_rgba;
+        }
+    }
+    let full = PixelRect { x0: 0, y0: 0, x1: w as i32, y1: h as i32 };
+    let ctx = RegionCtx::full_backdrop(w, h, full);
+    composite_stack_region(&doc.layers, ctx, &mut canvas);
+    canvas
 }
 
 /// Re-composites ONLY `region` into an existing full-canvas `backdrop` (`width x height` RGBA8).
@@ -115,10 +127,17 @@ pub fn flatten_document_region(doc: &PainterDocument, region: PixelRect, backdro
     if clipped.is_empty() || backdrop.len() < (w as usize).saturating_mul(h as usize).saturating_mul(4) {
         return;
     }
+    let bg = doc.background_rgba;
     for wy in clipped.y0..clipped.y1 {
         let row_start = (wy as usize * w as usize + clipped.x0 as usize) * 4;
         let row_end = (wy as usize * w as usize + clipped.x1 as usize) * 4;
-        backdrop[row_start..row_end].fill(0);
+        if bg[3] == 0 {
+            backdrop[row_start..row_end].fill(0);
+        } else {
+            for px in backdrop[row_start..row_end].as_chunks_mut::<4>().0 {
+                *px = bg;
+            }
+        }
     }
     let ctx = RegionCtx::full_backdrop(w, h, clipped);
     composite_stack_region(&doc.layers, ctx, backdrop);
@@ -129,7 +148,7 @@ pub fn sample_document_pixel(doc: &PainterDocument, x: i32, y: i32) -> [u8; 4] {
     if x < 0 || y < 0 || x >= doc.size.width as i32 || y >= doc.size.height as i32 {
         return [0, 0, 0, 0];
     }
-    let mut dst = [0u8; 4];
+    let mut dst = if doc.background_rgba[3] > 0 { doc.background_rgba } else { [0, 0, 0, 0] };
     sample_stack_pixel(&doc.layers, x, y, &mut dst);
     dst
 }

@@ -363,6 +363,34 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_doc_set_color_mode,
             true,
         ),
+        cmd_schema(
+            "painter.doc.setBackground",
+            "Set Document Background",
+            "Set the hard-locked document background backdrop color (`[r, g, b, a]`)",
+            json!({
+                "type": "object",
+                "required": ["rgba"],
+                "properties": {
+                    "rgba": {
+                        "type": "array",
+                        "minItems": 4,
+                        "maxItems": 4,
+                        "items": { "type": "integer", "minimum": 0, "maximum": 255 }
+                    }
+                }
+            }),
+            has_active_doc,
+            handlers::handle_doc_set_background,
+            true,
+        ),
+        cmd(
+            "painter.doc.cloneBackgroundToLayer",
+            "Clone Background to Layer",
+            "Create an editable raster layer filled with the document background color",
+            has_active_doc,
+            handlers::handle_doc_clone_background_to_layer,
+            true,
+        ),
         cmd(
             "painter.doc.resize",
             "Image Size",

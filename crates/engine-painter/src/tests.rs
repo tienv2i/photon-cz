@@ -347,6 +347,41 @@ fn color_mode_conversion_constrains_pixels_painting_and_supports_undo() -> Resul
 }
 
 #[test]
+fn document_background_backdrop_and_clone_to_layer_work_headlessly() -> Result<()> {
+    let mut session = boot_painter_session();
+    session.execute(CommandInvocation::new(
+        "painter.doc.new",
+        json!({ "width": 16, "height": 16, "transparent": true }),
+    ))?;
+    // Initially transparent backdrop -> sampled pixel is [0, 0, 0, 0].
+    let initial = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 8.0, "y": 8.0 })))?;
+    assert_eq!(initial.data.get("color"), Some(&json!([0, 0, 0, 0])));
+
+    // Set hard-locked document background to blue -> compositor renders blue backdrop beneath empty layer.
+    session.execute(CommandInvocation::new("painter.doc.setBackground", json!({ "rgba": [20, 80, 210, 255] })))?;
+    let blue = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 8.0, "y": 8.0 })))?;
+    assert_eq!(blue.data.get("color"), Some(&json!([20, 80, 210, 255])));
+
+    // Clone Background to Layer twice -> auto-numbered "Background Layer" and "Background Layer 2".
+    let c1 = session.execute(CommandInvocation::new("painter.doc.cloneBackgroundToLayer", json!({})))?;
+    assert_eq!(c1.data.get("name"), Some(&json!("Background Layer")));
+    let c2 = session.execute(CommandInvocation::new("painter.doc.cloneBackgroundToLayer", json!({})))?;
+    assert_eq!(c2.data.get("name"), Some(&json!("Background Layer 2")));
+
+    // Resetting backdrop to transparent keeps the cloned raster layers intact!
+    session.execute(CommandInvocation::new("painter.doc.setBackground", json!({ "rgba": [0, 0, 0, 0] })))?;
+    let still_blue = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 8.0, "y": 8.0 })))?;
+    assert_eq!(still_blue.data.get("color"), Some(&json!([20, 80, 210, 255])));
+
+    // Undo restores previous background_rgba & removes cloned layers cleanly.
+    session.undo()?;
+    session.undo()?;
+    session.undo()?;
+    assert_eq!(session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.layers.len()), Some(1));
+    Ok(())
+}
+
+#[test]
 fn tab_close_commands_work_headlessly() -> Result<()> {
     let mut session = boot_painter_session();
     for name in ["A", "B", "C", "D"] {
