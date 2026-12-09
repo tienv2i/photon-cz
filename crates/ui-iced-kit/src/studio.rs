@@ -331,7 +331,13 @@ pub fn menubar_dropdown_overlay<'a, Message: 'a>(
 
     let preceding_labels: Vec<String> = model.menus[..menu_idx].iter().map(|top| top.label.clone()).collect();
     let anchor_y = m.strip_height + 1.0;
-    let menu_w = m.dropdown_width.min((window_size.width - 16.0).max(120.0));
+    let menu_w = photon_cz_ui_kit::compute_menu_nodes_width(
+        &menu_spec.items,
+        m.font_size,
+        photon_cz_ui_kit::MENU_WIDTH_MIN_PX,
+        photon_cz_ui_kit::MENU_WIDTH_MAX_PX,
+        window_size.width,
+    );
     let max_menu_h = (window_size.height - anchor_y - 8.0).max(64.0);
 
     let mut rows = column![].spacing(1).width(Length::Fill);
@@ -392,7 +398,7 @@ pub fn menubar_dropdown_overlay<'a, Message: 'a>(
         .into();
 
     let anchored_menu: Element<'a, StudioEvent> =
-        AnchoredMenuPin::main_menu(menu_card, preceding_labels.clone(), m, anchor_y).into();
+        AnchoredMenuPin::main_menu(menu_card, preceding_labels.clone(), m, anchor_y, menu_w).into();
 
     let mut overlay_stack =
         stack![base, dismiss.map(map_event), anchored_menu.map(map_event)].width(Length::Fill).height(Length::Fill);
@@ -406,9 +412,16 @@ pub fn menubar_dropdown_overlay<'a, Message: 'a>(
         let max_sub_y = (window_size.height - sub_est_h.min(max_sub_h) - 8.0).max(anchor_y);
         let sub_y = sub_y_raw.clamp(anchor_y, max_sub_y);
         let sub_avail_h = (window_size.height - sub_y - 8.0).max(64.0);
-        let sub_card = build_submenu_card(tokens, m, children, window_size.width, sub_avail_h);
+        let sub_w = photon_cz_ui_kit::compute_menu_nodes_width(
+            children,
+            m.font_size,
+            photon_cz_ui_kit::MENU_WIDTH_MIN_PX,
+            photon_cz_ui_kit::MENU_WIDTH_MAX_PX,
+            window_size.width,
+        );
+        let sub_card = build_submenu_card(tokens, m, children, sub_w, sub_avail_h);
         let anchored_sub: Element<'a, StudioEvent> =
-            AnchoredMenuPin::submenu(sub_card, preceding_labels, m, sub_y).into();
+            AnchoredMenuPin::submenu(sub_card, preceding_labels, m, sub_y, menu_w, sub_w).into();
         overlay_stack = overlay_stack.push(anchored_sub.map(map_event));
     }
 
@@ -451,10 +464,9 @@ fn build_submenu_card<'a>(
     tokens: ThemeTokens,
     m: MenuBarMetrics,
     children: &[MenuNode],
-    window_w: f32,
+    sub_w: f32,
     max_height: f32,
 ) -> Element<'a, StudioEvent> {
-    let sub_w = (m.dropdown_width - 12.0).min((window_w - 16.0).max(120.0));
     let mut sub_col = column![].spacing(1).width(Length::Fill);
     for child in children {
         match child {
@@ -687,7 +699,13 @@ pub fn context_menu_overlay<'a, Message: Clone + 'a>(
         return base;
     }
     let m = MenuBarMetrics::default();
-    let menu_w = 212.0_f32.min((window_size.width - 8.0).max(120.0));
+    let menu_w = photon_cz_ui_kit::compute_menu_nodes_width(
+        items,
+        m.font_size,
+        photon_cz_ui_kit::MENU_WIDTH_MIN_PX,
+        photon_cz_ui_kit::MENU_WIDTH_MAX_PX,
+        window_size.width,
+    );
     let est_h = items.iter().fold(8.0_f32, |acc, node| match node {
         MenuNode::Separator => acc + 8.0,
         _ => acc + m.row_height + 1.0,
@@ -771,7 +789,13 @@ pub fn context_menu_overlay<'a, Message: Clone + 'a>(
     if let Some((row_y, children)) = sub_anchor
         && !children.is_empty()
     {
-        let sub_w = 160.0_f32.min((window_size.width - 8.0).max(120.0));
+        let sub_w = photon_cz_ui_kit::compute_menu_nodes_width(
+            children,
+            m.font_size,
+            160.0,
+            photon_cz_ui_kit::MENU_WIDTH_MAX_PX,
+            window_size.width,
+        );
         let sub_h = children.len() as f32 * (m.row_height + 1.0) + 8.0;
         let sub_max_h = (window_size.height - 8.0).max(64.0);
         let fits_right = pos_x + menu_w + sub_w + 4.0 <= window_size.width;

@@ -605,7 +605,7 @@ pub fn context_menu_overlay<'a, Message: 'a>(
     map_event: fn(KitEvent) -> Message,
 ) -> Element<'a, Message> {
     let m = ContextMenuMetrics::default();
-    let menu_w = m.width.min((window_size.width - 8.0).max(120.0));
+    let menu_w = photon_cz_ui_kit::compute_context_entries_width(entries, tokens.raw.font_size_sm, window_size.width);
     let est_h = entries.iter().fold(m.pad_y * 2.0, |acc, e| match e {
         ContextMenuEntry::Item { .. } => acc + m.item_height,
         ContextMenuEntry::Separator => acc + 7.0,

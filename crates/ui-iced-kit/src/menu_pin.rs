@@ -17,6 +17,8 @@ pub(crate) struct AnchoredMenuPin<'a, Message, Theme = iced::Theme, Renderer = i
     strip_left_pad: f32,
     item_spacing: f32,
     pos_y: f32,
+    main_w: f32,
+    sub_w: f32,
     is_submenu: bool,
 }
 
@@ -26,8 +28,19 @@ impl<'a, Message, Theme, Renderer> AnchoredMenuPin<'a, Message, Theme, Renderer>
         preceding_labels: Vec<String>,
         metrics: MenuBarMetrics,
         pos_y: f32,
+        main_w: f32,
     ) -> Self {
-        Self { content, preceding_labels, metrics, strip_left_pad: 8.0, item_spacing: 2.0, pos_y, is_submenu: false }
+        Self {
+            content,
+            preceding_labels,
+            metrics,
+            strip_left_pad: 8.0,
+            item_spacing: 2.0,
+            pos_y,
+            main_w,
+            sub_w: main_w,
+            is_submenu: false,
+        }
     }
 
     pub(crate) fn submenu(
@@ -35,8 +48,20 @@ impl<'a, Message, Theme, Renderer> AnchoredMenuPin<'a, Message, Theme, Renderer>
         preceding_labels: Vec<String>,
         metrics: MenuBarMetrics,
         pos_y: f32,
+        main_w: f32,
+        sub_w: f32,
     ) -> Self {
-        Self { content, preceding_labels, metrics, strip_left_pad: 8.0, item_spacing: 2.0, pos_y, is_submenu: true }
+        Self {
+            content,
+            preceding_labels,
+            metrics,
+            strip_left_pad: 8.0,
+            item_spacing: 2.0,
+            pos_y,
+            main_w,
+            sub_w,
+            is_submenu: true,
+        }
     }
 }
 
@@ -85,12 +110,11 @@ where
             btn_x += text_w + 2.0 * self.metrics.item_pad_x + self.item_spacing;
         }
 
-        let max_main_x = (bounds.width - self.metrics.dropdown_width - 8.0).max(self.strip_left_pad);
+        let max_main_x = (bounds.width - self.main_w - 8.0).max(self.strip_left_pad);
         let main_x = btn_x.clamp(self.strip_left_pad, max_main_x);
         let raw_x = if self.is_submenu {
-            let sub_w = self.metrics.dropdown_width - 12.0;
-            let right_x = main_x + self.metrics.dropdown_width - 2.0;
-            if right_x + sub_w <= bounds.width - 8.0 { right_x } else { (main_x - sub_w + 2.0).max(8.0) }
+            let right_x = main_x + self.main_w - 2.0;
+            if right_x + self.sub_w <= bounds.width - 8.0 { right_x } else { (main_x - self.sub_w + 2.0).max(8.0) }
         } else {
             main_x
         };

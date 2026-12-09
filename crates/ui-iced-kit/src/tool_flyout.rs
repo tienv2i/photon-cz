@@ -210,7 +210,15 @@ pub fn tool_flyout_overlay<'a, Message: Clone + 'a>(
         return base;
     }
 
-    let pop_w = 228.0_f32.min((window_size.width - 16.0).max(140.0));
+    let flyout_rows: Vec<(&str, &str, bool)> =
+        slot.group_items.iter().map(|it| (it.label.as_str(), it.shortcut.as_str(), true)).collect();
+    let pop_w = photon_cz_ui_kit::compute_menu_rows_width(
+        &flyout_rows,
+        tokens.raw.font_size_sm,
+        photon_cz_ui_kit::MENU_WIDTH_MIN_PX,
+        photon_cz_ui_kit::MENU_WIDTH_MAX_PX,
+        window_size.width,
+    );
     let row_h = 26.0_f32;
 
     let mut list = column![].spacing(2).width(Length::Fill);
