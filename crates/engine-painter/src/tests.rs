@@ -496,6 +496,49 @@ fn vector_boolean_combine_break_apart_fill_rule_and_toggle_closed_work_headlessl
 }
 
 #[test]
+fn vector_geom_ops_stroke_to_path_simplify_offset_and_from_selection_work_headlessly() -> Result<()> {
+    let mut session = boot_painter_session();
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 80, "height": 80 })))?;
+
+    // Selection to Path traces rectangular selection [10, 50) x [10, 40) into a clean closed Vector layer.
+    session.execute(CommandInvocation::new(
+        "painter.select.rect",
+        json!({ "x0": 10.0, "y0": 10.0, "x1": 50.0, "y1": 40.0 }),
+    ))?;
+    let from_sel = session.execute(CommandInvocation::new("painter.path.fromSelection", json!({})))?;
+    assert_eq!(from_sel.data.get("subpaths"), Some(&json!(1)));
+
+    // Offset Path expands outward cleanly without panicking.
+    session.execute(CommandInvocation::new("painter.path.offset", json!({ "distance": 4.0 })))?;
+
+    // Simplify Path runs cleanly on active vector layer.
+    session.execute(CommandInvocation::new("painter.path.simplify", json!({ "tolerance": 1.0 })))?;
+
+    // Stroke to Path converts a stroked rectangle into a filled outline with stroke cleared.
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({
+            "kind": "rectangle",
+            "x0": 12.0, "y0": 12.0, "x1": 48.0, "y1": 48.0,
+            "fill_enabled": false,
+            "stroke_enabled": true,
+            "stroke_width": 6.0,
+            "stroke_color": [20, 120, 240, 255],
+            "new_layer": true
+        }),
+    ))?;
+    let stp = session.execute(CommandInvocation::new("painter.path.strokeToPath", json!({})))?;
+    assert!(stp.data.get("subpaths").and_then(|v| v.as_u64()).unwrap_or(0) >= 1);
+    let has_stroke = session
+        .slot::<PainterDocumentSlot>()?
+        .active_doc()
+        .and_then(|d| d.active_layer())
+        .is_some_and(|l| matches!(&l.kind, crate::doc::LayerKind::Vector(v) if v.stroke.is_some()));
+    assert!(!has_stroke, "strokeToPath must convert stroke into fill and clear stroke");
+    Ok(())
+}
+
+#[test]
 fn tab_close_commands_work_headlessly() -> Result<()> {
     let mut session = boot_painter_session();
     for name in ["A", "B", "C", "D"] {

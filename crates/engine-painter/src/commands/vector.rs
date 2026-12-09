@@ -109,6 +109,51 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             true,
         ),
         cmd_schema(
+            "painter.path.strokeToPath",
+            "Stroke to Path",
+            "Convert the active vector layer's stroke into filled closed outline subpaths",
+            json!({ "type": "object", "properties": {} }),
+            has_active_vector_layer,
+            crate::vector_geom_ops::handle_path_stroke_to_path,
+            true,
+        ),
+        cmd_schema(
+            "painter.path.simplify",
+            "Simplify Path",
+            "Reduce redundant anchor knots on the active vector layer using RDP simplification",
+            json!({
+                "type": "object",
+                "properties": { "tolerance": { "type": "number", "minimum": 0.25, "maximum": 64.0, "default": 2.0 } }
+            }),
+            has_active_vector_layer,
+            crate::vector_geom_ops::handle_path_simplify,
+            true,
+        ),
+        cmd_schema(
+            "painter.path.offset",
+            "Offset Path",
+            "Expand or inset subpaths on the active vector layer by distance in pixels",
+            json!({
+                "type": "object",
+                "properties": { "distance": { "type": "number", "minimum": -500.0, "maximum": 500.0, "default": 4.0 } }
+            }),
+            has_active_vector_layer,
+            crate::vector_geom_ops::handle_path_offset,
+            true,
+        ),
+        cmd_schema(
+            "painter.path.fromSelection",
+            "Selection to Path",
+            "Trace the active selection mask contour into a new editable vector layer",
+            json!({
+                "type": "object",
+                "properties": { "tolerance": { "type": "number", "minimum": 0.25, "maximum": 16.0, "default": 1.5 } }
+            }),
+            has_active_doc,
+            crate::vector_geom_ops::handle_path_from_selection,
+            true,
+        ),
+        cmd_schema(
             "painter.shape.swapFillStroke",
             "Swap Fill & Stroke",
             "Swap Fill and Stroke colors and enabled flags on tool defaults and active Vector layer",

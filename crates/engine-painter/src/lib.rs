@@ -104,6 +104,7 @@ pub mod transform_handlers;
 #[cfg(test)]
 mod transform_tests;
 pub mod vector;
+pub mod vector_geom_ops;
 pub mod vector_handlers;
 pub mod vector_ops;
 
