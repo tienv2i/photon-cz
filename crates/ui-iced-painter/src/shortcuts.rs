@@ -271,6 +271,9 @@ impl PainterApp {
     }
 
     fn handle_escape_shortcut(&mut self) {
+        if self.close_toolbar_popover() {
+            return;
+        }
         if self.snapshot.transform_overlay.is_some() {
             self.transform_drag = None;
             self.transform_interactive_cpu = false;
@@ -516,11 +519,12 @@ pub(crate) fn shortcut_command_with_scheme(
         "q" => Some(CommandInvocation::new("painter.select.quick_mask.toggle", serde_json::json!({}))),
         "f" => Some(CommandInvocation::new("painter.view.cycleScreenMode", serde_json::json!({}))),
         "v" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "move" }))),
-        "m" | "l" | "w" if mods.shift() => {
+        "m" | "l" | "w" | "o" if mods.shift() => {
             let tool = match ch.as_str() {
                 "m" => "marquee_rect",
                 "l" => "lasso",
-                _ => "quick_select",
+                "w" => "quick_select",
+                _ => "dodge",
             };
             Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": tool, "cycle": true })))
         }

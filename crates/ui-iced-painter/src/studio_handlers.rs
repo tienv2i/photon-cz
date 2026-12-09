@@ -35,12 +35,70 @@ fn picker_channel_params(snap: &PainterSnapshot, index: usize, value: f32) -> se
 }
 
 impl PainterApp {
+    /// Mirrors L6-only popover UI state into the snapshot without rebuilding the session view.
+    pub(crate) fn sync_toolbar_popover_state(&mut self) {
+        self.snapshot.apply_toolbar_popover_ui(self.active_toolbar_popover.clone(), &self.brush_popover_filter);
+    }
+
+    /// Closes any open toolbar popover. Returns `true` when a popover was actually dismissed.
+    pub(crate) fn close_toolbar_popover(&mut self) -> bool {
+        if self.active_toolbar_popover.is_none() {
+            return false;
+        }
+        self.active_toolbar_popover = None;
+        self.sync_toolbar_popover_state();
+        true
+    }
+
+    /// Handles the three toolbar-popover events; returns `true` when the event was consumed.
+    fn handle_toolbar_popover_event(&mut self, ev: &StudioEvent) -> bool {
+        match ev {
+            StudioEvent::ToggleToolbarPopover { id, anchor_x, anchor_y, anchor_h } => {
+                let same = self.active_toolbar_popover.as_ref().is_some_and(|(active, _, _)| active == id);
+                if same {
+                    self.active_toolbar_popover = None;
+                } else {
+                    self.active_toolbar_popover = Some((id.clone(), Point::new(*anchor_x, *anchor_y), *anchor_h));
+                    self.open_menu_id = None;
+                    self.hovered_submenu_id = None;
+                    self.open_tool_flyout_id = None;
+                    self.open_tool_flyout_anchor = None;
+                    self.tab_context_menu = None;
+                    self.layer_context_menu = None;
+                    self.brush_picker_anchor = None;
+                    self.snapshot.open_menu_id = None;
+                    self.snapshot.hovered_submenu_id = None;
+                    self.snapshot.open_tool_flyout_id = None;
+                    self.snapshot.open_tool_flyout_anchor = None;
+                    self.snapshot.tab_context_menu = None;
+                    self.snapshot.tab_context_items.clear();
+                    self.snapshot.layer_context_menu = None;
+                    self.snapshot.layer_context_items.clear();
+                    self.snapshot.brush_picker_anchor = None;
+                }
+                self.sync_toolbar_popover_state();
+            }
+            StudioEvent::CloseToolbarPopover => {
+                self.close_toolbar_popover();
+            }
+            StudioEvent::SetBrushPopoverFilter(query) => {
+                if self.active_toolbar_popover.as_ref().is_some_and(|(id, _, _)| id == "brush.preset") {
+                    self.brush_popover_filter = query.clone();
+                    self.sync_toolbar_popover_state();
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub(crate) fn handle_studio_event(&mut self, ev: StudioEvent) -> Task<PainterMsg> {
         if self.system_dialogs.is_open() {
             return Task::none();
         }
         match ev {
             StudioEvent::ToggleMenu(id) => {
+                self.close_toolbar_popover();
                 self.tab_context_menu = None;
                 self.layer_context_menu = None;
                 self.hovered_submenu_id = None;
@@ -49,6 +107,7 @@ impl PainterApp {
                 Task::none()
             }
             StudioEvent::HoverMenu(id) => {
+                self.close_toolbar_popover();
                 if self.open_menu_id.is_some() && self.open_menu_id.as_deref() != Some(&id) {
                     self.tab_context_menu = None;
                     self.layer_context_menu = None;
@@ -222,6 +281,7 @@ impl PainterApp {
             StudioEvent::SelectTool(id) => self.select_tool_item(id, None),
             StudioEvent::SelectToolItem { id, sub_mode } => self.select_tool_item(id, sub_mode),
             StudioEvent::ToggleToolFlyout(id) => {
+                self.close_toolbar_popover();
                 self.open_tool_flyout_anchor = if id.is_some() {
                     self.window_pointer.map(|p| Point::new((p.x + 6.0).max(4.0), (p.y - 16.0).max(0.0)))
                 } else {
@@ -232,9 +292,16 @@ impl PainterApp {
                 Task::none()
             }
             StudioEvent::OpenToolFlyout { slot_id, anchor } => {
+                self.close_toolbar_popover();
                 self.open_tool_flyout_anchor = Some(anchor);
                 self.open_tool_flyout_id = Some(slot_id);
                 self.refresh_snapshot();
+                Task::none()
+            }
+            StudioEvent::ToggleToolbarPopover { .. }
+            | StudioEvent::CloseToolbarPopover
+            | StudioEvent::SetBrushPopoverFilter(_) => {
+                self.handle_toolbar_popover_event(&ev);
                 Task::none()
             }
             StudioEvent::ToggleRailColumns => {
@@ -680,6 +747,7 @@ impl PainterApp {
     }
 
     fn select_tool_item(&mut self, id: String, sub_mode: Option<String>) -> Task<PainterMsg> {
+        self.close_toolbar_popover();
         self.open_menu_id = None;
         self.open_tool_flyout_id = None;
         self.open_tool_flyout_anchor = None;

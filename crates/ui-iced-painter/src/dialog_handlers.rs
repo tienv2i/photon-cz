@@ -577,6 +577,14 @@ impl PainterApp {
             self.open_tool_flyout_id.clone(),
             self.status_message.clone(),
         );
+        let modal_open = self.system_dialogs.is_open()
+            || self.snapshot.new_doc_dialog.is_some()
+            || self.snapshot.ui_dialog.is_some()
+            || self.snapshot.color_picker.is_some();
+        if modal_open {
+            self.active_toolbar_popover = None;
+        }
+        self.sync_toolbar_popover_state();
         let next_dialog_id = self
             .snapshot
             .new_doc_dialog

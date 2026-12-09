@@ -125,6 +125,13 @@ pub(crate) fn resolve_brush_params(ws: &mut PainterState, args: &Value) -> Brush
         bg_color: args.get("bg_color").and_then(parse_rgba).unwrap_or(ws.bg_color),
         smoothing: args.get("smoothing").and_then(Value::as_f64).map_or(ws.brush_smoothing, |v| v as f32),
         catch_up: args.get("catch_up").and_then(Value::as_bool).unwrap_or(ws.brush_catch_up),
+        taper_start: args.get("taper_start").and_then(Value::as_f64).map_or(ws.brush_taper_start, |v| v as f32),
+        taper_end: args.get("taper_end").and_then(Value::as_f64).map_or(ws.brush_taper_end, |v| v as f32),
+        taper_tip_size: args
+            .get("taper_tip_size")
+            .and_then(Value::as_f64)
+            .map_or(ws.brush_taper_tip_size, |v| v as f32),
+        taper_opacity: args.get("taper_opacity").and_then(Value::as_bool).unwrap_or(ws.brush_taper_opacity),
         seed,
     }
     .clamped()
@@ -522,6 +529,34 @@ fn apply_brush_dynamics_args(ws: &mut PainterState, args: &Value) {
     }
 }
 
+fn apply_taper_args(ws: &mut PainterState, args: &Value) -> Result<()> {
+    if let Some(raw) = args.get("taper_start") {
+        let v = raw.as_f64().ok_or_else(|| invalid("painter.brush.set", "`taper_start` must be a number"))?;
+        if !v.is_finite() {
+            return Err(invalid("painter.brush.set", "`taper_start` must be finite"));
+        }
+        ws.brush_taper_start = (v as f32).clamp(0.0, crate::taper::MAX_TAPER_PX);
+    }
+    if let Some(raw) = args.get("taper_end") {
+        let v = raw.as_f64().ok_or_else(|| invalid("painter.brush.set", "`taper_end` must be a number"))?;
+        if !v.is_finite() {
+            return Err(invalid("painter.brush.set", "`taper_end` must be finite"));
+        }
+        ws.brush_taper_end = (v as f32).clamp(0.0, crate::taper::MAX_TAPER_PX);
+    }
+    if let Some(raw) = args.get("taper_tip_size") {
+        let v = raw.as_f64().ok_or_else(|| invalid("painter.brush.set", "`taper_tip_size` must be a number"))?;
+        if !v.is_finite() {
+            return Err(invalid("painter.brush.set", "`taper_tip_size` must be finite"));
+        }
+        ws.brush_taper_tip_size = (v as f32).clamp(0.0, 1.0);
+    }
+    if let Some(fade) = args.get("taper_opacity").and_then(Value::as_bool) {
+        ws.brush_taper_opacity = fade;
+    }
+    Ok(())
+}
+
 pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
     let ws = session.slot_mut::<PainterState>()?;
     if let Some(size) = args.get("size").and_then(Value::as_f64) {
@@ -564,6 +599,7 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
             .ok_or_else(|| invalid("painter.brush.set", format!("unknown blend_mode `{raw_mode}`")))?;
     }
     apply_brush_dynamics_args(ws, args);
+    apply_taper_args(ws, args)?;
     if let Some(fg) = args.get("color").and_then(parse_rgba) {
         ws.fg_color = fg;
     }
@@ -586,6 +622,10 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
         "size_jitter",
         "opacity_jitter",
         "angle_jitter",
+        "taper_start",
+        "taper_end",
+        "taper_tip_size",
+        "taper_opacity",
     ];
     if brush_param_keys.iter().any(|k| args.get(*k).is_some()) {
         ws.active_brush_preset_id = None;
@@ -617,6 +657,10 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
         "size_jitter": ws.brush_size_jitter,
         "opacity_jitter": ws.brush_opacity_jitter,
         "angle_jitter": ws.brush_angle_jitter,
+        "taper_start": ws.brush_taper_start,
+        "taper_end": ws.brush_taper_end,
+        "taper_tip_size": ws.brush_taper_tip_size,
+        "taper_opacity": ws.brush_taper_opacity,
         "fg_color": [ws.fg_color.r, ws.fg_color.g, ws.fg_color.b, ws.fg_color.a],
     }))
 }
@@ -760,6 +804,10 @@ pub fn handle_brushes_select(session: &mut Session, args: &Value) -> Result<Valu
         "hardness": ws.brush_hardness,
         "tip_shape": ws.brush_tip_shape.id(),
         "blend_mode": ws.brush_blend_mode.id(),
+        "taper_start": ws.brush_taper_start,
+        "taper_end": ws.brush_taper_end,
+        "taper_tip_size": ws.brush_taper_tip_size,
+        "taper_opacity": ws.brush_taper_opacity,
     }))
 }
 
@@ -780,31 +828,7 @@ pub fn handle_brushes_add(session: &mut Session, args: &Value) -> Result<Value> 
         }
         seq += 1;
     };
-    let preset = BrushPreset {
-        id: id.clone(),
-        name: name.clone(),
-        size: ws.brush_size,
-        hardness: ws.brush_hardness,
-        opacity: ws.brush_opacity,
-        flow: ws.brush_flow,
-        spacing: ws.brush_spacing,
-        tip_shape: ws.brush_tip_shape,
-        blend_mode: ws.brush_blend_mode,
-        angle_deg: ws.brush_angle_deg,
-        roundness: ws.brush_roundness,
-        smoothing: ws.brush_smoothing,
-        catch_up: ws.brush_catch_up,
-        scatter: ws.brush_scatter,
-        scatter_count: ws.brush_scatter_count,
-        size_jitter: ws.brush_size_jitter,
-        opacity_jitter: ws.brush_opacity_jitter,
-        angle_jitter: ws.brush_angle_jitter,
-        roundness_jitter: ws.brush_roundness_jitter,
-        follow_direction: ws.brush_follow_direction,
-        hue_jitter: ws.brush_hue_jitter,
-        fg_bg_jitter: ws.brush_fg_bg_jitter,
-        builtin: false,
-    };
+    let preset = BrushPreset::capture_from_state(&id, &name, false, ws);
     ws.brush_presets.push(preset);
     ws.active_brush_preset_id = Some(id.clone());
     Ok(json!({ "id": id, "name": name }))

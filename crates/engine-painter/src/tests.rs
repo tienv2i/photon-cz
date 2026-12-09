@@ -508,7 +508,7 @@ fn gradient_direct_selection_and_brush_presets_work_with_single_step_undo() -> R
     session.execute(CommandInvocation::new("painter.brushes.delete", json!({ "id": custom_id })))?;
     session.execute(CommandInvocation::new("painter.brushes.add", json!({ "name": "Temp" })))?;
     let reset_res = session.execute(CommandInvocation::new("painter.brushes.reset", json!({})))?;
-    assert_eq!(reset_res.data.get("count"), Some(&json!(10)));
+    assert_eq!(reset_res.data.get("count"), Some(&json!(11)));
 
     // 2. Gradient tool on active raster layer + Undo.
     session.execute(CommandInvocation::new("painter.colors.set", json!({ "color": [255, 0, 0, 255] })))?;

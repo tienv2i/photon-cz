@@ -427,7 +427,30 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.sidebar.history", "History", "Lịch sử"),
     ("painter.sidebar.brushes", "Brushes", "Đầu cọ"),
     ("painter.gradient.style", "Style", "Kiểu"),
+    ("painter.gradient.preset_label", "Gradient Preset", "Mẫu chuyển sắc"),
+    ("painter.gradient.kind.linear", "Linear", "Tuyến tính"),
+    ("painter.gradient.kind.radial", "Radial", "Tỏa tròn"),
+    ("painter.gradient.kind.angle", "Angle", "Góc quét"),
+    ("painter.gradient.kind.reflected", "Reflected", "Đối xứng"),
+    ("painter.gradient.kind.diamond", "Diamond", "Hình thoi"),
+    ("painter.gradient.preset.fg_bg", "FG to BG", "FG sang BG"),
+    ("painter.gradient.preset.fg_transparent", "FG to Transparent", "FG sang Trong suốt"),
+    ("painter.gradient.preset.bw", "Black to White", "Đen sang Trắng"),
     ("painter.gradient.reverse", "Reverse", "Đảo chiều"),
+    ("painter.shape.kind.rectangle", "Rectangle", "Hình chữ nhật"),
+    ("painter.shape.kind.rounded_rect", "Rounded Rect", "Chữ nhật bo góc"),
+    ("painter.shape.kind.ellipse", "Ellipse", "Hình elip"),
+    ("painter.shape.kind.polygon", "Polygon", "Đa giác"),
+    ("painter.shape.kind.star", "Star", "Ngôi sao"),
+    ("painter.shape.kind.triangle", "Triangle", "Tam giác"),
+    ("painter.shape.kind.line", "Line", "Đường thẳng"),
+    ("painter.path.op.combine", "Combine", "Gộp"),
+    ("painter.path.op.subtract", "Subtract", "Trừ"),
+    ("painter.path.op.intersect", "Intersect", "Giao"),
+    ("painter.path.op.exclude", "Exclude", "Loại trừ"),
+    ("painter.retouch.heal_mode", "Healing Mode", "Chế độ chỉnh sửa"),
+    ("painter.retouch.range_label", "Range", "Dải sáng"),
+    ("painter.view.rotate_angle", "Angle", "Góc"),
     ("painter.path.toggle_smooth", "Smooth Anchor", "Làm mượt điểm"),
     ("painter.path.delete_node", "Delete Anchor", "Xóa điểm neo"),
     ("painter.brushes.add_tip", "Save Current Brush Preset", "Lưu đầu cọ hiện tại"),
@@ -462,6 +485,11 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.brush.hue_jitter", "Hue ±", "Sắc độ ±"),
     ("painter.brush.fg_bg_jitter", "FG/BG ±", "Màu ±"),
     ("painter.brush.catch_up", "Catch-up", "Bắt kịp"),
+    ("painter.brush.taper_section", "Taper", "Vuốt nhọn 2 đầu"),
+    ("painter.brush.taper_start", "Start Taper", "Vuốt đầu"),
+    ("painter.brush.taper_end", "End Taper", "Vuốt đuôi"),
+    ("painter.brush.taper_tip_size", "Tip Size", "Độ nhọn mút"),
+    ("painter.brush.taper_opacity", "Fade Opacity", "Mờ 2 đầu"),
     ("painter.brush.size_inc", "Increase Brush Size", "Tăng kích thước cọ"),
     ("painter.brush.size_dec", "Decrease Brush Size", "Giảm kích thước cọ"),
     ("painter.brush.hard_inc", "Increase Brush Hardness", "Tăng độ cứng cọ"),
@@ -760,6 +788,22 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.channels.invert", "Invert", "Đảo ngược"),
     ("painter.menu.select.save_selection", "Save Selection…", "Lưu vùng chọn…"),
     ("painter.menu.select.load_selection", "Load Selection…", "Tải vùng chọn…"),
+    // Options Toolbar Brush Popover (preset picker + quick tip scalars)
+    ("painter.brush.popover.search_placeholder", "Filter brushes...", "Lọc đầu cọ..."),
+    ("painter.brush.popover.group_builtin", "Built-in", "Mặc định"),
+    ("painter.brush.popover.group_custom", "Custom", "Tùy chỉnh"),
+    ("painter.brush.popover.no_matches", "No matching brushes", "Không có đầu cọ phù hợp"),
+    ("painter.brush.popover.settings_tooltip", "Brush Settings", "Cài đặt cọ"),
+    ("painter.brush.popover.picker_tooltip", "Brush Tip & Presets", "Đầu cọ & Mẫu cọ"),
+    // Wave 2 — dedicated Brush Settings panel (section headers, tabs, stroke preview)
+    ("painter.panel.brush_settings", "Brush Settings", "Cài đặt cọ"),
+    ("painter.menu.window.brush_settings", "Brush Settings", "Cài đặt cọ"),
+    ("painter.brush.section.tip", "Brush Tip Shape", "Đầu cọ"),
+    ("painter.brush.section.taper", "Taper", "Vuốt nhọn 2 đầu"),
+    ("painter.brush.section.shape_dynamics", "Shape Dynamics", "Biến thiên hình dáng"),
+    ("painter.brush.section.scattering", "Scattering", "Phân tán"),
+    ("painter.brush.section.color_transfer", "Color & Transfer", "Màu sắc & Độ phủ"),
+    ("painter.brush.preview_label", "Stroke Preview", "Xem trước nét vẽ"),
 ];
 
 #[cfg(test)]
@@ -777,6 +821,66 @@ mod tests {
             let vi = cat.get(Locale::Vi, key).unwrap_or("");
             assert!(!en.trim().is_empty(), "missing En translation for {key}");
             assert!(!vi.trim().is_empty(), "missing Vi translation for {key}");
+        }
+    }
+
+    #[test]
+    fn brush_popover_keys_have_non_empty_en_and_vi_translations() {
+        let mut cat = I18nCatalog::default();
+        cat.insert_batch(PAINTER_TRANSLATIONS);
+        for key in [
+            "painter.brush.popover.search_placeholder",
+            "painter.brush.popover.group_builtin",
+            "painter.brush.popover.group_custom",
+            "painter.brush.popover.no_matches",
+            "painter.brush.popover.settings_tooltip",
+            "painter.brush.popover.picker_tooltip",
+        ] {
+            let en = cat.get(Locale::En, key).unwrap_or("");
+            let vi = cat.get(Locale::Vi, key).unwrap_or("");
+            assert!(!en.trim().is_empty(), "missing En translation for {key}");
+            assert!(!vi.trim().is_empty(), "missing Vi translation for {key}");
+        }
+    }
+
+    #[test]
+    fn brush_taper_keys_have_non_empty_en_and_vi_translations() {
+        let mut cat = I18nCatalog::default();
+        cat.insert_batch(PAINTER_TRANSLATIONS);
+        let expected = [
+            ("painter.brush.taper_section", "Taper", "Vuốt nhọn 2 đầu"),
+            ("painter.brush.taper_start", "Start Taper", "Vuốt đầu"),
+            ("painter.brush.taper_end", "End Taper", "Vuốt đuôi"),
+            ("painter.brush.taper_tip_size", "Tip Size", "Độ nhọn mút"),
+            ("painter.brush.taper_opacity", "Fade Opacity", "Mờ 2 đầu"),
+        ];
+        for (key, en_expected, vi_expected) in expected {
+            let en = cat.get(Locale::En, key).unwrap_or("");
+            let vi = cat.get(Locale::Vi, key).unwrap_or("");
+            assert_eq!(en.trim(), en_expected, "unexpected En translation for {key}");
+            assert_eq!(vi.trim(), vi_expected, "unexpected Vi translation for {key}");
+        }
+    }
+
+    #[test]
+    fn brush_settings_panel_keys_have_non_empty_en_and_vi_translations() {
+        let mut cat = I18nCatalog::default();
+        cat.insert_batch(PAINTER_TRANSLATIONS);
+        let expected = [
+            ("painter.panel.brush_settings", "Brush Settings", "Cài đặt cọ"),
+            ("painter.menu.window.brush_settings", "Brush Settings", "Cài đặt cọ"),
+            ("painter.brush.section.tip", "Brush Tip Shape", "Đầu cọ"),
+            ("painter.brush.section.taper", "Taper", "Vuốt nhọn 2 đầu"),
+            ("painter.brush.section.shape_dynamics", "Shape Dynamics", "Biến thiên hình dáng"),
+            ("painter.brush.section.scattering", "Scattering", "Phân tán"),
+            ("painter.brush.section.color_transfer", "Color & Transfer", "Màu sắc & Độ phủ"),
+            ("painter.brush.preview_label", "Stroke Preview", "Xem trước nét vẽ"),
+        ];
+        for (key, en_expected, vi_expected) in expected {
+            let en = cat.get(Locale::En, key).unwrap_or("");
+            let vi = cat.get(Locale::Vi, key).unwrap_or("");
+            assert_eq!(en.trim(), en_expected, "unexpected En translation for {key}");
+            assert_eq!(vi.trim(), vi_expected, "unexpected Vi translation for {key}");
         }
     }
 }

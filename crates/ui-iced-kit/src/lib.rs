@@ -3,6 +3,10 @@
 //! Provides unified [`ThemeTokens`], embedded `Noto Sans` font (zero system `fontdb`), [`ImageStage`],
 //! modal dialog chrome, floating capsule pill bar, and `ui-kit`-backed controls with zero Viewer/Editor coupling.
 
+pub mod brush_popover;
+pub mod brush_settings;
+mod brush_settings_controls;
+mod brush_settings_preview;
 pub mod color_picker;
 pub mod image_stage;
 pub mod inline_text;
@@ -10,6 +14,7 @@ pub mod kit;
 pub mod layers_panel;
 pub(crate) mod menu_pin;
 pub mod new_document;
+pub mod overlay_tooltip;
 pub mod pill;
 pub mod scrubber;
 pub mod sidebar_panels;
@@ -17,6 +22,8 @@ pub mod studio;
 pub mod theme;
 pub mod titlebar;
 pub(crate) mod tool_flyout;
+pub mod toolbar_popover;
+pub mod touch_gesture;
 
 use iced::futures::Stream;
 use iced::futures::sink::SinkExt;
@@ -28,6 +35,8 @@ pub use photon_cz_ui_kit::{
 };
 use serde_json::Value;
 
+pub use brush_popover::{brush_popover_content, brush_tip_preview_widget};
+pub use brush_settings::{brush_settings_panel_body, brush_stroke_preview};
 pub use image_stage::{
     ImageStage, InteractiveImageStage, RULER_THICKNESS_PX, StageAnchorMarker, StageCoordSpace, StageGuide,
     StageLayerQuad, StageOverlay, StagePointerEvent, StagePointerKind, StageTransformQuad, StageWarpGrid, TileQuad,
@@ -35,11 +44,12 @@ pub use image_stage::{
 pub use inline_text::inline_text_editor_card;
 pub use layers_panel::LayerThumbMap;
 pub use new_document::{NewDocDraftInputs, new_document_dialog_card, new_document_dialog_overlay};
+pub use overlay_tooltip::overlay_safe_tooltip;
 pub use pill::{action_icon_button, floating_pill_bar, vector_icon_widget};
 pub use studio::{
     StudioEvent, context_menu_overlay, menubar_dropdown_overlay, splash_workspace_screen, tab_context_menu_overlay,
-    themed_document_tab_bar, themed_menubar, themed_options_bar, themed_right_sidebar,
-    themed_right_sidebar_with_thumbs, themed_tool_rail,
+    themed_document_tab_bar, themed_document_tab_bar_with_tooltips, themed_menubar, themed_options_bar,
+    themed_options_bar_with_tooltips, themed_right_sidebar, themed_right_sidebar_with_thumbs, themed_tool_rail,
 };
 pub use theme::{ThemeTokens, to_iced_color};
 pub use titlebar::{
@@ -47,6 +57,9 @@ pub use titlebar::{
     wrap_with_window_frame,
 };
 pub use tool_flyout::tool_flyout_overlay;
+pub use toolbar_popover::{
+    PopoverTriggerWidget, brush_popover_list_height, toolbar_popover_max_height, toolbar_popover_overlay,
+};
 
 /// Embedded Noto Sans Regular font (`NotoSans-Regular.ttf`) — no system `fontdb` scan.
 pub const NOTO_SANS_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");

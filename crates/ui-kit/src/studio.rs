@@ -332,6 +332,57 @@ pub struct ToolRailSpec {
     pub screen_mode_label: String,
 }
 
+/// Pure brush-tip preview data rendered as a compact dot on a `PopoverTrigger` (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BrushTipPreviewSpec {
+    pub tip_shape: String,
+    pub hardness: f32,
+    pub roundness: f32,
+    pub angle_deg: f32,
+    pub size_px: f32,
+    pub is_eraser: bool,
+}
+
+impl BrushTipPreviewSpec {
+    /// Returns `true` when the tip is rendered as a hard square rather than a soft round dab.
+    pub fn is_square(&self) -> bool {
+        matches!(self.tip_shape.as_str(), "square" | "block" | "bristle")
+    }
+}
+
+/// Viewport margin (px) kept clear on every side when anchoring a toolbar popover.
+pub const TOOLBAR_POPOVER_MARGIN_PX: f32 = 6.0;
+/// Vertical gap (px) between the trigger bounds and the popover card.
+pub const TOOLBAR_POPOVER_GAP_PX: f32 = 2.0;
+
+/// Computes the top-left origin of an Options Toolbar popover anchored to its trigger.
+///
+/// The popover opens directly below the trigger (`anchor` = trigger top-left, `anchor_h` = trigger
+/// height), flips above the trigger when it would overflow the bottom edge, and is finally clamped
+/// inside `viewport` keeping [`TOOLBAR_POPOVER_MARGIN_PX`] clear on every side.
+pub fn compute_toolbar_popover_origin(
+    anchor: [f32; 2],
+    anchor_h: f32,
+    pop_size: [f32; 2],
+    viewport: [f32; 2],
+) -> [f32; 2] {
+    let margin = TOOLBAR_POPOVER_MARGIN_PX;
+    let gap = TOOLBAR_POPOVER_GAP_PX;
+    let [view_w, view_h] = [viewport[0].max(1.0), viewport[1].max(1.0)];
+    let [pop_w, pop_h] = [pop_size[0].max(1.0), pop_size[1].max(1.0)];
+
+    let max_x = (view_w - pop_w - margin).max(margin);
+    let x = anchor[0].clamp(margin, max_x);
+
+    let below = anchor[1] + anchor_h.max(0.0) + gap;
+    let above = anchor[1] - gap - pop_h;
+    let fits_below = below + pop_h <= view_h - margin;
+    let raw_y = if fits_below || above < margin { below } else { above };
+
+    let max_y = (view_h - pop_h - margin).max(margin);
+    [x, raw_y.clamp(margin, max_y)]
+}
+
 /// Individual widget rendered inside the horizontal contextual Options Toolbar.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -400,6 +451,17 @@ pub enum OptionControlSpec {
         param_key: String,
         tooltip: String,
         enabled: bool,
+    },
+    /// Generic Options Toolbar trigger that opens a rich toolbar popover (L4 data only).
+    PopoverTrigger {
+        id: String,
+        label: String,
+        tooltip: String,
+        width: f32,
+        open: bool,
+        enabled: bool,
+        #[serde(default)]
+        brush_tip: Option<BrushTipPreviewSpec>,
     },
     IconAction {
         id: String,
@@ -861,6 +923,10 @@ pub struct BrushPresetEntrySpec {
 pub struct BrushDynamicsUiSpec {
     pub size: f32,
     pub hardness: f32,
+    #[serde(default)]
+    pub opacity: f32,
+    #[serde(default)]
+    pub flow: f32,
     pub spacing_pct: f32,
     pub tip_shape: String,
     pub tip_options: Vec<(String, String)>,
@@ -876,8 +942,24 @@ pub struct BrushDynamicsUiSpec {
     pub hue_jitter: f32,
     pub fg_bg_jitter: f32,
     pub catch_up: bool,
+    /// Start-taper length in canvas px (Wave 1 engine taper).
+    #[serde(default)]
+    pub taper_start: f32,
+    /// End-taper length in canvas px (Wave 1 engine taper).
+    #[serde(default)]
+    pub taper_end: f32,
+    /// Minimum tip diameter at both tapered ends (`0..=100 %`).
+    #[serde(default)]
+    pub taper_tip_size_pct: f32,
+    /// Whether both tapered ends also fade opacity.
+    #[serde(default)]
+    pub taper_opacity: bool,
     pub size_label: String,
     pub hardness_label: String,
+    #[serde(default)]
+    pub opacity_label: String,
+    #[serde(default)]
+    pub flow_label: String,
     pub tip_label: String,
     pub spacing_label: String,
     pub angle_label: String,
@@ -892,6 +974,26 @@ pub struct BrushDynamicsUiSpec {
     pub hue_jitter_label: String,
     pub fg_bg_jitter_label: String,
     pub catch_up_label: String,
+    #[serde(default)]
+    pub taper_start_label: String,
+    #[serde(default)]
+    pub taper_end_label: String,
+    #[serde(default)]
+    pub taper_tip_size_label: String,
+    #[serde(default)]
+    pub taper_opacity_label: String,
+    #[serde(default)]
+    pub section_tip_label: String,
+    #[serde(default)]
+    pub section_taper_label: String,
+    #[serde(default)]
+    pub section_shape_label: String,
+    #[serde(default)]
+    pub section_scatter_label: String,
+    #[serde(default)]
+    pub section_color_label: String,
+    #[serde(default)]
+    pub preview_label: String,
     pub duplicate_tooltip: String,
     pub builtin_label: String,
     pub custom_label: String,
@@ -908,6 +1010,35 @@ pub struct BrushesPanelSpec {
     #[serde(default)]
     pub dynamics: BrushDynamicsUiSpec,
     pub presets: Vec<BrushPresetEntrySpec>,
+}
+
+/// Flyout id of the right-sidebar Brushes panel opened by the Brush Popover's Settings shortcut.
+pub const BRUSHES_FLYOUT_ID: &str = "brushes";
+
+/// Flyout id of the dedicated Brush Settings (Style / Dynamics + Live Stroke Preview) panel.
+pub const BRUSH_SETTINGS_FLYOUT_ID: &str = "brush_settings";
+
+/// Pure view-model for the Options Toolbar Brush Popover (`L4`, zero GUI).
+///
+/// Preset rows and quick scalar labels come from [`BrushesPanelSpec`]; this spec only carries the
+/// localized popover chrome (search, grouped headers, empty state, tooltips) plus the live filter.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrushPopoverSpec {
+    pub search_query: String,
+    pub search_placeholder: String,
+    pub group_builtin_label: String,
+    pub group_custom_label: String,
+    pub no_matches_label: String,
+    pub settings_tooltip: String,
+    pub picker_tooltip: String,
+}
+
+impl BrushPopoverSpec {
+    /// Case-insensitive preset-name filter shared by grouped popover rows (`Built-in` / `Custom`).
+    pub fn matches_preset(&self, name: &str) -> bool {
+        let query = self.search_query.trim().to_lowercase();
+        query.is_empty() || name.to_lowercase().contains(&query)
+    }
 }
 
 /// One history state row inside [`HistoryPanelSpec`] (`L4`, zero GUI).
@@ -1026,6 +1157,8 @@ pub struct SidebarPanelTab {
     pub swatches_panel: Option<SwatchesPanelSpec>,
     #[serde(default)]
     pub brushes_panel: Option<BrushesPanelSpec>,
+    #[serde(default)]
+    pub brush_settings_panel: Option<BrushDynamicsUiSpec>,
     #[serde(default)]
     pub history_panel: Option<HistoryPanelSpec>,
     #[serde(default)]
@@ -1177,8 +1310,9 @@ mod tests {
     use photon_cz_engine_ui::Rgba8;
 
     use super::{
-        OptionControlSpec, ToolItemSpec, format_hex_rgb, hsv_to_rgb, parse_hex_color, rgb_to_hsv,
-        truncate_filename_preserving_ext, truncate_path_middle,
+        BrushPopoverSpec, BrushTipPreviewSpec, OptionControlSpec, ToolItemSpec, compute_toolbar_popover_origin,
+        format_hex_rgb, hsv_to_rgb, parse_hex_color, rgb_to_hsv, truncate_filename_preserving_ext,
+        truncate_path_middle,
     };
 
     #[test]
@@ -1254,6 +1388,79 @@ mod tests {
     }
 
     #[test]
+    fn toolbar_popover_anchors_directly_below_trigger() {
+        let origin = compute_toolbar_popover_origin([120.0, 60.0], 24.0, [280.0, 200.0], [1280.0, 800.0]);
+        assert_eq!(origin, [120.0, 86.0]);
+    }
+
+    #[test]
+    fn toolbar_popover_clamps_to_left_and_right_viewport_edges() {
+        let left = compute_toolbar_popover_origin([0.0, 60.0], 24.0, [280.0, 200.0], [1280.0, 800.0]);
+        assert_eq!(left, [6.0, 86.0]);
+
+        let right = compute_toolbar_popover_origin([1275.0, 60.0], 24.0, [280.0, 200.0], [1280.0, 800.0]);
+        assert_eq!(right, [994.0, 86.0]);
+    }
+
+    #[test]
+    fn toolbar_popover_flips_above_trigger_on_bottom_overflow() {
+        let flipped = compute_toolbar_popover_origin([120.0, 700.0], 24.0, [280.0, 160.0], [1280.0, 800.0]);
+        assert_eq!(flipped, [120.0, 538.0]);
+
+        let no_room_above = compute_toolbar_popover_origin([120.0, 12.0], 24.0, [280.0, 160.0], [1280.0, 800.0]);
+        assert_eq!(no_room_above, [120.0, 38.0]);
+    }
+
+    #[test]
+    fn toolbar_popover_stays_inside_compact_640x420_window() {
+        let origin = compute_toolbar_popover_origin([600.0, 380.0], 24.0, [300.0, 180.0], [640.0, 420.0]);
+        assert_eq!(origin, [334.0, 198.0]);
+        assert!(origin[0] + 300.0 <= 640.0 - 6.0);
+        assert!(origin[1] + 180.0 <= 420.0 - 6.0);
+
+        let oversized = compute_toolbar_popover_origin([300.0, 200.0], 24.0, [700.0, 800.0], [640.0, 420.0]);
+        assert_eq!(oversized, [6.0, 6.0]);
+    }
+
+    #[test]
+    fn toolbar_popover_trigger_spec_roundtrips_serde_with_optional_tip() {
+        let spec = OptionControlSpec::PopoverTrigger {
+            id: "brush.preset".to_string(),
+            label: "Hard Round".to_string(),
+            tooltip: "painter.brush.presetTip".to_string(),
+            width: 150.0,
+            open: true,
+            enabled: false,
+            brush_tip: Some(BrushTipPreviewSpec {
+                tip_shape: "round".to_string(),
+                hardness: 0.75,
+                roundness: 1.0,
+                angle_deg: 0.0,
+                size_px: 24.0,
+                is_eraser: true,
+            }),
+        };
+        let json = serde_json::to_string(&spec);
+        assert!(json.is_ok());
+        if let Ok(json) = json {
+            let decoded: Result<OptionControlSpec, _> = serde_json::from_str(&json);
+            assert_eq!(decoded.ok(), Some(spec.clone()));
+        }
+
+        let legacy = super::json!({
+            "kind": "popover_trigger",
+            "id": "brush.preset",
+            "label": "Brush",
+            "tooltip": "painter.brush.presetTip",
+            "width": 150.0,
+            "open": false,
+            "enabled": true
+        });
+        let decoded: Result<OptionControlSpec, _> = serde_json::from_value(legacy);
+        assert!(matches!(decoded, Ok(OptionControlSpec::PopoverTrigger { brush_tip: None, .. })));
+    }
+
+    #[test]
     fn scrubber_preview_on_drag_defaults_false_and_roundtrips() {
         let legacy_json = super::json!({
             "kind": "scrubber",
@@ -1297,5 +1504,24 @@ mod tests {
                 assert_eq!(decoded_spec, live);
             }
         }
+    }
+
+    #[test]
+    fn brush_popover_filter_is_case_insensitive_and_trims_query() {
+        let mut spec = BrushPopoverSpec {
+            search_query: String::new(),
+            search_placeholder: "Filter brushes...".to_string(),
+            group_builtin_label: "Built-in".to_string(),
+            group_custom_label: "Custom".to_string(),
+            no_matches_label: "No matching brushes".to_string(),
+            settings_tooltip: "Brush Settings".to_string(),
+            picker_tooltip: "Brush Tip & Presets".to_string(),
+        };
+        assert!(spec.matches_preset("Hard Round"));
+        spec.search_query = "  HARD  ".to_string();
+        assert!(spec.matches_preset("Hard Round"));
+        assert!(!spec.matches_preset("Soft Star"));
+        spec.search_query = "round".to_string();
+        assert!(spec.matches_preset("hard ROUND"));
     }
 }

@@ -12,9 +12,10 @@ use photon_cz_ui_iced_kit::StageGuide;
 use photon_cz_ui_kit::ColorPickerSpec;
 use photon_cz_ui_kit::transform_overlay::WarpOverlaySpec;
 use photon_cz_ui_kit::{
-    BrushCursorSpec, BrushesPanelSpec, DialogViewModel, DocumentTabBarSpec, DocumentTabSpec, InlineTextOverlaySpec,
-    LayerContextLabels, MenuBarModel, MenuNode, NewDocumentDialogSpec, OptionsBarSpec, RightSidebarSpec, SplashSpec,
-    TabContextLabels, ToolRailSpec, TransformOverlaySpec, build_layer_row_context_menu, build_tab_context_menu,
+    BrushCursorSpec, BrushPopoverSpec, BrushesPanelSpec, DialogViewModel, DocumentTabBarSpec, DocumentTabSpec,
+    InlineTextOverlaySpec, LayerContextLabels, MenuBarModel, MenuNode, NewDocumentDialogSpec, OptionControlSpec,
+    OptionsBarSpec, RightSidebarSpec, SplashSpec, TabContextLabels, ToolRailSpec, TransformOverlaySpec,
+    build_layer_row_context_menu, build_tab_context_menu,
 };
 
 use crate::menus::{MenuEnableFlags, build_painter_menu_bar};
@@ -122,6 +123,9 @@ pub struct PainterSnapshot {
     pub layer_context_items: Vec<MenuNode>,
     pub brush_picker_anchor: Option<Point>,
     pub brushes_spec: BrushesPanelSpec,
+    pub brush_popover_spec: BrushPopoverSpec,
+    /// L6-only toolbar popover state mirrored for the shared `ui-iced-kit` overlay renderer.
+    pub active_toolbar_popover: Option<(String, Point, f32)>,
     pub splash: SplashSpec,
     pub new_doc_dialog: Option<NewDocumentDialogSpec>,
     pub ui_dialog: Option<DialogViewModel>,
@@ -228,6 +232,16 @@ impl Default for PainterSnapshot {
                 dynamics: Default::default(),
                 presets: Vec::new(),
             },
+            brush_popover_spec: BrushPopoverSpec {
+                search_query: String::new(),
+                search_placeholder: String::new(),
+                group_builtin_label: String::new(),
+                group_custom_label: String::new(),
+                no_matches_label: String::new(),
+                settings_tooltip: String::new(),
+                picker_tooltip: String::new(),
+            },
+            active_toolbar_popover: None,
             splash: SplashSpec {
                 app_title: "PhotonCZ Painter".to_string(),
                 version_label: format!("v{}", env!("CARGO_PKG_VERSION")),
@@ -481,6 +495,8 @@ impl PainterSnapshot {
             &ui.i18n,
             ui.locale,
             MenuEnableFlags {
+                active_tool: ws.active_tool,
+                canvas_control_scheme: ui.canvas_control_scheme,
                 move_auto_select: ws.move_auto_select,
                 move_group_target: ws.move_auto_target.id() == "group",
                 move_show_transform: ws.move_show_transform,
@@ -750,7 +766,7 @@ impl PainterSnapshot {
         } else {
             Vec::new()
         };
-        let tool_rail = build_tool_rail(ws, retouch, &tr);
+        let tool_rail = build_tool_rail(ws, retouch, ui.canvas_control_scheme, &tr);
         let right_sidebar = build_right_sidebar(docs, ws, &session.history_entries(), cache_hints.histogram, &tr);
 
         let window_title = match &active_doc {
@@ -795,6 +811,16 @@ impl PainterSnapshot {
             layer_context_items: Vec::new(),
             brush_picker_anchor: None,
             brushes_spec: crate::sidebar_snapshot::build_brushes_spec(ws, &tr),
+            brush_popover_spec: BrushPopoverSpec {
+                search_query: String::new(),
+                search_placeholder: tr("painter.brush.popover.search_placeholder"),
+                group_builtin_label: tr("painter.brush.popover.group_builtin"),
+                group_custom_label: tr("painter.brush.popover.group_custom"),
+                no_matches_label: tr("painter.brush.popover.no_matches"),
+                settings_tooltip: tr("painter.brush.popover.settings_tooltip"),
+                picker_tooltip: tr("painter.brush.popover.picker_tooltip"),
+            },
+            active_toolbar_popover: None,
             splash,
             new_doc_dialog,
             ui_dialog,
@@ -850,6 +876,21 @@ impl PainterSnapshot {
 
     pub fn window_title(&self) -> String {
         self.window_title.clone()
+    }
+
+    /// Mirrors L6-only toolbar popover UI state into the snapshot without a `Session` refresh.
+    ///
+    /// Keeps `<id>.preset` trigger `open` flags in sync with the active popover and pushes the live
+    /// popover filter into [`BrushPopoverSpec`]. Safe to call on the hot path (typing a filter).
+    pub(crate) fn apply_toolbar_popover_ui(&mut self, active: Option<(String, Point, f32)>, brush_filter: &str) {
+        self.brush_popover_spec.search_query = brush_filter.to_string();
+        self.active_toolbar_popover = active.clone();
+        let open_id = active.as_ref().map(|(id, _, _)| id.as_str());
+        for control in &mut self.options_bar.controls {
+            if let OptionControlSpec::PopoverTrigger { id, open, .. } = control {
+                *open = open_id.is_some_and(|active_id| active_id == id);
+            }
+        }
     }
 
     pub fn apply_fit_zoom(&mut self, stage_size: iced::Size, guard: &photon_cz_engine::Session) {

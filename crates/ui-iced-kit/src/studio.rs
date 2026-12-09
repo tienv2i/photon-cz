@@ -15,6 +15,8 @@ use photon_cz_ui_kit::{
 };
 use serde_json::{Value, json};
 
+use crate::brush_popover::brush_tip_preview_widget;
+use crate::brush_settings::brush_settings_panel_body;
 use crate::color_picker::{color_panel_body, swatches_panel_body};
 use crate::kit::{divider, icon_button, icon_button_enabled};
 use crate::layers_panel::{LayerThumbMap, layers_panel_body};
@@ -24,6 +26,7 @@ use crate::scrubber::CompactScrubber;
 use crate::sidebar_panels::{channels_panel_body, history_panel_body, navigator_panel_body, paths_panel_body};
 use crate::theme::ThemeTokens;
 use crate::tool_flyout::ToolSlotTrigger;
+use crate::toolbar_popover::PopoverTriggerWidget;
 
 /// Generic domain-agnostic interaction events emitted by shared Studio Chrome widgets.
 #[derive(Clone, Debug)]
@@ -37,6 +40,8 @@ pub enum StudioEvent {
     SelectToolItem { id: String, sub_mode: Option<String> },
     ToggleToolFlyout(Option<String>),
     OpenToolFlyout { slot_id: String, anchor: Point },
+    ToggleToolbarPopover { id: String, anchor_x: f32, anchor_y: f32, anchor_h: f32 },
+    CloseToolbarPopover,
     ToggleRailColumns,
     OpenColorPicker { target_bg: bool },
     SwapColors,
@@ -110,6 +115,7 @@ pub enum StudioEvent {
     DeleteBrushPreset(String),
     ResetBrushPresets,
     CloseBrushPicker,
+    SetBrushPopoverFilter(String),
     SelectChannel { target: String, alpha_id: Option<u64> },
 }
 
@@ -117,7 +123,7 @@ fn rgba(c: Rgba8) -> Color {
     Color::from_rgba8(c.r, c.g, c.b, c.a as f32 / 255.0)
 }
 
-fn flat_tab_style(tokens: ThemeTokens, active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+pub(crate) fn flat_tab_style(tokens: ThemeTokens, active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let bg = if active {
             rgba(tokens.raw.surface_selected)
@@ -529,9 +535,18 @@ fn menu_action_row<'a>(
 
 /// Renders the seamless horizontal Document Tab Bar (`[Home icon] | [Doc 1 x] [Doc 2 x] [+]`).
 pub fn themed_document_tab_bar<'a>(tokens: ThemeTokens, spec: &'a DocumentTabBarSpec) -> Element<'a, StudioEvent> {
+    themed_document_tab_bar_with_tooltips(tokens, spec, true)
+}
+
+/// Renders the horizontal Document Tab Bar, optionally suppressing tooltips while a popup/menu is open.
+pub fn themed_document_tab_bar_with_tooltips<'a>(
+    tokens: ThemeTokens,
+    spec: &'a DocumentTabBarSpec,
+    show_tooltips: bool,
+) -> Element<'a, StudioEvent> {
     let m = StudioChromeMetrics::default();
     let home_fg = if spec.home_active { tokens.accent } else { tokens.text_muted };
-    let home_btn = with_tip(
+    let home_btn = with_tip_pos_enabled(
         tokens,
         button(center(vector_icon_widget(IconId::Home, 14.0, home_fg)))
             .width(Length::Fixed(36.0))
@@ -540,16 +555,20 @@ pub fn themed_document_tab_bar<'a>(tokens: ThemeTokens, spec: &'a DocumentTabBar
             .style(doc_tab_style(tokens, spec.home_active))
             .on_press(StudioEvent::ShowHome),
         &spec.home_tooltip,
+        tooltip::Position::Bottom,
+        show_tooltips,
     );
 
     let mut row_items =
         row![home_btn, vertical_divider(tokens, m.tab_bar_height)].spacing(0).align_y(Alignment::Center);
 
     for tab in &spec.tabs {
-        row_items = row_items.push(document_tab_chip(tokens, m, tab)).push(vertical_divider(tokens, m.tab_bar_height));
+        row_items = row_items
+            .push(document_tab_chip(tokens, m, tab, show_tooltips))
+            .push(vertical_divider(tokens, m.tab_bar_height));
     }
 
-    let plus_btn = with_tip(
+    let plus_btn = with_tip_pos_enabled(
         tokens,
         button(center(vector_icon_widget(IconId::NewFile, 13.0, tokens.text_muted)))
             .width(Length::Fixed(28.0))
@@ -558,6 +577,8 @@ pub fn themed_document_tab_bar<'a>(tokens: ThemeTokens, spec: &'a DocumentTabBar
             .style(move |_, st| tokens.menu_item_style(st, true))
             .on_press(StudioEvent::NewDocumentRequest),
         &spec.new_doc_tooltip,
+        tooltip::Position::Bottom,
+        show_tooltips,
     );
 
     row_items = row_items.push(plus_btn).push(space::horizontal());
@@ -572,6 +593,7 @@ fn document_tab_chip<'a>(
     tokens: ThemeTokens,
     m: StudioChromeMetrics,
     tab: &'a DocumentTabSpec,
+    show_tooltips: bool,
 ) -> Element<'a, StudioEvent> {
     let id = tab.id;
     let dirty_mark = if tab.dirty { " *" } else { "" };
@@ -579,7 +601,7 @@ fn document_tab_chip<'a>(
     let label = format!("{short_title}{dirty_mark}");
     let label_fg = if tab.active { tokens.text } else { tokens.text_muted };
 
-    let title_btn = with_tip(
+    let title_btn = with_tip_pos_enabled(
         tokens,
         button(
             container(
@@ -599,10 +621,12 @@ fn document_tab_chip<'a>(
         .style(doc_tab_style(tokens, tab.active))
         .on_press(StudioEvent::SelectDocTab(id)),
         &tab.title,
+        tooltip::Position::Bottom,
+        show_tooltips,
     );
 
     let close_fg = if tab.active { tokens.text } else { tokens.text_muted };
-    let close_btn = with_tip(
+    let close_btn = with_tip_pos_enabled(
         tokens,
         button(center(vector_icon_widget(IconId::Close, 11.0, close_fg)))
             .width(Length::Fixed(20.0))
@@ -611,6 +635,8 @@ fn document_tab_chip<'a>(
             .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
             .on_press(StudioEvent::CloseDocTab(id)),
         &tab.close_tooltip,
+        tooltip::Position::Bottom,
+        show_tooltips,
     );
 
     let bg = if tab.active { tokens.surface } else { tokens.background };
@@ -805,6 +831,15 @@ fn doc_tab_style(tokens: ThemeTokens, active: bool) -> impl Fn(&Theme, button::S
 
 /// Renders the contextual horizontal Studio Options Toolbar (`32px`) below the Document Tab Bar.
 pub fn themed_options_bar<'a>(tokens: ThemeTokens, spec: &'a OptionsBarSpec) -> Element<'a, StudioEvent> {
+    themed_options_bar_with_tooltips(tokens, spec, true)
+}
+
+/// Renders the contextual Options Toolbar, optionally suppressing tooltips while a popup/menu is open.
+pub fn themed_options_bar_with_tooltips<'a>(
+    tokens: ThemeTokens,
+    spec: &'a OptionsBarSpec,
+    show_tooltips: bool,
+) -> Element<'a, StudioEvent> {
     let m = StudioChromeMetrics::default();
     let mut ctrl_row = row![
         vector_icon_widget(spec.active_tool_icon, 14.0, tokens.accent),
@@ -818,7 +853,8 @@ pub fn themed_options_bar<'a>(tokens: ThemeTokens, spec: &'a OptionsBarSpec) -> 
     .align_y(Alignment::Center);
 
     for ctrl in &spec.controls {
-        ctrl_row = ctrl_row.push(option_control_widget_with_tip(tokens, ctrl, tooltip::Position::Bottom));
+        ctrl_row =
+            ctrl_row.push(option_control_widget_with_tip(tokens, ctrl, tooltip::Position::Bottom, show_tooltips));
     }
 
     if spec.show_commit_cancel {
@@ -830,6 +866,7 @@ pub fn themed_options_bar<'a>(tokens: ThemeTokens, spec: &'a OptionsBarSpec) -> 
                 &spec.commit_label,
                 ButtonVariant::Primary,
                 "painter.session.commit",
+                show_tooltips,
             ))
             .push(session_action_button(
                 tokens,
@@ -837,6 +874,7 @@ pub fn themed_options_bar<'a>(tokens: ThemeTokens, spec: &'a OptionsBarSpec) -> 
                 &spec.cancel_label,
                 ButtonVariant::Danger,
                 "painter.session.cancel",
+                show_tooltips,
             ));
     }
 
@@ -863,6 +901,7 @@ fn session_action_button<'a>(
     label: &str,
     variant: ButtonVariant,
     command_id: &'static str,
+    show_tooltips: bool,
 ) -> Element<'a, StudioEvent> {
     let fg = tokens.button_style(button::Status::Active, variant, false).text_color;
     let tip = label.to_string();
@@ -893,7 +932,7 @@ fn session_action_button<'a>(
             .on_press(StudioEvent::RunCommand { command_id: command_id.to_string(), params: json!({}) })
             .into()
     };
-    with_tip_pos(tokens, btn, &tip, tooltip::Position::Bottom)
+    with_tip_pos_enabled(tokens, btn, &tip, tooltip::Position::Bottom, show_tooltips)
 }
 
 fn compact_icon_btn<'a>(
@@ -924,13 +963,14 @@ fn scrubber_release_params() -> Value {
 }
 
 fn option_control_widget<'a>(tokens: ThemeTokens, ctrl: &'a OptionControlSpec) -> Element<'a, StudioEvent> {
-    option_control_widget_with_tip(tokens, ctrl, tooltip::Position::Top)
+    option_control_widget_with_tip(tokens, ctrl, tooltip::Position::Top, true)
 }
 
 fn option_control_widget_with_tip<'a>(
     tokens: ThemeTokens,
     ctrl: &'a OptionControlSpec,
     tip_pos: tooltip::Position,
+    show_tooltips: bool,
 ) -> Element<'a, StudioEvent> {
     match ctrl {
         OptionControlSpec::Divider => vertical_divider(tokens, 16.0),
@@ -975,7 +1015,7 @@ fn option_control_widget_with_tip<'a>(
             if *enabled {
                 b = b.on_press(StudioEvent::RunCommand { command_id: command_id.clone(), params: params.clone() });
             }
-            with_tip_pos(tokens, b, tip, tip_pos)
+            with_tip_pos_enabled(tokens, b, tip, tip_pos, show_tooltips)
         }
         OptionControlSpec::Scrubber {
             label,
@@ -1017,7 +1057,7 @@ fn option_control_widget_with_tip<'a>(
                     params: scrubber_release_params(),
                 });
             }
-            with_tip_pos(tokens, scrub, tip, tip_pos)
+            with_tip_pos_enabled(tokens, scrub, tip, tip_pos, show_tooltips)
         }
         OptionControlSpec::Dropdown {
             selected, options, width, command_id, param_key, tooltip: tip, enabled, ..
@@ -1047,7 +1087,7 @@ fn option_control_widget_with_tip<'a>(
                 .padding([0, 7])
                 .align_y(Alignment::Center)
                 .style(move |_| tokens.panel_style());
-                return with_tip_pos(tokens, disabled_box, tip, tooltip::Position::Top);
+                return with_tip_pos_enabled(tokens, disabled_box, tip, tip_pos, show_tooltips);
             }
             let opts_owned = options.clone();
             let cmd = command_id.clone();
@@ -1061,7 +1101,43 @@ fn option_control_widget_with_tip<'a>(
             .padding([3, 7])
             .style(move |_, st| tokens.pick_list_style(st))
             .menu_style(move |_| tokens.pick_menu_style());
-            with_tip_pos(tokens, pl, tip, tooltip::Position::Top)
+            with_tip_pos_enabled(tokens, pl, tip, tip_pos, show_tooltips)
+        }
+        OptionControlSpec::PopoverTrigger { id, label, tooltip: tip, width, open, enabled, brush_tip } => {
+            let mut parts = row![].spacing(5).height(Length::Fill).align_y(Alignment::Center);
+            if let Some(preview) = brush_tip {
+                parts = parts.push(brush_tip_preview_widget(tokens, preview, 16.0));
+            }
+            let label_color = if *enabled { tokens.text } else { tokens.text_muted };
+            parts = parts
+                .push(
+                    container(
+                        text(label.clone())
+                            .size(tokens.raw.font_size_sm)
+                            .color(label_color)
+                            .wrapping(text::Wrapping::None),
+                    )
+                    .width(Length::Fill)
+                    .clip(true),
+                )
+                .push(vector_icon_widget(IconId::ChevronDown, 10.0, if *open { tokens.accent } else { label_color }));
+
+            let bg = if *open { tokens.raw.surface_selected } else { tokens.raw.surface_alt };
+            let border_color = if *open { tokens.accent } else { tokens.border };
+            let body: Element<'a, StudioEvent> = container(parts)
+                .width(Length::Fixed(*width))
+                .height(Length::Fixed(24.0))
+                .padding([0, 7])
+                .style(move |_| container::Style {
+                    background: Some(rgba(bg).into()),
+                    text_color: Some(tokens.text),
+                    border: Border { color: border_color, width: 1.0, radius: tokens.raw.radius_sm.into() },
+                    ..container::Style::default()
+                })
+                .into();
+            let trigger: Element<'a, StudioEvent> =
+                if *enabled { PopoverTriggerWidget::new(id.clone(), body).into() } else { body };
+            with_tip_pos_enabled(tokens, trigger, tip, tip_pos, show_tooltips)
         }
         OptionControlSpec::Stepper { label, value_text, dec_command, inc_command, enabled, .. } => {
             let dec = compact_icon_btn(
@@ -1148,12 +1224,12 @@ pub fn themed_tool_rail_with_tooltips<'a>(
     let m = StudioChromeMetrics::default();
     let width = if spec.two_columns { m.tool_rail_2col_width } else { m.tool_rail_1col_width };
 
-    let toggle_btn = tooltip(
+    let toggle_btn = with_tip_pos_enabled(
+        tokens,
         icon_button_enabled(tokens, IconId::ColumnsToggle, ButtonVariant::Ghost, true, StudioEvent::ToggleRailColumns),
-        container(text(spec.toggle_tooltip.clone()).size(tokens.raw.font_size_sm))
-            .padding(6)
-            .style(move |_| tokens.panel_style()),
+        &spec.toggle_tooltip,
         tooltip::Position::Right,
+        show_tooltips,
     );
 
     let mut tools_col = column![].spacing(4).align_x(Alignment::Center);
@@ -1180,41 +1256,34 @@ pub fn themed_tool_rail_with_tooltips<'a>(
         }
     }
 
-    let swatches = build_fg_bg_swatches(tokens, spec);
-    let qmask_btn = tooltip(
+    let swatches = build_fg_bg_swatches(tokens, spec, show_tooltips);
+    let qmask_btn = with_tip_pos_enabled(
+        tokens,
         button(center(vector_icon_widget(
             IconId::QuickMask,
             14.0,
-            if spec.quick_mask_active {
-                tokens.button_style(button::Status::Active, ButtonVariant::Primary, true).text_color
-            } else {
-                tokens.text_muted
-            },
+            if spec.quick_mask_active { tokens.accent } else { tokens.text_muted },
         )))
         .width(Length::Fixed(m.tool_button_size))
         .height(Length::Fixed(m.tool_button_size))
         .padding(0)
-        .style(move |_, st| {
-            let v = if spec.quick_mask_active { ButtonVariant::Primary } else { ButtonVariant::Ghost };
-            tokens.button_style(st, v, spec.quick_mask_active)
-        })
+        .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, spec.quick_mask_active))
         .on_press(StudioEvent::ToggleQuickMask),
-        container(text(spec.quick_mask_label.clone()).size(tokens.raw.font_size_sm))
-            .padding(m.tooltip_padding)
-            .style(move |_| tokens.panel_style()),
+        &spec.quick_mask_label,
         tooltip::Position::Right,
+        show_tooltips,
     );
-    let screen_btn = tooltip(
+    let screen_btn = with_tip_pos_enabled(
+        tokens,
         button(center(vector_icon_widget(IconId::ScreenMode, 14.0, tokens.text_muted)))
             .width(Length::Fixed(m.tool_button_size))
             .height(Length::Fixed(m.tool_button_size))
             .padding(0)
             .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
             .on_press(StudioEvent::CycleScreenMode),
-        container(text(spec.screen_mode_label.clone()).size(tokens.raw.font_size_sm))
-            .padding(m.tooltip_padding)
-            .style(move |_| tokens.panel_style()),
+        &spec.screen_mode_label,
         tooltip::Position::Right,
+        show_tooltips,
     );
 
     let footer = if spec.two_columns {
@@ -1223,14 +1292,18 @@ pub fn themed_tool_rail_with_tooltips<'a>(
         column![swatches, qmask_btn, screen_btn].spacing(4).align_x(Alignment::Center)
     };
 
-    tools_col = tools_col
-        .push(container(divider(tokens)).padding([4, 4]).width(Length::Fill))
-        .push(container(footer).padding([2, 1]).width(Length::Fill).align_x(Alignment::Center));
+    let pinned_footer = container(footer).padding([6, 2]).width(Length::Fill).align_x(Alignment::Center);
 
     let rail_col = column![
         center(toggle_btn).height(Length::Fixed(26.0)),
         divider(tokens),
-        scrollable(container(tools_col).padding([4, 3]).width(Length::Fill)).height(Length::Fill),
+        scrollable(container(tools_col).padding([4, 3]).width(Length::Fill))
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(3).margin(0).scroller_width(3),
+            ))
+            .height(Length::Fill),
+        divider(tokens),
+        pinned_footer,
     ]
     .spacing(0)
     .width(Length::Fixed(width))
@@ -1248,12 +1321,7 @@ fn tool_slot_button<'a>(
     size: f32,
     show_tooltips: bool,
 ) -> Element<'a, StudioEvent> {
-    let variant = if slot.active { ButtonVariant::Primary } else { ButtonVariant::Ghost };
-    let fg = if slot.active {
-        tokens.button_style(button::Status::Active, variant, true).text_color
-    } else {
-        tokens.text_muted
-    };
+    let fg = if slot.active { tokens.accent } else { tokens.text_muted };
     let id = slot.active_item.id.clone();
     let sub_mode = slot.active_item.sub_mode.clone();
     let tip = if slot.active_item.shortcut.is_empty() {
@@ -1284,24 +1352,19 @@ fn tool_slot_button<'a>(
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
         .padding(0)
-        .style(move |_, st| tokens.button_style(st, variant, slot.active))
+        .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, slot.active))
         .on_press(ev);
 
-    let tipped: Element<'a, StudioEvent> = if show_tooltips {
-        tooltip(
-            btn,
-            container(text(tip).size(tokens.raw.font_size_sm)).padding(6).style(move |_| tokens.panel_style()),
-            tooltip::Position::Right,
-        )
-        .into()
-    } else {
-        btn.into()
-    };
+    let tipped: Element<'a, StudioEvent> =
+        with_tip_pos_enabled(tokens, btn, &tip, tooltip::Position::Right, show_tooltips);
     if has_flyout { ToolSlotTrigger::new(id, tipped).into() } else { tipped }
 }
 
-fn build_fg_bg_swatches<'a>(tokens: ThemeTokens, spec: &'a ToolRailSpec) -> Element<'a, StudioEvent> {
-    let m = StudioChromeMetrics::default();
+fn build_fg_bg_swatches<'a>(
+    tokens: ThemeTokens,
+    spec: &'a ToolRailSpec,
+    show_tooltips: bool,
+) -> Element<'a, StudioEvent> {
     let fg_col = spec.fg_color;
     let bg_col = spec.bg_color;
     let border = tokens.border;
@@ -1318,36 +1381,30 @@ fn build_fg_bg_swatches<'a>(tokens: ThemeTokens, spec: &'a ToolRailSpec) -> Elem
     let stacked = stack![pin(bg_btn).x(10.0).y(9.0), pin(fg_btn).x(2.0).y(1.0)]
         .width(Length::Fixed(28.0))
         .height(Length::Fixed(26.0));
-    let well = tooltip(
-        stacked,
-        container(text(spec.swatches_tooltip.clone()).size(tokens.raw.font_size_sm))
-            .padding(m.tooltip_padding)
-            .style(move |_| tokens.panel_style()),
-        tooltip::Position::Right,
-    );
-    let swap = tooltip(
+    let well = with_tip_pos_enabled(tokens, stacked, &spec.swatches_tooltip, tooltip::Position::Right, show_tooltips);
+    let swap = with_tip_pos_enabled(
+        tokens,
         button(center(vector_icon_widget(IconId::Swap, 12.0, tokens.text_muted)))
             .width(Length::Fixed(14.0))
             .height(Length::Fixed(14.0))
             .padding(0)
             .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
             .on_press(StudioEvent::SwapColors),
-        container(text(spec.swap_colors_tooltip.clone()).size(tokens.raw.font_size_sm))
-            .padding(m.tooltip_padding)
-            .style(move |_| tokens.panel_style()),
+        &spec.swap_colors_tooltip,
         tooltip::Position::Right,
+        show_tooltips,
     );
-    let reset = tooltip(
+    let reset = with_tip_pos_enabled(
+        tokens,
         button(center(vector_icon_widget(IconId::ResetColors, 12.0, tokens.text_muted)))
             .width(Length::Fixed(14.0))
             .height(Length::Fixed(14.0))
             .padding(0)
             .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
             .on_press(StudioEvent::ResetColors),
-        container(text(spec.reset_colors_tooltip.clone()).size(tokens.raw.font_size_sm))
-            .padding(m.tooltip_padding)
-            .style(move |_| tokens.panel_style()),
+        &spec.reset_colors_tooltip,
         tooltip::Position::Right,
+        show_tooltips,
     );
     column![well, row![swap, reset].spacing(2)].spacing(3).align_x(Alignment::Center).into()
 }
@@ -1529,6 +1586,8 @@ fn tab_panel_body<'a>(
         color_panel_body(tokens, color)
     } else if let Some(swatches) = &tab.swatches_panel {
         swatches_panel_body(tokens, swatches)
+    } else if let Some(settings) = &tab.brush_settings_panel {
+        brush_settings_panel_body(tokens, settings)
     } else if let Some(brushes) = &tab.brushes_panel {
         brushes_panel_body(tokens, brushes)
     } else if let Some(history) = &tab.history_panel {
@@ -1689,6 +1748,7 @@ fn properties_controls_body<'a>(
             }
             OptionControlSpec::Scrubber { .. }
             | OptionControlSpec::Dropdown { .. }
+            | OptionControlSpec::PopoverTrigger { .. }
             | OptionControlSpec::IconAction { .. } => {
                 col = col.push(option_control_widget(tokens, ctrl));
             }
@@ -1750,13 +1810,17 @@ fn brush_preset_row<'a>(
         .style(flat_tab_style(tokens, sel))
         .on_press(StudioEvent::SelectBrushPreset(id));
     let tip_txt = format!("{} ({:.0}px · {:.0}% · {:.0}%)", p.name, p.size, p.hardness, p.spacing * 100.0);
-    let row_with_tip = with_tip(tokens, row_btn, &tip_txt);
+    let row_with_tip = if close_picker_on_pick {
+        row_btn.into()
+    } else {
+        with_tip_pos(tokens, row_btn, &tip_txt, tooltip::Position::Left)
+    };
 
     if p.builtin || close_picker_on_pick {
         row_with_tip
     } else {
         let del_id = p.id.clone();
-        let del_btn = with_tip(
+        let del_btn = with_tip_pos(
             tokens,
             icon_button_enabled(
                 tokens,
@@ -1766,6 +1830,7 @@ fn brush_preset_row<'a>(
                 StudioEvent::DeleteBrushPreset(del_id),
             ),
             &brushes.delete_tooltip,
+            tooltip::Position::Left,
         );
         row![row_with_tip, del_btn].spacing(2).align_y(Alignment::Center).into()
     }
@@ -1799,6 +1864,27 @@ fn brush_dyn_scrubber<'a>(
     .into()
 }
 
+const PICKER_HEADER_CHROME_H: f32 = 90.0;
+const PICKER_ROW_H: f32 = 34.0;
+const PICKER_VIEWPORT_INSET: f32 = 6.0;
+const PICKER_VIEWPORT_MARGIN_H: f32 = 16.0;
+const PICKER_MIN_POP_H: f32 = 160.0;
+const PICKER_MIN_LIST_H: f32 = 60.0;
+
+fn brush_picker_max_height(window_height: f32) -> f32 {
+    (window_height - PICKER_VIEWPORT_MARGIN_H).max(PICKER_MIN_POP_H)
+}
+
+fn brush_picker_list_height(max_pop_h: f32) -> f32 {
+    (max_pop_h - PICKER_HEADER_CHROME_H).max(PICKER_MIN_LIST_H)
+}
+
+fn brush_picker_origin(anchor: Point, card_size: Size, window_size: Size) -> Point {
+    let max_x = (window_size.width - card_size.width - PICKER_VIEWPORT_INSET).max(PICKER_VIEWPORT_INSET);
+    let max_y = (window_size.height - card_size.height - PICKER_VIEWPORT_INSET).max(PICKER_VIEWPORT_INSET);
+    Point::new(anchor.x.clamp(PICKER_VIEWPORT_INSET, max_x), anchor.y.clamp(PICKER_VIEWPORT_INSET, max_y))
+}
+
 /// Renders the canvas right-click Brush Preset Picker popover (`L5`, Pattern A/D).
 pub fn brush_picker_overlay<'a, Message: Clone + 'a>(
     tokens: ThemeTokens,
@@ -1809,12 +1895,10 @@ pub fn brush_picker_overlay<'a, Message: Clone + 'a>(
     map_event: fn(StudioEvent) -> Message,
 ) -> Element<'a, Message> {
     let pop_w = 248.0_f32.min((window_size.width - 12.0).max(160.0));
-    let header_chrome_h = 90.0_f32;
-    let natural_h = header_chrome_h + (brushes.presets.len().max(1) as f32) * 34.0;
-    let max_pop_h = (window_size.height - 16.0).clamp(160.0, 560.0);
+    let max_pop_h = brush_picker_max_height(window_size.height);
+    let natural_h = PICKER_HEADER_CHROME_H + (brushes.presets.len().max(1) as f32) * PICKER_ROW_H;
     let pop_h = natural_h.min(max_pop_h);
-    let pos_x = anchor.x.clamp(6.0, (window_size.width - pop_w - 6.0).max(6.0));
-    let pos_y = anchor.y.clamp(6.0, (window_size.height - pop_h - 6.0).max(6.0));
+    let origin = brush_picker_origin(anchor, Size::new(pop_w, pop_h), window_size);
     let d = &brushes.dynamics;
 
     let quick_row1 = row![
@@ -1874,7 +1958,7 @@ pub fn brush_picker_overlay<'a, Message: Clone + 'a>(
             .height(Length::Shrink),
     )
     .width(Length::Fill)
-    .max_height((max_pop_h - header_chrome_h).max(60.0));
+    .max_height(brush_picker_list_height(max_pop_h));
 
     let card = container(
         column![quick_row1, quick_row2, divider(tokens), list_scroll]
@@ -1884,7 +1968,7 @@ pub fn brush_picker_overlay<'a, Message: Clone + 'a>(
     )
     .width(Length::Fixed(pop_w))
     .height(Length::Shrink)
-    .max_height(max_pop_h)
+    .max_height(pop_h)
     .padding(8)
     .style(move |_| tokens.popup_style());
 
@@ -1892,7 +1976,7 @@ pub fn brush_picker_overlay<'a, Message: Clone + 'a>(
         .on_press(map_event(StudioEvent::CloseBrushPicker))
         .on_right_press(map_event(StudioEvent::CloseBrushPicker));
 
-    stack![base, dismiss, pin(opaque(card).map(map_event)).x(pos_x).y(pos_y)]
+    stack![base, dismiss, pin(opaque(card).map(map_event)).x(origin.x).y(origin.y)]
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -1937,175 +2021,6 @@ fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) ->
     .spacing(2)
     .align_y(Alignment::Center);
 
-    let tip_opts = d.tip_options.clone();
-    let tip_labels: Vec<String> = tip_opts.iter().map(|(_, l)| l.clone()).collect();
-    let cur_tip = tip_opts
-        .iter()
-        .find(|(k, _)| k == &d.tip_shape)
-        .map(|(_, l)| l.clone())
-        .or_else(|| tip_labels.first().cloned());
-    let tip_pick = pick_list(tip_labels, cur_tip, move |chosen| {
-        let key = tip_opts.iter().find(|(_, l)| l == &chosen).map_or_else(|| "round".to_string(), |(k, _)| k.clone());
-        StudioEvent::RunCommand { command_id: "painter.brush.set".to_string(), params: json!({ "tip_shape": key }) }
-    })
-    .width(Length::Fill)
-    .text_size(11.5)
-    .padding([3, 7])
-    .style(move |_, st| tokens.pick_list_style(st))
-    .menu_style(move |_| tokens.pick_menu_style());
-
-    let catch_up_on = d.catch_up;
-    let catch_btn = button(
-        container(text(d.catch_up_label.clone()).size(11.0).wrapping(text::Wrapping::None))
-            .height(Length::Fill)
-            .align_y(iced::alignment::Vertical::Center),
-    )
-    .height(Length::Fixed(24.0))
-    .padding([0, 7])
-    .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, catch_up_on))
-    .on_press(StudioEvent::RunCommand {
-        command_id: "painter.brush.set".to_string(),
-        params: json!({ "catch_up": !catch_up_on }),
-    });
-
-    let follow_on = d.follow_direction;
-    let follow_btn = button(
-        container(text(d.follow_dir_label.clone()).size(11.0).wrapping(text::Wrapping::None))
-            .height(Length::Fill)
-            .align_y(iced::alignment::Vertical::Center),
-    )
-    .height(Length::Fixed(24.0))
-    .padding([0, 7])
-    .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, follow_on))
-    .on_press(StudioEvent::RunCommand {
-        command_id: "painter.brush.set".to_string(),
-        params: json!({ "follow_direction": !follow_on }),
-    });
-
-    let dynamics_box = column![
-        row![text(d.tip_label.clone()).size(11.0).color(tokens.text_muted).wrapping(text::Wrapping::None), tip_pick,]
-            .spacing(6)
-            .align_y(Alignment::Center),
-        row![follow_btn, catch_btn].spacing(4).align_y(Alignment::Center),
-        row![
-            brush_dyn_scrubber(
-                tokens,
-                &d.spacing_label,
-                format!("{:.0}%", d.spacing_pct),
-                d.spacing_pct,
-                (1.0, 200.0, 1.0),
-                0.0,
-                ("spacing", 100.0),
-            ),
-            brush_dyn_scrubber(
-                tokens,
-                &d.scatter_label,
-                format!("{:.0}%", d.scatter),
-                d.scatter,
-                (0.0, 100.0, 1.0),
-                0.0,
-                ("scatter", 1.0),
-            ),
-        ]
-        .spacing(4),
-        row![
-            brush_dyn_scrubber(
-                tokens,
-                &d.scatter_count_label,
-                format!("{}", d.scatter_count.max(1)),
-                f32::from(d.scatter_count.max(1)),
-                (1.0, 16.0, 1.0),
-                0.0,
-                ("scatter_count", 1.0),
-            ),
-            brush_dyn_scrubber(
-                tokens,
-                &d.angle_label,
-                format!("{:.0}°", d.angle_deg),
-                d.angle_deg,
-                (-180.0, 180.0, 1.0),
-                0.0,
-                ("angle_deg", 1.0),
-            ),
-        ]
-        .spacing(4),
-        row![
-            brush_dyn_scrubber(
-                tokens,
-                &d.roundness_label,
-                format!("{:.0}%", d.roundness_pct),
-                d.roundness_pct,
-                (10.0, 100.0, 1.0),
-                0.0,
-                ("roundness", 100.0),
-            ),
-            brush_dyn_scrubber(
-                tokens,
-                &d.roundness_jitter_label,
-                format!("{:.0}%", d.roundness_jitter),
-                d.roundness_jitter,
-                (0.0, 100.0, 1.0),
-                0.0,
-                ("roundness_jitter", 1.0),
-            ),
-        ]
-        .spacing(4),
-        row![
-            brush_dyn_scrubber(
-                tokens,
-                &d.size_jitter_label,
-                format!("{:.0}%", d.size_jitter),
-                d.size_jitter,
-                (0.0, 100.0, 1.0),
-                0.0,
-                ("size_jitter", 1.0),
-            ),
-            brush_dyn_scrubber(
-                tokens,
-                &d.opacity_jitter_label,
-                format!("{:.0}%", d.opacity_jitter),
-                d.opacity_jitter,
-                (0.0, 100.0, 1.0),
-                0.0,
-                ("opacity_jitter", 1.0),
-            ),
-        ]
-        .spacing(4),
-        row![
-            brush_dyn_scrubber(
-                tokens,
-                &d.angle_jitter_label,
-                format!("{:.0}%", d.angle_jitter),
-                d.angle_jitter,
-                (0.0, 100.0, 1.0),
-                0.0,
-                ("angle_jitter", 1.0),
-            ),
-            brush_dyn_scrubber(
-                tokens,
-                &d.hue_jitter_label,
-                format!("{:.0}%", d.hue_jitter),
-                d.hue_jitter,
-                (0.0, 100.0, 1.0),
-                0.0,
-                ("hue_jitter", 1.0),
-            ),
-        ]
-        .spacing(4),
-        row![brush_dyn_scrubber(
-            tokens,
-            &d.fg_bg_jitter_label,
-            format!("{:.0}%", d.fg_bg_jitter),
-            d.fg_bg_jitter,
-            (0.0, 100.0, 1.0),
-            0.0,
-            ("fg_bg_jitter", 1.0),
-        ),]
-        .spacing(4),
-    ]
-    .spacing(4)
-    .width(Length::Fill);
-
     let mut list = column![].spacing(2).width(Length::Fill);
     let has_custom = brushes.presets.iter().any(|p| !p.builtin);
     if !d.builtin_label.is_empty() {
@@ -2124,7 +2039,7 @@ fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) ->
         }
     }
 
-    let body = column![header, divider(tokens), dynamics_box, divider(tokens), scrollable(list).height(Length::Fill)]
+    let body = column![header, divider(tokens), scrollable(list).height(Length::Fill)]
         .spacing(6)
         .padding(tokens.raw.panel_padding())
         .width(Length::Fill)
@@ -2164,18 +2079,28 @@ fn with_tip_pos<'a>(
     tip: &str,
     pos: tooltip::Position,
 ) -> Element<'a, StudioEvent> {
-    if tip.trim().is_empty() {
+    with_tip_pos_enabled(tokens, inner, tip, pos, true)
+}
+
+fn with_tip_pos_enabled<'a>(
+    tokens: ThemeTokens,
+    inner: impl Into<Element<'a, StudioEvent>>,
+    tip: &str,
+    pos: tooltip::Position,
+    enabled: bool,
+) -> Element<'a, StudioEvent> {
+    if !enabled || tip.trim().is_empty() {
         return inner.into();
     }
     let m = StudioChromeMetrics::default();
-    tooltip(
+    crate::overlay_safe_tooltip(
         inner,
         container(text(tip.to_string()).size(tokens.raw.font_size_sm).color(tokens.text))
             .padding(m.tooltip_padding)
             .style(move |_| tokens.panel_style()),
         pos,
+        4.0,
     )
-    .into()
 }
 
 struct HomeCta<'a> {
@@ -2418,11 +2343,15 @@ fn vertical_divider_full<'a, Message: 'a>(tokens: ThemeTokens) -> Element<'a, Me
 
 #[cfg(test)]
 mod tests {
+    use photon_cz_engine_ui::IconId;
     use photon_cz_engine_ui::UiThemeMode;
-    use photon_cz_ui_kit::OptionControlSpec;
+    use photon_cz_ui_kit::{BrushTipPreviewSpec, OptionControlSpec, OptionsBarSpec};
     use serde_json::json;
 
-    use super::{option_control_widget, scrubber_change_params, scrubber_release_params};
+    use super::{
+        brush_picker_list_height, brush_picker_max_height, brush_picker_origin, option_control_widget,
+        scrubber_change_params, scrubber_release_params, themed_options_bar,
+    };
     use crate::theme::ThemeTokens;
 
     #[test]
@@ -2448,5 +2377,65 @@ mod tests {
             preview_on_drag: true,
         };
         let _widget = option_control_widget(tokens, &spec);
+    }
+
+    #[test]
+    fn brush_picker_height_tracks_viewport_without_artificial_cap() {
+        let desktop = brush_picker_max_height(1080.0);
+        assert_eq!(desktop, 1064.0);
+        assert!(desktop > 560.0);
+        assert_eq!(brush_picker_list_height(desktop), 974.0);
+
+        let compact = brush_picker_max_height(420.0);
+        assert_eq!(compact, 404.0);
+        assert!(compact <= 420.0);
+        assert_eq!(brush_picker_list_height(compact), 314.0);
+
+        assert_eq!(brush_picker_max_height(120.0), 160.0);
+        assert_eq!(brush_picker_list_height(100.0), 60.0);
+    }
+
+    #[test]
+    fn brush_picker_origin_uses_clamped_card_height() {
+        let window = iced::Size::new(640.0, 420.0);
+        let origin = brush_picker_origin(iced::Point::new(400.0, 380.0), iced::Size::new(248.0, 404.0), window);
+        assert_eq!(origin, iced::Point::new(386.0, 10.0));
+        assert!(origin.y + 404.0 <= window.height - 6.0);
+    }
+
+    #[test]
+    fn popover_trigger_renders_with_tip_preview_and_open_state() {
+        let tokens = ThemeTokens::from_mode(UiThemeMode::Dark);
+        let trigger = OptionControlSpec::PopoverTrigger {
+            id: "brush.preset".to_string(),
+            label: "Hard Round".to_string(),
+            tooltip: "painter.brush.presetTip".to_string(),
+            width: 150.0,
+            open: true,
+            enabled: true,
+            brush_tip: Some(BrushTipPreviewSpec {
+                tip_shape: "round".to_string(),
+                hardness: 0.8,
+                roundness: 1.0,
+                angle_deg: 0.0,
+                size_px: 24.0,
+                is_eraser: false,
+            }),
+        };
+        let spec = OptionsBarSpec {
+            home_tooltip: "painter.home".to_string(),
+            active_tool_icon: IconId::Brush,
+            active_tool_label: "Brush".to_string(),
+            controls: vec![trigger.clone()],
+            show_commit_cancel: false,
+            commit_label: String::new(),
+            cancel_label: String::new(),
+        };
+        let _open = themed_options_bar(tokens, &spec);
+
+        let OptionControlSpec::PopoverTrigger { enabled, open, .. } = &trigger else {
+            return;
+        };
+        assert!(*enabled && *open);
     }
 }

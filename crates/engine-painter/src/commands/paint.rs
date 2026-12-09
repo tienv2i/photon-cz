@@ -122,7 +122,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.brush.set",
             "Set Brush Options",
-            "Update brush size, hardness, opacity, flow, spacing, smoothing, dynamics, or FG color",
+            "Update brush size, hardness, opacity, flow, spacing, smoothing, dynamics, taper, or FG color",
             json!({
                 "type": "object",
                 "properties": {
@@ -149,7 +149,11 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "roundness_jitter": { "type": "number" },
                     "follow_direction": { "type": "boolean" },
                     "hue_jitter": { "type": "number" },
-                    "fg_bg_jitter": { "type": "number" }
+                    "fg_bg_jitter": { "type": "number" },
+                    "taper_start": { "type": "number", "minimum": 0.0, "maximum": 200.0 },
+                    "taper_end": { "type": "number", "minimum": 0.0, "maximum": 200.0 },
+                    "taper_tip_size": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "taper_opacity": { "type": "boolean" }
                 }
             }),
             always_enabled,

@@ -46,12 +46,12 @@ pub fn action_button<'a>(
     }
     let elem: Element<'a, KitEvent> = btn.into();
     if let Some(tip_text) = model.tooltip {
-        tooltip(
+        crate::overlay_safe_tooltip(
             elem,
             container(text(tip_text).size(tokens.raw.font_size_sm)).padding(6).style(move |_| tokens.panel_style()),
             tooltip::Position::Bottom,
+            4.0,
         )
-        .into()
     } else {
         elem
     }

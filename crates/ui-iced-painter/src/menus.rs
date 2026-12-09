@@ -9,6 +9,8 @@ use serde_json::json;
 #[derive(Clone, Debug, Default)]
 pub struct MenuEnableFlags {
     pub has_doc: bool,
+    pub active_tool: PainterTool,
+    pub canvas_control_scheme: photon_cz_engine::CanvasControlScheme,
     pub can_distribute: bool,
     pub move_auto_select: bool,
     pub move_group_target: bool,
@@ -1056,29 +1058,38 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         id: "select.tools".to_string(),
                         label: tr("painter.select.tools"),
                         enabled: true,
-                        children: [
-                            ("marquee_rect", "rect", "painter.tool.marquee", "M"),
-                            ("marquee_rect", "ellipse", "painter.tool.marquee_ellipse", "Shift+M"),
-                            ("lasso", "freehand", "painter.tool.lasso", "L"),
-                            ("lasso", "polygonal", "painter.tool.lasso_poly", "Shift+L"),
-                            ("lasso", "magnetic", "painter.tool.lasso_magnetic", "Shift+L"),
-                            ("quick_select", "quick_select", "painter.tool.quick_select", "W"),
-                            ("quick_select", "magic_wand", "painter.tool.magic_wand", "Shift+W"),
-                            ("quick_select", "object_selection", "painter.tool.object_selection", "Shift+W"),
-                            ("selection_brush", "", "painter.tool.selection_brush", ""),
-                        ]
-                        .into_iter()
-                        .map(|(tool, sub, key, shortcut)| {
-                            act(
-                                key,
-                                key,
-                                shortcut,
-                                "painter.tool.select",
-                                json!({ "tool": tool, "sub_mode": sub }),
-                                true,
-                            )
-                        })
-                        .collect(),
+                        children: {
+                            let marquee_key = if flags.canvas_control_scheme.m_key_mirrors_canvas() { "" } else { "M" };
+                            let marquee_cycle =
+                                if flags.canvas_control_scheme == photon_cz_engine::CanvasControlScheme::Hybrid {
+                                    ""
+                                } else {
+                                    "Shift+M"
+                                };
+                            [
+                                ("marquee_rect", "rect", "painter.tool.marquee", marquee_key),
+                                ("marquee_rect", "ellipse", "painter.tool.marquee_ellipse", marquee_cycle),
+                                ("lasso", "freehand", "painter.tool.lasso", "L"),
+                                ("lasso", "polygonal", "painter.tool.lasso_poly", "Shift+L"),
+                                ("lasso", "magnetic", "painter.tool.lasso_magnetic", "Shift+L"),
+                                ("quick_select", "quick_select", "painter.tool.quick_select", "W"),
+                                ("quick_select", "magic_wand", "painter.tool.magic_wand", "Shift+W"),
+                                ("quick_select", "object_selection", "painter.tool.object_selection", "Shift+W"),
+                                ("selection_brush", "", "painter.tool.selection_brush", ""),
+                            ]
+                            .into_iter()
+                            .map(|(tool, sub, key, shortcut)| {
+                                act(
+                                    key,
+                                    key,
+                                    shortcut,
+                                    "painter.tool.select",
+                                    json!({ "tool": tool, "sub_mode": sub }),
+                                    true,
+                                )
+                            })
+                            .collect()
+                        },
                     },
                     act(
                         "select.float.drop",
@@ -1626,6 +1637,14 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         true,
                     ),
                     act(
+                        "window.brush_settings",
+                        "painter.menu.window.brush_settings",
+                        "",
+                        "painter.view.toggleSidebarFlyout",
+                        json!({ "id": "brush_settings" }),
+                        true,
+                    ),
+                    act(
                         "window.history",
                         "painter.menu.window.history",
                         "",
@@ -1649,13 +1668,21 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         children: PainterTool::ALL
                             .iter()
                             .map(|t| {
-                                MenuBarModel::action(
+                                let shortcut = if *t == PainterTool::MarqueeRect
+                                    && flags.canvas_control_scheme.m_key_mirrors_canvas()
+                                {
+                                    ""
+                                } else {
+                                    t.shortcut()
+                                };
+                                MenuBarModel::check(
                                     format!("window.tool.{}", t.id()),
                                     tr(t.label_key()),
-                                    t.shortcut(),
+                                    shortcut,
                                     "painter.tool.select",
                                     json!({ "tool": t.id() }),
                                     true,
+                                    flags.active_tool == *t,
                                 )
                             })
                             .collect(),

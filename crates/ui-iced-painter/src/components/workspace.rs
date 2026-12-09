@@ -9,9 +9,9 @@ use photon_cz_system_dialog::SystemDialogResult;
 use photon_cz_ui_iced_kit::{
     DebugScreenshotOutcome, ImageStage, InteractiveImageStage, KitEvent, LayerThumbMap, NewDocDraftInputs,
     StageAnchorMarker, StageLayerQuad, StageOverlay, StagePointerEvent, StageTransformQuad, StudioEvent, ThemeTokens,
-    TileQuad, color_picker::color_picker_dialog_card, inline_text_editor_card, kit::dialog_model_overlay,
-    kit::dialog_model_panel, kit::divider, kit::modal_overlay, new_document_dialog_overlay, studio,
-    tool_flyout_overlay,
+    TileQuad, brush_popover_content, brush_popover_list_height, color_picker::color_picker_dialog_card,
+    inline_text_editor_card, kit::dialog_model_overlay, kit::dialog_model_panel, kit::divider, kit::modal_overlay,
+    new_document_dialog_overlay, studio, tool_flyout_overlay, toolbar_popover_max_height, toolbar_popover_overlay,
 };
 
 use crate::snapshot::{ActiveDocSummary, PainterSnapshot};
@@ -86,11 +86,18 @@ pub fn view<'a>(
         PainterMsg::Studio,
         PainterMsg::WindowChrome,
     );
-    let options_bar = studio::themed_options_bar(tokens, &snap.options_bar).map(PainterMsg::Studio);
-    let show_rail_tips = snap.open_tool_flyout_id.is_none() && snap.open_menu_id.is_none();
+    let show_chrome_tips = snap.open_menu_id.is_none()
+        && snap.open_tool_flyout_id.is_none()
+        && snap.tab_context_menu.is_none()
+        && snap.layer_context_menu.is_none()
+        && snap.brush_picker_anchor.is_none()
+        && snap.active_toolbar_popover.is_none();
+    let options_bar =
+        studio::themed_options_bar_with_tooltips(tokens, &snap.options_bar, show_chrome_tips).map(PainterMsg::Studio);
     let tool_rail =
-        studio::themed_tool_rail_with_tooltips(tokens, &snap.tool_rail, show_rail_tips).map(PainterMsg::Studio);
-    let tab_bar = studio::themed_document_tab_bar(tokens, &snap.doc_tabs).map(PainterMsg::Studio);
+        studio::themed_tool_rail_with_tooltips(tokens, &snap.tool_rail, show_chrome_tips).map(PainterMsg::Studio);
+    let tab_bar =
+        studio::themed_document_tab_bar_with_tooltips(tokens, &snap.doc_tabs, show_chrome_tips).map(PainterMsg::Studio);
     let right_dock = studio::themed_right_sidebar_with_panel_thumbs(
         tokens,
         &snap.right_sidebar,
@@ -170,6 +177,32 @@ pub fn view<'a>(
         )
     } else {
         base_with_tab_menu
+    };
+
+    let base: Element<'a, PainterMsg> = if let Some((popover_id, anchor, anchor_h)) =
+        snap.active_toolbar_popover.as_ref()
+        && popover_id == "brush.preset"
+    {
+        let max_popover_h = toolbar_popover_max_height(anchor.y, *anchor_h, window_size.height);
+        toolbar_popover_overlay(
+            tokens,
+            base,
+            *anchor,
+            *anchor_h,
+            296.0,
+            max_popover_h,
+            brush_popover_content(
+                tokens,
+                &snap.brushes_spec,
+                &snap.brush_popover_spec,
+                brush_popover_list_height(max_popover_h),
+            )
+            .map(PainterMsg::Studio),
+            window_size,
+            PainterMsg::Studio(StudioEvent::CloseToolbarPopover),
+        )
+    } else {
+        base
     };
 
     if let Some(dialog_spec) = snap.new_doc_dialog.as_ref() {

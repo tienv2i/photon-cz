@@ -5,7 +5,7 @@ use photon_cz_engine::{
     ActiveTransformSession, GradientKind, GradientPreset, IconId, LassoMode, MarqueeMode, PainterState, PainterTool,
     PathOp, ShapeKind, SymmetryMode, TextAlign, TransformAnchor, TransformMode, TransformParams, WarpStyle,
 };
-use photon_cz_ui_kit::{OptionControlSpec, OptionsBarSpec};
+use photon_cz_ui_kit::{BRUSH_SETTINGS_FLYOUT_ID, BrushTipPreviewSpec, OptionControlSpec, OptionsBarSpec};
 use serde_json::json;
 
 use crate::snapshot::ActiveDocSummary;
@@ -42,21 +42,9 @@ pub(crate) fn build_options_bar(
         PainterTool::QuickSelect if ws.wand_mode != photon_cz_engine::WandToolMode::ObjectSelection => {
             build_quick_select_options(ws, doc, tr)
         }
-        PainterTool::Zoom | PainterTool::Hand => build_zoom_options(doc, &zoom_label, has_doc, tr),
-        PainterTool::RotateView => {
-            let deg = doc.map_or(0.0, |d| d.view_rotation_deg);
-            vec![
-                OptionControlSpec::Label { text: format!("{deg:.1}°") },
-                OptionControlSpec::Action {
-                    id: "view.rotate_reset".to_string(),
-                    label: "0°".to_string(),
-                    command_id: "painter.view.rotate.reset".to_string(),
-                    params: json!({}),
-                    active: deg.abs() < 0.05,
-                    enabled: has_doc,
-                },
-            ]
-        }
+        PainterTool::Zoom => build_zoom_options(doc, &zoom_label, has_doc, tr),
+        PainterTool::Hand => build_hand_options(doc, has_doc, tr),
+        PainterTool::RotateView => build_rotate_view_options(doc, has_doc, tr),
         PainterTool::FillBucket => vec![brush_scrubber(
             "fill.opacity",
             tr("painter.options.opacity"),
@@ -422,6 +410,120 @@ fn build_zoom_options(
     ]
 }
 
+fn build_hand_options(
+    doc: Option<&ActiveDocSummary>,
+    has_doc: bool,
+    tr: &dyn Fn(&str) -> String,
+) -> Vec<OptionControlSpec> {
+    vec![
+        OptionControlSpec::Action {
+            id: "hand.fit".to_string(),
+            label: tr("painter.menu.view.fit"),
+            command_id: "painter.view.zoomReset".to_string(),
+            params: json!({ "fit": true }),
+            active: doc.is_some_and(|d| d.zoom_override.is_none()),
+            enabled: has_doc,
+        },
+        OptionControlSpec::Action {
+            id: "hand.100".to_string(),
+            label: "100%".to_string(),
+            command_id: "painter.view.zoomReset".to_string(),
+            params: json!({ "fit": false }),
+            active: doc.is_some_and(|d| d.zoom_override.is_some_and(|z| (z - 1.0).abs() < 0.01)),
+            enabled: has_doc,
+        },
+    ]
+}
+
+fn build_rotate_view_options(
+    doc: Option<&ActiveDocSummary>,
+    has_doc: bool,
+    tr: &dyn Fn(&str) -> String,
+) -> Vec<OptionControlSpec> {
+    let deg = doc.map_or(0.0, |d| d.view_rotation_deg);
+    let mirrored = doc.is_some_and(|d| d.view_mirror_h);
+    vec![
+        sized_scrubber(
+            "view.rotate_angle",
+            tr("painter.view.rotate_angle"),
+            format!("{deg:.0}°"),
+            (deg, -180.0, 180.0, 1.0),
+            92.0,
+            ("painter.view.rotate", "angle_deg"),
+            has_doc,
+        ),
+        OptionControlSpec::IconAction {
+            id: "view.rotate_ccw".to_string(),
+            icon: IconId::RotateLeft,
+            tooltip: tr("painter.menu.view.rotate_left"),
+            command_id: "painter.view.rotate".to_string(),
+            params: json!({ "delta_deg": -15.0, "respect_mirror": true }),
+            active: false,
+            enabled: has_doc,
+        },
+        OptionControlSpec::IconAction {
+            id: "view.rotate_cw".to_string(),
+            icon: IconId::RotateRight,
+            tooltip: tr("painter.menu.view.rotate_right"),
+            command_id: "painter.view.rotate".to_string(),
+            params: json!({ "delta_deg": 15.0, "respect_mirror": true }),
+            active: false,
+            enabled: has_doc,
+        },
+        OptionControlSpec::IconAction {
+            id: "view.rotate_reset".to_string(),
+            icon: IconId::RotateReset,
+            tooltip: tr("painter.menu.view.rotate_reset"),
+            command_id: "painter.view.rotate.reset".to_string(),
+            params: json!({}),
+            active: deg.abs() < 0.05,
+            enabled: has_doc,
+        },
+        OptionControlSpec::Divider,
+        OptionControlSpec::IconAction {
+            id: "view.mirror_h".to_string(),
+            icon: IconId::MirrorHorizontal,
+            tooltip: tr("painter.menu.view.mirror_h"),
+            command_id: "painter.view.toggleMirror".to_string(),
+            params: json!({}),
+            active: mirrored,
+            enabled: has_doc,
+        },
+    ]
+}
+
+fn scrubber_width(label: &str, value_text: &str, min_width: f32) -> f32 {
+    let computed = (24.0 + (label.chars().count() + value_text.chars().count().max(5)) as f32 * 6.8).ceil();
+    computed.max(min_width)
+}
+
+fn sized_scrubber(
+    id: &str,
+    label: String,
+    value_text: String,
+    (value, min, max, step): (f32, f32, f32, f32),
+    min_width: f32,
+    (command_id, param_key): (&str, &str),
+    enabled: bool,
+) -> OptionControlSpec {
+    let width = scrubber_width(&label, &value_text, min_width);
+    OptionControlSpec::Scrubber {
+        id: id.to_string(),
+        tooltip: label.clone(),
+        label,
+        value_text,
+        value,
+        min,
+        max,
+        step,
+        width,
+        command_id: command_id.to_string(),
+        param_key: param_key.to_string(),
+        preview_on_drag: false,
+        enabled,
+    }
+}
+
 fn brush_scrubber(
     id: &str,
     label: String,
@@ -431,21 +533,15 @@ fn brush_scrubber(
     width: f32,
     param_key: &str,
 ) -> OptionControlSpec {
-    OptionControlSpec::Scrubber {
-        id: id.to_string(),
-        tooltip: label.clone(),
+    sized_scrubber(
+        id,
         label,
         value_text,
-        value,
-        min: range.0,
-        max: range.1,
-        step: range.2,
+        (value, range.0, range.1, range.2),
         width,
-        command_id: "painter.brush.set".to_string(),
-        param_key: param_key.to_string(),
-        preview_on_drag: false,
-        enabled: true,
-    }
+        ("painter.brush.set", param_key),
+        true,
+    )
 }
 
 fn build_brush_options(
@@ -456,31 +552,41 @@ fn build_brush_options(
 ) -> Vec<OptionControlSpec> {
     let has_doc = doc.is_some();
     let sym = doc.map_or(SymmetryMode::Off, |d| d.symmetry_mode);
-    let preset_opts: Vec<(String, String)> = ws.brush_presets.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
     let active_preset = ws
         .active_brush_preset_id
         .clone()
         .unwrap_or_else(|| ws.brush_presets.first().map_or_else(String::new, |p| p.id.clone()));
+    let active_preset_name = ws
+        .brush_presets
+        .iter()
+        .find(|p| p.id == active_preset)
+        .map_or_else(|| active_preset.clone(), |p| p.name.clone());
 
     let is_eraser = ws.active_tool == PainterTool::Eraser;
     let mut controls = vec![
-        OptionControlSpec::Dropdown {
+        OptionControlSpec::PopoverTrigger {
             id: "brush.preset".to_string(),
-            selected: active_preset,
-            options: preset_opts,
-            width: 122.0,
-            command_id: "painter.brushes.select".to_string(),
-            param_key: "id".to_string(),
-            tooltip: tr("painter.panel.brushes"),
+            label: active_preset_name,
+            tooltip: tr("painter.brush.popover.picker_tooltip"),
+            width: 146.0,
+            open: false,
             enabled: true,
+            brush_tip: Some(BrushTipPreviewSpec {
+                tip_shape: ws.brush_tip_shape.id().to_string(),
+                hardness: (ws.brush_hardness / 100.0).clamp(0.0, 1.0),
+                roundness: ws.brush_roundness,
+                angle_deg: ws.brush_angle_deg,
+                size_px: ws.brush_size,
+                is_eraser,
+            }),
         },
         OptionControlSpec::IconAction {
             id: "brush.settings".to_string(),
             icon: IconId::Settings,
-            tooltip: tr("painter.panel.brushes"),
+            tooltip: tr("painter.panel.brush_settings"),
             command_id: "painter.view.toggleSidebarFlyout".to_string(),
-            params: json!({ "id": "brushes" }),
-            active: right_flyout == Some("brushes"),
+            params: json!({ "id": BRUSH_SETTINGS_FLYOUT_ID }),
+            active: right_flyout == Some(BRUSH_SETTINGS_FLYOUT_ID),
             enabled: true,
         },
         OptionControlSpec::IconAction {
@@ -888,18 +994,15 @@ fn build_quick_select_options(
     let has_doc = doc.is_some();
     let has_sel = doc.is_some_and(|d| d.has_selection);
     vec![
-        OptionControlSpec::Slider {
-            id: "qsel.tolerance".to_string(),
-            label: tr("painter.select.tolerance"),
-            value_text: ws.quick_select_tolerance.to_string(),
-            value: f32::from(ws.quick_select_tolerance),
-            min: 0.0,
-            max: 255.0,
-            step: 1.0,
-            command_id: "painter.select.options.set".to_string(),
-            param_key: "tolerance".to_string(),
-            enabled: true,
-        },
+        sized_scrubber(
+            "qsel.tolerance",
+            tr("painter.select.tolerance"),
+            ws.quick_select_tolerance.to_string(),
+            (f32::from(ws.quick_select_tolerance), 0.0, 255.0, 1.0),
+            96.0,
+            ("painter.select.options.set", "tolerance"),
+            true,
+        ),
         OptionControlSpec::Toggle {
             id: "qsel.contiguous".to_string(),
             label: tr("painter.select.contiguous"),
@@ -942,28 +1045,31 @@ fn build_clone_stamp_options(
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<OptionControlSpec> {
     vec![
-        brush_slider(
+        brush_scrubber(
             "clone.size",
             tr("painter.options.size"),
             format!("{:.0} px", ws.brush_size),
             ws.brush_size,
             (1.0, 200.0, 1.0),
+            92.0,
             "size",
         ),
-        brush_slider(
+        brush_scrubber(
             "clone.hardness",
             tr("painter.options.hardness"),
             format!("{:.0}%", ws.brush_hardness),
             ws.brush_hardness,
             (0.0, 100.0, 1.0),
+            92.0,
             "hardness",
         ),
-        brush_slider(
+        brush_scrubber(
             "clone.opacity",
             tr("painter.options.opacity"),
             format!("{:.0}%", ws.brush_opacity),
             ws.brush_opacity,
             (1.0, 100.0, 1.0),
+            96.0,
             "opacity",
         ),
         OptionControlSpec::Divider,
@@ -991,49 +1097,53 @@ fn build_spot_healing_options(
     retouch: &RetouchState,
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<OptionControlSpec> {
-    let modes = [
+    let mode_opts = [
         (HealMode::ContentAware, "painter.retouch.heal.content_aware"),
         (HealMode::ProximityMatch, "painter.retouch.heal.proximity_match"),
         (HealMode::CreateTexture, "painter.retouch.heal.create_texture"),
-    ];
-    let mut controls = vec![
-        brush_slider(
+    ]
+    .into_iter()
+    .map(|(mode, key)| (mode.id().to_string(), tr(key)))
+    .collect();
+    vec![
+        brush_scrubber(
             "heal.size",
             tr("painter.options.size"),
             format!("{:.0} px", ws.brush_size),
             ws.brush_size,
             (1.0, 200.0, 1.0),
+            92.0,
             "size",
         ),
-        brush_slider(
+        brush_scrubber(
             "heal.hardness",
             tr("painter.options.hardness"),
             format!("{:.0}%", ws.brush_hardness),
             ws.brush_hardness,
             (0.0, 100.0, 1.0),
+            92.0,
             "hardness",
         ),
         OptionControlSpec::Divider,
-    ];
-    for (mode, key) in modes {
-        controls.push(OptionControlSpec::Action {
-            id: format!("heal.mode.{}", mode.id()),
-            label: tr(key),
+        OptionControlSpec::Dropdown {
+            id: "heal.mode".to_string(),
+            selected: retouch.heal_mode.id().to_string(),
+            options: mode_opts,
+            width: 148.0,
             command_id: "painter.retouch.options.set".to_string(),
-            params: json!({ "heal_mode": mode.id() }),
-            active: retouch.heal_mode == mode,
+            param_key: "heal_mode".to_string(),
+            tooltip: tr("painter.retouch.heal_mode"),
             enabled: true,
-        });
-    }
-    controls.push(OptionControlSpec::Toggle {
-        id: "heal.sample_all".to_string(),
-        label: tr("painter.retouch.sample_all"),
-        command_id: "painter.retouch.options.set".to_string(),
-        params: json!({ "heal_sample_all": !retouch.heal_sample_all }),
-        checked: retouch.heal_sample_all,
-        enabled: true,
-    });
-    controls
+        },
+        OptionControlSpec::Toggle {
+            id: "heal.sample_all".to_string(),
+            label: tr("painter.retouch.sample_all"),
+            command_id: "painter.retouch.options.set".to_string(),
+            params: json!({ "heal_sample_all": !retouch.heal_sample_all }),
+            checked: retouch.heal_sample_all,
+            enabled: true,
+        },
+    ]
 }
 
 fn build_blur_options(
@@ -1042,51 +1152,52 @@ fn build_blur_options(
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<OptionControlSpec> {
     let modes = [
-        (BlurBrushMode::Blur, "painter.retouch.blur.blur"),
-        (BlurBrushMode::Sharpen, "painter.retouch.blur.sharpen"),
-        (BlurBrushMode::Smudge, "painter.retouch.blur.smudge"),
+        (BlurBrushMode::Blur, IconId::Blur, "painter.retouch.blur.blur"),
+        (BlurBrushMode::Sharpen, IconId::Sharpen, "painter.retouch.blur.sharpen"),
+        (BlurBrushMode::Smudge, IconId::Smudge, "painter.retouch.blur.smudge"),
     ];
     let mut controls = vec![
-        brush_slider(
+        brush_scrubber(
             "blur.size",
             tr("painter.options.size"),
             format!("{:.0} px", ws.brush_size),
             ws.brush_size,
             (1.0, 200.0, 1.0),
+            92.0,
             "size",
         ),
-        brush_slider(
+        brush_scrubber(
             "blur.hardness",
             tr("painter.options.hardness"),
             format!("{:.0}%", ws.brush_hardness),
             ws.brush_hardness,
             (0.0, 100.0, 1.0),
+            92.0,
             "hardness",
         ),
         OptionControlSpec::Divider,
     ];
-    for (mode, key) in modes {
-        controls.push(OptionControlSpec::Action {
+    for (mode, icon, key) in modes {
+        controls.push(OptionControlSpec::IconAction {
             id: format!("blur.mode.{}", mode.id()),
-            label: tr(key),
+            icon,
+            tooltip: tr(key),
             command_id: "painter.retouch.options.set".to_string(),
             params: json!({ "blur_mode": mode.id() }),
             active: retouch.blur_mode == mode,
             enabled: true,
         });
     }
-    controls.push(OptionControlSpec::Slider {
-        id: "blur.strength".to_string(),
-        label: tr("painter.retouch.strength"),
-        value_text: format!("{:.0}%", retouch.blur_strength * 100.0),
-        value: retouch.blur_strength,
-        min: 0.01,
-        max: 1.0,
-        step: 0.01,
-        command_id: "painter.retouch.options.set".to_string(),
-        param_key: "blur_strength".to_string(),
-        enabled: true,
-    });
+    controls.push(OptionControlSpec::Divider);
+    controls.push(sized_scrubber(
+        "blur.strength",
+        tr("painter.retouch.strength"),
+        format!("{:.0}%", retouch.blur_strength * 100.0),
+        (retouch.blur_strength, 0.01, 1.0, 0.01),
+        104.0,
+        ("painter.retouch.options.set", "blur_strength"),
+        true,
+    ));
     controls.push(OptionControlSpec::Toggle {
         id: "blur.sample_all".to_string(),
         label: tr("painter.retouch.sample_all"),
@@ -1095,6 +1206,16 @@ fn build_blur_options(
         checked: retouch.blur_sample_all,
         enabled: true,
     });
+    if retouch.blur_mode == BlurBrushMode::Smudge {
+        controls.push(OptionControlSpec::Toggle {
+            id: "blur.finger_painting".to_string(),
+            label: tr("painter.retouch.finger_painting"),
+            command_id: "painter.retouch.options.set".to_string(),
+            params: json!({ "smudge_finger_painting": !retouch.smudge_finger_painting }),
+            checked: retouch.smudge_finger_painting,
+            enabled: true,
+        });
+    }
     controls
 }
 
@@ -1104,38 +1225,44 @@ fn build_dodge_options(
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<OptionControlSpec> {
     let modes = [
-        (ToneMode::Dodge, "painter.retouch.tone.dodge"),
-        (ToneMode::Burn, "painter.retouch.tone.burn"),
-        (ToneMode::Sponge, "painter.retouch.tone.sponge"),
+        (ToneMode::Dodge, IconId::Dodge, "painter.retouch.tone.dodge"),
+        (ToneMode::Burn, IconId::Burn, "painter.retouch.tone.burn"),
+        (ToneMode::Sponge, IconId::Sponge, "painter.retouch.tone.sponge"),
     ];
-    let ranges = [
+    let range_opts = [
         (ToneRange::Shadows, "painter.retouch.range.shadows"),
         (ToneRange::Midtones, "painter.retouch.range.midtones"),
         (ToneRange::Highlights, "painter.retouch.range.highlights"),
-    ];
+    ]
+    .into_iter()
+    .map(|(range, key)| (range.id().to_string(), tr(key)))
+    .collect();
     let mut controls = vec![
-        brush_slider(
+        brush_scrubber(
             "dodge.size",
             tr("painter.options.size"),
             format!("{:.0} px", ws.brush_size),
             ws.brush_size,
             (1.0, 200.0, 1.0),
+            92.0,
             "size",
         ),
-        brush_slider(
+        brush_scrubber(
             "dodge.hardness",
             tr("painter.options.hardness"),
             format!("{:.0}%", ws.brush_hardness),
             ws.brush_hardness,
             (0.0, 100.0, 1.0),
+            92.0,
             "hardness",
         ),
         OptionControlSpec::Divider,
     ];
-    for (mode, key) in modes {
-        controls.push(OptionControlSpec::Action {
+    for (mode, icon, key) in modes {
+        controls.push(OptionControlSpec::IconAction {
             id: format!("dodge.mode.{}", mode.id()),
-            label: tr(key),
+            icon,
+            tooltip: tr(key),
             command_id: "painter.retouch.options.set".to_string(),
             params: json!({ "dodge_mode": mode.id() }),
             active: retouch.dodge_mode == mode,
@@ -1143,59 +1270,64 @@ fn build_dodge_options(
         });
     }
     controls.push(OptionControlSpec::Divider);
-    for (range, key) in ranges {
-        controls.push(OptionControlSpec::Action {
-            id: format!("dodge.range.{}", range.id()),
-            label: tr(key),
-            command_id: "painter.retouch.options.set".to_string(),
-            params: json!({ "dodge_range": range.id() }),
-            active: retouch.dodge_range == range,
-            enabled: true,
-        });
-    }
-    controls.push(OptionControlSpec::Slider {
-        id: "dodge.exposure".to_string(),
-        label: tr("painter.retouch.exposure"),
-        value_text: format!("{:.0}%", retouch.dodge_exposure * 100.0),
-        value: retouch.dodge_exposure,
-        min: 0.01,
-        max: 1.0,
-        step: 0.01,
+    controls.push(OptionControlSpec::Dropdown {
+        id: "dodge.range".to_string(),
+        selected: retouch.dodge_range.id().to_string(),
+        options: range_opts,
+        width: 112.0,
         command_id: "painter.retouch.options.set".to_string(),
-        param_key: "dodge_exposure".to_string(),
-        enabled: true,
+        param_key: "dodge_range".to_string(),
+        tooltip: tr("painter.retouch.range_label"),
+        enabled: retouch.dodge_mode != ToneMode::Sponge,
     });
+    controls.push(sized_scrubber(
+        "dodge.exposure",
+        tr("painter.retouch.exposure"),
+        format!("{:.0}%", retouch.dodge_exposure * 100.0),
+        (retouch.dodge_exposure, 0.01, 1.0, 0.01),
+        108.0,
+        ("painter.retouch.options.set", "dodge_exposure"),
+        true,
+    ));
     controls.push(OptionControlSpec::Toggle {
         id: "dodge.protect_tones".to_string(),
         label: tr("painter.retouch.protect_tones"),
         command_id: "painter.retouch.options.set".to_string(),
         params: json!({ "dodge_protect_tones": !retouch.dodge_protect_tones }),
         checked: retouch.dodge_protect_tones,
-        enabled: true,
+        enabled: retouch.dodge_mode != ToneMode::Sponge,
     });
     controls
 }
 
 pub(crate) fn build_gradient_options(ws: &PainterState, tr: &dyn Fn(&str) -> String) -> Vec<OptionControlSpec> {
-    let cur_k_idx = GradientKind::ALL.iter().position(|&k| k == ws.gradient_kind).unwrap_or(0);
-    let next_kind = GradientKind::ALL[(cur_k_idx + 1) % GradientKind::ALL.len()];
-    let cur_p_idx = GradientPreset::ALL.iter().position(|&p| p == ws.gradient_preset).unwrap_or(0);
-    let next_preset = GradientPreset::ALL[(cur_p_idx + 1) % GradientPreset::ALL.len()];
+    let kind_opts: Vec<(String, String)> = GradientKind::ALL
+        .iter()
+        .map(|k| (k.id().to_string(), tr(&format!("painter.gradient.kind.{}", k.id()))))
+        .collect();
+    let preset_opts: Vec<(String, String)> = GradientPreset::ALL
+        .iter()
+        .map(|p| (p.id().to_string(), tr(&format!("painter.gradient.preset.{}", p.id()))))
+        .collect();
     vec![
-        OptionControlSpec::Action {
+        OptionControlSpec::Dropdown {
             id: "grad.kind".to_string(),
-            label: format!("{}: {}", tr("painter.gradient.style"), ws.gradient_kind.label()),
+            selected: ws.gradient_kind.id().to_string(),
+            options: kind_opts,
+            width: 112.0,
             command_id: "painter.gradient.set".to_string(),
-            params: json!({ "kind": next_kind.id() }),
-            active: true,
+            param_key: "kind".to_string(),
+            tooltip: tr("painter.gradient.style"),
             enabled: true,
         },
-        OptionControlSpec::Action {
+        OptionControlSpec::Dropdown {
             id: "grad.preset".to_string(),
-            label: ws.gradient_preset.label().to_string(),
+            selected: ws.gradient_preset.id().to_string(),
+            options: preset_opts,
+            width: 158.0,
             command_id: "painter.gradient.set".to_string(),
-            params: json!({ "preset": next_preset.id() }),
-            active: false,
+            param_key: "preset".to_string(),
+            tooltip: tr("painter.gradient.preset_label"),
             enabled: true,
         },
         OptionControlSpec::Toggle {
@@ -1206,19 +1338,31 @@ pub(crate) fn build_gradient_options(ws: &PainterState, tr: &dyn Fn(&str) -> Str
             checked: ws.gradient_reverse,
             enabled: true,
         },
-        OptionControlSpec::Slider {
-            id: "grad.opacity".to_string(),
-            label: tr("painter.options.opacity"),
-            value_text: format!("{:.0}%", ws.gradient_opacity),
-            value: ws.gradient_opacity,
-            min: 1.0,
-            max: 100.0,
-            step: 1.0,
-            command_id: "painter.gradient.set".to_string(),
-            param_key: "opacity".to_string(),
-            enabled: true,
-        },
+        sized_scrubber(
+            "grad.opacity",
+            tr("painter.options.opacity"),
+            format!("{:.0}%", ws.gradient_opacity),
+            (ws.gradient_opacity, 1.0, 100.0, 1.0),
+            98.0,
+            ("painter.gradient.set", "opacity"),
+            true,
+        ),
     ]
+}
+
+fn path_op_dropdown(id: &str, selected: PathOp, tr: &dyn Fn(&str) -> String) -> OptionControlSpec {
+    let op_opts: Vec<(String, String)> =
+        PathOp::ALL.iter().map(|op| (op.key().to_string(), tr(&format!("painter.path.op.{}", op.key())))).collect();
+    OptionControlSpec::Dropdown {
+        id: id.to_string(),
+        selected: selected.key().to_string(),
+        options: op_opts,
+        width: 108.0,
+        command_id: "painter.shape.set".to_string(),
+        param_key: "path_op".to_string(),
+        tooltip: tr("painter.shape.op_label"),
+        enabled: true,
+    }
 }
 
 pub(crate) fn build_shape_options(
@@ -1227,76 +1371,61 @@ pub(crate) fn build_shape_options(
     has_vector: bool,
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<OptionControlSpec> {
-    let mut controls = Vec::new();
-    for &kind in ShapeKind::ALL {
-        controls.push(OptionControlSpec::Action {
-            id: format!("shape.kind.{}", kind.id()),
-            label: kind.label().to_string(),
+    let kind_opts: Vec<(String, String)> =
+        ShapeKind::ALL.iter().map(|k| (k.id().to_string(), tr(&format!("painter.shape.kind.{}", k.id())))).collect();
+    let mut controls = vec![
+        OptionControlSpec::Dropdown {
+            id: "shape.kind".to_string(),
+            selected: ws.shape_kind.id().to_string(),
+            options: kind_opts,
+            width: 142.0,
             command_id: "painter.shape.set".to_string(),
-            params: json!({ "kind": kind.id() }),
-            active: ws.shape_kind == kind,
+            param_key: "kind".to_string(),
+            tooltip: tr("painter.shape.kind_label"),
             enabled: true,
-        });
-    }
-    controls.push(OptionControlSpec::Divider);
-    for &op in PathOp::ALL {
-        controls.push(OptionControlSpec::Action {
-            id: format!("shape.op.{}", op.key()),
-            label: op.label().to_string(),
+        },
+        OptionControlSpec::Divider,
+        path_op_dropdown("shape.op", ws.shape_path_op, tr),
+        OptionControlSpec::Toggle {
+            id: "shape.add_active".to_string(),
+            label: tr("painter.shape.add_active"),
             command_id: "painter.shape.set".to_string(),
-            params: json!({ "path_op": op.key() }),
-            active: ws.shape_path_op == op,
+            params: json!({ "add_to_active": !ws.shape_add_to_active }),
+            checked: ws.shape_add_to_active,
             enabled: true,
-        });
-    }
-    controls.push(OptionControlSpec::Toggle {
-        id: "shape.add_active".to_string(),
-        label: tr("painter.shape.add_active"),
-        command_id: "painter.shape.set".to_string(),
-        params: json!({ "add_to_active": !ws.shape_add_to_active }),
-        checked: ws.shape_add_to_active,
-        enabled: true,
-    });
-    controls.push(OptionControlSpec::Divider);
+        },
+        OptionControlSpec::Divider,
+    ];
     let stroke_val = if ws.shape_stroke_enabled { ws.shape_stroke_width } else { 0.0 };
-    controls.push(OptionControlSpec::Slider {
-        id: "shape.stroke".to_string(),
-        label: tr("painter.shape.stroke"),
-        value_text: format!("{stroke_val:.0} px"),
-        value: stroke_val,
-        min: 0.0,
-        max: 40.0,
-        step: 1.0,
-        command_id: "painter.shape.set".to_string(),
-        param_key: "stroke_width".to_string(),
-        enabled: true,
-    });
+    controls.push(sized_scrubber(
+        "shape.stroke",
+        tr("painter.shape.stroke"),
+        format!("{stroke_val:.0} px"),
+        (stroke_val, 0.0, 40.0, 1.0),
+        92.0,
+        ("painter.shape.set", "stroke_width"),
+        true,
+    ));
     if ws.shape_kind == ShapeKind::RoundedRect {
-        controls.push(OptionControlSpec::Slider {
-            id: "shape.radius".to_string(),
-            label: tr("painter.shape.radius"),
-            value_text: format!("{:.0} px", ws.shape_corner_radius),
-            value: ws.shape_corner_radius,
-            min: 0.0,
-            max: 80.0,
-            step: 2.0,
-            command_id: "painter.shape.set".to_string(),
-            param_key: "corner_radius".to_string(),
-            enabled: true,
-        });
+        controls.push(sized_scrubber(
+            "shape.radius",
+            tr("painter.shape.radius"),
+            format!("{:.0} px", ws.shape_corner_radius),
+            (ws.shape_corner_radius, 0.0, 80.0, 2.0),
+            92.0,
+            ("painter.shape.set", "corner_radius"),
+            true,
+        ));
     } else if matches!(ws.shape_kind, ShapeKind::Polygon | ShapeKind::Star) {
-        controls.push(OptionControlSpec::Slider {
-            id: "shape.sides".to_string(),
-            label: tr("painter.shape.sides"),
-            value_text: ws.shape_sides.to_string(),
-            value: ws.shape_sides as f32,
-            min: 3.0,
-            max: 16.0,
-            step: 1.0,
-            command_id: "painter.shape.set".to_string(),
-            param_key: "sides".to_string(),
-            enabled: true,
-        });
+        controls.push(sized_scrubber(
+            "shape.sides",
+            tr("painter.shape.sides"),
+            ws.shape_sides.to_string(),
+            (ws.shape_sides as f32, 3.0, 16.0, 1.0),
+            88.0,
+            ("painter.shape.set", "sides"),
+            true,
+        ));
     }
     if has_vector && has_doc {
         controls.push(OptionControlSpec::Action {
@@ -1318,44 +1447,35 @@ pub(crate) fn build_pen_options(
     can_rasterize: bool,
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<OptionControlSpec> {
-    let mut controls = Vec::new();
-    for &op in PathOp::ALL {
-        controls.push(OptionControlSpec::Action {
-            id: format!("pen.op.{}", op.key()),
-            label: op.label().to_string(),
-            command_id: "painter.shape.set".to_string(),
-            params: json!({ "path_op": op.key() }),
-            active: ws.shape_path_op == op,
-            enabled: true,
-        });
-    }
-    controls.push(OptionControlSpec::Divider);
     let can_close = ws.active_pen.as_ref().is_some_and(|p| p.knots.len() >= 2);
-    controls.push(OptionControlSpec::Action {
-        id: "pen.close".to_string(),
-        label: tr("painter.pen.close"),
-        command_id: "painter.pen.close".to_string(),
-        params: json!({ "closed": true }),
-        active: false,
-        enabled: has_doc && can_close,
-    });
-    controls.push(OptionControlSpec::Action {
-        id: "pen.to_sel".to_string(),
-        label: tr("painter.pen.to_selection"),
-        command_id: "painter.path.toSelection".to_string(),
-        params: json!({}),
-        active: false,
-        enabled: has_doc && has_vector,
-    });
-    controls.push(OptionControlSpec::Action {
-        id: "pen.rasterize".to_string(),
-        label: tr("painter.menu.layer.rasterize"),
-        command_id: "painter.layer.rasterize".to_string(),
-        params: json!({}),
-        active: false,
-        enabled: has_doc && can_rasterize,
-    });
-    controls
+    vec![
+        path_op_dropdown("pen.op", ws.shape_path_op, tr),
+        OptionControlSpec::Divider,
+        OptionControlSpec::Action {
+            id: "pen.close".to_string(),
+            label: tr("painter.pen.close"),
+            command_id: "painter.pen.close".to_string(),
+            params: json!({ "closed": true }),
+            active: false,
+            enabled: has_doc && can_close,
+        },
+        OptionControlSpec::Action {
+            id: "pen.to_sel".to_string(),
+            label: tr("painter.pen.to_selection"),
+            command_id: "painter.path.toSelection".to_string(),
+            params: json!({}),
+            active: false,
+            enabled: has_doc && has_vector,
+        },
+        OptionControlSpec::Action {
+            id: "pen.rasterize".to_string(),
+            label: tr("painter.menu.layer.rasterize"),
+            command_id: "painter.layer.rasterize".to_string(),
+            params: json!({}),
+            active: false,
+            enabled: has_doc && can_rasterize,
+        },
+    ]
 }
 
 pub(crate) fn build_type_options(
@@ -1387,48 +1507,45 @@ pub(crate) fn build_type_options(
             active: false,
             enabled: has_doc && active_text.is_some(),
         },
-        OptionControlSpec::Slider {
-            id: "type.size".to_string(),
-            label: tr("painter.options.size"),
-            value_text: format!("{:.0} pt", ws.type_size_pt),
-            value: ws.type_size_pt,
-            min: 6.0,
-            max: 200.0,
-            step: 1.0,
-            command_id: "painter.text.setStyle".to_string(),
-            param_key: "size_pt".to_string(),
-            enabled: true,
-        },
-        OptionControlSpec::Slider {
-            id: "type.leading".to_string(),
-            label: tr("painter.type.leading"),
-            value_text: format!("{:.2}x", ws.type_line_height),
-            value: ws.type_line_height,
-            min: 0.5,
-            max: 4.0,
-            step: 0.05,
-            command_id: "painter.text.setStyle".to_string(),
-            param_key: "line_height".to_string(),
-            enabled: true,
-        },
-        OptionControlSpec::Slider {
-            id: "type.tracking".to_string(),
-            label: tr("painter.type.tracking"),
-            value_text: format!("{:.0} px", ws.type_tracking),
-            value: ws.type_tracking,
-            min: -20.0,
-            max: 100.0,
-            step: 1.0,
-            command_id: "painter.text.setStyle".to_string(),
-            param_key: "tracking".to_string(),
-            enabled: true,
-        },
+        sized_scrubber(
+            "type.size",
+            tr("painter.options.size"),
+            format!("{:.0} pt", ws.type_size_pt),
+            (ws.type_size_pt, 6.0, 200.0, 1.0),
+            92.0,
+            ("painter.text.setStyle", "size_pt"),
+            true,
+        ),
+        sized_scrubber(
+            "type.leading",
+            tr("painter.type.leading"),
+            format!("{:.2}x", ws.type_line_height),
+            (ws.type_line_height, 0.5, 4.0, 0.05),
+            104.0,
+            ("painter.text.setStyle", "line_height"),
+            true,
+        ),
+        sized_scrubber(
+            "type.tracking",
+            tr("painter.type.tracking"),
+            format!("{:.0} px", ws.type_tracking),
+            (ws.type_tracking, -20.0, 100.0, 1.0),
+            104.0,
+            ("painter.text.setStyle", "tracking"),
+            true,
+        ),
         OptionControlSpec::Divider,
     ];
-    for &align in TextAlign::ALL {
-        controls.push(OptionControlSpec::Action {
+    let align_items = [
+        (TextAlign::Left, IconId::AlignLeft, "painter.type.align.left"),
+        (TextAlign::Center, IconId::AlignCenterH, "painter.type.align.center"),
+        (TextAlign::Right, IconId::AlignRight, "painter.type.align.right"),
+    ];
+    for (align, icon, key) in align_items {
+        controls.push(OptionControlSpec::IconAction {
             id: format!("type.align.{}", align.id()),
-            label: align.label().to_string(),
+            icon,
+            tooltip: tr(key),
             command_id: "painter.text.setStyle".to_string(),
             params: json!({ "align": align.id() }),
             active: ws.type_align == align,
@@ -1453,26 +1570,4 @@ pub(crate) fn build_type_options(
         enabled: has_doc && can_rasterize,
     });
     controls
-}
-
-pub(crate) fn brush_slider(
-    id: &str,
-    label: String,
-    value_text: String,
-    value: f32,
-    range: (f32, f32, f32),
-    param_key: &str,
-) -> OptionControlSpec {
-    OptionControlSpec::Slider {
-        id: id.to_string(),
-        label,
-        value_text,
-        value,
-        min: range.0,
-        max: range.1,
-        step: range.2,
-        command_id: "painter.brush.set".to_string(),
-        param_key: param_key.to_string(),
-        enabled: true,
-    }
 }

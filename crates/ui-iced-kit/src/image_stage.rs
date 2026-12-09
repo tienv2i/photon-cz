@@ -16,6 +16,8 @@ use iced::wgpu;
 use iced::widget::shader::{self, Shader};
 use iced::{Border, Color, Element, Length, Point, Radians, Rectangle, Shadow, Size, Theme, mouse};
 
+use crate::touch_gesture::{TouchAction, TouchGestureTracker, TouchInput};
+
 /// Coordinate mapping parameters between widget-local pixels and canvas document pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StageCoordSpace {
@@ -57,6 +59,16 @@ pub enum StagePointerKind {
     Released(mouse::Button),
     Scrolled(mouse::ScrollDelta),
     ScrollbarPan([f32; 2]),
+    /// A second finger interrupted an in-progress stroke; roll it back before navigating.
+    TouchCancelStroke,
+    /// Direct viewport camera delta from a 2-finger pan/pinch/twist gesture (hot path).
+    TouchTransform {
+        pan_dx: f32,
+        pan_dy: f32,
+        zoom_factor: f32,
+        pivot: Point,
+        rotate_rad: f32,
+    },
 }
 
 /// Pointer event carrying both document-space and stage-local coordinates.
@@ -371,6 +383,7 @@ struct InteractiveState {
     was_brush_hovered: bool,
     dragging_scrollbar: Option<(bool, f32)>,
     hovered_scrollbar: Option<bool>,
+    touch: TouchGestureTracker,
 }
 
 /// Interactive wrapper around [`ImageStage`] translating mouse/wheel events into exact document coords.
@@ -397,6 +410,76 @@ impl<Message> InteractiveImageStage<'_, Message> {
             doc_height: self.doc_height,
         }
         .to_doc(local)
+    }
+
+    /// Maps an `iced` touch event into domain-agnostic stage pointer messages.
+    ///
+    /// Touch coordinates are window-relative, exactly like `mouse::Cursor`, so subtracting the
+    /// widget origin produces the same stage-local pixel space used by all mouse events.
+    fn handle_touch_event(
+        &self,
+        ev: &iced::touch::Event,
+        bounds: Rectangle,
+        state: &mut InteractiveState,
+        shell: &mut Shell<'_, Message>,
+    ) {
+        let now_ms =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let to_local = |position: Point| Point::new(position.x - bounds.x, position.y - bounds.y);
+        let input = match *ev {
+            iced::touch::Event::FingerPressed { id, position } => TouchInput::FingerPressed {
+                finger_id: id.0,
+                position: to_local(position),
+                at_ms: now_ms,
+                inside: bounds.contains(position),
+            },
+            iced::touch::Event::FingerMoved { id, position } => {
+                TouchInput::FingerMoved { finger_id: id.0, position: to_local(position) }
+            }
+            iced::touch::Event::FingerLifted { id, position } => {
+                TouchInput::FingerLifted { finger_id: id.0, position: to_local(position) }
+            }
+            iced::touch::Event::FingerLost { id, position } => {
+                TouchInput::FingerLost { finger_id: id.0, position: to_local(position) }
+            }
+        };
+        let local = match input {
+            TouchInput::FingerPressed { position, .. }
+            | TouchInput::FingerMoved { position, .. }
+            | TouchInput::FingerLifted { position, .. }
+            | TouchInput::FingerLost { position, .. } => position,
+        };
+        let actions = state.touch.update(input);
+        if actions.is_empty() {
+            return;
+        }
+        shell.capture_event();
+        shell.request_redraw();
+        for action in actions {
+            let kind = match action {
+                TouchAction::DrawPress { .. } => StagePointerKind::Pressed(mouse::Button::Left),
+                TouchAction::DrawMove { .. } => StagePointerKind::Moved,
+                TouchAction::DrawRelease { .. } => StagePointerKind::Released(mouse::Button::Left),
+                TouchAction::CancelStrokeAndStartTransform => StagePointerKind::TouchCancelStroke,
+                TouchAction::TransformDelta { pan_dx, pan_dy, zoom_factor, pivot, rotate_rad } => {
+                    StagePointerKind::TouchTransform { pan_dx, pan_dy, zoom_factor, pivot, rotate_rad }
+                }
+            };
+            let stage_pos = match action {
+                TouchAction::DrawPress { pos }
+                | TouchAction::DrawMove { pos }
+                | TouchAction::DrawRelease { pos }
+                | TouchAction::TransformDelta { pivot: pos, .. } => pos,
+                TouchAction::CancelStrokeAndStartTransform => local,
+            };
+            let stage_size = bounds.size();
+            shell.publish((self.on_pointer)(StagePointerEvent {
+                kind,
+                doc_pos: self.doc_pos(stage_pos, stage_size),
+                stage_pos,
+                stage_size,
+            }));
+        }
     }
 
     fn make_ants(&self) -> Option<Shader<Message, MarchingAntsProgram>> {
@@ -562,6 +645,16 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
         let bounds = layout.bounds();
         let state = tree.state.downcast_mut::<InteractiveState>();
         let stage_size = bounds.size();
+
+        if let iced::Event::Touch(touch_ev) = event {
+            self.handle_touch_event(touch_ev, bounds, state, shell);
+            return;
+        }
+        // iced/winit may synthesize mouse events from a primary touch. Keep mouse handling
+        // byte-for-byte identical while a touch gesture owns the stage.
+        if state.touch.is_active() && matches!(event, iced::Event::Mouse(_)) {
+            return;
+        }
 
         let sb = photon_cz_ui_kit::CanvasScrollbarsLayout::compute(
             [stage_size.width, stage_size.height],
@@ -1418,6 +1511,43 @@ fn draw_brush_cursor<Renderer: CoreRenderer>(
     if rx >= 8.0 {
         dot(renderer, center.x, center.y, 2.2, dark);
         dot(renderer, center.x, center.y, 1.1, light);
+    } else if rx < 2.0 {
+        draw_tiny_brush_crosshair(renderer, center, rx, dark, light, clip);
+    }
+}
+
+/// Crisp 4-arm center crosshair with a clear gap, keeping sub-4 px tips findable on canvas.
+fn draw_tiny_brush_crosshair<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    center: Point,
+    radius: f32,
+    dark: Color,
+    light: Color,
+    clip: Rectangle,
+) {
+    let gap = (radius + 2.75).max(3.5);
+    let arm = 3.0;
+    for (thickness, color) in [(2.0, dark), (1.0, light)] {
+        let half = thickness * 0.5;
+        let bars = [
+            (center.x + gap, center.y - half, arm, thickness),
+            (center.x - gap - arm, center.y - half, arm, thickness),
+            (center.x - half, center.y + gap, thickness, arm),
+            (center.x - half, center.y - gap - arm, thickness, arm),
+        ];
+        for (x, y, w, h) in bars {
+            if in_clip_margin(x, y, clip) || in_clip_margin(x + w, y + h, clip) {
+                renderer.fill_quad(
+                    Quad {
+                        bounds: Rectangle::new(Point::new(x, y), Size::new(w, h)),
+                        border: Border::default(),
+                        shadow: Shadow::default(),
+                        snap: false,
+                    },
+                    color,
+                );
+            }
+        }
     }
 }
 

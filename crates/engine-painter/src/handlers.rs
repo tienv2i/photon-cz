@@ -635,17 +635,19 @@ fn apply_tool_sub_mode(session: &mut Session, tool: PainterTool, raw_sub: &str) 
     Ok(())
 }
 
-fn cycle_selection_mode(ws: &mut PainterState, tool: PainterTool) {
+fn cycle_tool_sub_mode(session: &mut Session, tool: PainterTool) -> Result<()> {
     use crate::tools::WandToolMode;
 
     match tool {
         PainterTool::MarqueeRect => {
+            let ws = session.slot_mut::<PainterState>()?;
             ws.marquee_mode = match ws.marquee_mode {
                 MarqueeMode::Rect => MarqueeMode::Ellipse,
                 MarqueeMode::Ellipse => MarqueeMode::Rect,
             };
         }
         PainterTool::Lasso => {
+            let ws = session.slot_mut::<PainterState>()?;
             ws.lasso_mode = match ws.lasso_mode {
                 LassoMode::Freehand => LassoMode::Polygonal,
                 LassoMode::Polygonal => LassoMode::Magnetic,
@@ -653,14 +655,32 @@ fn cycle_selection_mode(ws: &mut PainterState, tool: PainterTool) {
             };
         }
         PainterTool::QuickSelect => {
+            let ws = session.slot_mut::<PainterState>()?;
             ws.wand_mode = match ws.wand_mode {
                 WandToolMode::QuickSelect => WandToolMode::MagicWand,
                 WandToolMode::MagicWand => WandToolMode::ObjectSelection,
                 WandToolMode::ObjectSelection => WandToolMode::QuickSelect,
             };
         }
+        PainterTool::Blur => {
+            let retouch = session.slot_mut::<RetouchState>()?;
+            retouch.blur_mode = match retouch.blur_mode {
+                BlurBrushMode::Blur => BlurBrushMode::Sharpen,
+                BlurBrushMode::Sharpen => BlurBrushMode::Smudge,
+                BlurBrushMode::Smudge => BlurBrushMode::Blur,
+            };
+        }
+        PainterTool::Dodge => {
+            let retouch = session.slot_mut::<RetouchState>()?;
+            retouch.dodge_mode = match retouch.dodge_mode {
+                ToneMode::Dodge => ToneMode::Burn,
+                ToneMode::Burn => ToneMode::Sponge,
+                ToneMode::Sponge => ToneMode::Dodge,
+            };
+        }
         _ => {}
     }
+    Ok(())
 }
 
 pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> {
@@ -688,7 +708,7 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
     if let Some(sub) = args.get("sub_mode").and_then(Value::as_str) {
         apply_tool_sub_mode(session, tool, sub)?;
     } else if args.get("cycle").and_then(Value::as_bool) == Some(true) {
-        cycle_selection_mode(session.slot_mut::<PainterState>()?, tool);
+        cycle_tool_sub_mode(session, tool)?;
     }
 
     let fonts_loaded = if tool == PainterTool::Type {

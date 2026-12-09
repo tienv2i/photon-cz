@@ -287,12 +287,12 @@ fn wrap_tooltip<'a, Message: 'a>(
     pos: tooltip::Position,
 ) -> Element<'a, Message> {
     if let Some(t) = tip {
-        tooltip(
+        crate::overlay_safe_tooltip(
             elem,
             container(text(t).size(tokens.raw.font_size_sm)).padding(6).style(move |_| tokens.panel_style()),
             pos,
+            4.0,
         )
-        .into()
     } else {
         elem
     }

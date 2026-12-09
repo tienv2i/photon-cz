@@ -1,6 +1,6 @@
 //! Interactive CPU brush, eraser, flood-fill, and eyedropper engine (`L2`, zero GUI).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use photon_cz_engine_ui::Rgba8;
@@ -190,6 +190,14 @@ pub struct BrushParams {
     pub smoothing: f32,
     #[serde(default = "default_catch_up")]
     pub catch_up: bool,
+    #[serde(default)]
+    pub taper_start: f32,
+    #[serde(default)]
+    pub taper_end: f32,
+    #[serde(default = "default_taper_tip_size")]
+    pub taper_tip_size: f32,
+    #[serde(default)]
+    pub taper_opacity: bool,
     #[serde(default = "default_seed")]
     pub seed: u64,
 }
@@ -208,6 +216,14 @@ fn default_bg_color() -> Rgba8 {
 
 fn default_catch_up() -> bool {
     true
+}
+
+fn default_taper_tip_size() -> f32 {
+    crate::taper::DEFAULT_TIP_SIZE
+}
+
+fn clamp_taper(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() { value.clamp(0.0, crate::taper::MAX_TAPER_PX) } else { fallback }
 }
 
 fn default_seed() -> u64 {
@@ -240,6 +256,10 @@ impl Default for BrushParams {
             bg_color: Rgba8::rgb(255, 255, 255),
             smoothing: 0.0,
             catch_up: true,
+            taper_start: 0.0,
+            taper_end: 0.0,
+            taper_tip_size: crate::taper::DEFAULT_TIP_SIZE,
+            taper_opacity: false,
             seed: DEFAULT_BRUSH_SEED,
         }
     }
@@ -275,10 +295,18 @@ impl BrushParams {
             bg_color: self.bg_color,
             smoothing: if self.smoothing.is_finite() { self.smoothing.clamp(0.0, 100.0) } else { 0.0 },
             catch_up: self.catch_up,
+            taper_start: clamp_taper(self.taper_start, 0.0),
+            taper_end: clamp_taper(self.taper_end, 0.0),
+            taper_tip_size: clamp_taper(self.taper_tip_size, crate::taper::DEFAULT_TIP_SIZE).min(1.0),
+            taper_opacity: self.taper_opacity,
             seed: self.seed,
         }
     }
 }
+
+/// Normalized brush configuration DTO shared by stroke handlers and the command schema
+/// (`painter.brush.set`). Backwards-compatible `serde(default)` fields preserve old JSON.
+pub type BrushSpec = BrushParams;
 
 /// Deterministic SplitMix64 PRNG for reproducible brush dynamics jitter & scatter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -306,7 +334,7 @@ impl BrushRng {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct DabStamp {
     x: f64,
     y: f64,
@@ -316,6 +344,36 @@ struct DabStamp {
     hardness: f32,
     flow: f32,
     tip_shape: BrushTipShape,
+}
+
+/// One dab kept inside the end-taper window. Stamps are stored *before* taper
+/// scaling, so re-stamping is deterministic: scatter/jitter positions and RNG
+/// draws are frozen at the original sample and never re-rolled at stroke end.
+#[derive(Clone, Debug, PartialEq)]
+struct RecordedDab {
+    arc_len: f64,
+    stamps: Vec<DabStamp>,
+}
+
+fn tapered_stamp(base: DabStamp, scale: f32, fade_opacity: bool) -> DabStamp {
+    DabStamp {
+        radius: (base.radius * scale).max(0.5),
+        flow: (base.flow * if fade_opacity { scale } else { 1.0 }).clamp(0.01, 1.0),
+        ..base
+    }
+}
+
+fn stamp_cov_tiles(stamp: DabStamp) -> [(i32, i32); 4] {
+    let reach = stamp.radius.max(0.5) + 1.0;
+    let x0 = ((stamp.x - f64::from(reach)).floor() as i32).div_euclid(COV_TILE);
+    let y0 = ((stamp.y - f64::from(reach)).floor() as i32).div_euclid(COV_TILE);
+    let x1 = ((stamp.x + f64::from(reach)).ceil() as i32).div_euclid(COV_TILE);
+    let y1 = ((stamp.y + f64::from(reach)).ceil() as i32).div_euclid(COV_TILE);
+    [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
+}
+
+fn coverage_tile_rect((tx, ty): (i32, i32)) -> PixelRect {
+    PixelRect::new(tx * COV_TILE, ty * COV_TILE, (tx + 1) * COV_TILE, (ty + 1) * COV_TILE)
 }
 
 /// Incremental distance walker emitting evenly spaced dabs along input segments.
@@ -554,6 +612,9 @@ pub struct ActiveStrokeSession {
     walker: DabWalker,
     rng: BrushRng,
     last_dab_pos: Option<[f64; 2]>,
+    arc_len: f64,
+    tail_dabs: VecDeque<RecordedDab>,
+    committed_coverage: CoverageBuffer,
     coverage: CoverageBuffer,
     pre_tiles: BTreeMap<(i32, i32), Option<Arc<Vec<u8>>>>,
     pub dab_count: u64,
@@ -596,6 +657,9 @@ impl ActiveStrokeSession {
             walker: DabWalker::new(step),
             rng,
             last_dab_pos: None,
+            arc_len: 0.0,
+            tail_dabs: VecDeque::new(),
+            committed_coverage: CoverageBuffer::default(),
             coverage: CoverageBuffer::default(),
             pre_tiles: BTreeMap::new(),
             dab_count: 0,
@@ -636,17 +700,17 @@ impl ActiveStrokeSession {
         step_dirty
     }
 
-    /// Flushes remaining stabilizer catch-up segment into coverage buffer (used by masks).
+    /// Flushes remaining stabilizer catch-up segment into coverage buffer, then
+    /// re-stamps the end-taper tail with the final known stroke length.
     pub fn finish_coverage(&mut self) -> PixelRect {
         let tail = self.stabilizer.finish();
-        if tail.is_empty() {
-            return PixelRect::EMPTY;
-        }
         let step_dirty = self.push_stabilized(&tail);
-        if !step_dirty.is_empty() {
-            self.dirty_bounds = self.dirty_bounds.union(&step_dirty);
+        let taper_dirty = self.terminate_taper_tail();
+        let dirty = step_dirty.union(&taper_dirty);
+        if !dirty.is_empty() {
+            self.dirty_bounds = self.dirty_bounds.union(&dirty);
         }
-        step_dirty
+        dirty
     }
 
     /// Reads accumulated stroke coverage `[0.0, 1.0]` at document pixel `(x, y)`.
@@ -680,13 +744,34 @@ impl ActiveStrokeSession {
         let mut step_dirty = PixelRect::EMPTY;
         for &pt in points {
             for dab in self.walker.push(pt) {
-                step_dirty = step_dirty.union(&self.stamp_with_dynamics_and_symmetry(dab));
+                let step = self.last_dab_pos.map_or(0.0, |[px, py]| (dab.x - px).hypot(dab.y - py));
+                self.arc_len += step;
+                let arc_len = self.arc_len;
+                step_dirty = step_dirty.union(&self.stamp_with_dynamics_and_symmetry(dab, arc_len));
             }
         }
         step_dirty
     }
 
-    fn stamp_with_dynamics_and_symmetry(&mut self, pt: StrokePoint) -> PixelRect {
+    fn flush_committed_tail(&mut self, current_arc_len: f64) {
+        let window = f64::from(self.params.taper_end);
+        loop {
+            let should_flush = self.tail_dabs.front().is_some_and(|d| d.arc_len + window < current_arc_len);
+            if !should_flush {
+                break;
+            }
+            let Some(dab) = self.tail_dabs.pop_front() else {
+                break;
+            };
+            let start = crate::taper::start_scale(dab.arc_len, self.params.taper_start, self.params.taper_tip_size);
+            for base in dab.stamps {
+                let stamp = tapered_stamp(base, start, self.params.taper_opacity);
+                let _ = self.committed_coverage.accumulate_stamp(stamp, self.doc_size);
+            }
+        }
+    }
+
+    fn stamp_with_dynamics_and_symmetry(&mut self, pt: StrokePoint, arc_len: f64) -> PixelRect {
         let dir_deg = if self.params.follow_direction
             && let Some([px, py]) = self.last_dab_pos
         {
@@ -700,7 +785,10 @@ impl ActiveStrokeSession {
 
         let press_scale = if pt.pressure_present { 0.25 + 0.75 * pt.pressure.clamp(0.0, 1.0) } else { 1.0 };
         let count = self.params.scatter_count.clamp(1, 16);
+        let start_scale = crate::taper::start_scale(arc_len, self.params.taper_start, self.params.taper_tip_size);
+        let track_tail = self.params.taper_end > 0.0;
         let mut rect = PixelRect::EMPTY;
+        let mut recorded = Vec::new();
 
         for _ in 0..count {
             let size_jit = if self.params.size_jitter > 0.0 {
@@ -739,7 +827,7 @@ impl ActiveStrokeSession {
             let instances = transform_dab(self.symmetry_mode, self.symmetry_center, sx, sy, angle_deg);
             for inst in instances {
                 self.dab_count = self.dab_count.saturating_add(1);
-                let stamp = DabStamp {
+                let base = DabStamp {
                     x: inst.x,
                     y: inst.y,
                     radius,
@@ -749,10 +837,70 @@ impl ActiveStrokeSession {
                     flow,
                     tip_shape: self.params.tip_shape,
                 };
+                let stamp = tapered_stamp(base, start_scale, self.params.taper_opacity);
                 rect = rect.union(&self.coverage.accumulate_stamp(stamp, self.doc_size));
+                if track_tail {
+                    recorded.push(base);
+                }
             }
         }
+
+        if track_tail && !recorded.is_empty() {
+            self.tail_dabs.push_back(RecordedDab { arc_len, stamps: recorded });
+            self.flush_committed_tail(arc_len);
+        }
         rect
+    }
+
+    /// Re-stamps only the final `taper_end` window after the total length is known.
+    ///
+    /// Restores the coverage tiles touched by the tail from `committed_coverage`,
+    /// re-stamps the recorded dabs with `min(start_scale, end_scale)`, and returns
+    /// the union of those tiles so only the tail re-composites onto the target.
+    fn terminate_taper_tail(&mut self) -> PixelRect {
+        if self.params.taper_end <= 0.0 || !self.params.taper_end.is_finite() || self.tail_dabs.is_empty() {
+            return PixelRect::EMPTY;
+        }
+        self.flush_committed_tail(self.arc_len);
+        let total = self.arc_len;
+        let tail = std::mem::take(&mut self.tail_dabs);
+
+        let mut tiles = BTreeSet::new();
+        for dab in &tail {
+            for &base in &dab.stamps {
+                for coord in stamp_cov_tiles(base) {
+                    tiles.insert(coord);
+                }
+            }
+        }
+        if tiles.is_empty() {
+            return PixelRect::EMPTY;
+        }
+
+        let mut dirty = PixelRect::EMPTY;
+        for &coord in &tiles {
+            match self.committed_coverage.tiles.get(&coord) {
+                Some(tile) => {
+                    self.coverage.tiles.insert(coord, tile.clone());
+                }
+                None => {
+                    self.coverage.tiles.remove(&coord);
+                }
+            }
+            dirty = dirty.union(&coverage_tile_rect(coord));
+        }
+
+        let (start, end) = (self.params.taper_start, self.params.taper_end);
+        let tip = self.params.taper_tip_size;
+        let fade = self.params.taper_opacity;
+        for dab in &tail {
+            let scale = crate::taper::combined_scale(dab.arc_len, total, start, end, tip);
+            for &base in &dab.stamps {
+                let stamp = tapered_stamp(base, scale, fade);
+                dirty = dirty.union(&self.coverage.accumulate_stamp(stamp, self.doc_size));
+            }
+        }
+        dirty
     }
 
     /// Restores pre-stroke `Arc` tile snapshots in `O(touched tiles)` (for stroke cancel).
@@ -843,12 +991,16 @@ fn composite_single_tile(
                 continue;
             }
             let cov = src.coverage.get(wx, wy) * sel_cov;
-            if cov <= 1e-4 {
-                continue;
-            }
             let lx = (wx - tile_left) as usize;
             let off = (ly * TILE_SIZE + lx) * 4;
             let dst = pre_tile.map_or([0, 0, 0, 0], |p| [p[off], p[off + 1], p[off + 2], p[off + 3]]);
+            if cov <= 1e-4 {
+                // Re-stamping the end taper can *shrink* coverage inside `dirty`; reset those
+                // pixels to their pre-stroke base so no stale thick-tail pixels survive.
+                tile_buf[off..off + 4].copy_from_slice(&dst);
+                any_written = true;
+                continue;
+            }
             if is_clear {
                 if src.lock_alpha || dst[3] == 0 {
                     continue;

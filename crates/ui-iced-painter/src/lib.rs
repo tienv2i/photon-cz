@@ -113,6 +113,8 @@ struct PainterApp {
     tab_context_menu: Option<(u64, Point)>,
     layer_context_menu: Option<(u64, Point)>,
     brush_picker_anchor: Option<Point>,
+    active_toolbar_popover: Option<(String, Point, f32)>,
+    brush_popover_filter: String,
     last_stroke_doc_pos: Option<[f64; 2]>,
     layer_filter_open: bool,
     layer_filter_query: String,
@@ -186,7 +188,8 @@ impl PainterApp {
         chrome: WindowChromeConfig,
     ) -> (Self, Task<PainterMsg>) {
         let mut cache = None;
-        let snapshot = sync_snapshot_with_cache(&session, &mut cache, None, None, None, None);
+        let mut snapshot = sync_snapshot_with_cache(&session, &mut cache, None, None, None, None);
+        snapshot.apply_toolbar_popover_ui(None, "");
         let app = Self {
             session,
             control_port,
@@ -205,6 +208,8 @@ impl PainterApp {
             tab_context_menu: None,
             layer_context_menu: None,
             brush_picker_anchor: None,
+            active_toolbar_popover: None,
+            brush_popover_filter: String::new(),
             last_stroke_doc_pos: None,
             layer_filter_open: false,
             layer_filter_query: String::new(),
@@ -854,8 +859,10 @@ impl iced::advanced::subscription::Recipe for PointerEventsRecipe {
         let pointer_bits = self.pointer_bits;
         Box::pin(input.filter_map(move |sub_ev| {
             let msg = match sub_ev {
-                SubEvent::Interaction { window, event: ev, .. }
-                    if !matches!(ev, Event::Window(window::Event::RedrawRequested(_))) =>
+                SubEvent::Interaction { window, event: ev, status }
+                    if !matches!(ev, Event::Window(window::Event::RedrawRequested(_)))
+                        && !(status == iced::event::Status::Captured
+                            && matches!(ev, Event::Keyboard(keyboard::Event::KeyPressed { .. }))) =>
                 {
                     filter_subscription_event(ev, window, &pointer_bits)
                 }
@@ -1304,7 +1311,27 @@ mod tests {
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 400, "height": 300 })));
 
         app.exec("t.shape", CommandInvocation::new("painter.tool.select", json!({ "tool": "shape" })));
-        assert!(app.snapshot.options_bar.controls.len() >= 10);
+        assert!(
+            app.snapshot
+                .options_bar
+                .controls
+                .iter()
+                .any(|c| matches!(c, photon_cz_ui_kit::OptionControlSpec::Dropdown { id, .. } if id == "shape.kind"))
+        );
+        assert!(
+            app.snapshot
+                .options_bar
+                .controls
+                .iter()
+                .any(|c| matches!(c, photon_cz_ui_kit::OptionControlSpec::Dropdown { id, .. } if id == "shape.op"))
+        );
+        assert!(
+            app.snapshot
+                .options_bar
+                .controls
+                .iter()
+                .any(|c| matches!(c, photon_cz_ui_kit::OptionControlSpec::Scrubber { id, .. } if id == "shape.stroke"))
+        );
 
         app.exec(
             "t.mkshape",
@@ -1364,7 +1391,7 @@ mod tests {
                 .options_bar
                 .controls
                 .iter()
-                .any(|c| matches!(c, photon_cz_ui_kit::OptionControlSpec::Action { id, .. } if id == "grad.kind"))
+                .any(|c| matches!(c, photon_cz_ui_kit::OptionControlSpec::Dropdown { id, .. } if id == "grad.kind"))
         );
 
         // PathSelect tool projects vector knots & wireframe segments onto PainterSnapshot when a Vector layer is active.
@@ -1375,6 +1402,75 @@ mod tests {
         app.exec("t.pathsel", CommandInvocation::new("painter.tool.select", json!({ "tool": "path_select" })));
         assert_eq!(app.snapshot.vector_knots.len(), 4);
         assert!(!app.snapshot.vector_wire_segments.is_empty());
+    }
+
+    #[test]
+    fn brush_settings_projects_two_tabs_menu_toolbar_and_taper() {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(session, 0, [1200.0, 800.0]);
+        app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
+        app.exec(
+            "brush.taper",
+            CommandInvocation::new(
+                "painter.brush.set",
+                json!({
+                    "size": 18.0,
+                    "hardness": 80.0,
+                    "opacity": 72.0,
+                    "flow": 64.0,
+                    "taper_start": 36.0,
+                    "taper_end": 48.0,
+                    "taper_tip_size": 0.2,
+                    "taper_opacity": true,
+                }),
+            ),
+        );
+
+        let sidebar = &app.snapshot.right_sidebar;
+        let brushes_tab = sidebar.collapsed_icons.iter().find(|t| t.id == "brushes");
+        assert!(brushes_tab.is_some_and(|t| t.brushes_panel.is_some() && t.brush_settings_panel.is_none()));
+        let settings_tab = sidebar.collapsed_icons.iter().find(|t| t.id == "brush_settings");
+        let settings = settings_tab.and_then(|t| t.brush_settings_panel.as_ref());
+        assert!(settings.is_some_and(|d| {
+            d.size == 18.0
+                && d.hardness == 80.0
+                && d.opacity == 72.0
+                && d.flow == 64.0
+                && (d.taper_start - 36.0).abs() < 0.01
+                && (d.taper_end - 48.0).abs() < 0.01
+                && (d.taper_tip_size_pct - 20.0).abs() < 0.01
+                && d.taper_opacity
+                && !d.preview_label.is_empty()
+                && !d.section_taper_label.contains("painter.")
+        }));
+
+        let window_item = app.snapshot.menu_bar.find_menu("window").and_then(|m| {
+            m.items.iter().find_map(|node| match node {
+                photon_cz_ui_kit::MenuNode::Action { id, label, command_id, params, .. }
+                    if id == "window.brush_settings" =>
+                {
+                    Some((
+                        label.clone(),
+                        command_id.clone(),
+                        params.get("id").and_then(|v| v.as_str()).map(str::to_string),
+                    ))
+                }
+                _ => None,
+            })
+        });
+        assert!(window_item.as_ref().is_some_and(|(label, command, target)| {
+            !label.contains("painter.")
+                && command == "painter.view.toggleSidebarFlyout"
+                && target.as_deref() == Some("brush_settings")
+        }));
+
+        let toolbar_target = app.snapshot.options_bar.controls.iter().find_map(|c| match c {
+            photon_cz_ui_kit::OptionControlSpec::IconAction { id, params, .. } if id == "brush.settings" => {
+                params.get("id").and_then(|v| v.as_str()).map(str::to_string)
+            }
+            _ => None,
+        });
+        assert_eq!(toolbar_target.as_deref(), Some("brush_settings"));
     }
 
     #[test]
@@ -1457,7 +1553,7 @@ mod tests {
                 .options_bar
                 .controls
                 .iter()
-                .any(|c| matches!(c, OptionControlSpec::Slider { id, .. } if id == "qsel.tolerance"))
+                .any(|c| matches!(c, OptionControlSpec::Scrubber { id, .. } if id == "qsel.tolerance"))
         );
         let _ = app.handle_studio_event(StudioEvent::RunCommand {
             command_id: "painter.select.options.set".into(),
@@ -1490,14 +1586,14 @@ mod tests {
         app.modifiers = keyboard::Modifiers::empty();
         assert_eq!(app.snapshot.clone_source_uv, Some([0.5, 0.5]));
 
-        // 5. SpotHealing, Blur, Dodge options bars project controls.
+        // 5. SpotHealing, Blur, Dodge options bars project standardized controls.
         for (tool, expected_id) in
-            [("spot_healing", "heal.mode.content_aware"), ("blur", "blur.strength"), ("dodge", "dodge.exposure")]
+            [("spot_healing", "heal.mode"), ("blur", "blur.strength"), ("dodge", "dodge.exposure")]
         {
             app.exec("t.ret", CommandInvocation::new("painter.tool.select", json!({ "tool": tool })));
             assert!(app.snapshot.clone_source_uv.is_none());
             assert!(app.snapshot.options_bar.controls.iter().any(|c| match c {
-                OptionControlSpec::Action { id, .. } | OptionControlSpec::Slider { id, .. } => id == expected_id,
+                OptionControlSpec::Dropdown { id, .. } | OptionControlSpec::Scrubber { id, .. } => id == expected_id,
                 _ => false,
             }));
         }
@@ -3451,5 +3547,387 @@ mod tests {
         let after_size =
             session.lock().ok().and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.brush_size)).unwrap_or(0.0);
         assert!(after_size > 30.0, "Hybrid Shift+Left-Drag should resize brush, got {after_size}");
+    }
+
+    #[test]
+    fn toolrail_all_tools_options_bar_i18n_and_scheme_parity() {
+        use iced::keyboard;
+        use photon_cz_engine::{CanvasControlScheme, Locale, PainterTool, UiState};
+        use photon_cz_ui_kit::OptionControlSpec;
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(session.clone(), 0, [1400.0, 900.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 256, "height": 256 })));
+
+        let assert_no_raw_key = |s: &str, ctx: &str| {
+            assert!(!s.is_empty(), "empty label in {ctx}");
+            assert!(!s.starts_with("painter.") && !s.starts_with("ui."), "raw i18n key `{s}` in {ctx}");
+        };
+
+        for locale in [Locale::En, Locale::Vi] {
+            if let Ok(mut g) = session.lock()
+                && let Ok(ui) = g.slot_mut::<UiState>()
+            {
+                ui.locale = locale;
+            }
+            for &tool in PainterTool::ALL {
+                app.exec("t.sel", CommandInvocation::new("painter.tool.select", json!({ "tool": tool.id() })));
+                assert_no_raw_key(&app.snapshot.options_bar.active_tool_label, tool.id());
+                for ctrl in &app.snapshot.options_bar.controls {
+                    assert!(
+                        !matches!(ctrl, OptionControlSpec::Slider { .. }),
+                        "legacy Slider forbidden on Options Toolbar for tool `{}`",
+                        tool.id()
+                    );
+                    match ctrl {
+                        OptionControlSpec::Action { label, .. } | OptionControlSpec::Toggle { label, .. } => {
+                            assert_no_raw_key(label, tool.id());
+                        }
+                        OptionControlSpec::IconAction { tooltip, .. } => {
+                            assert_no_raw_key(tooltip, tool.id());
+                        }
+                        OptionControlSpec::Scrubber { label, value_text, width, tooltip, .. } => {
+                            assert_no_raw_key(label, tool.id());
+                            assert_no_raw_key(tooltip, tool.id());
+                            let min_needed = 20.0 + (label.chars().count() + value_text.chars().count()) as f32 * 6.5;
+                            assert!(
+                                *width >= min_needed,
+                                "scrubber `{label}` ({value_text}) on `{}` ({locale:?}) too narrow: {width} < {min_needed}",
+                                tool.id()
+                            );
+                        }
+                        OptionControlSpec::Dropdown { options, tooltip, .. } => {
+                            assert_no_raw_key(tooltip, tool.id());
+                            assert!(!options.is_empty(), "empty dropdown on `{}`", tool.id());
+                            for (_, opt_label) in options {
+                                assert_no_raw_key(opt_label, tool.id());
+                            }
+                        }
+                        OptionControlSpec::PopoverTrigger { label, tooltip, .. } => {
+                            assert_no_raw_key(label, tool.id());
+                            assert_no_raw_key(tooltip, tool.id());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            for sec in &app.snapshot.tool_rail.sections {
+                for slot in &sec.slots {
+                    assert_no_raw_key(&slot.active_item.label, &slot.active_item.id);
+                    for item in &slot.group_items {
+                        assert_no_raw_key(&item.label, &item.id);
+                    }
+                }
+            }
+        }
+
+        // Hand toolbar must not include ZoomOut/ZoomIn controls.
+        app.exec("t.hand", CommandInvocation::new("painter.tool.select", json!({ "tool": "hand" })));
+        assert!(
+            !app.snapshot
+                .options_bar
+                .controls
+                .iter()
+                .any(|c| matches!(c, OptionControlSpec::IconAction { id, .. } if id.starts_with("zoom.")))
+        );
+
+        // Smudge exposes existing finger_painting toggle.
+        app.exec(
+            "t.smudge",
+            CommandInvocation::new("painter.tool.select", json!({ "tool": "blur", "sub_mode": "smudge" })),
+        );
+        assert!(
+            app.snapshot
+                .options_bar
+                .controls
+                .iter()
+                .any(|c| matches!(c, OptionControlSpec::Toggle { id, .. } if id == "blur.finger_painting"))
+        );
+
+        // Shift+O cycles Dodge -> Burn -> Sponge -> Dodge.
+        let shift_o = crate::shortcuts::shortcut_command_with_scheme(
+            &keyboard::Key::Character("o".into()),
+            keyboard::Modifiers::SHIFT,
+            true,
+            false,
+            CanvasControlScheme::Krita,
+        );
+        assert_eq!(
+            shift_o,
+            Some(CommandInvocation::new("painter.tool.select", json!({ "tool": "dodge", "cycle": true })))
+        );
+        app.exec(
+            "t.dodge",
+            CommandInvocation::new("painter.tool.select", json!({ "tool": "dodge", "sub_mode": "dodge" })),
+        );
+        app.exec(
+            "t.dodge.c1",
+            CommandInvocation::new("painter.tool.select", json!({ "tool": "dodge", "cycle": true })),
+        );
+        let mode_after = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<photon_cz_engine::painter::RetouchState>().ok().map(|r| r.dodge_mode));
+        assert_eq!(mode_after, Some(photon_cz_engine::painter::ToneMode::Burn));
+
+        // ToolRail Marquee shortcut reflects CanvasControlScheme ("" in Krita, "M" in Photoshop/Hybrid).
+        for (scheme, expected_sc) in [
+            (CanvasControlScheme::Krita, ""),
+            (CanvasControlScheme::Photoshop, "M"),
+            (CanvasControlScheme::Hybrid, "M"),
+        ] {
+            if let Ok(mut g) = session.lock()
+                && let Ok(ui) = g.slot_mut::<UiState>()
+            {
+                ui.canvas_control_scheme = scheme;
+            }
+            app.refresh_snapshot();
+            let marquee_sc = app
+                .snapshot
+                .tool_rail
+                .sections
+                .iter()
+                .flat_map(|s| s.slots.iter())
+                .find(|slot| slot.active_item.id == "marquee_rect")
+                .map(|slot| slot.active_item.shortcut.as_str());
+            assert_eq!(marquee_sc, Some(expected_sc), "scheme {scheme:?}");
+        }
+    }
+
+    #[test]
+    fn brush_toolbar_uses_preset_popover_trigger_and_keeps_every_control() -> photon_cz_engine::Result<()> {
+        use photon_cz_engine::EngineError;
+        use photon_cz_ui_kit::OptionControlSpec;
+
+        let control_ids = |app: &PainterApp| -> Vec<String> {
+            app.snapshot
+                .options_bar
+                .controls
+                .iter()
+                .filter_map(|c| match c {
+                    OptionControlSpec::PopoverTrigger { id, .. }
+                    | OptionControlSpec::Action { id, .. }
+                    | OptionControlSpec::Toggle { id, .. }
+                    | OptionControlSpec::Stepper { id, .. }
+                    | OptionControlSpec::Slider { id, .. }
+                    | OptionControlSpec::Scrubber { id, .. }
+                    | OptionControlSpec::Dropdown { id, .. }
+                    | OptionControlSpec::IconAction { id, .. } => Some(id.clone()),
+                    OptionControlSpec::Label { .. } | OptionControlSpec::Divider => None,
+                })
+                .collect()
+        };
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(session, 0, [1440.0, 900.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 320, "height": 240 })));
+        app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
+
+        let (label, tooltip, width, open, enabled, tip) = {
+            let Some(trigger) = app
+                .snapshot
+                .options_bar
+                .controls
+                .iter()
+                .find(|c| matches!(c, OptionControlSpec::PopoverTrigger { id, .. } if id == "brush.preset"))
+            else {
+                return Err(EngineError::Failed("brush.preset must be a PopoverTrigger".into()));
+            };
+            let OptionControlSpec::PopoverTrigger { label, tooltip, width, open, enabled, brush_tip, .. } = trigger
+            else {
+                return Err(EngineError::Failed("brush.preset trigger shape mismatch".into()));
+            };
+            (label.clone(), tooltip.clone(), *width, *open, *enabled, brush_tip.clone())
+        };
+        assert!(!label.is_empty() && !label.starts_with("painter."), "untranslated preset label: {label}");
+        assert!(!tooltip.starts_with("painter."), "untranslated trigger tooltip: {tooltip}");
+        assert_eq!(width, 146.0);
+        assert!(!open, "trigger starts closed");
+        assert!(enabled, "trigger starts enabled");
+        let Some(tip) = tip else {
+            return Err(EngineError::Failed("brush.preset trigger carries a tip preview".into()));
+        };
+        assert_eq!(tip.tip_shape, "round");
+        assert!((tip.size_px - 24.0).abs() < 1e-3);
+        assert!((tip.hardness - 0.8).abs() < 1e-3, "hardness normalized to 0..1, got {}", tip.hardness);
+        assert!(!tip.is_eraser);
+
+        let ids = control_ids(&app);
+        for expected in [
+            "brush.preset",
+            "brush.settings",
+            "brush.eraser_toggle",
+            "brush.mode",
+            "brush.size",
+            "brush.hardness",
+            "brush.opacity",
+            "brush.flow",
+            "brush.smoothing",
+            "brush.symmetry",
+        ] {
+            assert!(ids.iter().any(|id| id == expected), "missing `{expected}` in {ids:?}");
+        }
+        assert!(
+            !ids.iter().any(|id| id == "brush.symmetry_segments"),
+            "radial segment scrubber only appears for radial symmetry"
+        );
+
+        // Radial symmetry keeps the `N` scrubber and Reset center action.
+        app.exec(
+            "sym.radial",
+            CommandInvocation::new("painter.symmetry.set", json!({ "mode": "radial", "segments": 6 })),
+        );
+        let ids = control_ids(&app);
+        assert!(ids.iter().any(|id| id == "brush.symmetry_segments"), "radial N scrubber missing: {ids:?}");
+        assert!(ids.iter().any(|id| id == "brush.symmetry_reset"), "symmetry Reset center missing: {ids:?}");
+
+        // Eraser keeps the same trigger with an eraser tip preview and no blend-mode dropdown.
+        app.exec("t.eraser", CommandInvocation::new("painter.tool.select", json!({ "tool": "eraser" })));
+        let eraser_tip = app.snapshot.options_bar.controls.iter().find_map(|c| match c {
+            OptionControlSpec::PopoverTrigger { id, brush_tip, .. } if id == "brush.preset" => brush_tip.clone(),
+            _ => None,
+        });
+        let Some(eraser_tip) = eraser_tip else {
+            return Err(EngineError::Failed("eraser brush.preset must carry a tip preview".into()));
+        };
+        assert!(eraser_tip.is_eraser);
+        assert!(!control_ids(&app).iter().any(|id| id == "brush.mode"));
+        Ok(())
+    }
+
+    #[test]
+    fn brush_preset_popover_toggle_filter_and_auto_dismiss_paths() {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(session, 0, [1440.0, 900.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 320, "height": 240 })));
+        app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
+
+        let open_flag = |app: &PainterApp| -> Option<bool> {
+            app.snapshot.options_bar.controls.iter().find_map(|c| match c {
+                photon_cz_ui_kit::OptionControlSpec::PopoverTrigger { id, open, .. } if id == "brush.preset" => {
+                    Some(*open)
+                }
+                _ => None,
+            })
+        };
+        let popover_id = |app: &PainterApp| -> Option<String> {
+            app.snapshot.active_toolbar_popover.as_ref().map(|(id, _, _)| id.clone())
+        };
+
+        let toggle = |app: &mut PainterApp| {
+            let _ = app.handle_studio_event(StudioEvent::ToggleToolbarPopover {
+                id: "brush.preset".into(),
+                anchor_x: 120.0,
+                anchor_y: 48.0,
+                anchor_h: 24.0,
+            });
+        };
+
+        // 1. Toggle opens with the trigger anchor mirrored into the snapshot.
+        toggle(&mut app);
+        assert_eq!(popover_id(&app).as_deref(), Some("brush.preset"));
+        assert_eq!(open_flag(&app), Some(true));
+        assert_eq!(
+            app.snapshot.active_toolbar_popover.as_ref().map(|(_, anchor, h)| (anchor.x, anchor.y, *h)),
+            Some((120.0, 48.0, 24.0))
+        );
+
+        // 2. Typing a filter updates the spec immediately and keeps the popover open (no refresh).
+        let _ = app.handle_studio_event(StudioEvent::SetBrushPopoverFilter("  HARD ".into()));
+        assert_eq!(app.snapshot.brush_popover_spec.search_query, "  HARD ");
+        assert_eq!(open_flag(&app), Some(true));
+        assert_eq!(popover_id(&app).as_deref(), Some("brush.preset"));
+        assert!(app.snapshot.brush_popover_spec.matches_preset("Hard Round"));
+        assert!(!app.snapshot.brush_popover_spec.matches_preset("Soft Airbrush"));
+
+        // 3. Selecting a preset keeps the popover open and never leaks a brush-picker anchor.
+        let _ = app.handle_studio_event(StudioEvent::SelectBrushPreset("fine_ink".into()));
+        assert_eq!(open_flag(&app), Some(true));
+        assert!(app.snapshot.brush_picker_anchor.is_none());
+
+        // 4. Escape consumes the key and closes the popover.
+        let _ =
+            app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Escape), keyboard::Modifiers::empty());
+        assert!(popover_id(&app).is_none());
+        assert_eq!(open_flag(&app), Some(false));
+
+        // 5. Outside press (scrim emits `CloseToolbarPopover`) also dismisses without side effects.
+        toggle(&mut app);
+        let _ = app.handle_studio_event(StudioEvent::CloseToolbarPopover);
+        assert!(popover_id(&app).is_none());
+        assert_eq!(open_flag(&app), Some(false));
+
+        // 6. Toggling the same trigger twice also closes it.
+        toggle(&mut app);
+        toggle(&mut app);
+        assert!(popover_id(&app).is_none());
+        assert_eq!(open_flag(&app), Some(false));
+
+        // 7. Opening a top menu dismisses the popover.
+        toggle(&mut app);
+        let _ = app.handle_studio_event(StudioEvent::ToggleMenu("file".into()));
+        assert!(popover_id(&app).is_none());
+        assert_eq!(app.snapshot.open_menu_id.as_deref(), Some("file"));
+
+        // 8. Switching tools dismisses the popover.
+        toggle(&mut app);
+        let _ = app.handle_studio_event(StudioEvent::SelectTool("move".into()));
+        assert!(popover_id(&app).is_none());
+        assert_eq!(app.snapshot.active_tool, PainterTool::Move);
+
+        // 9. Opening a tool flyout dismisses the popover.
+        app.exec("t.brush2", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
+        toggle(&mut app);
+        let _ = app.handle_studio_event(StudioEvent::ToggleToolFlyout(Some("marquee_rect".into())));
+        assert!(popover_id(&app).is_none());
+
+        // 10. Opening a modal dialog dismisses the popover.
+        toggle(&mut app);
+        app.exec("t.nd", CommandInvocation::new("painter.newDocDialog.open", json!({})));
+        assert!(app.snapshot.new_doc_dialog.is_some());
+        assert!(popover_id(&app).is_none());
+    }
+
+    #[test]
+    fn brush_popover_spec_is_i18n_complete_in_en_and_vi() -> photon_cz_engine::Result<()> {
+        use photon_cz_engine::{EngineError, Locale, UiState};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(session.clone(), 0, [1200.0, 800.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 })));
+        app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
+
+        for locale in [Locale::En, Locale::Vi] {
+            if let Ok(mut guard) = session.lock()
+                && let Ok(ui) = guard.slot_mut::<UiState>()
+            {
+                ui.locale = locale;
+            }
+            app.refresh_snapshot();
+            let spec = &app.snapshot.brush_popover_spec;
+            for (field, value) in [
+                ("search_placeholder", &spec.search_placeholder),
+                ("group_builtin_label", &spec.group_builtin_label),
+                ("group_custom_label", &spec.group_custom_label),
+                ("no_matches_label", &spec.no_matches_label),
+                ("settings_tooltip", &spec.settings_tooltip),
+                ("picker_tooltip", &spec.picker_tooltip),
+            ] {
+                assert!(!value.is_empty(), "empty `{field}` for {locale:?}");
+                assert!(!value.starts_with("painter."), "raw i18n key `{value}` in `{field}` for locale {locale:?}");
+            }
+            let trigger_tooltip = app.snapshot.options_bar.controls.iter().find_map(|c| match c {
+                photon_cz_ui_kit::OptionControlSpec::PopoverTrigger { id, tooltip, .. } if id == "brush.preset" => {
+                    Some(tooltip)
+                }
+                _ => None,
+            });
+            let tooltip = trigger_tooltip
+                .cloned()
+                .ok_or_else(|| EngineError::Failed(format!("missing brush.preset trigger tooltip for {locale:?}")))?;
+            assert!(!tooltip.starts_with("painter."), "raw trigger tooltip `{tooltip}` for {locale:?}");
+            assert_eq!(tooltip, spec.picker_tooltip, "trigger and popover share the picker tooltip");
+        }
+        Ok(())
     }
 }

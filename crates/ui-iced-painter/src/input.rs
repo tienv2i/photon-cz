@@ -59,6 +59,8 @@ fn is_brush_resize_tool(tool: PainterTool) -> bool {
 }
 
 pub(crate) mod selection;
+#[cfg(test)]
+mod touch_tests;
 
 use self::selection::{DragBox, constrain_marquee_box};
 
@@ -74,6 +76,13 @@ impl PainterApp {
                 self.hovered_submenu_id = None;
                 self.refresh_snapshot();
             }
+            return Task::none();
+        }
+        if ev.kind == StagePointerKind::TouchCancelStroke {
+            return self.cancel_touch_stroke();
+        }
+        if let StagePointerKind::TouchTransform { pan_dx, pan_dy, zoom_factor, pivot, rotate_rad } = ev.kind {
+            self.handle_touch_transform(pan_dx, pan_dy, zoom_factor, pivot, rotate_rad);
             return Task::none();
         }
         if let StagePointerKind::ScrollbarPan([dx, dy]) = ev.kind {
@@ -133,6 +142,102 @@ impl PainterApp {
                 task
             }
             StagePointerKind::Scrolled(delta) => self.handle_canvas_scroll(delta, ev),
+            // Dispatched before the refine/color-range gates above; kept here for exhaustiveness.
+            StagePointerKind::TouchCancelStroke => self.cancel_touch_stroke(),
+            StagePointerKind::TouchTransform { .. } => Task::none(),
+        }
+    }
+
+    /// Rolls back an interrupted 1-finger stroke when a 2nd finger starts a pinch/pan gesture.
+    ///
+    /// The engine restores `pre_tiles` for brush/eraser/mask strokes (and cancels selection-brush,
+    /// quick-mask and retouch sessions), so no stray dab is left behind. Only dirty GPU tiles are
+    /// re-synced for the cancel, then a single snapshot refresh reconciles history/dirty badges.
+    pub(crate) fn cancel_touch_stroke(&mut self) -> Task<PainterMsg> {
+        self.painting = false;
+        self.retouching = false;
+        self.panning = false;
+        self.zooming_drag = None;
+        self.rotating_view = false;
+        self.eyedropping = false;
+        self.transform_drag = None;
+        self.transform_interactive_cpu = false;
+        self.dragging_pen_handle = false;
+        self.editing_path_node = false;
+        self.last_path_step_at = None;
+        self.last_path_step_pos = None;
+        self.selection_outline_start_doc_pos = None;
+        self.move_start_doc_pos = None;
+        self.temp_move_cmd = false;
+        self.move_float_copy = false;
+        self.drag_box = None;
+        self.crop_draft = None;
+        self.dragging_guide = None;
+        self.lasso_draft.points.clear();
+        self.quick_select_draft.points.clear();
+        self.magnetic_lasso = Default::default();
+        self.exec_stroke_move(
+            "canvas.touch.cancel_stroke",
+            CommandInvocation::new("painter.stroke.cancel", serde_json::json!({})),
+        );
+        self.exec_stroke_move(
+            "canvas.touch.cancel_retouch",
+            CommandInvocation::new("painter.retouch.cancel", serde_json::json!({})),
+        );
+        self.refresh_snapshot();
+        Task::none()
+    }
+
+    /// Applies a 2-finger camera delta (pan, pivot-anchored zoom, twist rotation) on the hot path.
+    ///
+    /// Uses `exec_view_only` so only the active document view transform is written; the menu bar,
+    /// sidebar, layer thumbnails, histogram and GPU canvas caches are never rebuilt per touch move.
+    pub(crate) fn handle_touch_transform(
+        &mut self,
+        pan_dx: f32,
+        pan_dy: f32,
+        zoom_factor: f32,
+        pivot: iced::Point,
+        rotate_rad: f32,
+    ) {
+        let Some(doc) = self.snapshot.active_doc.as_ref() else {
+            return;
+        };
+        let stage_size = self.last_stage_size.unwrap_or(iced::Size::new(1.0, 1.0));
+        let fit_zoom = self.compute_fit_zoom(stage_size);
+        let cur_zoom = doc.zoom_override.unwrap_or(fit_zoom).max(0.05);
+        let next_zoom = (cur_zoom * zoom_factor).clamp(0.05, 32.0);
+        if zoom_factor.is_finite() && (next_zoom - cur_zoom).abs() > 1e-4 {
+            self.exec_view_only(
+                "canvas.touch.zoom",
+                CommandInvocation::new(
+                    "painter.view.zoomSet",
+                    serde_json::json!({
+                        "zoom": next_zoom,
+                        "fit_zoom": fit_zoom,
+                        "anchor_stage": [pivot.x, pivot.y],
+                        "stage_size": [stage_size.width, stage_size.height],
+                    }),
+                ),
+            );
+        }
+        if pan_dx.abs() > 0.01 || pan_dy.abs() > 0.01 {
+            self.exec_view_only(
+                "canvas.touch.pan",
+                CommandInvocation::new("painter.view.pan", serde_json::json!({ "dx": pan_dx, "dy": pan_dy })),
+            );
+        }
+        if rotate_rad.is_finite() && rotate_rad.abs() > 1e-4 {
+            self.exec_view_only(
+                "canvas.touch.rotate",
+                CommandInvocation::new(
+                    "painter.view.rotate",
+                    serde_json::json!({
+                        "delta_deg": rotate_rad.to_degrees(),
+                        "respect_mirror": true,
+                    }),
+                ),
+            );
         }
     }
 

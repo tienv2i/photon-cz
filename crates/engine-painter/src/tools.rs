@@ -540,7 +540,19 @@ pub struct BrushPreset {
     #[serde(default)]
     pub fg_bg_jitter: f32,
     #[serde(default)]
+    pub taper_start: f32,
+    #[serde(default)]
+    pub taper_end: f32,
+    #[serde(default = "default_taper_tip_size")]
+    pub taper_tip_size: f32,
+    #[serde(default)]
+    pub taper_opacity: bool,
+    #[serde(default)]
     pub builtin: bool,
+}
+
+fn default_taper_tip_size() -> f32 {
+    crate::taper::DEFAULT_TIP_SIZE
 }
 
 impl BrushPreset {
@@ -568,11 +580,48 @@ impl BrushPreset {
         ws.brush_follow_direction = self.follow_direction;
         ws.brush_hue_jitter = self.hue_jitter;
         ws.brush_fg_bg_jitter = self.fg_bg_jitter;
+        ws.brush_taper_start = self.taper_start;
+        ws.brush_taper_end = self.taper_end;
+        ws.brush_taper_tip_size = self.taper_tip_size;
+        ws.brush_taper_opacity = self.taper_opacity;
         ws.active_brush_preset_id = Some(self.id.clone());
+    }
+
+    /// Captures the current brush settings into a preset (`Brushes` panel Save/Undo parity).
+    pub fn capture_from_state(id: &str, name: &str, builtin: bool, ws: &PainterState) -> Self {
+        Self {
+            id: id.to_string(),
+            name: name.to_string(),
+            size: ws.brush_size,
+            hardness: ws.brush_hardness,
+            opacity: ws.brush_opacity,
+            flow: ws.brush_flow,
+            spacing: ws.brush_spacing,
+            tip_shape: ws.brush_tip_shape,
+            blend_mode: ws.brush_blend_mode,
+            angle_deg: ws.brush_angle_deg,
+            roundness: ws.brush_roundness,
+            smoothing: ws.brush_smoothing,
+            catch_up: ws.brush_catch_up,
+            scatter: ws.brush_scatter,
+            scatter_count: ws.brush_scatter_count,
+            size_jitter: ws.brush_size_jitter,
+            opacity_jitter: ws.brush_opacity_jitter,
+            angle_jitter: ws.brush_angle_jitter,
+            roundness_jitter: ws.brush_roundness_jitter,
+            follow_direction: ws.brush_follow_direction,
+            hue_jitter: ws.brush_hue_jitter,
+            fg_bg_jitter: ws.brush_fg_bg_jitter,
+            taper_start: ws.brush_taper_start,
+            taper_end: ws.brush_taper_end,
+            taper_tip_size: ws.brush_taper_tip_size,
+            taper_opacity: ws.brush_taper_opacity,
+            builtin,
+        }
     }
 }
 
-/// Curated 10-brush starter presets matching Studio `Brushes` panel (`5%` spacing for hard-round presets).
+/// Curated 11-brush starter presets matching Studio `Brushes` panel (`5%` spacing for hard-round presets).
 pub fn default_brush_presets() -> Vec<BrushPreset> {
     let specs = [
         ("hard_round", "Hard Round", 24.0, 95.0, 100.0, 100.0, 0.05, BrushTipShape::Round, 0.0, 1.0, 15.0, 0.0),
@@ -599,7 +648,7 @@ pub fn default_brush_presets() -> Vec<BrushPreset> {
             35.0,
         ),
     ];
-    specs
+    let mut presets: Vec<BrushPreset> = specs
         .into_iter()
         .map(
             |(
@@ -639,11 +688,47 @@ pub fn default_brush_presets() -> Vec<BrushPreset> {
                     follow_direction: false,
                     hue_jitter: 0.0,
                     fg_bg_jitter: 0.0,
+                    taper_start: 0.0,
+                    taper_end: 0.0,
+                    taper_tip_size: crate::taper::DEFAULT_TIP_SIZE,
+                    taper_opacity: false,
                     builtin: true,
                 }
             },
         )
-        .collect()
+        .collect();
+
+    // Ready-to-use 2-ended taper brush so tapered strokes are testable immediately.
+    presets.push(BrushPreset {
+        id: "tapered_ink".to_string(),
+        name: "Tapered Ink".to_string(),
+        size: 18.0,
+        hardness: 100.0,
+        opacity: 100.0,
+        flow: 100.0,
+        spacing: 0.04,
+        tip_shape: BrushTipShape::Round,
+        blend_mode: BrushBlendMode::Normal,
+        angle_deg: 0.0,
+        roundness: 1.0,
+        smoothing: 0.0,
+        catch_up: true,
+        scatter: 0.0,
+        scatter_count: 1,
+        size_jitter: 0.0,
+        opacity_jitter: 0.0,
+        angle_jitter: 0.0,
+        roundness_jitter: 0.0,
+        follow_direction: false,
+        hue_jitter: 0.0,
+        fg_bg_jitter: 0.0,
+        taper_start: 36.0,
+        taper_end: 48.0,
+        taper_tip_size: crate::taper::DEFAULT_TIP_SIZE,
+        taper_opacity: false,
+        builtin: true,
+    });
+    presets
 }
 
 /// Which control handle of a [`crate::shapes::VectorKnot`] is currently targeted by Direct Selection.
@@ -729,6 +814,14 @@ pub struct PainterState {
     pub brush_hue_jitter: f32,
     #[serde(default)]
     pub brush_fg_bg_jitter: f32,
+    #[serde(default)]
+    pub brush_taper_start: f32,
+    #[serde(default)]
+    pub brush_taper_end: f32,
+    #[serde(default = "default_taper_tip_size")]
+    pub brush_taper_tip_size: f32,
+    #[serde(default)]
+    pub brush_taper_opacity: bool,
     pub fg_color: Rgba8,
     pub bg_color: Rgba8,
     pub picker_hue_deg: f32,
@@ -953,6 +1046,10 @@ impl Default for PainterState {
             brush_follow_direction: false,
             brush_hue_jitter: 0.0,
             brush_fg_bg_jitter: 0.0,
+            brush_taper_start: 0.0,
+            brush_taper_end: 0.0,
+            brush_taper_tip_size: default_taper_tip_size(),
+            brush_taper_opacity: false,
             fg_color: Rgba8::rgb(24, 24, 28),
             bg_color: Rgba8::rgb(255, 255, 255),
             picker_hue_deg: 240.0,

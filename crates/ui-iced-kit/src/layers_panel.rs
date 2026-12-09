@@ -60,14 +60,14 @@ fn with_tip<'a>(
         return inner.into();
     }
     let m = StudioChromeMetrics::default();
-    tooltip(
+    crate::overlay_safe_tooltip(
         inner,
         container(text(tip.to_string()).size(tokens.raw.font_size_sm).color(tokens.text))
             .padding(m.tooltip_padding)
             .style(move |_| tokens.panel_style()),
         tooltip::Position::Top,
+        4.0,
     )
-    .into()
 }
 
 fn mini_icon_btn<'a>(

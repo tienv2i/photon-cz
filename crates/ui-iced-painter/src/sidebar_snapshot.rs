@@ -2,9 +2,9 @@
 
 use photon_cz_engine::painter::{BlurBrushMode, RetouchState, ToneMode};
 use photon_cz_engine::{
-    AdjustmentData, BlendMode, ChannelMask, ChannelTarget, ColorMode, IconId, LassoMode, LayerEditTarget, LayerKind,
-    LayerNode, MarqueeMode, PainterDocument, PainterDocumentSlot, PainterState, PainterTool, RgbHistogram256, Rgba8,
-    ScreenMode, TOOL_SECTIONS, flatten_document,
+    AdjustmentData, BlendMode, CanvasControlScheme, ChannelMask, ChannelTarget, ColorMode, IconId, LassoMode,
+    LayerEditTarget, LayerKind, LayerNode, MarqueeMode, PainterDocument, PainterDocumentSlot, PainterState,
+    PainterTool, RgbHistogram256, Rgba8, ScreenMode, TOOL_SECTIONS, flatten_document,
 };
 use photon_cz_ui_kit::{
     BrushDynamicsUiSpec, BrushPresetEntrySpec, BrushesPanelSpec, ChannelRowKind, ChannelRowSpec, ChannelsPanelSpec,
@@ -23,18 +23,20 @@ fn build_tool_slot(
     t: PainterTool,
     ws: &PainterState,
     retouch: &RetouchState,
+    scheme: CanvasControlScheme,
     tr: &dyn Fn(&str) -> String,
 ) -> ToolSlotSpec {
     match t {
         PainterTool::MarqueeRect => {
+            let sc = if scheme.m_key_mirrors_canvas() { "" } else { "M" };
             let items = vec![
-                tool_item("marquee_rect", Some("rect"), IconId::Marquee, tr("painter.tool.marquee"), "M"),
+                tool_item("marquee_rect", Some("rect"), IconId::Marquee, tr("painter.tool.marquee"), sc),
                 tool_item(
                     "marquee_rect",
                     Some("ellipse"),
                     IconId::MarqueeEllipse,
                     tr("painter.tool.marquee_ellipse"),
-                    "M",
+                    sc,
                 ),
             ];
             let idx = usize::from(ws.marquee_mode == MarqueeMode::Ellipse);
@@ -175,10 +177,17 @@ fn build_tool_slot(
     }
 }
 
-pub(crate) fn build_tool_rail(ws: &PainterState, retouch: &RetouchState, tr: &dyn Fn(&str) -> String) -> ToolRailSpec {
+pub(crate) fn build_tool_rail(
+    ws: &PainterState,
+    retouch: &RetouchState,
+    scheme: CanvasControlScheme,
+    tr: &dyn Fn(&str) -> String,
+) -> ToolRailSpec {
     let sections = TOOL_SECTIONS
         .iter()
-        .map(|sec| ToolSectionSpec { slots: sec.iter().map(|&t| build_tool_slot(t, ws, retouch, tr)).collect() })
+        .map(|sec| ToolSectionSpec {
+            slots: sec.iter().map(|&t| build_tool_slot(t, ws, retouch, scheme, tr)).collect(),
+        })
         .collect();
 
     let screen_mode_label = match ws.screen_mode {
@@ -379,6 +388,7 @@ pub(crate) fn summary_tab(id: &str, label: String, icon: IconId, summary_lines: 
         color_panel: None,
         swatches_panel: None,
         brushes_panel: None,
+        brush_settings_panel: None,
         history_panel: None,
         channels_panel: None,
         paths_panel: None,
@@ -650,6 +660,10 @@ pub(crate) fn build_right_sidebar(
     };
 
     let brushes_spec = build_brushes_spec(ws, tr);
+    let brush_settings_tab = SidebarPanelTab {
+        brush_settings_panel: Some(brushes_spec.dynamics.clone()),
+        ..summary_tab("brush_settings", tr("painter.panel.brush_settings"), IconId::Settings, Vec::new())
+    };
     let brushes_tab = SidebarPanelTab {
         brushes_panel: Some(brushes_spec),
         ..summary_tab("brushes", tr("painter.panel.brushes"), IconId::Brushes, Vec::new())
@@ -792,7 +806,8 @@ pub(crate) fn build_right_sidebar(
         ..summary_tab("properties", tr("painter.panel.properties"), IconId::Properties, props_lines)
     };
 
-    let collapsed_icons = vec![navigator_tab, history_tab, histogram_tab, props_tab, brushes_tab, layers_tab];
+    let collapsed_icons =
+        vec![navigator_tab, history_tab, histogram_tab, props_tab, brushes_tab, brush_settings_tab, layers_tab];
 
     RightSidebarSpec {
         visible: docs.right_sidebar_open,
@@ -817,6 +832,8 @@ pub(crate) fn build_brushes_spec(ws: &PainterState, tr: &dyn Fn(&str) -> String)
         dynamics: BrushDynamicsUiSpec {
             size: ws.brush_size,
             hardness: ws.brush_hardness,
+            opacity: ws.brush_opacity,
+            flow: ws.brush_flow,
             spacing_pct: ws.brush_spacing * 100.0,
             tip_shape: ws.brush_tip_shape.id().to_string(),
             tip_options: vec![
@@ -837,8 +854,14 @@ pub(crate) fn build_brushes_spec(ws: &PainterState, tr: &dyn Fn(&str) -> String)
             hue_jitter: ws.brush_hue_jitter,
             fg_bg_jitter: ws.brush_fg_bg_jitter,
             catch_up: ws.brush_catch_up,
+            taper_start: ws.brush_taper_start,
+            taper_end: ws.brush_taper_end,
+            taper_tip_size_pct: ws.brush_taper_tip_size * 100.0,
+            taper_opacity: ws.brush_taper_opacity,
             size_label: tr("painter.options.size"),
             hardness_label: tr("painter.options.hardness"),
+            opacity_label: tr("painter.options.opacity"),
+            flow_label: tr("painter.options.flow"),
             tip_label: tr("painter.brush.tip_shape"),
             spacing_label: tr("painter.brush.spacing"),
             angle_label: tr("painter.options.angle"),
@@ -853,6 +876,16 @@ pub(crate) fn build_brushes_spec(ws: &PainterState, tr: &dyn Fn(&str) -> String)
             hue_jitter_label: tr("painter.brush.hue_jitter"),
             fg_bg_jitter_label: tr("painter.brush.fg_bg_jitter"),
             catch_up_label: tr("painter.brush.catch_up"),
+            taper_start_label: tr("painter.brush.taper_start"),
+            taper_end_label: tr("painter.brush.taper_end"),
+            taper_tip_size_label: tr("painter.brush.taper_tip_size"),
+            taper_opacity_label: tr("painter.brush.taper_opacity"),
+            section_tip_label: tr("painter.brush.section.tip"),
+            section_taper_label: tr("painter.brush.section.taper"),
+            section_shape_label: tr("painter.brush.section.shape_dynamics"),
+            section_scatter_label: tr("painter.brush.section.scattering"),
+            section_color_label: tr("painter.brush.section.color_transfer"),
+            preview_label: tr("painter.brush.preview_label"),
             duplicate_tooltip: tr("painter.brushes.duplicate_tip"),
             builtin_label: tr("painter.brushes.builtin"),
             custom_label: tr("painter.brushes.custom"),
