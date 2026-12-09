@@ -227,9 +227,8 @@ impl PainterApp {
             }
         }
         let doc_visible = self.snapshot.active_doc.is_some() && !self.snapshot.splash_open;
-        let krita_mode = self.snapshot.krita_canvas_mode;
-        if let Some(cmd) =
-            shortcut_command_with_mode(&key, modifiers, doc_visible, self.snapshot.splash_open, krita_mode)
+        let scheme = self.snapshot.canvas_control_scheme;
+        if let Some(cmd) = shortcut_command_with_scheme(&key, modifiers, doc_visible, self.snapshot.splash_open, scheme)
         {
             if cmd.id == "painter.dialog.open" {
                 return self.open_system_file_dialog(SystemDialogKind::OpenFile);
@@ -415,6 +414,21 @@ pub(crate) fn shortcut_command_with_mode(
     splash_open: bool,
     krita_mode: bool,
 ) -> Option<CommandInvocation> {
+    let scheme = if krita_mode {
+        photon_cz_engine::CanvasControlScheme::Krita
+    } else {
+        photon_cz_engine::CanvasControlScheme::Photoshop
+    };
+    shortcut_command_with_scheme(key, mods, has_doc, splash_open, scheme)
+}
+
+pub(crate) fn shortcut_command_with_scheme(
+    key: &keyboard::Key,
+    mods: keyboard::Modifiers,
+    has_doc: bool,
+    splash_open: bool,
+    scheme: photon_cz_engine::CanvasControlScheme,
+) -> Option<CommandInvocation> {
     let ch = match key.as_ref() {
         keyboard::Key::Character(c) => c.to_ascii_lowercase(),
         _ => return None,
@@ -442,7 +456,7 @@ pub(crate) fn shortcut_command_with_mode(
     if mods.alt() {
         return None;
     }
-    if krita_mode && has_doc {
+    if scheme.krita_view_number_keys() && has_doc {
         match ch.as_str() {
             "1" => return Some(CommandInvocation::new("painter.view.zoomReset", serde_json::json!({ "fit": false }))),
             "2" => return Some(CommandInvocation::new("painter.view.zoomReset", serde_json::json!({ "fit": true }))),
@@ -459,13 +473,18 @@ pub(crate) fn shortcut_command_with_mode(
                     serde_json::json!({ "delta_deg": 15.0, "respect_mirror": true }),
                 ));
             }
-            "m" if !mods.shift() => {
-                return Some(CommandInvocation::new("painter.view.toggleMirror", serde_json::json!({})));
-            }
             _ => {}
         }
     }
-    if !krita_mode && has_doc && !mods.shift() {
+    if has_doc && ch == "m" {
+        if scheme.m_key_mirrors_canvas() && !mods.shift() {
+            return Some(CommandInvocation::new("painter.view.toggleMirror", serde_json::json!({})));
+        }
+        if scheme == photon_cz_engine::CanvasControlScheme::Hybrid && mods.shift() {
+            return Some(CommandInvocation::new("painter.view.toggleMirror", serde_json::json!({})));
+        }
+    }
+    if !scheme.krita_view_number_keys() && has_doc && !mods.shift() {
         let opacity = match ch.as_str() {
             "1" => Some(10.0),
             "2" => Some(20.0),

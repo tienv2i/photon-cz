@@ -105,8 +105,10 @@ pub struct AppSettings {
     pub show_viewer_controls: bool,
     #[serde(default)]
     pub show_status_bar: bool,
-    /// When enabled in Painter, switches canvas navigation gestures & shortcuts to Krita mode
-    /// (default `true`; disable for PhotoCraft/Photoshop canvas controls and shortcuts).
+    /// Canvas navigation, gesture, and shortcut scheme in Painter (default `Krita`).
+    #[serde(default)]
+    pub canvas_control_scheme: crate::CanvasControlScheme,
+    /// Legacy boolean mirror of `canvas_control_scheme == Krita` for older `settings.json` / CLI callers.
     #[serde(default = "default_true")]
     pub krita_canvas_mode: bool,
 }
@@ -122,6 +124,7 @@ impl Default for AppSettings {
             auto_hide_toolbar: false,
             show_viewer_controls: true,
             show_status_bar: false,
+            canvas_control_scheme: crate::CanvasControlScheme::Krita,
             krita_canvas_mode: true,
         }
     }
@@ -223,7 +226,8 @@ pub fn attach_storage(session: &mut Session, path: Option<PathBuf>, boot_backend
         ui.auto_hide_toolbar = loaded.auto_hide_toolbar;
         ui.show_viewer_controls = loaded.show_viewer_controls;
         ui.show_status_bar = loaded.show_status_bar;
-        ui.krita_canvas_mode = loaded.krita_canvas_mode;
+        ui.canvas_control_scheme = loaded.canvas_control_scheme;
+        ui.krita_canvas_mode = loaded.canvas_control_scheme == crate::CanvasControlScheme::Krita;
         ui.bump_revision();
     }
     Ok(())
@@ -278,6 +282,7 @@ pub fn settings_table() -> Table {
                         "auto_hide_toolbar": { "type": "boolean" },
                         "show_viewer_controls": { "type": "boolean" },
                         "show_status_bar": { "type": "boolean" },
+                        "canvas_control_scheme": { "type": "string", "enum": ["photoshop", "krita", "hybrid"] },
                         "krita_canvas_mode": { "type": "boolean" }
                     }
                 }),
@@ -639,15 +644,20 @@ fn build_settings_dialog_schema(
 
     if scope == SettingsScope::Painter {
         field_specs.push(DialogFieldSpec {
-            key: "krita_canvas_mode".to_string(),
-            label: "Krita Canvas Controls".to_string(),
-            label_key: Some("ui.settings.krita_canvas_mode".to_string()),
-            kind: DialogFieldKind::Toggle,
+            key: "canvas_control_scheme".to_string(),
+            label: "Canvas Controls".to_string(),
+            label_key: Some("ui.settings.canvas_control_scheme".to_string()),
+            kind: DialogFieldKind::LocalizedSelect {
+                options: crate::CanvasControlScheme::ALL
+                    .iter()
+                    .map(|s| DialogChoice { value: s.id().to_string(), label: s.label_key().to_string() })
+                    .collect(),
+            },
             disabled: false,
         });
-        general_keys.push("krita_canvas_mode".to_string());
-        fields.insert("krita_canvas_mode".to_string(), json!(settings.krita_canvas_mode));
-        reset_fields.insert("krita_canvas_mode".to_string(), json!(defaults.krita_canvas_mode));
+        general_keys.push("canvas_control_scheme".to_string());
+        fields.insert("canvas_control_scheme".to_string(), json!(settings.canvas_control_scheme.id()));
+        reset_fields.insert("canvas_control_scheme".to_string(), json!(defaults.canvas_control_scheme.id()));
     }
 
     field_specs.push(DialogFieldSpec {
@@ -672,7 +682,8 @@ impl SettingsSlotSnapshot {
         settings.auto_hide_toolbar = ui.auto_hide_toolbar;
         settings.show_viewer_controls = ui.show_viewer_controls;
         settings.show_status_bar = ui.show_status_bar;
-        settings.krita_canvas_mode = ui.krita_canvas_mode;
+        settings.canvas_control_scheme = ui.canvas_control_scheme;
+        settings.krita_canvas_mode = ui.canvas_control_scheme == crate::CanvasControlScheme::Krita;
         Self { settings, restart_note: ui.tr("ui.settings.restart_note") }
     }
 }
@@ -691,9 +702,20 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
         auto_hide_toolbar: Option<bool>,
         show_viewer_controls: Option<bool>,
         show_status_bar: Option<bool>,
+        canvas_control_scheme: Option<String>,
         krita_canvas_mode: Option<bool>,
     }
     let p: P = parse_params("settings.apply", params)?;
+
+    let parsed_scheme = match p.canvas_control_scheme.as_deref() {
+        Some(raw) => Some(crate::CanvasControlScheme::from_id(raw).ok_or_else(|| EngineError::InvalidParams {
+            command: "settings.apply".to_string(),
+            message: format!("unknown canvas_control_scheme `{raw}`"),
+        })?),
+        None => p
+            .krita_canvas_mode
+            .map(|k| if k { crate::CanvasControlScheme::Krita } else { crate::CanvasControlScheme::Photoshop }),
+    };
 
     let prev_backend = s.slot::<SettingsSlot>()?.settings.viewer_backend;
     let boot_backend = s.slot::<SettingsSlot>()?.boot_backend;
@@ -713,7 +735,7 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
         None => prev_startup_fit,
     };
 
-    let (next_theme, next_appearance, next_locale, auto_hide_tb, show_vc, show_sb, krita_mode) = {
+    let (next_theme, next_appearance, next_locale, auto_hide_tb, show_vc, show_sb, next_scheme) = {
         let ui = s.slot_mut::<UiState>()?;
         if let Some(t) = p.theme {
             ui.theme = t;
@@ -742,8 +764,9 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
         if let Some(v) = p.show_status_bar {
             ui.show_status_bar = v;
         }
-        if let Some(v) = p.krita_canvas_mode {
-            ui.krita_canvas_mode = v;
+        if let Some(sc) = parsed_scheme {
+            ui.canvas_control_scheme = sc;
+            ui.krita_canvas_mode = sc == crate::CanvasControlScheme::Krita;
         }
         ui.bump_revision();
         (
@@ -753,7 +776,7 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
             ui.auto_hide_toolbar,
             ui.show_viewer_controls,
             ui.show_status_bar,
-            ui.krita_canvas_mode,
+            ui.canvas_control_scheme,
         )
     };
 
@@ -768,7 +791,8 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
         slot.settings.auto_hide_toolbar = auto_hide_tb;
         slot.settings.show_viewer_controls = show_vc;
         slot.settings.show_status_bar = show_sb;
-        slot.settings.krita_canvas_mode = krita_mode;
+        slot.settings.canvas_control_scheme = next_scheme;
+        slot.settings.krita_canvas_mode = next_scheme == crate::CanvasControlScheme::Krita;
         slot.pending_restart_backend = restart_required.then_some(next_backend);
     }
     persist_if_attached(s)?;
@@ -800,6 +824,7 @@ fn cmd_settings_preview(s: &mut Session, params: &Value) -> Result<Value> {
         auto_hide_toolbar: Option<bool>,
         show_viewer_controls: Option<bool>,
         show_status_bar: Option<bool>,
+        canvas_control_scheme: Option<String>,
         krita_canvas_mode: Option<bool>,
     }
     let p: P = parse_params("settings.preview", params)?;
@@ -831,7 +856,12 @@ fn cmd_settings_preview(s: &mut Session, params: &Value) -> Result<Value> {
     if let Some(v) = p.show_status_bar {
         ui.show_status_bar = v;
     }
-    if let Some(v) = p.krita_canvas_mode {
+    if let Some(sc) = p.canvas_control_scheme.as_deref().and_then(crate::CanvasControlScheme::from_id) {
+        ui.canvas_control_scheme = sc;
+        ui.krita_canvas_mode = sc == crate::CanvasControlScheme::Krita;
+    } else if let Some(v) = p.krita_canvas_mode {
+        ui.canvas_control_scheme =
+            if v { crate::CanvasControlScheme::Krita } else { crate::CanvasControlScheme::Photoshop };
         ui.krita_canvas_mode = v;
     }
     let note = ui.tr("ui.settings.restart_note");
@@ -853,7 +883,8 @@ fn cmd_settings_cancel(s: &mut Session, _: &Value) -> Result<Value> {
     ui.auto_hide_toolbar = saved.auto_hide_toolbar;
     ui.show_viewer_controls = saved.show_viewer_controls;
     ui.show_status_bar = saved.show_status_bar;
-    ui.krita_canvas_mode = saved.krita_canvas_mode;
+    ui.canvas_control_scheme = saved.canvas_control_scheme;
+    ui.krita_canvas_mode = saved.canvas_control_scheme == crate::CanvasControlScheme::Krita;
     ui.bump_revision();
     Ok(json!({ "restored": true, "theme": ui.theme, "locale": ui.locale }))
 }
@@ -881,7 +912,8 @@ mod tests {
             auto_hide_toolbar: false,
             show_viewer_controls: true,
             show_status_bar: false,
-            krita_canvas_mode: true,
+            canvas_control_scheme: crate::CanvasControlScheme::Hybrid,
+            krita_canvas_mode: false,
         };
         cfg.save_to(&path)?;
         let loaded = AppSettings::load_from(&path);
@@ -917,7 +949,7 @@ mod tests {
                 "font_size",
                 "icon_size",
                 "ui_scale",
-                "krita_canvas_mode",
+                "canvas_control_scheme",
                 "debug_ime_input"
             ]
         );

@@ -76,6 +76,10 @@
    - **Small-Window & Smart Scroll (`640×420`)**: Dialogs MUST keep Titlebar + Tab strip + Footer buttons 100% intact (including with `error` banners or dense tabs/fields), shrinking/scrolling only the Body. Dialogs, Menus, Context Menus, and Popovers MUST shrink-to-fit with **zero spurious scrollbar** when space allows, and clamp + scroll cleanly when constrained.
    - **Backdrop Lock & Parity**: Modal dialogs use an `opaque` backdrop locking all background UI (except canvas-interactive floating panels like `Refine Edge` / `Color Range`). Shared Viewer dialogs MUST verify parity across both `ui-iced` and `ui-egui`.
    - **Verification Gate**: Verify every new/updated dialog or popover in `En` + `Vi`, `Dark` + `Light`, normal + compact (`640×420`) window sizes, and `error`/dense states.
+8. **3-Mode Canvas Control Scheme (`CanvasControlScheme`: `Photoshop` | `Krita` (default) | `Hybrid`)**:
+   - Every new canvas gesture, scroll-wheel action, modifier drag (`Shift`/`Ctrl`/`Alt`/`Space`), or single-key shortcut in Painter MUST explicitly respect all 3 schemes via pure predicates on `CanvasControlScheme` (`L1` `engine-ui`)—never hardcode ad-hoc `if krita` booleans or break one scheme when adding a gesture for another.
+   - **Mode invariants**: `Photoshop` = plain scroll pans (`Alt+Scroll` zooms), `Alt+Right-Drag` resizes brush, `Shift+Click` connects straight stroke, `Ctrl+Drag` temp-moves, `1..0` = Opacity, `M` = Marquee; `Krita` (default) = plain scroll zooms, `Shift+Left-Drag` resizes brush, `Ctrl+Click` samples color on Brush/Eraser, `Shift+Space/Middle` rotates, `1/2/4/5/6` = Zoom/Rotate, `M` = Mirror; `Hybrid` = Krita navigation/scroll/resize (`Shift+Drag` resizes, `Shift+Click` connects straight stroke) + Photoshop shortcuts (`1..0` = Opacity, `M` = Marquee, `Shift+M` = Mirror, `Ctrl+Drag` temp-moves, `Alt+Click` samples color).
+   - Verify any new canvas input/shortcut across all 3 schemes with unit tests.
 
 ---
 

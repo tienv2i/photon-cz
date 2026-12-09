@@ -29,7 +29,7 @@ pub(crate) struct ZoomDragState {
     pub fit_zoom: f32,
 }
 
-/// Interactive brush resize drag (`Shift+Left-drag` in Krita mode, `Alt+Right-drag` in all modes).
+/// Interactive brush resize drag (`Shift+Left-drag` in Krita/Hybrid mode, `Alt+Right-drag` in all modes).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BrushResizeState {
     pub start_x: f32,
@@ -41,6 +41,7 @@ pub(crate) struct BrushResizeState {
     pub current_hardness: f32,
     pub adjust_hardness: bool,
     pub dragging: bool,
+    pub hybrid_shift_click_doc: Option<[f64; 2]>,
 }
 
 fn is_brush_resize_tool(tool: PainterTool) -> bool {
@@ -138,26 +139,8 @@ impl PainterApp {
     pub(crate) fn on_stage_press(&mut self, btn: mouse::Button, ev: StagePointerEvent) -> Task<PainterMsg> {
         self.last_pointer = Some(ev.stage_pos);
         self.last_doc_pointer = Some(ev.doc_pos);
-        let krita = self.snapshot.krita_canvas_mode;
-        let nav_trigger = btn == mouse::Button::Middle || (btn == mouse::Button::Left && self.space_held);
-        if nav_trigger {
-            if krita && self.modifiers.command() {
-                let fit_zoom = self.compute_fit_zoom(ev.stage_size);
-                let start_zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(fit_zoom);
-                self.zooming_drag = Some(ZoomDragState {
-                    anchor_stage: ev.stage_pos,
-                    stage_size: ev.stage_size,
-                    start_y: ev.stage_pos.y,
-                    start_zoom: start_zoom.max(0.05),
-                    fit_zoom,
-                });
-                return Task::none();
-            }
-            if krita && self.modifiers.shift() {
-                self.rotating_view = true;
-                return Task::none();
-            }
-            self.panning = true;
+        let scheme = self.snapshot.canvas_control_scheme;
+        if self.try_begin_nav_gesture(btn, ev) {
             return Task::none();
         }
         if btn == mouse::Button::Left && self.snapshot.active_tool == PainterTool::Hand {
@@ -182,7 +165,7 @@ impl PainterApp {
         }
         if btn == mouse::Button::Right && is_brush_resize_tool(self.snapshot.active_tool) {
             if self.modifiers.alt() && !self.modifiers.command() && !self.modifiers.shift() {
-                self.begin_brush_resize(ev.stage_pos, true);
+                self.begin_brush_resize(ev.stage_pos, true, None);
                 return Task::none();
             }
             self.brush_picker_anchor = Some(self.last_pointer.unwrap_or(ev.stage_pos));
@@ -217,18 +200,23 @@ impl PainterApp {
         if self.try_press_transform_overlay(&ev) {
             return Task::none();
         }
-        if krita
+        if scheme.allows_shift_drag_resize()
             && self.modifiers.shift()
             && !self.modifiers.alt()
             && !matches!(self.snapshot.active_tool, PainterTool::QuickSelect | PainterTool::SelectionBrush)
             && is_brush_resize_tool(self.snapshot.active_tool)
         {
-            self.begin_brush_resize(ev.stage_pos, self.modifiers.command());
+            let hybrid_line = (scheme == photon_cz_engine::CanvasControlScheme::Hybrid
+                && !self.modifiers.command()
+                && matches!(self.snapshot.active_tool, PainterTool::Brush | PainterTool::Eraser))
+            .then_some(ev.doc_pos);
+            self.begin_brush_resize(ev.stage_pos, self.modifiers.command(), hybrid_line);
             return Task::none();
         }
-        let krita_color_pick = krita && matches!(self.snapshot.active_tool, PainterTool::Brush | PainterTool::Eraser);
+        let ctrl_color_pick = scheme.ctrl_picks_color_on_brush()
+            && matches!(self.snapshot.active_tool, PainterTool::Brush | PainterTool::Eraser);
         if self.modifiers.command()
-            && !krita_color_pick
+            && !ctrl_color_pick
             && !matches!(
                 self.snapshot.active_tool,
                 PainterTool::Move | PainterTool::Zoom | PainterTool::Hand | PainterTool::RotateView
@@ -241,9 +229,8 @@ impl PainterApp {
         }
         match self.snapshot.active_tool {
             PainterTool::Brush | PainterTool::Eraser => {
-                // Krita mode: Shift+Left-drag resizes brush interactively (handled above); Ctrl/Alt+Left-click samples color.
-                // PhotoCraft mode: Alt+Left-click samples color; Shift+Left-click paints normally.
-                if self.modifiers.alt() || (krita && self.modifiers.command()) {
+                // Krita: Ctrl/Alt+Left-click samples color. Photoshop & Hybrid: Alt+Left-click samples color.
+                if self.modifiers.alt() || (scheme.ctrl_picks_color_on_brush() && self.modifiers.command()) {
                     self.eyedropping = true;
                     self.exec(
                         "canvas.eyedrop",
@@ -254,8 +241,8 @@ impl PainterApp {
                     );
                     return Task::none();
                 }
-                // PhotoCraft mode: Shift+Left-click connects a straight stroke from the last endpoint.
-                if !krita
+                // Pure Photoshop mode: Shift+Left-click connects a straight stroke from the last endpoint.
+                if scheme == photon_cz_engine::CanvasControlScheme::Photoshop
                     && self.modifiers.shift()
                     && !self.modifiers.command()
                     && !self.modifiers.alt()
@@ -693,8 +680,8 @@ impl PainterApp {
         self.zooming_drag = None;
         self.rotating_view = false;
         self.eyedropping = false;
-        if self.resizing_brush.take().is_some() {
-            self.refresh_snapshot();
+        if let Some(br) = self.resizing_brush.take() {
+            self.finish_brush_resize(br);
             return Task::none();
         }
         if btn == mouse::Button::Left && self.transform_drag.take().is_some() {
@@ -827,6 +814,57 @@ impl PainterApp {
         Task::none()
     }
 
+    fn try_begin_nav_gesture(&mut self, btn: mouse::Button, ev: StagePointerEvent) -> bool {
+        let nav_trigger = btn == mouse::Button::Middle || (btn == mouse::Button::Left && self.space_held);
+        if !nav_trigger {
+            return false;
+        }
+        let scheme = self.snapshot.canvas_control_scheme;
+        let allow_zoom_drag = self.modifiers.command()
+            && (btn == mouse::Button::Left || scheme != photon_cz_engine::CanvasControlScheme::Photoshop);
+        if allow_zoom_drag {
+            let fit_zoom = self.compute_fit_zoom(ev.stage_size);
+            let start_zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(fit_zoom);
+            self.zooming_drag = Some(ZoomDragState {
+                anchor_stage: ev.stage_pos,
+                stage_size: ev.stage_size,
+                start_y: ev.stage_pos.y,
+                start_zoom: start_zoom.max(0.05),
+                fit_zoom,
+            });
+            return true;
+        }
+        if scheme.allows_space_rotate_drag() && self.modifiers.shift() {
+            self.rotating_view = true;
+            return true;
+        }
+        self.panning = true;
+        true
+    }
+
+    fn finish_brush_resize(&mut self, br: BrushResizeState) {
+        if !br.dragging
+            && let Some(doc_pos) = br.hybrid_shift_click_doc
+            && let Some(prev) = self.last_stroke_doc_pos
+        {
+            self.last_stroke_doc_pos = Some(doc_pos);
+            self.exec(
+                "canvas.stroke.shift_line",
+                CommandInvocation::new(
+                    "painter.stroke.apply",
+                    serde_json::json!({
+                        "points": [
+                            { "x": prev[0], "y": prev[1] },
+                            { "x": doc_pos[0], "y": doc_pos[1] }
+                        ]
+                    }),
+                ),
+            );
+        } else {
+            self.refresh_snapshot();
+        }
+    }
+
     fn step_brush_resize(&mut self, mut br: BrushResizeState, stage_pos: iced::Point, stage_size: iced::Size) {
         let dx = stage_pos.x - br.start_x;
         let dy = stage_pos.y - br.start_y;
@@ -852,7 +890,11 @@ impl PainterApp {
             (dx, 0.0)
         };
         let next_size = (br.start_size + (eff_dx * 2.0) / zoom).clamp(1.0, 1000.0);
-        br.dragging = br.dragging || dx.hypot(dy) >= 1.0;
+        br.dragging = br.dragging || dx.hypot(dy) >= 3.0;
+        if !br.dragging && br.hybrid_shift_click_doc.is_some() {
+            self.resizing_brush = Some(br);
+            return;
+        }
         br.current_size = next_size;
         let params = if br.adjust_hardness {
             let next_hardness = (br.start_hardness - eff_dy * 0.5).clamp(0.0, 100.0);
@@ -865,7 +907,12 @@ impl PainterApp {
         self.exec_brush_resize("canvas.brush.resize", CommandInvocation::new("painter.brush.set", params));
     }
 
-    fn begin_brush_resize(&mut self, stage_pos: iced::Point, adjust_hardness: bool) {
+    fn begin_brush_resize(
+        &mut self,
+        stage_pos: iced::Point,
+        adjust_hardness: bool,
+        hybrid_shift_click_doc: Option<[f64; 2]>,
+    ) {
         let (start_size, start_hardness) = self
             .session
             .lock()
@@ -884,6 +931,7 @@ impl PainterApp {
             current_hardness: start_hardness,
             adjust_hardness,
             dragging: false,
+            hybrid_shift_click_doc,
         });
     }
 
@@ -991,23 +1039,57 @@ impl PainterApp {
         delta: mouse::ScrollDelta,
         ev: StagePointerEvent,
     ) -> Task<PainterMsg> {
-        let y = match delta {
-            mouse::ScrollDelta::Lines { y, .. } => y * 60.0,
-            mouse::ScrollDelta::Pixels { y, .. } => y,
+        let (dx, dy) = match delta {
+            mouse::ScrollDelta::Lines { x, y } => (x * 60.0, y * 60.0),
+            mouse::ScrollDelta::Pixels { x, y } => (x, y),
         };
-        if y.abs() > 0.1 {
-            let fit_zoom = self.compute_fit_zoom(ev.stage_size);
+        if dx.abs() <= 0.1 && dy.abs() <= 0.1 {
+            return Task::none();
+        }
+        let scheme = self.snapshot.canvas_control_scheme;
+        let should_zoom = self.modifiers.alt()
+            || (scheme.scroll_zooms_by_default() && !self.modifiers.command() && !self.modifiers.shift());
+        if should_zoom {
+            if dy.abs() > 0.1 {
+                let fit_zoom = self.compute_fit_zoom(ev.stage_size);
+                self.exec_view_only(
+                    "canvas.zoom",
+                    CommandInvocation::new(
+                        "painter.view.zoomStep",
+                        serde_json::json!({
+                            "delta": dy,
+                            "fit_zoom": fit_zoom,
+                            "anchor_stage": [ev.stage_pos.x, ev.stage_pos.y],
+                            "stage_size": [ev.stage_size.width, ev.stage_size.height],
+                        }),
+                    ),
+                );
+            }
+            return Task::none();
+        }
+        let (pan_x, pan_y) = match scheme {
+            photon_cz_engine::CanvasControlScheme::Photoshop => {
+                if self.modifiers.command() {
+                    (dy, 0.0)
+                } else if self.modifiers.shift() {
+                    (dx * 3.0, dy * 3.0)
+                } else {
+                    (dx, dy)
+                }
+            }
+            photon_cz_engine::CanvasControlScheme::Krita => {
+                if self.modifiers.command() {
+                    (0.0, dy)
+                } else {
+                    (dy, 0.0)
+                }
+            }
+            photon_cz_engine::CanvasControlScheme::Hybrid => (dy, 0.0),
+        };
+        if pan_x.abs() > 0.1 || pan_y.abs() > 0.1 {
             self.exec_view_only(
-                "canvas.zoom",
-                CommandInvocation::new(
-                    "painter.view.zoomStep",
-                    serde_json::json!({
-                        "delta": y,
-                        "fit_zoom": fit_zoom,
-                        "anchor_stage": [ev.stage_pos.x, ev.stage_pos.y],
-                        "stage_size": [ev.stage_size.width, ev.stage_size.height],
-                    }),
-                ),
+                "canvas.scroll_pan",
+                CommandInvocation::new("painter.view.pan", serde_json::json!({ "dx": pan_x, "dy": pan_y })),
             );
         }
         Task::none()

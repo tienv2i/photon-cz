@@ -3354,4 +3354,102 @@ mod tests {
         });
         assert_eq!(vector_knot_out, Some([20.0, 10.0]));
     }
+
+    #[test]
+    fn canvas_control_schemes_separate_photoshop_krita_and_hybrid() {
+        use iced::{Point, Size, keyboard, mouse};
+        use photon_cz_engine::{CanvasControlScheme, PainterState};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 400, "height": 400 })));
+        app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
+
+        // 1. Default is Krita: plain scroll zooms; M mirrors; 5 resets rotation.
+        assert_eq!(app.snapshot.canvas_control_scheme, CanvasControlScheme::Krita);
+        let scroll_ev = StagePointerEvent {
+            kind: StagePointerKind::Scrolled(mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 }),
+            doc_pos: [200.0, 200.0],
+            stage_pos: Point::new(500.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        };
+        let _ = app.handle_stage_pointer(scroll_ev);
+        assert!(app.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).is_some());
+
+        // 2. Pure Photoshop: plain scroll pans vertically without changing zoom; Alt+Scroll zooms; M=Marquee, 5=50% opacity.
+        app.exec("s.ps", CommandInvocation::new("settings.apply", json!({ "canvas_control_scheme": "photoshop" })));
+        assert_eq!(app.snapshot.canvas_control_scheme, CanvasControlScheme::Photoshop);
+        let zoom_before = app.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override);
+        let pan_before = app.snapshot.active_doc.as_ref().map_or([0.0, 0.0], |d| d.pan);
+        let _ = app.handle_stage_pointer(scroll_ev);
+        assert_eq!(app.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override), zoom_before);
+        assert!(
+            (app.snapshot.active_doc.as_ref().map_or(0.0, |d| d.pan[1]) - pan_before[1]).abs() > 1.0,
+            "Photoshop plain scroll should pan vertically"
+        );
+        app.modifiers = keyboard::Modifiers::ALT;
+        let _ = app.handle_stage_pointer(scroll_ev);
+        app.modifiers = keyboard::Modifiers::empty();
+        assert_ne!(
+            app.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override),
+            zoom_before,
+            "Photoshop Alt+Scroll should zoom"
+        );
+        assert_eq!(
+            crate::shortcuts::shortcut_command_with_scheme(
+                &keyboard::Key::Character("5".into()),
+                keyboard::Modifiers::empty(),
+                true,
+                false,
+                CanvasControlScheme::Photoshop,
+            )
+            .as_ref()
+            .map(|c| c.id.as_str()),
+            Some("painter.brush.set")
+        );
+
+        // 3. Hybrid: plain scroll zooms; M=Marquee, Shift+M=Mirror, 5=Opacity; Shift+Drag resizes brush; Ctrl+Press temp-moves.
+        app.exec("s.hyb", CommandInvocation::new("settings.apply", json!({ "canvas_control_scheme": "hybrid" })));
+        assert_eq!(app.snapshot.canvas_control_scheme, CanvasControlScheme::Hybrid);
+        let zoom_hyb_before = app.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override);
+        let _ = app.handle_stage_pointer(scroll_ev);
+        assert_ne!(app.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override), zoom_hyb_before);
+        assert_eq!(
+            crate::shortcuts::shortcut_command_with_scheme(
+                &keyboard::Key::Character("m".into()),
+                keyboard::Modifiers::SHIFT,
+                true,
+                false,
+                CanvasControlScheme::Hybrid,
+            )
+            .as_ref()
+            .map(|c| c.id.as_str()),
+            Some("painter.view.toggleMirror")
+        );
+        app.exec("b.sz", CommandInvocation::new("painter.brush.set", json!({ "size": 20.0 })));
+        app.modifiers = keyboard::Modifiers::SHIFT;
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [200.0, 200.0],
+            stage_pos: Point::new(500.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            doc_pos: [240.0, 200.0],
+            stage_pos: Point::new(540.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Released(mouse::Button::Left),
+            doc_pos: [240.0, 200.0],
+            stage_pos: Point::new(540.0, 400.0),
+            stage_size: Size::new(1000.0, 800.0),
+        });
+        app.modifiers = keyboard::Modifiers::empty();
+        let after_size =
+            session.lock().ok().and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.brush_size)).unwrap_or(0.0);
+        assert!(after_size > 30.0, "Hybrid Shift+Left-Drag should resize brush, got {after_size}");
+    }
 }

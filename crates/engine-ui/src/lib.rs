@@ -453,9 +453,81 @@ pub struct UiState {
     pub show_viewer_controls: bool,
     #[serde(default)]
     pub show_status_bar: bool,
+    #[serde(default)]
+    pub canvas_control_scheme: CanvasControlScheme,
+    #[serde(default = "default_true_flag")]
     pub krita_canvas_mode: bool,
     pub revision: u64,
     next_id: u64,
+}
+
+/// Canvas navigation, gesture, and shortcut control scheme in Painter (`L1`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CanvasControlScheme {
+    Photoshop,
+    #[default]
+    Krita,
+    Hybrid,
+}
+
+impl CanvasControlScheme {
+    pub const ALL: &'static [Self] = &[Self::Photoshop, Self::Krita, Self::Hybrid];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Photoshop => "photoshop",
+            Self::Krita => "krita",
+            Self::Hybrid => "hybrid",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "photoshop" | "ps" | "photocraft" => Some(Self::Photoshop),
+            "krita" => Some(Self::Krita),
+            "hybrid" | "blended" | "mixed" => Some(Self::Hybrid),
+            _ => None,
+        }
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Photoshop => "ui.settings.canvas_scheme.photoshop",
+            Self::Krita => "ui.settings.canvas_scheme.krita",
+            Self::Hybrid => "ui.settings.canvas_scheme.hybrid",
+        }
+    }
+
+    /// Plain scroll wheel zooms the canvas (Krita & Hybrid). In pure Photoshop, plain scroll pans vertically.
+    pub const fn scroll_zooms_by_default(self) -> bool {
+        matches!(self, Self::Krita | Self::Hybrid)
+    }
+
+    /// `Shift+Space+Left-Drag` and `Shift+Middle-Drag` rotate the canvas interactively.
+    pub const fn allows_space_rotate_drag(self) -> bool {
+        matches!(self, Self::Krita | Self::Hybrid)
+    }
+
+    /// `Shift+Left-Drag` resizes the active brush interactively on the canvas.
+    pub const fn allows_shift_drag_resize(self) -> bool {
+        matches!(self, Self::Krita | Self::Hybrid)
+    }
+
+    /// `Ctrl+Left-Click` on Brush/Eraser samples color (pure Krita); otherwise `Ctrl+Drag` temporarily moves layers.
+    pub const fn ctrl_picks_color_on_brush(self) -> bool {
+        matches!(self, Self::Krita)
+    }
+
+    /// Number keys `1/2/4/5/6` control Zoom/Rotate (pure Krita); otherwise `1..0` set brush opacity `10%..100%`.
+    pub const fn krita_view_number_keys(self) -> bool {
+        matches!(self, Self::Krita)
+    }
+
+    /// `M` mirrors the canvas view (pure Krita); otherwise `M` selects Marquee.
+    pub const fn m_key_mirrors_canvas(self) -> bool {
+        matches!(self, Self::Krita)
+    }
 }
 
 const fn default_true_flag() -> bool {
@@ -483,6 +555,7 @@ impl Default for UiState {
             auto_hide_toolbar: false,
             show_viewer_controls: true,
             show_status_bar: false,
+            canvas_control_scheme: CanvasControlScheme::Krita,
             krita_canvas_mode: true,
             revision: 1,
             next_id: 2,

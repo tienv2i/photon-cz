@@ -149,6 +149,10 @@ const CORE_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("ui.settings.show_viewer_controls", "Show Viewer Controls (Edge Nav)", "Hiện nút điều hướng cạnh"),
     ("ui.settings.show_status_bar", "Show Status Bar", "Hiện thanh trạng thái"),
     ("ui.settings.krita_canvas_mode", "Krita Canvas Controls", "Điều khiển Canvas kiểu Krita"),
+    ("ui.settings.canvas_control_scheme", "Canvas Controls", "Điều khiển Canvas"),
+    ("ui.settings.canvas_scheme.photoshop", "Photoshop", "Photoshop"),
+    ("ui.settings.canvas_scheme.krita", "Krita", "Krita"),
+    ("ui.settings.canvas_scheme.hybrid", "Hybrid (PS + Krita)", "Hoà trộn (PS + Krita)"),
     ("ui.settings.saved", "Settings saved.", "Đã lưu cài đặt."),
     (
         "ui.settings.saved_restart",

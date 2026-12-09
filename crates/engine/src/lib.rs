@@ -34,11 +34,11 @@ pub use photon_cz_engine_painter::{
 };
 pub use photon_cz_engine_painter::{MarqueeStyle, WandToolMode};
 pub use photon_cz_engine_ui::{
-    AppSettings, ButtonVariant, ControlSpec, ControlStatus, DIALOG_TAB_FIELD_KEY, DebugScreenshotReport,
-    DebugScreenshotRequest, DesignTokens, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec,
-    DialogState, DialogTabSpec, I18nCatalog, IconId, Locale, LogicalWindow, Notice, Rgba8, SettingsScope, SettingsSlot,
-    StartupWindowFit, UiAppearance, UiFontFamily, UiFontSize, UiIconSize, UiScalePreference, UiState, UiThemeMode,
-    ViewerBackend, attach_storage, set_settings_scope,
+    AppSettings, ButtonVariant, CanvasControlScheme, ControlSpec, ControlStatus, DIALOG_TAB_FIELD_KEY,
+    DebugScreenshotReport, DebugScreenshotRequest, DesignTokens, DialogButton, DialogButtonSlot, DialogFieldKind,
+    DialogFieldSpec, DialogState, DialogTabSpec, I18nCatalog, IconId, Locale, LogicalWindow, Notice, Rgba8,
+    SettingsScope, SettingsSlot, StartupWindowFit, UiAppearance, UiFontFamily, UiFontSize, UiIconSize,
+    UiScalePreference, UiState, UiThemeMode, ViewerBackend, attach_storage, set_settings_scope,
 };
 pub use photon_cz_engine_viewer::{
     DecodeBudget, EDGE_NAV_ZONE_WIDTH, LoadStatus, LoadedImage, MipLevel, PaddedTileRgba, PlaylistEntry,
