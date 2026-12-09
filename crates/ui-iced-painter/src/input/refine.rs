@@ -189,8 +189,10 @@ mod tests {
         let dialog_id = dialog.map(|dialog| dialog.id).unwrap_or_default();
         app.set_refine_field(dialog_id, "radius", json!(3));
         app.set_refine_field(dialog_id, "view", json!("black_and_white"));
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while app.snapshot.refine_image.is_none() && Instant::now() < deadline {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !app.snapshot.refine_image.as_ref().is_some_and(|image| image.overlay.is_some())
+            && Instant::now() < deadline
+        {
             let _ = app.update(PainterMsg::SelectionAnimationTick);
             std::thread::sleep(Duration::from_millis(5));
         }

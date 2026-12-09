@@ -220,6 +220,42 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             crate::path_paint_ops::handle_path_fill_to_raster,
             true,
         ),
+        cmd_schema(
+            "painter.vectorBrush.commit",
+            "Commit Vector Brush Stroke",
+            "Fit freehand brush samples to a smooth editable cubic Bézier subpath with live brush texture",
+            json!({
+                "type": "object",
+                "required": ["points"],
+                "properties": {
+                    "points": { "type": "array", "minItems": 1, "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 3 } },
+                    "tolerance": { "type": "number", "minimum": 0.4, "maximum": 24.0 },
+                    "taper_start": { "type": "number", "minimum": 0.0, "maximum": 0.5 },
+                    "taper_end": { "type": "number", "minimum": 0.0, "maximum": 0.5 },
+                    "add_to_active": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            crate::vector_brush::handle_vector_brush_commit,
+            true,
+        ),
+        cmd_schema(
+            "painter.vectorBrush.set",
+            "Vector Brush Options",
+            "Configure Vector Brush curve fitting smoothness, taper, and layer append behavior",
+            json!({
+                "type": "object",
+                "properties": {
+                    "tolerance": { "type": "number", "minimum": 0.4, "maximum": 24.0 },
+                    "taper_start": { "type": "number", "minimum": 0.0, "maximum": 0.5 },
+                    "taper_end": { "type": "number", "minimum": 0.0, "maximum": 0.5 },
+                    "add_to_active": { "type": "boolean" }
+                }
+            }),
+            always_enabled,
+            crate::vector_brush::handle_vector_brush_set,
+            false,
+        ),
         cmd(
             "painter.pen.begin",
             "Begin Pen Path",

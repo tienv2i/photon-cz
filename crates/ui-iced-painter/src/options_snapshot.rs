@@ -42,6 +42,7 @@ pub(crate) fn build_options_bar(
     let mut controls = match ws.active_tool {
         PainterTool::Move => build_move_options(ws, doc, tr),
         PainterTool::Brush | PainterTool::Eraser => build_brush_options(ws, doc, right_flyout, tr),
+        PainterTool::VectorBrush => build_vector_brush_options(ws, right_flyout, tr),
         PainterTool::CloneStamp => build_clone_stamp_options(ws, retouch, tr),
         PainterTool::SpotHealing => build_spot_healing_options(ws, retouch, tr),
         PainterTool::Blur => build_blur_options(ws, retouch, tr),
@@ -804,6 +805,106 @@ fn brush_scrubber(
         ("painter.brush.set", param_key),
         true,
     )
+}
+
+fn build_vector_brush_options(
+    ws: &PainterState,
+    right_flyout: Option<&str>,
+    tr: &dyn Fn(&str) -> String,
+) -> Vec<OptionControlSpec> {
+    let active_preset = ws
+        .active_brush_preset_id
+        .clone()
+        .unwrap_or_else(|| ws.brush_presets.first().map_or_else(String::new, |p| p.id.clone()));
+    let active_preset_name = ws
+        .brush_presets
+        .iter()
+        .find(|p| p.id == active_preset)
+        .map_or_else(|| active_preset.clone(), |p| p.name.clone());
+    vec![
+        OptionControlSpec::PopoverTrigger {
+            id: "brush.preset".to_string(),
+            label: active_preset_name,
+            tooltip: tr("painter.brush.popover.picker_tooltip"),
+            width: 146.0,
+            open: false,
+            enabled: true,
+            brush_tip: Some(BrushTipPreviewSpec {
+                tip_shape: ws.brush_tip_shape.id().to_string(),
+                hardness: (ws.brush_hardness / 100.0).clamp(0.0, 1.0),
+                roundness: ws.brush_roundness,
+                angle_deg: ws.brush_angle_deg,
+                size_px: ws.brush_size,
+                is_eraser: false,
+            }),
+        },
+        OptionControlSpec::IconAction {
+            id: "brush.settings".to_string(),
+            icon: IconId::Settings,
+            tooltip: tr("painter.panel.brush_settings"),
+            command_id: "painter.view.toggleSidebarFlyout".to_string(),
+            params: json!({ "id": BRUSH_SETTINGS_FLYOUT_ID }),
+            active: right_flyout == Some(BRUSH_SETTINGS_FLYOUT_ID),
+            enabled: true,
+        },
+        OptionControlSpec::Divider,
+        fg_bg_swatch_btn("vbrush.color", true, tr("painter.options.color_short"), ws, tr),
+        OptionControlSpec::Divider,
+        brush_scrubber(
+            "vbrush.size",
+            tr("painter.options.size"),
+            format!("{:.0} px", ws.brush_size),
+            ws.brush_size,
+            (1.0, 1000.0, 1.0),
+            92.0,
+            "size",
+        ),
+        brush_scrubber(
+            "vbrush.opacity",
+            tr("painter.options.opacity"),
+            format!("{:.0}%", ws.brush_opacity),
+            ws.brush_opacity,
+            (0.0, 100.0, 1.0),
+            96.0,
+            "opacity",
+        ),
+        OptionControlSpec::Divider,
+        sized_scrubber(
+            "vbrush.smooth",
+            tr("painter.vector_brush.smoothness"),
+            format!("{:.1} px", ws.vector_brush_tolerance),
+            (ws.vector_brush_tolerance, 0.5, 16.0, 0.5),
+            98.0,
+            ("painter.vectorBrush.set", "tolerance"),
+            true,
+        ),
+        sized_scrubber(
+            "vbrush.taper_start",
+            tr("painter.vector_brush.taper_start"),
+            format!("{:.0}%", ws.vector_brush_taper_start * 100.0),
+            (ws.vector_brush_taper_start, 0.0, 0.5, 0.02),
+            106.0,
+            ("painter.vectorBrush.set", "taper_start"),
+            true,
+        ),
+        sized_scrubber(
+            "vbrush.taper_end",
+            tr("painter.vector_brush.taper_end"),
+            format!("{:.0}%", ws.vector_brush_taper_end * 100.0),
+            (ws.vector_brush_taper_end, 0.0, 0.5, 0.02),
+            106.0,
+            ("painter.vectorBrush.set", "taper_end"),
+            true,
+        ),
+        OptionControlSpec::Toggle {
+            id: "vbrush.add_active".to_string(),
+            label: tr("painter.vector_brush.add_active"),
+            command_id: "painter.vectorBrush.set".to_string(),
+            params: json!({ "add_to_active": !ws.vector_brush_add_to_active }),
+            checked: ws.vector_brush_add_to_active,
+            enabled: true,
+        },
+    ]
 }
 
 fn build_brush_options(

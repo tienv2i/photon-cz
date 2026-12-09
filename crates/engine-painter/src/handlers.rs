@@ -818,7 +818,13 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
     let cycle = args.get("cycle").and_then(Value::as_bool) == Some(true);
     let tool = {
         let ws = session.slot_mut::<PainterState>()?;
-        let eff_tool = if cycle && tool == PainterTool::Pen {
+        let eff_tool = if cycle && tool == PainterTool::Brush {
+            match ws.active_tool {
+                PainterTool::Brush => PainterTool::VectorBrush,
+                PainterTool::VectorBrush => PainterTool::Eraser,
+                _ => PainterTool::Brush,
+            }
+        } else if cycle && tool == PainterTool::Pen {
             match ws.active_tool {
                 PainterTool::Pen => PainterTool::CurvaturePen,
                 PainterTool::CurvaturePen => PainterTool::AddAnchor,
@@ -833,7 +839,7 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
         };
         ws.active_tool = eff_tool;
         ws.path_edit_mode = crate::tools::PathEditSubMode::Select;
-        if matches!(eff_tool, PainterTool::Brush | PainterTool::Eraser) {
+        if matches!(eff_tool, PainterTool::Brush | PainterTool::VectorBrush | PainterTool::Eraser) {
             ws.last_brush_slot_tool = eff_tool;
         } else if matches!(
             eff_tool,

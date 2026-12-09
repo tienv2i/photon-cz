@@ -719,6 +719,9 @@ pub(crate) fn shortcut_command_with_scheme(
         "w" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "quick_select" }))),
         "c" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "crop" }))),
         "j" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "spot_healing" }))),
+        "b" if mods.shift() => {
+            Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "brush", "cycle": true })))
+        }
         "b" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "brush" }))),
         "s" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "clone_stamp" }))),
         "e" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "eraser" }))),

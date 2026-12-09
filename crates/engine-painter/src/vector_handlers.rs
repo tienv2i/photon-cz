@@ -543,7 +543,7 @@ fn knot_from_args(x: f64, y: f64, args: &Value) -> VectorKnot {
     let in_ctrl = args.get("in_ctrl").and_then(parse_point2).unwrap_or([x, y]);
     let out_ctrl = args.get("out_ctrl").and_then(parse_point2).unwrap_or([x, y]);
     let smooth = args.get("smooth").and_then(Value::as_bool).unwrap_or(false);
-    VectorKnot { anchor: [x, y], in_ctrl, out_ctrl, smooth, symmetric: false }
+    VectorKnot { anchor: [x, y], in_ctrl, out_ctrl, smooth, symmetric: false, width_scale: 1.0 }
 }
 
 pub fn handle_pen_begin(session: &mut Session, args: &Value) -> Result<Value> {

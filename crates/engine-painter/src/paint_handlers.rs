@@ -699,7 +699,7 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
     if let Some(layer_mask_stroke) = ws.active_layer_mask_stroke.as_mut() {
         layer_mask_stroke.update_live_size_hardness(live_size, live_hardness);
     }
-    Ok(json!({
+    let out = json!({
         "size": ws.brush_size,
         "hardness": ws.brush_hardness,
         "opacity": ws.brush_opacity,
@@ -720,7 +720,50 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
         "taper_tip_size": ws.brush_taper_tip_size,
         "taper_opacity": ws.brush_taper_opacity,
         "fg_color": [ws.fg_color.r, ws.fg_color.g, ws.fg_color.b, ws.fg_color.a],
-    }))
+    });
+    let sync_vector_brush = (ws.active_tool == PainterTool::VectorBrush).then(|| resolve_brush_params(ws, &json!({})));
+    if let Some(params) = sync_vector_brush {
+        sync_active_vector_brush_params(session, params)?;
+    }
+    Ok(out)
+}
+
+fn sync_active_vector_brush_params(session: &mut Session, params: BrushParams) -> Result<()> {
+    let updated = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        if let Some(doc) = slot.active_doc_mut()
+            && let Some(lid) = doc.active_layer_id
+        {
+            let doc_size = doc.size;
+            let bounds = PixelRect::from_size(doc_size);
+            if let Some(layer) = doc.layer_mut(lid)
+                && !layer.locked
+                && let crate::doc::LayerKind::Vector(ref mut data) = layer.kind
+                && data.brush_stroke.is_some()
+            {
+                let old_dirty = crate::path_edit_handlers::vector_data_dirty_rect(data, doc_size);
+                if let Some(ref mut bs) = data.brush_stroke {
+                    bs.params = params;
+                }
+                data.rebuild_cache(bounds);
+                let new_dirty = crate::path_edit_handlers::vector_data_dirty_rect(data, doc_size);
+                let dirty = match (old_dirty, new_dirty) {
+                    (Some(a), Some(b)) => Some(a.union(&b)),
+                    (a, b) => a.or(b),
+                };
+                doc.touch();
+                Some((doc.id, doc.revision, dirty))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    if let Some((doc_id, rev, dirty)) = updated {
+        session.slot_mut::<PainterState>()?.record_dirty(doc_id, rev, dirty);
+    }
+    Ok(())
 }
 
 pub fn handle_symmetry_set(session: &mut Session, args: &Value) -> Result<Value> {

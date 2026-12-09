@@ -146,12 +146,15 @@ pub fn insert_anchor(sub: &mut VectorSubpath, segment: usize, t: f64) -> Option<
     if let Some(end) = sub.knots.get_mut(end_idx) {
         end.in_ctrl = right[2];
     }
+    let start_w = sub.knots.get(segment).map_or(1.0, |k| k.width_scale);
+    let end_w = sub.knots.get(end_idx).map_or(1.0, |k| k.width_scale);
     let knot = VectorKnot {
         anchor: left[3],
         in_ctrl: left[2],
         out_ctrl: right[1],
         smooth: start_smooth || end_smooth,
         symmetric: false,
+        width_scale: start_w + (end_w - start_w) * (t.clamp(0.0, 1.0) as f32),
     };
     sub.knots.insert(insert_idx, knot);
     Some(insert_idx)
@@ -245,6 +248,7 @@ pub fn compute_curvature_knots(anchors: &[CurvePoint], closed: bool) -> Vec<Vect
             out_ctrl: [anchor[0] + m[0] / 3.0, anchor[1] + m[1] / 3.0],
             smooth: true,
             symmetric: true,
+            width_scale: 1.0,
         });
     }
     knots

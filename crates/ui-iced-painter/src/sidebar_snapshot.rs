@@ -213,13 +213,22 @@ fn build_tool_slot(
         PainterTool::Brush => {
             let items = vec![
                 tool_item("brush", None, IconId::Brush, tr("painter.tool.brush"), "B"),
+                tool_item("vector_brush", None, IconId::Pen, tr("painter.tool.vector_brush"), "Shift+B"),
                 tool_item("eraser", None, IconId::Eraser, tr("painter.tool.eraser"), "E"),
             ];
-            let is_eraser = ws.active_tool == PainterTool::Eraser
-                || (ws.active_tool != PainterTool::Brush && ws.last_brush_slot_tool == PainterTool::Eraser);
-            let idx = usize::from(is_eraser);
+            let shown = if matches!(ws.active_tool, PainterTool::Brush | PainterTool::VectorBrush | PainterTool::Eraser)
+            {
+                ws.active_tool
+            } else {
+                ws.last_brush_slot_tool
+            };
+            let idx = match shown {
+                PainterTool::VectorBrush => 1,
+                PainterTool::Eraser => 2,
+                _ => 0,
+            };
             ToolSlotSpec {
-                active: matches!(ws.active_tool, PainterTool::Brush | PainterTool::Eraser),
+                active: matches!(ws.active_tool, PainterTool::Brush | PainterTool::VectorBrush | PainterTool::Eraser),
                 active_item: items[idx].clone(),
                 group_items: items,
             }

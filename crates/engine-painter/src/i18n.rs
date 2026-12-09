@@ -1013,6 +1013,12 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.shape.corner.tr", "TR", "T-Phải"),
     ("painter.shape.corner.br", "BR", "D-Phải"),
     ("painter.shape.corner.bl", "BL", "D-Trái"),
+    // Wave 3 — Hybrid Vector Brush
+    ("painter.tool.vector_brush", "Vector Brush", "Cọ Vector"),
+    ("painter.vector_brush.smoothness", "Smooth", "Độ mượt"),
+    ("painter.vector_brush.taper_start", "Taper In", "Vuốt đầu"),
+    ("painter.vector_brush.taper_end", "Taper Out", "Vuốt đuôi"),
+    ("painter.vector_brush.add_active", "Combine", "Gộp lớp"),
 ];
 
 #[cfg(test)]

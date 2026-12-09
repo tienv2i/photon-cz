@@ -117,15 +117,22 @@ pub struct VectorKnot {
     pub smooth: bool,
     #[serde(default)]
     pub symmetric: bool,
+    /// Per-knot variable stroke width multiplier (`1.0` = nominal brush/stroke size).
+    #[serde(default = "default_width_scale")]
+    pub width_scale: f32,
+}
+
+const fn default_width_scale() -> f32 {
+    1.0
 }
 
 impl VectorKnot {
     pub const fn corner(x: f64, y: f64) -> Self {
-        Self { anchor: [x, y], in_ctrl: [x, y], out_ctrl: [x, y], smooth: false, symmetric: false }
+        Self { anchor: [x, y], in_ctrl: [x, y], out_ctrl: [x, y], smooth: false, symmetric: false, width_scale: 1.0 }
     }
 
     pub const fn smooth_pt(anchor: [f64; 2], in_ctrl: [f64; 2], out_ctrl: [f64; 2]) -> Self {
-        Self { anchor, in_ctrl, out_ctrl, smooth: true, symmetric: false }
+        Self { anchor, in_ctrl, out_ctrl, smooth: true, symmetric: false, width_scale: 1.0 }
     }
 
     /// Infers the effective [`NodeHandleMode`] from handle geometry and constraint flags.
@@ -362,12 +369,27 @@ impl LiveShapeSpec {
     }
 }
 
+/// Live non-destructive brush stroke style attached to a [`VectorLayerData`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LiveBrushStroke {
+    pub enabled: bool,
+    pub params: crate::paint::BrushParams,
+    /// Normalized start taper fraction (`0.0..=0.5`, applied over stroke length).
+    #[serde(default)]
+    pub taper_start: f32,
+    /// Normalized end taper fraction (`0.0..=0.5`, applied over stroke length).
+    #[serde(default)]
+    pub taper_end: f32,
+}
+
 /// Payload stored inside [`crate::doc::LayerKind::Vector`], caching rasterized `TiledSurface`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VectorLayerData {
     pub path: VectorPath,
     pub fill_color: Option<Rgba8>,
     pub stroke: Option<ShapeStroke>,
+    #[serde(default)]
+    pub brush_stroke: Option<LiveBrushStroke>,
     #[serde(default)]
     pub live_shape: Option<LiveShapeSpec>,
     #[serde(default)]
@@ -381,7 +403,8 @@ impl VectorLayerData {
         stroke: Option<ShapeStroke>,
         doc_bounds: PixelRect,
     ) -> Self {
-        let mut data = Self { path, fill_color, stroke, live_shape: None, cache: TiledSurface::empty() };
+        let mut data =
+            Self { path, fill_color, stroke, brush_stroke: None, live_shape: None, cache: TiledSurface::empty() };
         data.rebuild_cache(doc_bounds);
         data
     }
@@ -393,7 +416,7 @@ impl VectorLayerData {
         live_shape: Option<LiveShapeSpec>,
         doc_bounds: PixelRect,
     ) -> Self {
-        let mut data = Self { path, fill_color, stroke, live_shape, cache: TiledSurface::empty() };
+        let mut data = Self { path, fill_color, stroke, brush_stroke: None, live_shape, cache: TiledSurface::empty() };
         data.rebuild_cache(doc_bounds);
         data
     }
@@ -420,7 +443,7 @@ impl VectorLayerData {
         if !min_x.is_finite() {
             return None;
         }
-        let pad = self.stroke.filter(|s| s.enabled && s.width > 0.0).map_or(4, |s| {
+        let stroke_pad = self.stroke.filter(|s| s.enabled && s.width > 0.0).map_or(4, |s| {
             let mult = if s.arrowhead != ArrowheadKind::None {
                 3.5
             } else if s.join == StrokeJoin::Miter || s.align == StrokeAlign::Outside {
@@ -430,6 +453,19 @@ impl VectorLayerData {
             };
             (s.width * mult).ceil() as i32 + 6
         });
+        let brush_pad = self.brush_stroke.filter(|b| b.enabled && b.params.size > 0.0).map_or(0, |b| {
+            let max_w = self
+                .path
+                .subpaths
+                .iter()
+                .flat_map(|s| s.knots.iter())
+                .map(|k| k.width_scale)
+                .fold(1.0_f32, f32::max)
+                .clamp(0.05, 4.0);
+            let scatter_mult = 1.0 + b.params.scatter.max(0.0);
+            (b.params.size * max_w * scatter_mult).ceil() as i32 + 8
+        });
+        let pad = stroke_pad.max(brush_pad);
         let raw = PixelRect::new(
             (min_x.floor() as i32) - pad,
             (min_y.floor() as i32) - pad,
@@ -476,6 +512,7 @@ impl VectorLayerData {
                             ],
                             smooth: k.smooth,
                             symmetric: k.symmetric,
+                            width_scale: k.width_scale,
                         })
                         .collect(),
                     closed: sub.closed,
@@ -539,6 +576,36 @@ impl VectorLayerData {
                 }
             }
         }
+        if let Some(brush) = self.brush_stroke
+            && brush.enabled
+            && brush.params.size > 0.0
+            && brush.params.opacity > 0.0
+            && !scaled_path.subpaths.is_empty()
+        {
+            let sw = (f64::from(brush.params.size) * inv).max(1.0);
+            let cov =
+                scaled_path.render_stroke_coverage(sw, StrokeStyleSpec::default(), DEFAULT_FLATTEN_TOL, proxy_rect);
+            let c = brush.params.color;
+            let sa_base = (f32::from(c.a) / 255.0) * brush.params.opacity.clamp(0.0, 1.0);
+            for (i, &a) in cov.iter().enumerate() {
+                if a <= 1e-4 {
+                    continue;
+                }
+                let sa = (sa_base * a.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                let off = i * 4;
+                let da = f32::from(rgba[off + 3]) / 255.0;
+                let out_a = sa + da * (1.0 - sa);
+                if out_a > 1e-5 {
+                    let inv_a = 1.0 / out_a;
+                    rgba[off] = ((f32::from(c.r) * sa + f32::from(rgba[off]) * da * (1.0 - sa)) * inv_a).round() as u8;
+                    rgba[off + 1] =
+                        ((f32::from(c.g) * sa + f32::from(rgba[off + 1]) * da * (1.0 - sa)) * inv_a).round() as u8;
+                    rgba[off + 2] =
+                        ((f32::from(c.b) * sa + f32::from(rgba[off + 2]) * da * (1.0 - sa)) * inv_a).round() as u8;
+                    rgba[off + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
         Some((bbox, pw, ph, rgba))
     }
 
@@ -570,6 +637,12 @@ impl VectorLayerData {
                 stroke.color,
             );
             overlay_surface(&mut out, &stroke_surf, render_bounds);
+        }
+        if let Some(brush) = self.brush_stroke
+            && brush.enabled
+            && !self.path.subpaths.is_empty()
+        {
+            crate::vector_brush::rasterize_live_brush_stroke(&self.path, brush, render_bounds, &mut out);
         }
         self.cache = out;
     }
@@ -669,6 +742,7 @@ fn build_rounded_rect_corners(x: f64, y: f64, w: f64, h: f64, raw_radii: [f64; 4
         out_ctrl: out,
         smooth: false,
         symmetric: false,
+        width_scale: 1.0,
     };
     let mut knots = Vec::with_capacity(8);
     // Top-left corner

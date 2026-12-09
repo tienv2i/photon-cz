@@ -730,6 +730,7 @@ fn bez_path_to_subpaths(bez: &BezPath) -> Vec<VectorSubpath> {
                     out_ctrl: [p.x, p.y],
                     smooth: false,
                     symmetric: false,
+                    width_scale: 1.0,
                 });
                 cur_pt = p;
             }
@@ -743,6 +744,7 @@ fn bez_path_to_subpaths(bez: &BezPath) -> Vec<VectorSubpath> {
                     out_ctrl: [p.x, p.y],
                     smooth: false,
                     symmetric: false,
+                    width_scale: 1.0,
                 });
                 cur_pt = p;
             }
@@ -796,6 +798,7 @@ fn transform_subpath(sub: &VectorSubpath, xf: Affine) -> VectorSubpath {
                 out_ctrl: [oc.x, oc.y],
                 smooth: k.smooth,
                 symmetric: k.symmetric,
+                width_scale: k.width_scale,
             }
         })
         .collect();

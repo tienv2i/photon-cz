@@ -1159,7 +1159,7 @@ fn build_brush_cursor_spec(ws: &PainterState, doc_visible: bool, has_transform: 
     if !doc_visible || has_transform {
         return None;
     }
-    let is_paint = matches!(ws.active_tool, PainterTool::Brush | PainterTool::Eraser);
+    let is_paint = matches!(ws.active_tool, PainterTool::Brush | PainterTool::VectorBrush | PainterTool::Eraser);
     let is_brush_like = is_paint
         || ws.active_tool == PainterTool::SelectionBrush
         || matches!(

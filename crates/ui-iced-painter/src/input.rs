@@ -58,6 +58,7 @@ fn is_brush_resize_tool(tool: PainterTool) -> bool {
     matches!(
         tool,
         PainterTool::Brush
+            | PainterTool::VectorBrush
             | PainterTool::Eraser
             | PainterTool::CloneStamp
             | PainterTool::SpotHealing
@@ -480,7 +481,7 @@ impl PainterApp {
             return Task::none();
         }
         let ctrl_color_pick = scheme.ctrl_picks_color_on_brush()
-            && matches!(self.snapshot.active_tool, PainterTool::Brush | PainterTool::Eraser);
+            && matches!(self.snapshot.active_tool, PainterTool::Brush | PainterTool::VectorBrush | PainterTool::Eraser);
         if self.modifiers.command()
             && !ctrl_color_pick
             && !matches!(
@@ -538,6 +539,21 @@ impl PainterApp {
                         serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
                     ),
                 );
+            }
+            PainterTool::VectorBrush => {
+                if self.modifiers.alt() || (scheme.ctrl_picks_color_on_brush() && self.modifiers.command()) {
+                    self.eyedropping = true;
+                    self.exec(
+                        "canvas.eyedrop",
+                        CommandInvocation::new(
+                            "painter.tool.eyedrop",
+                            serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                        ),
+                    );
+                    return Task::none();
+                }
+                self.vector_brush_draft.clear();
+                self.vector_brush_draft.push([ev.doc_pos[0], ev.doc_pos[1], 1.0]);
             }
             PainterTool::Move => self.begin_move_gesture(ev),
             PainterTool::PathSelect => self.begin_whole_path_select_gesture(ev),
@@ -779,6 +795,14 @@ impl PainterApp {
                     serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
                 ),
             );
+        } else if !self.vector_brush_draft.is_empty() {
+            let push = self
+                .vector_brush_draft
+                .last()
+                .is_none_or(|&[lx, ly, _]| (ev.doc_pos[0] - lx).powi(2) + (ev.doc_pos[1] - ly).powi(2) >= 2.25);
+            if push {
+                self.vector_brush_draft.push([ev.doc_pos[0], ev.doc_pos[1], 1.0]);
+            }
         } else if self.retouching {
             self.exec_stroke_move(
                 "canvas.retouch.move",
@@ -845,6 +869,16 @@ impl PainterApp {
     }
 
     /// Photoshop Black Arrow (`PathSelect`): selects and drags whole subpaths without distorting nodes.
+    fn finish_vector_brush_draft(&mut self, btn: mouse::Button) {
+        if btn == mouse::Button::Left && !self.vector_brush_draft.is_empty() {
+            let pts = std::mem::take(&mut self.vector_brush_draft);
+            self.exec(
+                "canvas.vector_brush.commit",
+                CommandInvocation::new("painter.vectorBrush.commit", serde_json::json!({ "points": pts })),
+            );
+        }
+    }
+
     fn begin_whole_path_select_gesture(&mut self, ev: StagePointerEvent) {
         let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
         let tol = pen_anchor_grab_radius(zoom);
@@ -1414,6 +1448,7 @@ impl PainterApp {
             self.painting = false;
             self.exec("canvas.stroke.end", CommandInvocation::new("painter.stroke.end", serde_json::json!({})));
         }
+        self.finish_vector_brush_draft(btn);
         if btn == mouse::Button::Left && self.retouching {
             self.retouching = false;
             self.exec("canvas.retouch.end", CommandInvocation::new("painter.retouch.end", serde_json::json!({})));

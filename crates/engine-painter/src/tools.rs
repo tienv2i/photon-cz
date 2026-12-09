@@ -36,6 +36,7 @@ pub enum PainterTool {
     SpotHealing,
     #[default]
     Brush,
+    VectorBrush,
     Eraser,
     FillBucket,
     Gradient,
@@ -67,6 +68,7 @@ impl PainterTool {
         Self::Eyedropper,
         Self::SpotHealing,
         Self::Brush,
+        Self::VectorBrush,
         Self::Eraser,
         Self::FillBucket,
         Self::Gradient,
@@ -98,6 +100,7 @@ impl PainterTool {
             Self::Eyedropper => "eyedropper",
             Self::SpotHealing => "spot_healing",
             Self::Brush => "brush",
+            Self::VectorBrush => "vector_brush",
             Self::Eraser => "eraser",
             Self::FillBucket => "fill_bucket",
             Self::Gradient => "gradient",
@@ -136,6 +139,7 @@ impl PainterTool {
             Self::Eyedropper => IconId::Eyedropper,
             Self::SpotHealing => IconId::Healing,
             Self::Brush => IconId::Brush,
+            Self::VectorBrush => IconId::Pen,
             Self::Eraser => IconId::Eraser,
             Self::FillBucket => IconId::Fill,
             Self::Gradient => IconId::Gradient,
@@ -166,6 +170,7 @@ impl PainterTool {
             Self::Eyedropper => "I",
             Self::SpotHealing => "J",
             Self::Brush => "B",
+            Self::VectorBrush => "Shift+B",
             Self::Eraser => "E",
             Self::FillBucket => "G",
             Self::Gradient => "Shift+G",
@@ -198,6 +203,7 @@ impl PainterTool {
             Self::Eyedropper => "painter.tool.eyedropper",
             Self::SpotHealing => "painter.tool.spot_healing",
             Self::Brush => "painter.tool.brush",
+            Self::VectorBrush => "painter.tool.vector_brush",
             Self::Eraser => "painter.tool.eraser",
             Self::FillBucket => "painter.tool.fill",
             Self::Gradient => "painter.tool.gradient",
@@ -1095,6 +1101,14 @@ pub struct PainterState {
     pub path_edit_mode: PathEditSubMode,
     #[serde(default = "default_true")]
     pub pen_rubber_band: bool,
+    #[serde(default = "default_vector_brush_tolerance")]
+    pub vector_brush_tolerance: f32,
+    #[serde(default)]
+    pub vector_brush_taper_start: f32,
+    #[serde(default)]
+    pub vector_brush_taper_end: f32,
+    #[serde(default = "default_true")]
+    pub vector_brush_add_to_active: bool,
     #[serde(default = "default_type_size_pt")]
     pub type_size_pt: f32,
     #[serde(default)]
@@ -1217,6 +1231,10 @@ const fn default_true() -> bool {
 
 const fn default_shape_stroke_width() -> f32 {
     3.0
+}
+
+const fn default_vector_brush_tolerance() -> f32 {
+    2.5
 }
 
 const fn default_type_size_pt() -> f32 {
@@ -1374,6 +1392,10 @@ impl Default for PainterState {
             shape_add_to_active: false,
             path_edit_mode: PathEditSubMode::Select,
             pen_rubber_band: true,
+            vector_brush_tolerance: default_vector_brush_tolerance(),
+            vector_brush_taper_start: 0.0,
+            vector_brush_taper_end: 0.0,
+            vector_brush_add_to_active: true,
             type_size_pt: default_type_size_pt(),
             type_align: TextAlign::Left,
             type_line_height: default_type_line_height(),

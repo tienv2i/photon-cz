@@ -177,6 +177,7 @@ struct PainterApp {
     object_hover: Option<([f64; 2], std::time::Instant)>,
     refine_gesture: input::refine::RefineGesture,
     quick_select_draft: input::selection::PointSelectDraft,
+    vector_brush_draft: Vec<[f64; 3]>,
     crop_draft: Option<[f64; 4]>,
     pointer_bits: Arc<AtomicU64>,
     window_pointer: Option<Point>,
@@ -290,6 +291,7 @@ impl PainterApp {
             object_hover: None,
             refine_gesture: Default::default(),
             quick_select_draft: Default::default(),
+            vector_brush_draft: Vec::new(),
             crop_draft: None,
             pointer_bits: Arc::new(AtomicU64::new(UNSET_POINTER_BITS)),
             window_pointer: None,
@@ -455,6 +457,7 @@ impl PainterApp {
         if let Some((PainterTool::Shape, a, b)) = drag_box {
             push_shape_preview_lines(&self.snapshot, a, b, doc_w, doc_h, &mut vector_lines_uv);
         }
+        push_vector_brush_draft_lines(&self.vector_brush_draft, doc_w, doc_h, &mut vector_lines_uv);
         let hovered_vector_lines_uv = self
             .snapshot
             .hovered_vector_segments
@@ -1047,6 +1050,15 @@ impl iced::advanced::subscription::Recipe for PointerEventsRecipe {
 
 fn control_server_status(port: u16, running: bool) -> Option<String> {
     if running { None } else { Some(format!("Live RPC port {port} busy (running GUI locally)")) }
+}
+
+fn push_vector_brush_draft_lines(draft: &[[f64; 3]], doc_w: f32, doc_h: f32, out: &mut Vec<([f32; 2], [f32; 2])>) {
+    for win in draft.windows(2) {
+        out.push((
+            [(win[0][0] as f32) / doc_w, (win[0][1] as f32) / doc_h],
+            [(win[1][0] as f32) / doc_w, (win[1][1] as f32) / doc_h],
+        ));
+    }
 }
 
 fn push_shape_preview_lines(
@@ -2385,7 +2397,8 @@ mod tests {
         assert_eq!(find_slot(&app.snapshot, "lasso").map(|s| s.group_items.len()), Some(3));
         assert_eq!(find_slot(&app.snapshot, "blur").map(|s| s.group_items.len()), Some(3));
         assert_eq!(find_slot(&app.snapshot, "dodge").map(|s| s.group_items.len()), Some(3));
-        assert_eq!(find_slot(&app.snapshot, "brush").map(|s| s.group_items.len()), Some(2));
+        assert_eq!(find_slot(&app.snapshot, "brush").map(|s| s.group_items.len()), Some(3));
+        assert_eq!(find_slot(&app.snapshot, "shape").map(|s| s.group_items.len()), Some(7));
 
         // 2. PathSelect icon != Move icon; Gradient shortcut == "Shift+G".
         assert_ne!(PainterTool::PathSelect.icon(), PainterTool::Move.icon());

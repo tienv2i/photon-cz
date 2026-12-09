@@ -662,6 +662,7 @@ fn cursor_interaction(tool: PainterTool) -> mouse::Interaction {
     match tool {
         PainterTool::Hand => mouse::Interaction::Grab,
         PainterTool::Brush
+        | PainterTool::VectorBrush
         | PainterTool::Eraser
         | PainterTool::FillBucket
         | PainterTool::Eyedropper
