@@ -530,6 +530,18 @@ impl PainterApp {
                     );
                     return Task::none();
                 }
+                if self.snapshot.active_tool == PainterTool::Eraser
+                    && self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer && !d.editing_mask)
+                {
+                    self.exec(
+                        "canvas.vector_eraser.apply",
+                        CommandInvocation::new(
+                            "painter.vectorEraser.apply",
+                            serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                        ),
+                    );
+                    return Task::none();
+                }
                 self.painting = true;
                 self.last_stroke_doc_pos = Some(ev.doc_pos);
                 self.exec_stroke_move(
@@ -554,6 +566,10 @@ impl PainterApp {
                 }
                 self.vector_brush_draft.clear();
                 self.vector_brush_draft.push([ev.doc_pos[0], ev.doc_pos[1], 1.0]);
+                self.vector_brush_last_move = Some(Instant::now());
+            }
+            PainterTool::Width => {
+                self.width_drag = Some((ev.doc_pos, ev.doc_pos));
             }
             PainterTool::Move => self.begin_move_gesture(ev),
             PainterTool::PathSelect => self.begin_whole_path_select_gesture(ev),
@@ -802,7 +818,10 @@ impl PainterApp {
                 .is_none_or(|&[lx, ly, _]| (ev.doc_pos[0] - lx).powi(2) + (ev.doc_pos[1] - ly).powi(2) >= 2.25);
             if push {
                 self.vector_brush_draft.push([ev.doc_pos[0], ev.doc_pos[1], 1.0]);
+                self.vector_brush_last_move = Some(Instant::now());
             }
+        } else if let Some((anchor, _)) = self.width_drag {
+            self.width_drag = Some((anchor, ev.doc_pos));
         } else if self.retouching {
             self.exec_stroke_move(
                 "canvas.retouch.move",
@@ -872,9 +891,36 @@ impl PainterApp {
     fn finish_vector_brush_draft(&mut self, btn: mouse::Button) {
         if btn == mouse::Button::Left && !self.vector_brush_draft.is_empty() {
             let pts = std::mem::take(&mut self.vector_brush_draft);
+            let held_steady = self
+                .vector_brush_last_move
+                .take()
+                .is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(380));
+            let quick_shape_enabled = self
+                .session
+                .lock()
+                .ok()
+                .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.vector_brush_quick_shape))
+                .unwrap_or(false);
             self.exec(
                 "canvas.vector_brush.commit",
-                CommandInvocation::new("painter.vectorBrush.commit", serde_json::json!({ "points": pts })),
+                CommandInvocation::new(
+                    "painter.vectorBrush.commit",
+                    serde_json::json!({ "points": pts, "quick_shape": held_steady && quick_shape_enabled }),
+                ),
+            );
+        }
+        if btn == mouse::Button::Left
+            && let Some((anchor, cur)) = self.width_drag.take()
+        {
+            let dist = (cur[0] - anchor[0]).hypot(cur[1] - anchor[1]);
+            let base = self.snapshot.brush_cursor.map_or(16.0, |c| f64::from(c.diameter_px)).max(4.0);
+            let scale = ((dist * 2.0) / base).clamp(0.1, 4.0);
+            self.exec(
+                "canvas.width.set",
+                CommandInvocation::new(
+                    "painter.path.setWidth",
+                    serde_json::json!({ "x": anchor[0], "y": anchor[1], "width_scale": scale }),
+                ),
             );
         }
     }

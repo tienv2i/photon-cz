@@ -160,6 +160,7 @@ fn build_tool_slot(
             let items = vec![
                 tool_item("pen", None, IconId::Pen, tr("painter.tool.pen"), "P"),
                 tool_item("curvature_pen", None, IconId::Pen, tr("painter.tool.curvature_pen"), "Shift+P"),
+                tool_item("width", None, IconId::Pen, tr("painter.tool.width"), "Shift+P"),
                 tool_item("add_anchor", None, IconId::AddAnchor, tr("painter.tool.add_anchor"), "Shift+P"),
                 tool_item("delete_anchor", None, IconId::DeleteAnchor, tr("painter.tool.delete_anchor"), "Shift+P"),
                 tool_item("convert_point", None, IconId::ConvertPoint, tr("painter.tool.convert_point"), "Shift+P"),
@@ -168,6 +169,7 @@ fn build_tool_slot(
                 ws.active_tool,
                 PainterTool::Pen
                     | PainterTool::CurvaturePen
+                    | PainterTool::Width
                     | PainterTool::AddAnchor
                     | PainterTool::DeleteAnchor
                     | PainterTool::ConvertPoint
@@ -178,9 +180,10 @@ fn build_tool_slot(
             };
             let idx = match shown {
                 PainterTool::CurvaturePen => 1,
-                PainterTool::AddAnchor => 2,
-                PainterTool::DeleteAnchor => 3,
-                PainterTool::ConvertPoint => 4,
+                PainterTool::Width => 2,
+                PainterTool::AddAnchor => 3,
+                PainterTool::DeleteAnchor => 4,
+                PainterTool::ConvertPoint => 5,
                 _ => 0,
             };
             ToolSlotSpec {
@@ -188,6 +191,7 @@ fn build_tool_slot(
                     ws.active_tool,
                     PainterTool::Pen
                         | PainterTool::CurvaturePen
+                        | PainterTool::Width
                         | PainterTool::AddAnchor
                         | PainterTool::DeleteAnchor
                         | PainterTool::ConvertPoint

@@ -232,7 +232,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "tolerance": { "type": "number", "minimum": 0.4, "maximum": 24.0 },
                     "taper_start": { "type": "number", "minimum": 0.0, "maximum": 0.5 },
                     "taper_end": { "type": "number", "minimum": 0.0, "maximum": 0.5 },
-                    "add_to_active": { "type": "boolean" }
+                    "add_to_active": { "type": "boolean" },
+                    "quick_shape": { "type": "boolean" }
                 }
             }),
             has_active_doc,
@@ -249,12 +250,63 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "tolerance": { "type": "number", "minimum": 0.4, "maximum": 24.0 },
                     "taper_start": { "type": "number", "minimum": 0.0, "maximum": 0.5 },
                     "taper_end": { "type": "number", "minimum": 0.0, "maximum": 0.5 },
-                    "add_to_active": { "type": "boolean" }
+                    "add_to_active": { "type": "boolean" },
+                    "quick_shape": { "type": "boolean" }
                 }
             }),
             always_enabled,
             crate::vector_brush::handle_vector_brush_set,
             false,
+        ),
+        cmd_schema(
+            "painter.path.setWidth",
+            "Set Path Knot Width",
+            "Adjust variable stroke width scale on the nearest vector knot or segment",
+            json!({
+                "type": "object",
+                "required": ["x", "y", "width_scale"],
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "width_scale": { "type": "number", "minimum": 0.05, "maximum": 4.0 },
+                    "tolerance": { "type": "number", "minimum": 2.0, "maximum": 128.0 }
+                }
+            }),
+            has_active_vector_layer,
+            crate::vector_hybrid_ops::handle_path_set_width,
+            true,
+        ),
+        cmd_schema(
+            "painter.vectorEraser.set",
+            "Vector Eraser Mode",
+            "Configure context-aware Vector Eraser mode (segment, intersection, whole_stroke)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "mode": { "type": "string", "enum": ["segment", "intersection", "whole_stroke"] }
+                }
+            }),
+            always_enabled,
+            crate::vector_hybrid_ops::handle_vector_eraser_set,
+            false,
+        ),
+        cmd_schema(
+            "painter.vectorEraser.apply",
+            "Vector Eraser Apply",
+            "Erase vector stroke segment, up-to-intersection span, or whole stroke at pointer position",
+            json!({
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "radius": { "type": "number", "minimum": 2.0, "maximum": 256.0 },
+                    "mode": { "type": "string", "enum": ["segment", "intersection", "whole_stroke"] }
+                }
+            }),
+            has_active_vector_layer,
+            crate::vector_hybrid_ops::handle_vector_eraser_apply,
+            true,
         ),
         cmd(
             "painter.pen.begin",

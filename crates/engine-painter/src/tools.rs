@@ -45,6 +45,7 @@ pub enum PainterTool {
     Dodge,
     Pen,
     CurvaturePen,
+    Width,
     AddAnchor,
     DeleteAnchor,
     ConvertPoint,
@@ -77,6 +78,7 @@ impl PainterTool {
         Self::Dodge,
         Self::Pen,
         Self::CurvaturePen,
+        Self::Width,
         Self::AddAnchor,
         Self::DeleteAnchor,
         Self::ConvertPoint,
@@ -109,6 +111,7 @@ impl PainterTool {
             Self::Dodge => "dodge",
             Self::Pen => "pen",
             Self::CurvaturePen => "curvature_pen",
+            Self::Width => "width",
             Self::AddAnchor => "add_anchor",
             Self::DeleteAnchor => "delete_anchor",
             Self::ConvertPoint => "convert_point",
@@ -148,6 +151,7 @@ impl PainterTool {
             Self::Dodge => IconId::Dodge,
             Self::Pen => IconId::Pen,
             Self::CurvaturePen => IconId::Pen,
+            Self::Width => IconId::Pen,
             Self::AddAnchor => IconId::AddAnchor,
             Self::DeleteAnchor => IconId::DeleteAnchor,
             Self::ConvertPoint => IconId::ConvertPoint,
@@ -179,6 +183,7 @@ impl PainterTool {
             Self::Dodge => "O",
             Self::Pen => "P",
             Self::CurvaturePen => "Shift+P",
+            Self::Width => "Shift+P",
             Self::AddAnchor => "Shift+P",
             Self::DeleteAnchor => "Shift+P",
             Self::ConvertPoint => "Shift+P",
@@ -212,6 +217,7 @@ impl PainterTool {
             Self::Dodge => "painter.tool.dodge",
             Self::Pen => "painter.tool.pen",
             Self::CurvaturePen => "painter.tool.curvature_pen",
+            Self::Width => "painter.tool.width",
             Self::AddAnchor => "painter.tool.add_anchor",
             Self::DeleteAnchor => "painter.tool.delete_anchor",
             Self::ConvertPoint => "painter.tool.convert_point",
@@ -1109,6 +1115,10 @@ pub struct PainterState {
     pub vector_brush_taper_end: f32,
     #[serde(default = "default_true")]
     pub vector_brush_add_to_active: bool,
+    #[serde(default = "default_true")]
+    pub vector_brush_quick_shape: bool,
+    #[serde(default)]
+    pub vector_eraser_mode: crate::vector_hybrid_ops::VectorEraserMode,
     #[serde(default = "default_type_size_pt")]
     pub type_size_pt: f32,
     #[serde(default)]
@@ -1396,6 +1406,8 @@ impl Default for PainterState {
             vector_brush_taper_start: 0.0,
             vector_brush_taper_end: 0.0,
             vector_brush_add_to_active: true,
+            vector_brush_quick_shape: true,
+            vector_eraser_mode: crate::vector_hybrid_ops::VectorEraserMode::Intersection,
             type_size_pt: default_type_size_pt(),
             type_align: TextAlign::Left,
             type_line_height: default_type_line_height(),

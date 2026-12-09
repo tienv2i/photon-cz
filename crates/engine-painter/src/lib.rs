@@ -114,6 +114,7 @@ pub mod vector;
 pub mod vector_brush;
 pub mod vector_geom_ops;
 pub mod vector_handlers;
+pub mod vector_hybrid_ops;
 pub mod vector_ops;
 
 use photon_cz_engine_core::registry::Install;

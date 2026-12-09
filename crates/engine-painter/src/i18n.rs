@@ -1019,6 +1019,13 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.vector_brush.taper_start", "Taper In", "Vuốt đầu"),
     ("painter.vector_brush.taper_end", "Taper Out", "Vuốt đuôi"),
     ("painter.vector_brush.add_active", "Combine", "Gộp lớp"),
+    // Wave 4 — Width / Taper Tool, Context-Aware Vector Eraser, QuickShape
+    ("painter.tool.width", "Width / Taper", "Chỉnh độ rộng nét"),
+    ("painter.vector_brush.quick_shape", "QuickShape", "Nắn hình nhanh"),
+    ("painter.vector_eraser.mode", "Vector Eraser", "Tẩy Vector"),
+    ("painter.vector_eraser.intersection", "Up to Intersection", "Tới giao điểm"),
+    ("painter.vector_eraser.segment", "Segment", "Theo đoạn"),
+    ("painter.vector_eraser.whole_stroke", "Whole Stroke", "Cả nét vẽ"),
 ];
 
 #[cfg(test)]

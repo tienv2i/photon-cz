@@ -178,6 +178,8 @@ struct PainterApp {
     refine_gesture: input::refine::RefineGesture,
     quick_select_draft: input::selection::PointSelectDraft,
     vector_brush_draft: Vec<[f64; 3]>,
+    vector_brush_last_move: Option<Instant>,
+    width_drag: Option<([f64; 2], [f64; 2])>,
     crop_draft: Option<[f64; 4]>,
     pointer_bits: Arc<AtomicU64>,
     window_pointer: Option<Point>,
@@ -292,6 +294,8 @@ impl PainterApp {
             refine_gesture: Default::default(),
             quick_select_draft: Default::default(),
             vector_brush_draft: Vec::new(),
+            vector_brush_last_move: None,
+            width_drag: None,
             crop_draft: None,
             pointer_bits: Arc::new(AtomicU64::new(UNSET_POINTER_BITS)),
             window_pointer: None,
@@ -460,7 +464,7 @@ impl PainterApp {
         if let Some((PainterTool::Shape, a, b)) = drag_box {
             push_shape_preview_lines(&self.snapshot, a, b, doc_w, doc_h, &mut vector_lines_uv);
         }
-        push_vector_brush_draft_lines(&self.vector_brush_draft, doc_w, doc_h, &mut vector_lines_uv);
+        push_vector_brush_draft_lines(&self.vector_brush_draft, self.width_drag, doc_w, doc_h, &mut vector_lines_uv);
         let hovered_vector_lines_uv = self
             .snapshot
             .hovered_vector_segments
@@ -1055,12 +1059,21 @@ fn control_server_status(port: u16, running: bool) -> Option<String> {
     if running { None } else { Some(format!("Live RPC port {port} busy (running GUI locally)")) }
 }
 
-fn push_vector_brush_draft_lines(draft: &[[f64; 3]], doc_w: f32, doc_h: f32, out: &mut Vec<([f32; 2], [f32; 2])>) {
+fn push_vector_brush_draft_lines(
+    draft: &[[f64; 3]],
+    width_drag: Option<([f64; 2], [f64; 2])>,
+    doc_w: f32,
+    doc_h: f32,
+    out: &mut Vec<([f32; 2], [f32; 2])>,
+) {
     for win in draft.windows(2) {
         out.push((
             [(win[0][0] as f32) / doc_w, (win[0][1] as f32) / doc_h],
             [(win[1][0] as f32) / doc_w, (win[1][1] as f32) / doc_h],
         ));
+    }
+    if let Some((a, b)) = width_drag {
+        out.push(([(a[0] as f32) / doc_w, (a[1] as f32) / doc_h], [(b[0] as f32) / doc_w, (b[1] as f32) / doc_h]));
     }
 }
 

@@ -678,6 +678,7 @@ fn cursor_interaction(tool: PainterTool) -> mouse::Interaction {
         | PainterTool::Crop
         | PainterTool::Pen
         | PainterTool::CurvaturePen
+        | PainterTool::Width
         | PainterTool::AddAnchor
         | PainterTool::DeleteAnchor
         | PainterTool::ConvertPoint

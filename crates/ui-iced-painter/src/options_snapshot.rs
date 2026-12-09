@@ -43,6 +43,7 @@ pub(crate) fn build_options_bar(
         PainterTool::Move => build_move_options(ws, doc, tr),
         PainterTool::Brush | PainterTool::Eraser => build_brush_options(ws, doc, right_flyout, tr),
         PainterTool::VectorBrush => build_vector_brush_options(ws, right_flyout, tr),
+        PainterTool::Width => build_width_tool_options(ws, tr),
         PainterTool::CloneStamp => build_clone_stamp_options(ws, retouch, tr),
         PainterTool::SpotHealing => build_spot_healing_options(ws, retouch, tr),
         PainterTool::Blur => build_blur_options(ws, retouch, tr),
@@ -904,6 +905,47 @@ fn build_vector_brush_options(
             checked: ws.vector_brush_add_to_active,
             enabled: true,
         },
+        OptionControlSpec::Toggle {
+            id: "vbrush.quick_shape".to_string(),
+            label: tr("painter.vector_brush.quick_shape"),
+            command_id: "painter.vectorBrush.set".to_string(),
+            params: json!({ "quick_shape": !ws.vector_brush_quick_shape }),
+            checked: ws.vector_brush_quick_shape,
+            enabled: true,
+        },
+    ]
+}
+
+fn build_width_tool_options(ws: &PainterState, tr: &dyn Fn(&str) -> String) -> Vec<OptionControlSpec> {
+    vec![
+        brush_scrubber(
+            "width.size",
+            tr("painter.options.size"),
+            format!("{:.0} px", ws.brush_size),
+            ws.brush_size,
+            (1.0, 1000.0, 1.0),
+            92.0,
+            "size",
+        ),
+        OptionControlSpec::Divider,
+        sized_scrubber(
+            "width.taper_start",
+            tr("painter.vector_brush.taper_start"),
+            format!("{:.0}%", ws.vector_brush_taper_start * 100.0),
+            (ws.vector_brush_taper_start, 0.0, 0.5, 0.02),
+            106.0,
+            ("painter.vectorBrush.set", "taper_start"),
+            true,
+        ),
+        sized_scrubber(
+            "width.taper_end",
+            tr("painter.vector_brush.taper_end"),
+            format!("{:.0}%", ws.vector_brush_taper_end * 100.0),
+            (ws.vector_brush_taper_end, 0.0, 0.5, 0.02),
+            106.0,
+            ("painter.vectorBrush.set", "taper_end"),
+            true,
+        ),
     ]
 }
 
@@ -963,6 +1005,25 @@ fn build_brush_options(
         },
         OptionControlSpec::Divider,
     ];
+
+    if is_eraser && doc.is_some_and(|d| d.has_vector_layer && !d.editing_mask) {
+        use photon_cz_engine::painter::vector_hybrid_ops::VectorEraserMode;
+        let mode_opts: Vec<(String, String)> = VectorEraserMode::ALL
+            .iter()
+            .map(|m| (m.id().to_string(), tr(&format!("painter.vector_eraser.{}", m.id()))))
+            .collect();
+        controls.push(OptionControlSpec::Dropdown {
+            id: "eraser.vector_mode".to_string(),
+            selected: ws.vector_eraser_mode.id().to_string(),
+            options: mode_opts,
+            width: 146.0,
+            command_id: "painter.vectorEraser.set".to_string(),
+            param_key: "mode".to_string(),
+            tooltip: tr("painter.vector_eraser.mode"),
+            enabled: true,
+        });
+        controls.push(OptionControlSpec::Divider);
+    }
 
     if ws.active_tool == PainterTool::Brush {
         controls.push(fg_bg_swatch_btn("brush.color", true, tr("painter.options.color_short"), ws, tr));

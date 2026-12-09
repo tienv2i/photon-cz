@@ -827,7 +827,8 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
         } else if cycle && tool == PainterTool::Pen {
             match ws.active_tool {
                 PainterTool::Pen => PainterTool::CurvaturePen,
-                PainterTool::CurvaturePen => PainterTool::AddAnchor,
+                PainterTool::CurvaturePen => PainterTool::Width,
+                PainterTool::Width => PainterTool::AddAnchor,
                 PainterTool::AddAnchor => PainterTool::DeleteAnchor,
                 PainterTool::DeleteAnchor => PainterTool::ConvertPoint,
                 _ => PainterTool::Pen,
@@ -845,6 +846,7 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
             eff_tool,
             PainterTool::Pen
                 | PainterTool::CurvaturePen
+                | PainterTool::Width
                 | PainterTool::AddAnchor
                 | PainterTool::DeleteAnchor
                 | PainterTool::ConvertPoint

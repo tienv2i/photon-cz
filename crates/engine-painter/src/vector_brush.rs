@@ -324,7 +324,7 @@ pub fn handle_vector_brush_commit(session: &mut Session, args: &Value) -> Result
         });
     }
 
-    let (tolerance, taper_start, taper_end, add_to_active, brush_params) = {
+    let (tolerance, taper_start, taper_end, add_to_active, quick_shape, brush_params) = {
         let ws = session.slot_mut::<PainterState>()?;
         let tol = args.get("tolerance").and_then(Value::as_f64).unwrap_or(f64::from(ws.vector_brush_tolerance));
         let ts = args
@@ -338,11 +338,17 @@ pub fn handle_vector_brush_commit(session: &mut Session, args: &Value) -> Result
             .map_or(ws.vector_brush_taper_end, |v| v as f32)
             .clamp(0.0, 0.5);
         let add = args.get("add_to_active").and_then(Value::as_bool).unwrap_or(ws.vector_brush_add_to_active);
+        let qs = args.get("quick_shape").and_then(Value::as_bool).unwrap_or(false);
         let params = resolve_brush_params(ws, &json!({}));
-        (tol, ts, te, add, params)
+        (tol, ts, te, add, qs, params)
     };
 
-    let subpath = fit_cubic_bezier(&samples, tolerance);
+    let (subpath, quick_shape_kind) =
+        if quick_shape && let Some(qs) = crate::vector_hybrid_ops::classify_quick_shape(&samples) {
+            (qs.subpath, Some(qs.kind))
+        } else {
+            (fit_cubic_bezier(&samples, tolerance), None)
+        };
     let knot_count = subpath.knots.len();
     let live_brush = LiveBrushStroke { enabled: true, params: brush_params, taper_start, taper_end };
 
@@ -400,7 +406,7 @@ pub fn handle_vector_brush_commit(session: &mut Session, args: &Value) -> Result
     };
 
     session.slot_mut::<PainterState>()?.record_dirty(doc_id, rev, dirty);
-    Ok(json!({ "layer_id": layer_id, "knots": knot_count }))
+    Ok(json!({ "layer_id": layer_id, "knots": knot_count, "quick_shape": quick_shape_kind }))
 }
 
 /// Command `painter.vectorBrush.set`: configures Vector Brush options and live-updates active Vector Brush layer.
@@ -418,6 +424,9 @@ pub fn handle_vector_brush_set(session: &mut Session, args: &Value) -> Result<Va
         }
         if let Some(v) = args.get("add_to_active").and_then(Value::as_bool) {
             ws.vector_brush_add_to_active = v;
+        }
+        if let Some(v) = args.get("quick_shape").and_then(Value::as_bool) {
+            ws.vector_brush_quick_shape = v;
         }
         (
             ws.vector_brush_tolerance,
