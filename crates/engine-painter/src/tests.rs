@@ -428,6 +428,36 @@ fn brush_section_enable_flags_preserve_stored_sliders() -> Result<()> {
 }
 
 #[test]
+fn vibrance_temperature_and_tint_adjustment_works_headlessly() -> Result<()> {
+    let mut session = boot_painter_session();
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 16, "height": 16 })))?;
+    // Paint neutral mid-gray (128, 128, 128).
+    session.execute(CommandInvocation::new(
+        "painter.brush.set",
+        json!({ "size": 12.0, "hardness": 100.0, "opacity": 100.0, "color": [128, 128, 128, 255] }),
+    ))?;
+    session.execute(CommandInvocation::new("painter.stroke.apply", json!({ "x": 8.0, "y": 8.0 })))?;
+
+    // Warm temperature (+80) shifts R up and B down on neutral gray.
+    session.execute(CommandInvocation::new(
+        "painter.adjust.vibrance",
+        json!({ "vibrance": 30.0, "saturation": 0.0, "temperature": 80.0, "tint": 0.0 }),
+    ))?;
+    let warm = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 8.0, "y": 8.0 })))?;
+    let arr =
+        warm.data.get("color").and_then(|v| v.as_array()).ok_or_else(|| EngineError::Failed("missing color".into()))?;
+    let r = arr[0].as_u64().unwrap_or(0);
+    let b = arr[2].as_u64().unwrap_or(0);
+    assert!(r > 128 && b < 128, "warm temperature should increase R ({r}) and decrease B ({b})");
+
+    // Undo restores neutral gray.
+    session.undo()?;
+    let restored = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 8.0, "y": 8.0 })))?;
+    assert_eq!(restored.data.get("color"), Some(&json!([128, 128, 128, 255])));
+    Ok(())
+}
+
+#[test]
 fn tab_close_commands_work_headlessly() -> Result<()> {
     let mut session = boot_painter_session();
     for name in ["A", "B", "C", "D"] {

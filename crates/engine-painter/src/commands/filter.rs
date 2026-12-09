@@ -30,6 +30,14 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             false,
         ),
         cmd(
+            "painter.dialog.vibrance",
+            "Vibrance Dialog",
+            "Open modal Vibrance, Temperature & Tint dialog with Live Preview",
+            has_active_doc,
+            filter_handlers::handle_dialog_vibrance,
+            false,
+        ),
+        cmd(
             "painter.dialog.gaussianBlur",
             "Gaussian Blur Dialog",
             "Open modal Gaussian Blur dialog with Live Preview",
@@ -99,6 +107,14 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             "Shift hue and adjust saturation and lightness",
             has_active_doc,
             filter_handlers::handle_adjust_hue_saturation,
+            true,
+        ),
+        cmd(
+            "painter.adjust.vibrance",
+            "Vibrance",
+            "Apply Vibrance, Saturation, Temperature & Tint adjustment to active raster layer",
+            has_active_doc,
+            filter_handlers::handle_adjust_vibrance,
             true,
         ),
         cmd(

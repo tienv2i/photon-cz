@@ -5,7 +5,7 @@ use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
 use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, UiState};
 use serde_json::{Value, json};
 
-use crate::adjustments::{brightness_contrast, desaturate, hue_saturation, invert, levels};
+use crate::adjustments::{brightness_contrast, desaturate, hue_saturation, invert, levels, vibrance};
 use crate::channels::ChannelWriteMask;
 use crate::compose::flatten_document;
 use crate::doc::PainterDocumentSlot;
@@ -49,6 +49,13 @@ fn eval_filter_surface(
             let l = arg_f32(args, "lightness", 0.0, -100.0, 100.0);
             hue_saturation(base, size, mask, h, s, l)
         }
+        ActiveFilterOp::Vibrance => {
+            let v = arg_f32(args, "vibrance", 0.0, -100.0, 100.0);
+            let s = arg_f32(args, "saturation", 0.0, -100.0, 100.0);
+            let t = arg_f32(args, "temperature", 0.0, -100.0, 100.0);
+            let ti = arg_f32(args, "tint", 0.0, -100.0, 100.0);
+            vibrance(base, size, mask, v, s, t, ti)
+        }
         ActiveFilterOp::GaussianBlur => {
             let r = arg_f32(args, "radius", 3.0, 0.0, 64.0);
             gaussian_blur_surface(base, size, mask, r)
@@ -82,7 +89,10 @@ fn scale_filter_args_for_proxy(op: ActiveFilterOp, args: &Value, scale: u32) -> 
             let r = (arg_f32(args, "radius", 1.2, 0.1, 16.0) * inv).max(0.1);
             obj.insert("radius".to_string(), json!(r));
         }
-        ActiveFilterOp::BrightnessContrast | ActiveFilterOp::Levels | ActiveFilterOp::HueSaturation => {}
+        ActiveFilterOp::BrightnessContrast
+        | ActiveFilterOp::Levels
+        | ActiveFilterOp::HueSaturation
+        | ActiveFilterOp::Vibrance => {}
     }
     Value::Object(obj)
 }
@@ -307,6 +317,7 @@ pub fn handle_filter_commit(session: &mut Session, args: &Value) -> Result<Value
         ActiveFilterOp::BrightnessContrast => "brightness_contrast",
         ActiveFilterOp::Levels => "levels",
         ActiveFilterOp::HueSaturation => "hue_saturation",
+        ActiveFilterOp::Vibrance => "vibrance",
         ActiveFilterOp::GaussianBlur => "gaussian_blur",
         ActiveFilterOp::Sharpen => "sharpen",
     };
@@ -322,6 +333,7 @@ pub fn handle_filter_apply_commit(session: &mut Session, args: &Value) -> Result
         "brightness_contrast" => ActiveFilterOp::BrightnessContrast,
         "levels" => ActiveFilterOp::Levels,
         "hue_saturation" => ActiveFilterOp::HueSaturation,
+        "vibrance" => ActiveFilterOp::Vibrance,
         "gaussian_blur" => ActiveFilterOp::GaussianBlur,
         "sharpen" => ActiveFilterOp::Sharpen,
         other => return Err(EngineError::Failed(format!("unknown filter op `{other}`"))),
@@ -375,6 +387,22 @@ pub fn handle_dialog_hue_saturation(session: &mut Session, _args: &Value) -> Res
     )
 }
 
+pub fn handle_dialog_vibrance(session: &mut Session, _args: &Value) -> Result<Value> {
+    open_filter_modal(
+        session,
+        ActiveFilterOp::Vibrance,
+        "painter.adjust.vibrance",
+        "painter.menu.image.adj_vibrance",
+        json!({ "vibrance": 0, "saturation": 0, "temperature": 0, "tint": 0 }),
+        vec![
+            num_spec("vibrance", "Vibrance", "painter.adjust.vibrance", -100.0, 100.0, 1.0),
+            num_spec("saturation", "Saturation", "painter.adjust.saturation", -100.0, 100.0, 1.0),
+            num_spec("temperature", "Temperature", "painter.adjust.temperature", -100.0, 100.0, 1.0),
+            num_spec("tint", "Tint", "painter.adjust.tint", -100.0, 100.0, 1.0),
+        ],
+    )
+}
+
 pub fn handle_dialog_gaussian_blur(session: &mut Session, _args: &Value) -> Result<Value> {
     open_filter_modal(
         session,
@@ -417,6 +445,13 @@ pub fn handle_adjust_levels(session: &mut Session, args: &Value) -> Result<Value
 pub fn handle_adjust_hue_saturation(session: &mut Session, args: &Value) -> Result<Value> {
     let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
         eval_filter_surface(ActiveFilterOp::HueSaturation, surf, size, mask, args)
+    })?;
+    Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
+}
+
+pub fn handle_adjust_vibrance(session: &mut Session, args: &Value) -> Result<Value> {
+    let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
+        eval_filter_surface(ActiveFilterOp::Vibrance, surf, size, mask, args)
     })?;
     Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
 }

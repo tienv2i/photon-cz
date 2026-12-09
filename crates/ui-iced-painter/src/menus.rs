@@ -408,6 +408,14 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                                 json!({}),
                                 has_doc,
                             ),
+                            act(
+                                "image.adj.vibrance",
+                                "painter.menu.image.adj_vibrance",
+                                "",
+                                "painter.dialog.vibrance",
+                                json!({}),
+                                has_doc,
+                            ),
                             MenuNode::Separator,
                             act(
                                 "image.adj.invert",

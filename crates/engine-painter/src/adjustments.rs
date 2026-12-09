@@ -143,6 +143,44 @@ pub fn hue_saturation(
     })
 }
 
+/// Adjusts Vibrance (smart saturation protecting skin/already-saturated tones), Saturation,
+/// Temperature (cool-blue ↔ warm-amber), and Tint (green ↔ magenta) — PhotoCraft #18836.
+pub fn vibrance(
+    surf: &TiledSurface,
+    size: PixelSize,
+    mask: Option<&SelectionMask>,
+    vibrance_pct: f32,
+    sat_pct: f32,
+    temp_pct: f32,
+    tint_pct: f32,
+) -> TiledSurface {
+    let vib = vibrance_pct.clamp(-100.0, 100.0) / 100.0;
+    let sat = sat_pct.clamp(-100.0, 100.0) / 100.0;
+    let temp = temp_pct.clamp(-100.0, 100.0) / 100.0;
+    let tint = tint_pct.clamp(-100.0, 100.0) / 100.0;
+
+    map_masked_rgba(surf, size, mask, |px| {
+        let mut r = f32::from(px[0]) / 255.0;
+        let mut g = f32::from(px[1]) / 255.0;
+        let mut b = f32::from(px[2]) / 255.0;
+
+        // Temperature (warm +R/-B) & Tint (+R/+B/-G magenta vs +G green) white-balance shift.
+        r = (r + temp * 0.14 + tint * 0.06).clamp(0.0, 1.0);
+        g = (g - tint * 0.12).clamp(0.0, 1.0);
+        b = (b - temp * 0.14 + tint * 0.06).clamp(0.0, 1.0);
+
+        let max = r.max(g).max(b);
+        let avg = (r + g + b) / 3.0;
+        let cur_sat = max - r.min(g).min(b);
+        // Smart vibrance boosts muted pixels more strongly than already-saturated pixels.
+        let amt = vib * (1.0 - cur_sat) * 0.85 + sat;
+        r = (r + (r - avg) * amt).clamp(0.0, 1.0);
+        g = (g + (g - avg) * amt).clamp(0.0, 1.0);
+        b = (b + (b - avg) * amt).clamp(0.0, 1.0);
+        [clamp_u8(r * 255.0), clamp_u8(g * 255.0), clamp_u8(b * 255.0), px[3]]
+    })
+}
+
 /// Converts RGB channels to Rec. 709 grayscale luminance while preserving alpha.
 pub fn desaturate(surf: &TiledSurface, size: PixelSize, mask: Option<&SelectionMask>) -> TiledSurface {
     map_masked_rgba(surf, size, mask, |px| {

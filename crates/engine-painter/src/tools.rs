@@ -588,6 +588,7 @@ pub enum ActiveFilterOp {
     BrightnessContrast,
     Levels,
     HueSaturation,
+    Vibrance,
     GaussianBlur,
     Sharpen,
 }
