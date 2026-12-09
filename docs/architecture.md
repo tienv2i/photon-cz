@@ -29,9 +29,9 @@ L4            crates/mcp                    Rhai-sandboxed MCP Code Mode server 
 L4            crates/automation             HeadlessRunner, JSON-lines RPC, LiveControlServer, RpcClient (0% GUI)
 L3            crates/engine                 App profile assembly (`Session::viewer()`, `Session::painter()`, `Session::painter_desktop()` with `settings.json` + `painter_history.json`)
 L2            crates/engine-viewer          Viewer state, playlist, zoom/pan/rotate/nav, export/print/trash handlers (0% GUI)
-L2            crates/engine-painter         Layered 256x256 CoW tiles, 28 blend modes, CPU compositor, .ora/.psd/.svg/.pdf I/O, persistent `PainterHistoryStore`, paint/retouch (clone/heal/blur/smudge/dodge/burn)/fill/gradient/brushes/selection (wand/quick-select/quick-mask/modify)/clipboard/move/crop/rotate-view, adjustments/filters/histogram, vector shapes/pen/direct-select & glyph-outline text rasterizer (0% GUI)
+L2            crates/engine-painter         Layered 256x256 CoW tiles, 28 blend modes, CPU compositor, .ora/.psd/.svg/.pdf I/O, persistent `PainterHistoryStore`, paint/retouch/fill/gradient/brushes, Hybrid Vector Brush (`LiveBrushStroke`, `fit_cubic_bezier`, `Width/Taper`, context-aware Vector Eraser, `QuickShape`), multi-select layer bulk ops, async `Remove Background` worker, selection (wand/quick-select/quick-mask/refine/color-range)/clipboard/move/crop/rotate-view, adjustments/filters/histogram, parametric vector shapes (per-corner rounding)/pen/direct-select & glyph-outline text rasterizer (0% GUI)
 L1            crates/codecs                 Shared media codecs (`0%` GUI, `unsafe_code = "forbid"`): MIME, EXIF, streaming overview, mip pyramid, thumbnail coordinator, export & PNG load/save (`decode_png_rgba8`, `save_rgba8_png`)
-L1            crates/engine-ui              Shared UI Contract: DesignTokens, i18n, ControlSpec, DialogFieldSpec, DialogTabSpec (Settings General + Debug IME), StartupWindowFit, `ui.debug.screenshot` (0% GUI)
+L1            crates/engine-ui              Shared UI Contract: DesignTokens, i18n, ControlSpec, DialogFieldSpec, DialogTabSpec, DialogProgress, `CanvasControlScheme` (`Krita`/`Photoshop`/`Hybrid`), StartupWindowFit, `ui.debug.screenshot` (0% GUI)
 L0            crates/engine-core              Session, CommandRegistry, Install, Slot, History, DebugLog, Journal, I18nCatalog, apischema
 Exempt        xtask                           `layers`, `ci`, `benchmark`, `install`, `install-dev`, `uninstall`
 ```
@@ -39,7 +39,6 @@ Exempt        xtask                           `layers`, `ci`, `benchmark`, `inst
 ## Key Guidelines
 
 - AI coding rules & workflow: [AGENTS.md](../AGENTS.md)
-- Active plans: [docs/plans/brush-and-toolbar-redesign.md](plans/brush-and-toolbar-redesign.md)
 - Archived plans & roadmaps: [docs/plans/archive/](plans/archive/)
 - UI-Kit, Studio & Brush design contract: [docs/UI_GUIDELINES.md](UI_GUIDELINES.md)
 - Sample benchmark assets generator: [benchmark/README.md](../benchmark/README.md)
