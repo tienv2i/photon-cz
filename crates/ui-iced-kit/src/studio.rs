@@ -42,6 +42,8 @@ pub enum StudioEvent {
     OpenToolFlyout { slot_id: String, anchor: Point },
     ToggleToolbarPopover { id: String, anchor_x: f32, anchor_y: f32, anchor_h: f32 },
     CloseToolbarPopover,
+    OpenGradientEditor,
+    GradientPopoverSearch(String),
     ToggleRailColumns,
     OpenColorPicker { target_bg: bool },
     SwapColors,
@@ -1266,6 +1268,24 @@ fn option_control_widget_with_tip<'a>(
                 if *enabled { PopoverTriggerWidget::new(id.clone(), body).into() } else { body };
             with_tip_pos_enabled(tokens, trigger, tip, tip_pos, show_tooltips)
         }
+        OptionControlSpec::GradientSwatchTrigger {
+            id,
+            stops,
+            reverse,
+            open,
+            tooltip: tip,
+            edit_tooltip,
+            width,
+            enabled,
+        } => gradient_swatch_trigger_widget(
+            tokens,
+            (id, stops, *reverse, *open, tip, edit_tooltip, *width, *enabled),
+            tip_pos,
+            show_tooltips,
+        ),
+        OptionControlSpec::SegmentedIcons { items, .. } => {
+            segmented_icons_widget(tokens, items, tip_pos, show_tooltips)
+        }
         OptionControlSpec::Stepper { label, value_text, dec_command, inc_command, enabled, .. } => {
             let dec = compact_icon_btn(
                 tokens,
@@ -1335,6 +1355,137 @@ fn option_control_widget_with_tip<'a>(
             .into()
         }
     }
+}
+
+fn gradient_swatch_trigger_widget<'a>(
+    tokens: ThemeTokens,
+    spec: (&'a str, &'a [photon_cz_ui_kit::GradientSwatchStopSpec], bool, bool, &'a str, &'a str, f32, bool),
+    tip_pos: tooltip::Position,
+    show_tooltips: bool,
+) -> Element<'a, StudioEvent> {
+    let (id, stops, reverse, open, tip, edit_tooltip, width, enabled) = spec;
+    let swatch_w = (width - 22.0).max(52.0);
+    let swatch_el = crate::gradient_swatch::gradient_swatch_widget(
+        tokens,
+        stops.to_vec(),
+        reverse,
+        Length::Fixed(swatch_w),
+        20.0,
+        tokens.raw.radius_sm,
+    );
+    let edit_btn = button(container(swatch_el).padding([1, 2]).align_y(Alignment::Center))
+        .height(Length::Fixed(24.0))
+        .padding(0)
+        .style(move |_, status| button::Style {
+            background: match status {
+                button::Status::Hovered => Some(rgba(tokens.raw.surface_hover).into()),
+                _ => Some(rgba(tokens.raw.surface_alt).into()),
+            },
+            border: Border {
+                color: if open { tokens.accent } else { tokens.border },
+                width: 1.0,
+                radius: iced::border::Radius {
+                    top_left: tokens.raw.radius_sm,
+                    bottom_left: tokens.raw.radius_sm,
+                    top_right: 0.0,
+                    bottom_right: 0.0,
+                },
+            },
+            ..button::Style::default()
+        });
+    let edit_btn = if enabled { edit_btn.on_press(StudioEvent::OpenGradientEditor) } else { edit_btn };
+    let edit_part = with_tip_pos_enabled(tokens, edit_btn, edit_tooltip, tip_pos, show_tooltips);
+
+    let chev_color = if open {
+        tokens.accent
+    } else if enabled {
+        tokens.text
+    } else {
+        tokens.text_muted
+    };
+    let chev_bg = if open { tokens.raw.surface_selected } else { tokens.raw.surface_alt };
+    let chev_border = if open { tokens.accent } else { tokens.border };
+    let chev_body: Element<'a, StudioEvent> = container(vector_icon_widget(IconId::ChevronDown, 10.0, chev_color))
+        .width(Length::Fixed(20.0))
+        .height(Length::Fixed(24.0))
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .style(move |_| container::Style {
+            background: Some(rgba(chev_bg).into()),
+            border: Border {
+                color: chev_border,
+                width: 1.0,
+                radius: iced::border::Radius {
+                    top_left: 0.0,
+                    bottom_left: 0.0,
+                    top_right: tokens.raw.radius_sm,
+                    bottom_right: tokens.raw.radius_sm,
+                },
+            },
+            ..container::Style::default()
+        })
+        .into();
+    let chev_trigger: Element<'a, StudioEvent> =
+        if enabled { PopoverTriggerWidget::new(id.to_string(), chev_body).into() } else { chev_body };
+    let chev_part = with_tip_pos_enabled(tokens, chev_trigger, tip, tip_pos, show_tooltips);
+    row![edit_part, chev_part].spacing(0).align_y(Alignment::Center).into()
+}
+
+fn segmented_icons_widget<'a>(
+    tokens: ThemeTokens,
+    items: &'a [photon_cz_ui_kit::SegmentedIconItemSpec],
+    tip_pos: tooltip::Position,
+    show_tooltips: bool,
+) -> Element<'a, StudioEvent> {
+    let mut seg = row![].spacing(0).align_y(Alignment::Center);
+    for item in items {
+        let is_active = item.active;
+        let en = item.enabled;
+        let icon_c = if !en {
+            tokens.text_muted
+        } else if is_active {
+            tokens.accent
+        } else {
+            tokens.text
+        };
+        let btn = button(
+            container(vector_icon_widget(item.icon, 14.0, icon_c))
+                .width(Length::Fixed(24.0))
+                .height(Length::Fixed(22.0))
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center),
+        )
+        .padding(0)
+        .style(move |_, status| {
+            let bg = if !en {
+                None
+            } else if is_active {
+                Some(rgba(tokens.raw.surface_selected).into())
+            } else {
+                match status {
+                    button::Status::Hovered => Some(rgba(tokens.raw.surface_hover).into()),
+                    button::Status::Pressed => Some(rgba(tokens.raw.surface_selected).into()),
+                    _ => None,
+                }
+            };
+            button::Style { background: bg, border: Border::default(), ..button::Style::default() }
+        });
+        let btn = if en {
+            btn.on_press(StudioEvent::RunCommand { command_id: item.command_id.clone(), params: item.params.clone() })
+        } else {
+            btn
+        };
+        seg = seg.push(with_tip_pos_enabled(tokens, btn, &item.tooltip, tip_pos, show_tooltips));
+    }
+    container(seg)
+        .height(Length::Fixed(24.0))
+        .align_y(Alignment::Center)
+        .style(move |_| container::Style {
+            background: Some(rgba(tokens.raw.surface_alt).into()),
+            border: Border { color: tokens.border, width: 1.0, radius: tokens.raw.radius_sm.into() },
+            ..container::Style::default()
+        })
+        .into()
 }
 
 /// Renders the left vertical ToolRail (`1` or `2` columns) ported from PhotoCraft's toolbar layout.
@@ -1926,6 +2077,8 @@ fn properties_controls_body<'a>(
             OptionControlSpec::Scrubber { .. }
             | OptionControlSpec::Dropdown { .. }
             | OptionControlSpec::PopoverTrigger { .. }
+            | OptionControlSpec::GradientSwatchTrigger { .. }
+            | OptionControlSpec::SegmentedIcons { .. }
             | OptionControlSpec::IconAction { .. }
             | OptionControlSpec::ColorSwatch { .. } => {
                 col = col.push(option_control_widget(tokens, ctrl));

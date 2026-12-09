@@ -1,11 +1,18 @@
 //! Options bar snapshot builders (tool options & Free Transform options).
 
-use photon_cz_engine::painter::{BlurBrushMode, BrushBlendMode, HealMode, RetouchState, ToneMode, ToneRange};
-use photon_cz_engine::{
-    ActiveTransformSession, GradientKind, GradientPreset, IconId, LassoMode, MarqueeMode, PainterState, PainterTool,
-    PathOp, ShapeKind, SymmetryMode, TextAlign, TransformAnchor, TransformMode, TransformParams, WarpStyle,
+use photon_cz_engine::painter::{
+    AlphaStop, BlurBrushMode, BrushBlendMode, GradientStop, HealMode, RetouchState, ToneMode, ToneRange,
+    sample_gradient_stops,
 };
-use photon_cz_ui_kit::{BRUSH_SETTINGS_FLYOUT_ID, BrushTipPreviewSpec, OptionControlSpec, OptionsBarSpec};
+use photon_cz_engine::{
+    ActiveTransformSession, GradientKind, GradientMethod, GradientToolMode, IconId, LassoMode, MarqueeMode,
+    PainterState, PainterTool, PathOp, ShapeKind, SymmetryMode, TextAlign, TransformAnchor, TransformMode,
+    TransformParams, WarpStyle,
+};
+use photon_cz_ui_kit::{
+    BRUSH_SETTINGS_FLYOUT_ID, BrushTipPreviewSpec, GradientPopoverSpec, GradientPresetItemSpec, GradientSwatchStopSpec,
+    OptionControlSpec, OptionsBarSpec, SegmentedIconItemSpec,
+};
 use serde_json::json;
 
 use crate::snapshot::ActiveDocSummary;
@@ -58,7 +65,7 @@ pub(crate) fn build_options_bar(
                 "opacity",
             ),
         ],
-        PainterTool::Gradient => build_gradient_options(ws, tr),
+        PainterTool::Gradient => build_gradient_options(ws, doc.is_some_and(|d| d.editing_mask), tr),
         PainterTool::MarqueeRect => {
             let has_sel = doc.is_some_and(|d| d.has_selection);
             vec![
@@ -1560,46 +1567,152 @@ fn build_dodge_options(
     controls
 }
 
-pub(crate) fn build_gradient_options(ws: &PainterState, tr: &dyn Fn(&str) -> String) -> Vec<OptionControlSpec> {
-    let kind_opts: Vec<(String, String)> = GradientKind::ALL
+pub(crate) fn resolve_gradient_swatch_stops(
+    stops: &[GradientStop],
+    alpha_stops: &[AlphaStop],
+    fg: photon_cz_engine::Rgba8,
+    bg: photon_cz_engine::Rgba8,
+    method: GradientMethod,
+    transparency: bool,
+) -> Vec<GradientSwatchStopSpec> {
+    const SAMPLES: usize = 16;
+    (0..=SAMPLES)
+        .map(|i| {
+            let t = i as f32 / SAMPLES as f32;
+            let c = sample_gradient_stops(stops, alpha_stops, fg, bg, t, method, transparency);
+            GradientSwatchStopSpec {
+                pos: t,
+                rgba: photon_cz_engine::Rgba8::rgba(
+                    (c[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (c[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (c[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (c[3] * 255.0).round().clamp(0.0, 255.0) as u8,
+                ),
+                midpoint: 0.5,
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn build_gradient_popover_spec(ws: &PainterState, tr: &dyn Fn(&str) -> String) -> GradientPopoverSpec {
+    let presets = ws
+        .gradient_presets
         .iter()
-        .map(|k| (k.id().to_string(), tr(&format!("painter.gradient.kind.{}", k.id()))))
+        .map(|p| GradientPresetItemSpec {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            category_id: p.category.id().to_string(),
+            category_label: tr(p.category.label_key()),
+            stops: resolve_gradient_swatch_stops(
+                &p.stops,
+                &p.alpha_stops,
+                ws.fg_color,
+                ws.bg_color,
+                ws.gradient_method,
+                ws.gradient_transparency,
+            ),
+            active: ws.active_gradient_preset_id.as_deref() == Some(p.id.as_str()),
+            builtin: p.builtin,
+        })
         .collect();
-    let preset_opts: Vec<(String, String)> = GradientPreset::ALL
+    GradientPopoverSpec {
+        title: tr("painter.gradient.presets.open"),
+        search_query: String::new(),
+        search_placeholder: tr("painter.gradient.presets.search"),
+        new_preset_label: tr("painter.gradient.presets.new"),
+        manage_label: tr("painter.gradient.presets.manage"),
+        reverse: ws.gradient_reverse,
+        presets,
+    }
+}
+
+fn gradient_kind_icon(kind: GradientKind) -> IconId {
+    match kind {
+        GradientKind::Linear => IconId::GradientLinear,
+        GradientKind::Radial => IconId::GradientRadial,
+        GradientKind::Angle => IconId::GradientAngle,
+        GradientKind::Reflected => IconId::GradientReflected,
+        GradientKind::Diamond => IconId::GradientDiamond,
+    }
+}
+
+pub(crate) fn build_gradient_options(
+    ws: &PainterState,
+    editing_mask: bool,
+    tr: &dyn Fn(&str) -> String,
+) -> Vec<OptionControlSpec> {
+    let mode_opts: Vec<(String, String)> = GradientToolMode::ALL
         .iter()
-        .map(|p| (p.id().to_string(), tr(&format!("painter.gradient.preset.{}", p.id()))))
+        .map(|m| (m.id().to_string(), tr(&format!("painter.gradient.mode.{}", m.id()))))
         .collect();
+    let swatch_stops = resolve_gradient_swatch_stops(
+        &ws.gradient_stops,
+        &ws.gradient_alpha_stops,
+        ws.fg_color,
+        ws.bg_color,
+        ws.gradient_method,
+        ws.gradient_transparency,
+    );
+    let style_items: Vec<SegmentedIconItemSpec> = GradientKind::ALL
+        .iter()
+        .map(|&k| SegmentedIconItemSpec {
+            id: format!("grad.kind.{}", k.id()),
+            icon: gradient_kind_icon(k),
+            tooltip: tr(&format!("painter.gradient.kind.{}", k.id())),
+            command_id: "painter.gradient.set".to_string(),
+            params: json!({ "kind": k.id() }),
+            active: ws.gradient_kind == k,
+            enabled: true,
+        })
+        .collect();
+    let blend_opts: Vec<(String, String)> = BrushBlendMode::ALL
+        .iter()
+        .filter(|m| !editing_mask || !matches!(m, BrushBlendMode::Behind | BrushBlendMode::Clear))
+        .map(|m| (m.id().to_string(), tr(&format!("painter.brush.blend.{}", m.id()))))
+        .collect();
+    let selected_blend =
+        if editing_mask && matches!(ws.gradient_blend_mode, BrushBlendMode::Behind | BrushBlendMode::Clear) {
+            BrushBlendMode::Normal.id().to_string()
+        } else {
+            ws.gradient_blend_mode.id().to_string()
+        };
+    let method_opts: Vec<(String, String)> = GradientMethod::ALL
+        .iter()
+        .map(|m| (m.id().to_string(), tr(&format!("painter.gradient.method.{}", m.id()))))
+        .collect();
+
     vec![
         OptionControlSpec::Dropdown {
-            id: "grad.kind".to_string(),
-            selected: ws.gradient_kind.id().to_string(),
-            options: kind_opts,
-            width: 112.0,
+            id: "grad.mode".to_string(),
+            selected: ws.gradient_mode.id().to_string(),
+            options: mode_opts,
+            width: 98.0,
             command_id: "painter.gradient.set".to_string(),
-            param_key: "kind".to_string(),
-            tooltip: tr("painter.gradient.style"),
+            param_key: "mode".to_string(),
+            tooltip: tr("painter.gradient.mode.label"),
             enabled: true,
         },
-        OptionControlSpec::Dropdown {
+        OptionControlSpec::Divider,
+        OptionControlSpec::GradientSwatchTrigger {
             id: "grad.preset".to_string(),
-            selected: ws.gradient_preset.id().to_string(),
-            options: preset_opts,
-            width: 158.0,
-            command_id: "painter.gradient.set".to_string(),
-            param_key: "preset".to_string(),
-            tooltip: tr("painter.gradient.preset_label"),
+            stops: swatch_stops,
+            reverse: ws.gradient_reverse,
+            open: false,
+            tooltip: tr("painter.gradient.presets.open"),
+            edit_tooltip: tr("painter.gradient.editor.open"),
+            width: 112.0,
             enabled: true,
         },
+        OptionControlSpec::SegmentedIcons { id: "grad.styles".to_string(), items: style_items },
         OptionControlSpec::Divider,
-        fg_bg_swatch_btn("grad.fg", true, tr("painter.options.fg_short"), ws, tr),
-        fg_bg_swatch_btn("grad.bg", false, tr("painter.options.bg_short"), ws, tr),
-        OptionControlSpec::Divider,
-        OptionControlSpec::Toggle {
-            id: "grad.reverse".to_string(),
-            label: tr("painter.gradient.reverse"),
+        OptionControlSpec::Dropdown {
+            id: "grad.blend".to_string(),
+            selected: selected_blend,
+            options: blend_opts,
+            width: 102.0,
             command_id: "painter.gradient.set".to_string(),
-            params: json!({ "reverse": !ws.gradient_reverse }),
-            checked: ws.gradient_reverse,
+            param_key: "blend_mode".to_string(),
+            tooltip: tr("painter.brush.blend_mode"),
             enabled: true,
         },
         sized_scrubber(
@@ -1607,10 +1720,49 @@ pub(crate) fn build_gradient_options(ws: &PainterState, tr: &dyn Fn(&str) -> Str
             tr("painter.options.opacity"),
             format!("{:.0}%", ws.gradient_opacity),
             (ws.gradient_opacity, 1.0, 100.0, 1.0),
-            98.0,
+            96.0,
             ("painter.gradient.set", "opacity"),
             true,
         ),
+        OptionControlSpec::Divider,
+        OptionControlSpec::IconAction {
+            id: "grad.reverse".to_string(),
+            icon: IconId::Swap,
+            tooltip: tr("painter.gradient.reverse"),
+            command_id: "painter.gradient.set".to_string(),
+            params: json!({ "reverse": !ws.gradient_reverse }),
+            active: ws.gradient_reverse,
+            enabled: true,
+        },
+        OptionControlSpec::Toggle {
+            id: "grad.dither".to_string(),
+            label: tr("painter.gradient.dither"),
+            command_id: "painter.gradient.set".to_string(),
+            params: json!({ "dither": !ws.gradient_dither }),
+            checked: ws.gradient_dither,
+            enabled: true,
+        },
+        OptionControlSpec::Toggle {
+            id: "grad.transparency".to_string(),
+            label: tr("painter.gradient.transparency"),
+            command_id: "painter.gradient.set".to_string(),
+            params: json!({ "transparency": !ws.gradient_transparency }),
+            checked: ws.gradient_transparency,
+            enabled: true,
+        },
+        OptionControlSpec::Dropdown {
+            id: "grad.method".to_string(),
+            selected: ws.gradient_method.id().to_string(),
+            options: method_opts,
+            width: 102.0,
+            command_id: "painter.gradient.set".to_string(),
+            param_key: "method".to_string(),
+            tooltip: tr("painter.gradient.method.label"),
+            enabled: true,
+        },
+        OptionControlSpec::Divider,
+        fg_bg_swatch_btn("grad.fg", true, tr("painter.options.fg_short"), ws, tr),
+        fg_bg_swatch_btn("grad.bg", false, tr("painter.options.bg_short"), ws, tr),
     ]
 }
 

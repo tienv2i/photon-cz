@@ -7,9 +7,10 @@ use iced::{Alignment, Background, Element, Length, Point, Size, keyboard, mouse}
 use photon_cz_engine::{MipLevel, PainterTool, choose_lod};
 use photon_cz_system_dialog::SystemDialogResult;
 use photon_cz_ui_iced_kit::{
-    DebugScreenshotOutcome, ImageStage, InteractiveImageStage, KitEvent, LayerThumbMap, NewDocDraftInputs,
-    StageAnchorMarker, StageLayerQuad, StageOverlay, StagePointerEvent, StageTransformQuad, StudioEvent, ThemeTokens,
-    TileQuad, brush_popover_content, brush_popover_list_height, color_picker::color_picker_dialog_card,
+    DebugScreenshotOutcome, GRADIENT_POPOVER_WIDTH, ImageStage, InteractiveImageStage, KitEvent, LayerThumbMap,
+    NewDocDraftInputs, StageAnchorMarker, StageLayerQuad, StageOverlay, StagePointerEvent, StageTransformQuad,
+    StudioEvent, ThemeTokens, TileQuad, brush_popover_content, brush_popover_list_height,
+    color_picker::color_picker_dialog_card, gradient_popover_content, gradient_popover_list_height,
     inline_text_editor_card, kit::dialog_model_overlay, kit::dialog_model_panel, kit::divider, kit::modal_overlay,
     new_document_dialog_overlay, studio, tool_flyout_overlay, toolbar_popover_max_height, toolbar_popover_overlay,
 };
@@ -212,31 +213,50 @@ pub fn view<'a>(
         base_with_tab_menu
     };
 
-    let base: Element<'a, PainterMsg> = if let Some((popover_id, anchor, anchor_h)) =
-        snap.active_toolbar_popover.as_ref()
-        && popover_id == "brush.preset"
-    {
-        let max_popover_h = toolbar_popover_max_height(anchor.y, *anchor_h, window_size.height);
-        toolbar_popover_overlay(
-            tokens,
-            base,
-            *anchor,
-            *anchor_h,
-            296.0,
-            max_popover_h,
-            brush_popover_content(
-                tokens,
-                &snap.brushes_spec,
-                &snap.brush_popover_spec,
-                brush_popover_list_height(max_popover_h),
-            )
-            .map(PainterMsg::Studio),
-            window_size,
-            PainterMsg::Studio(StudioEvent::CloseToolbarPopover),
-        )
-    } else {
-        base
-    };
+    let base: Element<'a, PainterMsg> =
+        if let Some((popover_id, anchor, anchor_h)) = snap.active_toolbar_popover.as_ref() {
+            let max_popover_h = toolbar_popover_max_height(anchor.y, *anchor_h, window_size.height);
+            if popover_id == "brush.preset" {
+                toolbar_popover_overlay(
+                    tokens,
+                    base,
+                    *anchor,
+                    *anchor_h,
+                    296.0,
+                    max_popover_h,
+                    brush_popover_content(
+                        tokens,
+                        &snap.brushes_spec,
+                        &snap.brush_popover_spec,
+                        brush_popover_list_height(max_popover_h),
+                    )
+                    .map(PainterMsg::Studio),
+                    window_size,
+                    PainterMsg::Studio(StudioEvent::CloseToolbarPopover),
+                )
+            } else if popover_id == "grad.preset" {
+                toolbar_popover_overlay(
+                    tokens,
+                    base,
+                    *anchor,
+                    *anchor_h,
+                    GRADIENT_POPOVER_WIDTH,
+                    max_popover_h,
+                    gradient_popover_content(
+                        tokens,
+                        &snap.gradient_popover_spec,
+                        gradient_popover_list_height(max_popover_h),
+                    )
+                    .map(PainterMsg::Studio),
+                    window_size,
+                    PainterMsg::Studio(StudioEvent::CloseToolbarPopover),
+                )
+            } else {
+                base
+            }
+        } else {
+            base
+        };
 
     if let Some(dialog_spec) = snap.new_doc_dialog.as_ref() {
         return new_document_dialog_overlay(

@@ -37,7 +37,11 @@ fn picker_channel_params(snap: &PainterSnapshot, index: usize, value: f32) -> se
 impl PainterApp {
     /// Mirrors L6-only popover UI state into the snapshot without rebuilding the session view.
     pub(crate) fn sync_toolbar_popover_state(&mut self) {
-        self.snapshot.apply_toolbar_popover_ui(self.active_toolbar_popover.clone(), &self.brush_popover_filter);
+        self.snapshot.apply_toolbar_popover_ui(
+            self.active_toolbar_popover.clone(),
+            &self.brush_popover_filter,
+            &self.gradient_popover_filter,
+        );
     }
 
     /// Closes any open toolbar popover. Returns `true` when a popover was actually dismissed.
@@ -86,6 +90,15 @@ impl PainterApp {
                     self.brush_popover_filter = query.clone();
                     self.sync_toolbar_popover_state();
                 }
+            }
+            StudioEvent::GradientPopoverSearch(query) => {
+                if self.active_toolbar_popover.as_ref().is_some_and(|(id, _, _)| id == "grad.preset") {
+                    self.gradient_popover_filter = query.clone();
+                    self.sync_toolbar_popover_state();
+                }
+            }
+            StudioEvent::OpenGradientEditor => {
+                self.close_toolbar_popover();
             }
             _ => return false,
         }
@@ -314,7 +327,9 @@ impl PainterApp {
             }
             StudioEvent::ToggleToolbarPopover { .. }
             | StudioEvent::CloseToolbarPopover
-            | StudioEvent::SetBrushPopoverFilter(_) => {
+            | StudioEvent::SetBrushPopoverFilter(_)
+            | StudioEvent::GradientPopoverSearch(_)
+            | StudioEvent::OpenGradientEditor => {
                 self.handle_toolbar_popover_event(&ev);
                 Task::none()
             }

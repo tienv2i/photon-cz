@@ -44,6 +44,7 @@ pub struct ActiveDocSummary {
     pub view_mirror_h: bool,
     pub dirty: bool,
     pub has_selection: bool,
+    pub editing_mask: bool,
     pub has_vector_layer: bool,
     pub has_live_shape: bool,
     pub can_rasterize: bool,
@@ -145,6 +146,8 @@ pub struct PainterSnapshot {
     pub brush_picker_anchor: Option<Point>,
     pub brushes_spec: BrushesPanelSpec,
     pub brush_popover_spec: BrushPopoverSpec,
+    /// Pure view-model for the Gradient Preset Popover (`L4` data only).
+    pub gradient_popover_spec: photon_cz_ui_kit::GradientPopoverSpec,
     /// L6-only toolbar popover state mirrored for the shared `ui-iced-kit` overlay renderer.
     pub active_toolbar_popover: Option<(String, Point, f32)>,
     pub splash: SplashSpec,
@@ -272,6 +275,7 @@ impl Default for PainterSnapshot {
                 settings_tooltip: String::new(),
                 picker_tooltip: String::new(),
             },
+            gradient_popover_spec: photon_cz_ui_kit::GradientPopoverSpec::default(),
             active_toolbar_popover: None,
             splash: SplashSpec {
                 app_title: "PhotonCZ Painter".to_string(),
@@ -501,6 +505,7 @@ impl PainterSnapshot {
                 view_mirror_h: doc.view_mirror_h,
                 dirty: doc.dirty,
                 has_selection: doc.selection.as_ref().is_some_and(|s| !s.is_empty()),
+                editing_mask: doc.is_editing_mask(),
                 has_vector_layer: matches!(active_kind, Some(LayerKind::Vector(_))),
                 has_live_shape: matches!(active_kind, Some(LayerKind::Vector(d)) if d.live_shape.is_some()),
                 can_rasterize: matches!(active_kind, Some(LayerKind::Vector(_) | LayerKind::Text(_))),
@@ -911,6 +916,7 @@ impl PainterSnapshot {
                 settings_tooltip: tr("painter.brush.popover.settings_tooltip"),
                 picker_tooltip: tr("painter.brush.popover.picker_tooltip"),
             },
+            gradient_popover_spec: crate::options_snapshot::build_gradient_popover_spec(ws, &tr),
             active_toolbar_popover: None,
             splash,
             new_doc_dialog,
@@ -975,13 +981,23 @@ impl PainterSnapshot {
     ///
     /// Keeps `<id>.preset` trigger `open` flags in sync with the active popover and pushes the live
     /// popover filter into [`BrushPopoverSpec`]. Safe to call on the hot path (typing a filter).
-    pub(crate) fn apply_toolbar_popover_ui(&mut self, active: Option<(String, Point, f32)>, brush_filter: &str) {
+    pub(crate) fn apply_toolbar_popover_ui(
+        &mut self,
+        active: Option<(String, Point, f32)>,
+        brush_filter: &str,
+        gradient_filter: &str,
+    ) {
         self.brush_popover_spec.search_query = brush_filter.to_string();
+        self.gradient_popover_spec.search_query = gradient_filter.to_string();
         self.active_toolbar_popover = active.clone();
         let open_id = active.as_ref().map(|(id, _, _)| id.as_str());
         for control in &mut self.options_bar.controls {
-            if let OptionControlSpec::PopoverTrigger { id, open, .. } = control {
-                *open = open_id.is_some_and(|active_id| active_id == id);
+            match control {
+                OptionControlSpec::PopoverTrigger { id, open, .. }
+                | OptionControlSpec::GradientSwatchTrigger { id, open, .. } => {
+                    *open = open_id.is_some_and(|active_id| active_id == id);
+                }
+                _ => {}
             }
         }
     }

@@ -386,6 +386,93 @@ pub fn compute_toolbar_popover_origin(
     [x, raw_y.clamp(margin, max_y)]
 }
 
+/// Pure resolved gradient color stop rendered on swatch widgets & preset previews (`L4`, zero GUI).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GradientSwatchStopSpec {
+    pub pos: f32,
+    pub rgba: Rgba8,
+    #[serde(default = "default_swatch_midpoint")]
+    pub midpoint: f32,
+}
+
+const fn default_swatch_midpoint() -> f32 {
+    0.5
+}
+
+impl GradientSwatchStopSpec {
+    /// Samples `stops` at normalized `t in [0.0, 1.0]` (reversing when `reverse == true`).
+    #[must_use]
+    pub fn sample(stops: &[Self], t: f32, reverse: bool) -> Rgba8 {
+        let t = if reverse { 1.0 - t.clamp(0.0, 1.0) } else { t.clamp(0.0, 1.0) };
+        if stops.is_empty() {
+            return Rgba8::rgba(0, 0, 0, 255);
+        }
+        if stops.len() == 1 || t <= stops[0].pos {
+            return stops[0].rgba;
+        }
+        let last = &stops[stops.len() - 1];
+        if t >= last.pos {
+            return last.rgba;
+        }
+        let mut idx = 0usize;
+        for i in 0..stops.len() - 1 {
+            if t <= stops[i + 1].pos {
+                idx = i;
+                break;
+            }
+        }
+        let s0 = stops[idx];
+        let s1 = stops[idx + 1];
+        let span = (s1.pos - s0.pos).max(1e-6);
+        let raw_u = ((t - s0.pos) / span).clamp(0.0, 1.0);
+        let m = s0.midpoint.clamp(0.05, 0.95);
+        let u = if (m - 0.5).abs() < 1e-4 { raw_u } else { raw_u.powf(std::f32::consts::LN_2 / (-m.ln())) };
+        let inv = 1.0 - u;
+        Rgba8::rgba(
+            (f32::from(s0.rgba.r) * inv + f32::from(s1.rgba.r) * u).round().clamp(0.0, 255.0) as u8,
+            (f32::from(s0.rgba.g) * inv + f32::from(s1.rgba.g) * u).round().clamp(0.0, 255.0) as u8,
+            (f32::from(s0.rgba.b) * inv + f32::from(s1.rgba.b) * u).round().clamp(0.0, 255.0) as u8,
+            (f32::from(s0.rgba.a) * inv + f32::from(s1.rgba.a) * u).round().clamp(0.0, 255.0) as u8,
+        )
+    }
+}
+
+/// Single icon segment inside [`OptionControlSpec::SegmentedIcons`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SegmentedIconItemSpec {
+    pub id: String,
+    pub icon: IconId,
+    pub tooltip: String,
+    pub command_id: String,
+    pub params: Value,
+    pub active: bool,
+    pub enabled: bool,
+}
+
+/// Single preset entry displayed in the Gradient Preset Popover (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GradientPresetItemSpec {
+    pub id: String,
+    pub name: String,
+    pub category_id: String,
+    pub category_label: String,
+    pub stops: Vec<GradientSwatchStopSpec>,
+    pub active: bool,
+    pub builtin: bool,
+}
+
+/// View-model for the Gradient Preset Popover (`L4`, zero GUI).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GradientPopoverSpec {
+    pub title: String,
+    pub search_query: String,
+    pub search_placeholder: String,
+    pub new_preset_label: String,
+    pub manage_label: String,
+    pub reverse: bool,
+    pub presets: Vec<GradientPresetItemSpec>,
+}
+
 /// Individual widget rendered inside the horizontal contextual Options Toolbar.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -484,6 +571,22 @@ pub enum OptionControlSpec {
         command_id: String,
         params: Value,
         enabled: bool,
+    },
+    /// Split Gradient Swatch trigger: left swatch opens Gradient Editor, right chevron opens Preset Popover.
+    GradientSwatchTrigger {
+        id: String,
+        stops: Vec<GradientSwatchStopSpec>,
+        reverse: bool,
+        open: bool,
+        tooltip: String,
+        edit_tooltip: String,
+        width: f32,
+        enabled: bool,
+    },
+    /// Contiguous segmented icon button bar (`spacing = 0`, shared `1 px` border, outer `radius_sm`).
+    SegmentedIcons {
+        id: String,
+        items: Vec<SegmentedIconItemSpec>,
     },
     Divider,
 }

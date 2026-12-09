@@ -139,6 +139,11 @@ pub const ALL_ICONS: &[IconId] = &[
     IconId::AddAnchor,
     IconId::DeleteAnchor,
     IconId::ConvertPoint,
+    IconId::GradientLinear,
+    IconId::GradientRadial,
+    IconId::GradientAngle,
+    IconId::GradientReflected,
+    IconId::GradientDiamond,
 ];
 
 /// Returns normalized `[0.0..1.0]` vector primitives describing `icon`.
@@ -934,6 +939,46 @@ fn studio_primitives(icon: IconId, w: f32) -> Vec<IconPrimitive> {
         IconId::Cancel => vec![
             IconPrimitive::CircleStroke { center: [0.50, 0.50], radius: 0.32, width: 0.10 },
             IconPrimitive::Segment { a: [0.27, 0.27], b: [0.73, 0.73], width: 0.10 },
+        ],
+        IconId::GradientLinear => vec![
+            IconPrimitive::Segment { a: [0.16, 0.18], b: [0.84, 0.18], width: 0.08 },
+            IconPrimitive::Segment { a: [0.84, 0.18], b: [0.84, 0.82], width: 0.08 },
+            IconPrimitive::Segment { a: [0.84, 0.82], b: [0.16, 0.82], width: 0.08 },
+            IconPrimitive::Segment { a: [0.16, 0.82], b: [0.16, 0.18], width: 0.08 },
+            IconPrimitive::TriangleFill { a: [0.20, 0.22], b: [0.54, 0.22], c: [0.20, 0.78] },
+            IconPrimitive::TriangleFill { a: [0.54, 0.22], b: [0.54, 0.78], c: [0.20, 0.78] },
+        ],
+        IconId::GradientRadial => vec![
+            IconPrimitive::Segment { a: [0.16, 0.18], b: [0.84, 0.18], width: 0.08 },
+            IconPrimitive::Segment { a: [0.84, 0.18], b: [0.84, 0.82], width: 0.08 },
+            IconPrimitive::Segment { a: [0.84, 0.82], b: [0.16, 0.82], width: 0.08 },
+            IconPrimitive::Segment { a: [0.16, 0.82], b: [0.16, 0.18], width: 0.08 },
+            IconPrimitive::CircleFill { center: [0.50, 0.50], radius: 0.14 },
+            IconPrimitive::CircleStroke { center: [0.50, 0.50], radius: 0.25, width: 0.06 },
+        ],
+        IconId::GradientAngle => vec![
+            IconPrimitive::Segment { a: [0.16, 0.18], b: [0.84, 0.18], width: 0.08 },
+            IconPrimitive::Segment { a: [0.84, 0.18], b: [0.84, 0.82], width: 0.08 },
+            IconPrimitive::Segment { a: [0.84, 0.82], b: [0.16, 0.82], width: 0.08 },
+            IconPrimitive::Segment { a: [0.16, 0.82], b: [0.16, 0.18], width: 0.08 },
+            IconPrimitive::TriangleFill { a: [0.50, 0.50], b: [0.80, 0.22], c: [0.80, 0.50] },
+            IconPrimitive::Segment { a: [0.50, 0.50], b: [0.80, 0.50], width: 0.08 },
+        ],
+        IconId::GradientReflected => vec![
+            IconPrimitive::Segment { a: [0.16, 0.18], b: [0.84, 0.18], width: 0.08 },
+            IconPrimitive::Segment { a: [0.84, 0.18], b: [0.84, 0.82], width: 0.08 },
+            IconPrimitive::Segment { a: [0.84, 0.82], b: [0.16, 0.82], width: 0.08 },
+            IconPrimitive::Segment { a: [0.16, 0.82], b: [0.16, 0.18], width: 0.08 },
+            IconPrimitive::TriangleFill { a: [0.40, 0.22], b: [0.60, 0.22], c: [0.40, 0.78] },
+            IconPrimitive::TriangleFill { a: [0.60, 0.22], b: [0.60, 0.78], c: [0.40, 0.78] },
+        ],
+        IconId::GradientDiamond => vec![
+            IconPrimitive::Segment { a: [0.16, 0.18], b: [0.84, 0.18], width: 0.08 },
+            IconPrimitive::Segment { a: [0.84, 0.18], b: [0.84, 0.82], width: 0.08 },
+            IconPrimitive::Segment { a: [0.84, 0.82], b: [0.16, 0.82], width: 0.08 },
+            IconPrimitive::Segment { a: [0.16, 0.82], b: [0.16, 0.18], width: 0.08 },
+            IconPrimitive::TriangleFill { a: [0.50, 0.26], b: [0.74, 0.50], c: [0.26, 0.50] },
+            IconPrimitive::TriangleFill { a: [0.50, 0.74], b: [0.74, 0.50], c: [0.26, 0.50] },
         ],
         _ => vec![IconPrimitive::CircleStroke { center: [0.50, 0.50], radius: 0.26, width: w }],
     }

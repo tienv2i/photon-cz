@@ -172,6 +172,11 @@ pub enum IconId {
     AddAnchor = 119,
     DeleteAnchor = 120,
     ConvertPoint = 121,
+    GradientLinear = 122,
+    GradientRadial = 123,
+    GradientAngle = 124,
+    GradientReflected = 125,
+    GradientDiamond = 126,
 }
 
 impl IconId {

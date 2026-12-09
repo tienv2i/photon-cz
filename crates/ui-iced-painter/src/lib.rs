@@ -115,6 +115,7 @@ struct PainterApp {
     brush_picker_anchor: Option<Point>,
     active_toolbar_popover: Option<(String, Point, f32)>,
     brush_popover_filter: String,
+    gradient_popover_filter: String,
     last_stroke_doc_pos: Option<[f64; 2]>,
     layer_filter_open: bool,
     layer_filter_query: String,
@@ -196,7 +197,7 @@ impl PainterApp {
     ) -> (Self, Task<PainterMsg>) {
         let mut cache = None;
         let mut snapshot = sync_snapshot_with_cache(&session, &mut cache, None, None, None, None);
-        snapshot.apply_toolbar_popover_ui(None, "");
+        snapshot.apply_toolbar_popover_ui(None, "", "");
         let app = Self {
             session,
             control_port,
@@ -217,6 +218,7 @@ impl PainterApp {
             brush_picker_anchor: None,
             active_toolbar_popover: None,
             brush_popover_filter: String::new(),
+            gradient_popover_filter: String::new(),
             last_stroke_doc_pos: None,
             layer_filter_open: false,
             layer_filter_query: String::new(),
@@ -1518,15 +1520,11 @@ mod tests {
             .map_or(99, |b| b.presets.iter().filter(|p| !p.builtin).count());
         assert_eq!(custom_after_reset, 0);
 
-        // Gradient tool projects gradient options in OptionsBarSpec.
+        // Gradient tool projects gradient options in OptionsBarSpec (segmented style icons + swatch trigger).
         app.exec("t.grad", CommandInvocation::new("painter.tool.select", json!({ "tool": "gradient" })));
-        assert!(
-            app.snapshot
-                .options_bar
-                .controls
-                .iter()
-                .any(|c| matches!(c, photon_cz_ui_kit::OptionControlSpec::Dropdown { id, .. } if id == "grad.kind"))
-        );
+        assert!(app.snapshot.options_bar.controls.iter().any(
+            |c| matches!(c, photon_cz_ui_kit::OptionControlSpec::SegmentedIcons { id, .. } if id == "grad.styles")
+        ));
 
         // PathSelect tool projects vector knots & wireframe segments onto PainterSnapshot when a Vector layer is active.
         app.exec(
@@ -3826,6 +3824,16 @@ mod tests {
                             assert_no_raw_key(label, tool.id());
                             assert_no_raw_key(tooltip, tool.id());
                         }
+                        OptionControlSpec::GradientSwatchTrigger { tooltip, edit_tooltip, .. } => {
+                            assert_no_raw_key(tooltip, tool.id());
+                            assert_no_raw_key(edit_tooltip, tool.id());
+                        }
+                        OptionControlSpec::SegmentedIcons { items, .. } => {
+                            assert!(!items.is_empty(), "empty segmented icons on `{}`", tool.id());
+                            for item in items {
+                                assert_no_raw_key(&item.tooltip, tool.id());
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -3925,6 +3933,8 @@ mod tests {
                 .iter()
                 .filter_map(|c| match c {
                     OptionControlSpec::PopoverTrigger { id, .. }
+                    | OptionControlSpec::GradientSwatchTrigger { id, .. }
+                    | OptionControlSpec::SegmentedIcons { id, .. }
                     | OptionControlSpec::Action { id, .. }
                     | OptionControlSpec::Toggle { id, .. }
                     | OptionControlSpec::Stepper { id, .. }
@@ -4275,7 +4285,7 @@ mod tests {
 
     #[test]
     fn clipboard_shortcuts_and_new_doc_dual_modes_work_across_all_schemes() -> photon_cz_engine::Result<()> {
-        use photon_cz_engine::{EngineError, Session};
+        use photon_cz_engine::EngineError;
         use photon_cz_ui_iced_kit::StudioEvent;
 
         use crate::shortcuts;
@@ -4302,7 +4312,7 @@ mod tests {
             assert_eq!(paste_in_place.as_ref().map(|c| c.id.as_str()), Some("painter.edit.pasteInPlace"));
         }
 
-        let session = Arc::new(Mutex::new(Session::painter()));
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
         let rgba = [10u8, 200, 150, 255].repeat(24); // 6x4 image
         app.exec(
@@ -4343,6 +4353,78 @@ mod tests {
         let created =
             app.snapshot.active_doc.as_ref().ok_or_else(|| EngineError::Failed("expected active doc".into()))?;
         assert_eq!((created.width, created.height), (6, 4));
+        Ok(())
+    }
+
+    #[test]
+    fn gradient_options_toolbar_swatch_segmented_styles_and_preset_popover_work() -> photon_cz_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [640.0, 420.0]);
+        app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })));
+        app.exec("t.grad", CommandInvocation::new("painter.tool.select", json!({ "tool": "gradient" })));
+
+        // Verify GradientSwatchTrigger and 5-icon SegmentedIcons exist on Gradient options bar.
+        let has_swatch = app.snapshot.options_bar.controls.iter().any(|c| {
+            matches!(c, photon_cz_ui_kit::OptionControlSpec::GradientSwatchTrigger { id, stops, .. } if id == "grad.preset" && stops.len() >= 2)
+        });
+        assert!(has_swatch, "expected grad.preset GradientSwatchTrigger on Gradient toolbar");
+        let style_count = app
+            .snapshot
+            .options_bar
+            .controls
+            .iter()
+            .find_map(|c| match c {
+                photon_cz_ui_kit::OptionControlSpec::SegmentedIcons { id, items } if id == "grad.styles" => {
+                    Some(items.len())
+                }
+                _ => None,
+            })
+            .unwrap_or(0);
+        assert_eq!(style_count, 5, "expected 5 gradient style icons");
+
+        // Open grad.preset popover, filter search, and verify open flag + clamp on 640x420.
+        let _ = app.handle_studio_event(StudioEvent::ToggleToolbarPopover {
+            id: "grad.preset".to_string(),
+            anchor_x: 120.0,
+            anchor_y: 64.0,
+            anchor_h: 24.0,
+        });
+        assert_eq!(app.snapshot.active_toolbar_popover.as_ref().map(|(id, _, _)| id.as_str()), Some("grad.preset"));
+        let _ = app.handle_studio_event(StudioEvent::GradientPopoverSearch("sky".to_string()));
+        assert_eq!(app.snapshot.gradient_popover_spec.search_query, "sky");
+        assert!(!app.snapshot.gradient_popover_spec.presets.is_empty());
+
+        // Verify En + Vi popover strings contain zero raw keys.
+        for locale in [photon_cz_engine::Locale::En, photon_cz_engine::Locale::Vi] {
+            if let Ok(mut g) = session.lock() {
+                g.slot_mut::<photon_cz_engine::UiState>()?.locale = locale;
+            }
+            app.refresh_snapshot();
+            let pop = &app.snapshot.gradient_popover_spec;
+            assert!(!pop.title.contains("painter."));
+            assert!(!pop.search_placeholder.contains("painter."));
+            assert!(!pop.new_preset_label.contains("painter."));
+            assert!(!pop.manage_label.contains("painter."));
+            for p in &pop.presets {
+                assert!(!p.category_label.contains("painter."));
+            }
+        }
+
+        // Mask editing hides Behind/Clear from gradient blend mode dropdown.
+        app.exec("t.mask", CommandInvocation::new("painter.mask.add", json!({ "mode": "reveal_all" })));
+        let blend_opts = app
+            .snapshot
+            .options_bar
+            .controls
+            .iter()
+            .find_map(|c| match c {
+                photon_cz_ui_kit::OptionControlSpec::Dropdown { id, options, .. } if id == "grad.blend" => {
+                    Some(options.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        assert!(!blend_opts.iter().any(|(id, _)| id == "behind" || id == "clear"));
         Ok(())
     }
 }
