@@ -492,7 +492,10 @@ impl PainterApp {
             Some(mouse::Interaction::ResizingVertically)
         } else if self.rotating_view {
             Some(mouse::Interaction::Pointer)
-        } else if self.eyedropping {
+        } else if self.eyedropping
+            || (self.snapshot.active_tool == PainterTool::PathSelect
+                && self.snapshot.path_edit_mode != photon_cz_engine::painter::PathEditSubMode::Select)
+        {
             Some(mouse::Interaction::Crosshair)
         } else if self.space_held {
             Some(mouse::Interaction::Grab)

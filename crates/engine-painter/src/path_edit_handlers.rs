@@ -548,7 +548,7 @@ pub fn handle_path_move_node_cancel(session: &mut Session, _args: &Value) -> Res
     Ok(json!({ "cancelled": false }))
 }
 
-pub fn handle_path_delete_node(session: &mut Session, _args: &Value) -> Result<Value> {
+pub fn handle_path_delete_node(session: &mut Session, args: &Value) -> Result<Value> {
     let layer_id = {
         let primary = session.slot::<PainterState>()?.selected_path_node;
         let slot = session.slot::<PainterDocumentSlot>()?;
@@ -558,7 +558,13 @@ pub fn handle_path_delete_node(session: &mut Session, _args: &Value) -> Result<V
             .or(doc.active_layer_id)
             .ok_or_else(|| EngineError::Failed("no active layer".to_string()))?
     };
-    let nodes = selected_nodes(session, layer_id);
+    let nodes = if let (Some(si), Some(ki)) =
+        (args.get("subpath_idx").and_then(Value::as_u64), args.get("knot_idx").and_then(Value::as_u64))
+    {
+        vec![SelectedPathNode { layer_id, subpath_idx: si as usize, knot_idx: ki as usize }]
+    } else {
+        selected_nodes(session, layer_id)
+    };
     if nodes.is_empty() {
         return Err(EngineError::Failed("no selected path anchor".to_string()));
     }
@@ -605,6 +611,22 @@ pub fn handle_path_delete_node(session: &mut Session, _args: &Value) -> Result<V
     ws.selected_path_nodes.clear();
     ws.selected_path_node = None;
     Ok(json!({ "deleted": removed > 0, "deleted_count": removed, "remaining_knots": remaining }))
+}
+
+/// Sets or toggles the interactive `PathSelect` sub-mode (`select` | `add_node` | `delete_node`).
+pub fn handle_path_set_edit_mode(session: &mut Session, args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    if let Some(raw) = args.get("toggle").and_then(Value::as_str) {
+        let target = crate::tools::PathEditSubMode::from_id(raw)
+            .ok_or_else(|| invalid("painter.path.setEditMode", format!("unknown mode `{raw}`")))?;
+        ws.path_edit_mode = if ws.path_edit_mode == target { crate::tools::PathEditSubMode::Select } else { target };
+    } else if let Some(raw) = args.get("mode").and_then(Value::as_str) {
+        ws.path_edit_mode = crate::tools::PathEditSubMode::from_id(raw)
+            .ok_or_else(|| invalid("painter.path.setEditMode", format!("unknown mode `{raw}`")))?;
+    } else {
+        ws.path_edit_mode = crate::tools::PathEditSubMode::Select;
+    }
+    Ok(json!({ "mode": ws.path_edit_mode.id() }))
 }
 
 pub fn handle_path_toggle_smooth(session: &mut Session, _args: &Value) -> Result<Value> {

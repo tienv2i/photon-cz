@@ -113,6 +113,7 @@ pub struct PainterSnapshot {
     pub active_doc: Option<ActiveDocSummary>,
     pub pen_knots: Vec<photon_cz_engine::painter::shapes::VectorKnot>,
     pub pen_rubber_band: bool,
+    pub path_edit_mode: photon_cz_engine::painter::PathEditSubMode,
     pub shape_kind: photon_cz_engine::painter::ShapeKind,
     pub shape_corner_radius: f32,
     pub shape_sides: u32,
@@ -212,6 +213,7 @@ impl Default for PainterSnapshot {
             active_doc: None,
             pen_knots: Vec::new(),
             pen_rubber_band: true,
+            path_edit_mode: photon_cz_engine::painter::PathEditSubMode::Select,
             shape_kind: photon_cz_engine::painter::ShapeKind::Rectangle,
             shape_corner_radius: 12.0,
             shape_sides: 5,
@@ -725,6 +727,7 @@ impl PainterSnapshot {
             .filter(|p| active_doc.as_ref().is_some_and(|d| d.id == p.doc_id))
             .map_or_else(Vec::new, |p| p.knots.clone());
         let pen_rubber_band = ws.pen_rubber_band;
+        let path_edit_mode = ws.path_edit_mode;
         let shape_kind = ws.shape_kind;
         let shape_corner_radius = ws.shape_corner_radius;
         let shape_sides = ws.shape_sides;
@@ -844,6 +847,7 @@ impl PainterSnapshot {
             active_doc,
             pen_knots,
             pen_rubber_band,
+            path_edit_mode,
             shape_kind,
             shape_corner_radius,
             shape_sides,

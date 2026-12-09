@@ -346,6 +346,28 @@ fn path_topology_subdivide_cut_break_join_and_reverse_work_with_undo() -> Result
     Ok(())
 }
 
+#[test]
+fn interactive_add_delete_submode_and_direct_delete_node_without_selection() -> Result<()> {
+    let mut session = rect_session()?;
+    // Toggle AddNode mode on and off.
+    let m1 = session.execute(CommandInvocation::new("painter.path.setEditMode", json!({ "toggle": "add_node" })))?;
+    assert_eq!(m1.data["mode"], json!("add_node"));
+    let m2 = session.execute(CommandInvocation::new("painter.path.setEditMode", json!({ "toggle": "add_node" })))?;
+    assert_eq!(m2.data["mode"], json!("select"));
+
+    // Toggle DeleteNode mode and delete knot (0, 2) directly without selecting any node first.
+    let m3 = session.execute(CommandInvocation::new("painter.path.setEditMode", json!({ "toggle": "delete_node" })))?;
+    assert_eq!(m3.data["mode"], json!("delete_node"));
+    let del = session
+        .execute(CommandInvocation::new("painter.path.deleteNode", json!({ "subpath_idx": 0, "knot_idx": 2 })))?;
+    assert_eq!(del.data["deleted"], json!(true));
+    assert_eq!(vector_layer_knots(&session)?[0].len(), 3);
+
+    session.undo()?;
+    assert_eq!(vector_layer_knots(&session)?[0].len(), 4);
+    Ok(())
+}
+
 fn vector_layer_knots(session: &Session) -> Result<Vec<Vec<crate::shapes::VectorKnot>>> {
     let docs = session.slot::<crate::PainterDocumentSlot>()?;
     let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;

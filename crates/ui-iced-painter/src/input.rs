@@ -829,6 +829,38 @@ impl PainterApp {
         let seg = hit.as_ref().and_then(|h| h.data.get("segment_idx").and_then(serde_json::Value::as_u64));
         let t = hit.as_ref().and_then(|h| h.data.get("t").and_then(serde_json::Value::as_f64));
 
+        // Interactive Add Node mode: click anywhere on a segment to insert an anchor right at the click point.
+        if self.snapshot.path_edit_mode == photon_cz_engine::painter::PathEditSubMode::AddNode {
+            if kind == "segment" {
+                self.exec(
+                    "canvas.path.add_node_click",
+                    CommandInvocation::new(
+                        "painter.path.insertAnchorOnSegment",
+                        serde_json::json!({
+                            "subpath_idx": si,
+                            "x": ev.doc_pos[0],
+                            "y": ev.doc_pos[1],
+                            "tolerance": tol,
+                        }),
+                    ),
+                );
+            }
+            return;
+        }
+        // Interactive Delete Node mode: click any anchor to delete it immediately without pre-selecting.
+        if self.snapshot.path_edit_mode == photon_cz_engine::painter::PathEditSubMode::DeleteNode {
+            if kind == "node" {
+                self.exec(
+                    "canvas.path.delete_node_click",
+                    CommandInvocation::new(
+                        "painter.path.deleteNode",
+                        serde_json::json!({ "subpath_idx": si, "knot_idx": ki }),
+                    ),
+                );
+            }
+            return;
+        }
+
         if kind == "handle" {
             let break_smooth = self.modifiers.alt() && scheme.path_alt_converts_handle();
             self.exec(

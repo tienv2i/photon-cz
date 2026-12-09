@@ -297,6 +297,15 @@ impl PainterApp {
         if self.close_toolbar_popover() {
             return;
         }
+        if self.snapshot.active_tool == PainterTool::PathSelect
+            && self.snapshot.path_edit_mode != photon_cz_engine::painter::PathEditSubMode::Select
+        {
+            self.exec(
+                "key.escape.path_mode",
+                CommandInvocation::new("painter.path.setEditMode", serde_json::json!({ "mode": "select" })),
+            );
+            return;
+        }
         if self.snapshot.transform_overlay.is_some() {
             self.transform_drag = None;
             self.transform_interactive_cpu = false;

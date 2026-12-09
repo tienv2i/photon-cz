@@ -211,19 +211,27 @@ pub(crate) fn build_options_bar(
                     id: "path.add_node".to_string(),
                     icon: IconId::Plus,
                     tooltip: tr("painter.path.add_node"),
-                    command_id: "painter.path.subdivide".to_string(),
-                    params: json!({}),
-                    active: false,
-                    enabled: has_node,
+                    command_id: "painter.path.setEditMode".to_string(),
+                    params: json!({ "toggle": "add_node" }),
+                    active: ws.path_edit_mode == photon_cz_engine::painter::PathEditSubMode::AddNode,
+                    enabled: vec_ready,
                 },
                 OptionControlSpec::IconAction {
                     id: "path.del_node".to_string(),
                     icon: IconId::Trash,
                     tooltip: format!("{} (Del)", tr("painter.path.delete_node")),
-                    command_id: "painter.path.deleteNode".to_string(),
-                    params: json!({}),
-                    active: false,
-                    enabled: has_node,
+                    command_id: if has_node && ws.path_edit_mode == photon_cz_engine::painter::PathEditSubMode::Select {
+                        "painter.path.deleteNode".to_string()
+                    } else {
+                        "painter.path.setEditMode".to_string()
+                    },
+                    params: if has_node && ws.path_edit_mode == photon_cz_engine::painter::PathEditSubMode::Select {
+                        json!({})
+                    } else {
+                        json!({ "toggle": "delete_node" })
+                    },
+                    active: ws.path_edit_mode == photon_cz_engine::painter::PathEditSubMode::DeleteNode,
+                    enabled: vec_ready,
                 },
                 OptionControlSpec::IconAction {
                     id: "path.cut_node".to_string(),

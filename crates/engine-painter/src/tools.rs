@@ -766,6 +766,35 @@ pub struct SelectedPathNode {
 }
 
 /// Live in-progress anchor or Bézier handle drag state committed as 1 atomic Undo step on release.
+/// Interactive sub-mode for the `PathSelect` (`A`) tool.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PathEditSubMode {
+    #[default]
+    Select,
+    AddNode,
+    DeleteNode,
+}
+
+impl PathEditSubMode {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Select => "select",
+            Self::AddNode => "add_node",
+            Self::DeleteNode => "delete_node",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "select" => Some(Self::Select),
+            "add_node" | "add" => Some(Self::AddNode),
+            "delete_node" | "delete" | "remove" => Some(Self::DeleteNode),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActivePathEditSession {
     pub doc_id: u64,
@@ -948,6 +977,8 @@ pub struct PainterState {
     pub shape_path_op: PathOp,
     #[serde(default)]
     pub shape_add_to_active: bool,
+    #[serde(default)]
+    pub path_edit_mode: PathEditSubMode,
     #[serde(default = "default_true")]
     pub pen_rubber_band: bool,
     #[serde(default = "default_type_size_pt")]
@@ -1175,6 +1206,7 @@ impl Default for PainterState {
             shape_arrowhead: crate::stroke_style::ArrowheadKind::None,
             shape_path_op: PathOp::Combine,
             shape_add_to_active: false,
+            path_edit_mode: PathEditSubMode::Select,
             pen_rubber_band: true,
             type_size_pt: default_type_size_pt(),
             type_align: TextAlign::Left,

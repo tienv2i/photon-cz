@@ -365,13 +365,34 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             path_edit_handlers::handle_path_move_node_cancel,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.path.deleteNode",
             "Delete Path Anchor",
-            "Remove the selected vector anchor knot",
+            "Remove the selected (or explicitly targeted) vector anchor knot(s)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "subpath_idx": { "type": "integer", "minimum": 0 },
+                    "knot_idx": { "type": "integer", "minimum": 0 }
+                }
+            }),
             has_active_doc,
             path_edit_handlers::handle_path_delete_node,
             true,
+        ),
+        cmd_quiet_schema(
+            "painter.path.setEditMode",
+            "Set Path Edit Sub-Mode",
+            "Switch or toggle PathSelect interactive sub-mode (`select`, `add_node`, `delete_node`)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "mode": { "type": "string", "enum": ["select", "add_node", "delete_node"] },
+                    "toggle": { "type": "string", "enum": ["select", "add_node", "delete_node"] }
+                }
+            }),
+            has_active_doc,
+            path_edit_handlers::handle_path_set_edit_mode,
         ),
         cmd(
             "painter.path.toggleSmooth",
