@@ -23,12 +23,47 @@ pub struct Preview {
     pub gray: Arc<Vec<u8>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RangeSourceKey {
+    doc_id: u64,
+    revision: u64,
+    layer_id: Option<u64>,
+    sample_all_layers: bool,
+}
+
+struct CachedRangeProxy {
+    key: RangeSourceKey,
+    doc_size: PixelSize,
+    size: PixelSize,
+    pixels: Vec<[u8; 4]>,
+}
+
+impl CachedRangeProxy {
+    fn build(doc: &PainterDocument, key: RangeSourceKey) -> Self {
+        let size = proxy_size(doc.size);
+        let sx = doc.size.width as f32 / size.width.max(1) as f32;
+        let sy = doc.size.height as f32 / size.height.max(1) as f32;
+        let mut pixels = Vec::with_capacity((size.width as usize) * (size.height as usize));
+        for y in 0..size.height {
+            let dy = ((y as f32 + 0.5) * sy) as i32;
+            for x in 0..size.width {
+                let dx = ((x as f32 + 0.5) * sx) as i32;
+                pixels.push(sample_pixel(doc, dx, dy, key.sample_all_layers));
+            }
+        }
+        Self { key, doc_size: doc.size, size, pixels }
+    }
+}
+
 #[derive(Default)]
-pub(crate) struct PreviewWorker(Option<LatestWinsWorker<(PainterDocument, RangeParams), Preview>>);
+pub(crate) struct PreviewWorker {
+    worker: Option<LatestWinsWorker<(Arc<CachedRangeProxy>, RangeParams), Preview>>,
+    cached_proxy: Option<Arc<CachedRangeProxy>>,
+}
 
 pub fn poll_color_range_preview(session: &mut Session) -> Option<Preview> {
     let worker = session.slot_mut::<PreviewWorker>().ok()?;
-    let (_, preview) = worker.0.as_ref()?.poll_latest()?;
+    let (_, preview) = worker.worker.as_ref()?.poll_latest()?;
     let doc = session.slot::<PainterDocumentSlot>().ok()?.active_doc()?;
     if doc.id != preview.doc_id {
         return None;
@@ -38,9 +73,11 @@ pub fn poll_color_range_preview(session: &mut Session) -> Option<Preview> {
 }
 
 pub(crate) fn handle_cancel(session: &mut Session, _args: &Value) -> Result<Value> {
-    if let Some(worker) = session.slot::<PreviewWorker>()?.0.as_ref() {
+    let w = session.slot_mut::<PreviewWorker>()?;
+    if let Some(worker) = w.worker.as_ref() {
         worker.cancel();
     }
+    w.cached_proxy = None;
     session.slot_mut::<PainterState>()?.color_range_preview = None;
     Ok(json!({}))
 }
@@ -61,19 +98,42 @@ pub(crate) fn handle_apply(session: &mut Session, args: &Value) -> Result<Value>
 
 pub(crate) fn handle_preview(session: &mut Session, args: &Value) -> Result<Value> {
     let params = parse(args)?;
-    let doc = session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(no_doc)?;
-    check_doc(doc, &params)?;
-    let size = proxy_size(doc.size);
+    let (key, size) = {
+        let doc = session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(no_doc)?;
+        check_doc(doc, &params)?;
+        let k = RangeSourceKey {
+            doc_id: doc.id,
+            revision: doc.revision,
+            layer_id: doc.active_layer_id,
+            sample_all_layers: params.sample_all_layers,
+        };
+        (k, proxy_size(doc.size))
+    };
+    let proxy = if let Some(cached) = session.slot::<PreviewWorker>()?.cached_proxy.as_ref().filter(|c| c.key == key) {
+        Arc::clone(cached)
+    } else {
+        let built = {
+            let doc = session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(no_doc)?;
+            Arc::new(CachedRangeProxy::build(doc, key))
+        };
+        session.slot_mut::<PreviewWorker>()?.cached_proxy = Some(Arc::clone(&built));
+        built
+    };
+
     let mut result = json!({ "width": size.width, "height": size.height });
     if !params.include_pixels && size.width * size.height > 128 * 128 {
-        let doc = doc.clone();
-        let worker = session.slot_mut::<PreviewWorker>()?.0.get_or_insert_with(|| {
-            LatestWinsWorker::spawn("color-range-preview", |(doc, params), cancel| make_preview(&doc, &params, cancel))
+        let worker = session.slot_mut::<PreviewWorker>()?.worker.get_or_insert_with(|| {
+            LatestWinsWorker::spawn(
+                "color-range-preview",
+                |(proxy, params): (Arc<CachedRangeProxy>, RangeParams), cancel| {
+                    make_preview_from_proxy(&proxy, &params, cancel)
+                },
+            )
         });
-        result["generation"] = json!(worker.submit((doc, params)));
+        result["generation"] = json!(worker.submit((proxy, params)));
         return Ok(result);
     }
-    let preview = make_preview(doc, &params, &|| false).ok_or_else(no_doc)?;
+    let preview = make_preview_from_proxy(&proxy, &params, &|| false).ok_or_else(no_doc)?;
     if params.include_pixels {
         result["mask"] = json!(&preview.gray);
     }
@@ -81,24 +141,29 @@ pub(crate) fn handle_preview(session: &mut Session, args: &Value) -> Result<Valu
     Ok(result)
 }
 
-fn make_preview(doc: &PainterDocument, params: &RangeParams, cancel: &dyn Fn() -> bool) -> Option<Preview> {
-    let size = proxy_size(doc.size);
+fn make_preview_from_proxy(
+    proxy: &CachedRangeProxy,
+    params: &RangeParams,
+    cancel: &dyn Fn() -> bool,
+) -> Option<Preview> {
+    let size = proxy.size;
     let range = ColorRange::new(params);
     let mut gray = Vec::with_capacity(size.width as usize * size.height as usize);
-    let sx = doc.size.width as f32 / size.width.max(1) as f32;
-    let sy = doc.size.height as f32 / size.height.max(1) as f32;
+    let sx = proxy.doc_size.width as f32 / size.width.max(1) as f32;
+    let sy = proxy.doc_size.height as f32 / size.height.max(1) as f32;
     for y in 0..size.height {
         if cancel() {
             return None;
         }
         let dy = (y as f32 + 0.5) * sy;
+        let row = y as usize * size.width as usize;
         gray.extend((0..size.width).map(|x| {
             let dx = (x as f32 + 0.5) * sx;
-            let pixel = sample_pixel(doc, dx as i32, dy as i32, params.sample_all_layers);
+            let pixel = proxy.pixels[row + x as usize];
             (range.coverage(pixel, [dx, dy]) * 255.0).round() as u8
         }));
     }
-    Some(Preview { doc_id: doc.id, size, gray: Arc::new(gray) })
+    Some(Preview { doc_id: proxy.key.doc_id, size, gray: Arc::new(gray) })
 }
 
 fn parse(args: &Value) -> Result<RangeParams> {

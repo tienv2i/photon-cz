@@ -7,7 +7,7 @@ use crate::selection_magnetic::sample_pixel;
 use crate::tools::PainterState;
 
 use super::output::apply_output;
-use super::preview::{PreviewWorker, Request, poll_refine_preview};
+use super::preview::{PreviewWorker, Request, SourceKey, poll_refine_preview};
 use super::refine::{RefineParams, edit_base, refine};
 
 pub(super) const KIND: &str = "painter.select.refineEdge";
@@ -27,11 +27,19 @@ pub(crate) fn handle_apply(session: &mut Session, args: &Value) -> Result<Value>
 }
 
 pub(crate) fn handle_preview(session: &mut Session, args: &Value) -> Result<Value> {
-    let doc = session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(no_doc)?;
-    check_doc(doc.id, args)?;
     let params = parse(args)?;
     let display = serde_json::from_value(args.clone()).map_err(|err| invalid(err.to_string()))?;
-    let req = Request { doc: doc.clone(), params, display };
+    let source_key = {
+        let doc = session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(no_doc)?;
+        check_doc(doc.id, args)?;
+        SourceKey { doc_id: doc.id, revision: doc.revision, layer_id: doc.active_layer_id }
+    };
+    let doc_opt = if session.slot::<PreviewWorker>()?.needs_doc_clone(source_key) {
+        Some(session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(no_doc)?.clone())
+    } else {
+        None
+    };
+    let req = Request { source_key, doc: doc_opt, params, display };
     let generation = session.slot_mut::<PreviewWorker>()?.submit(req);
     Ok(json!({ "generation": generation }))
 }
@@ -54,7 +62,7 @@ pub(crate) fn handle_preview_result(session: &mut Session, args: &Value) -> Resu
 }
 
 pub(crate) fn handle_cancel(session: &mut Session, _args: &Value) -> Result<Value> {
-    session.slot::<PreviewWorker>()?.cancel();
+    session.slot_mut::<PreviewWorker>()?.cancel();
     session.slot_mut::<PainterState>()?.refine_preview = None;
     Ok(json!({}))
 }

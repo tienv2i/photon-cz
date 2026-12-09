@@ -1,33 +1,57 @@
 use crate::selection_segment::RgbImage;
 
-/// Box mean with radius `r` (window clipped to the image, divided by the pixel count).
-pub fn box_mean(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
-    let mut tmp = vec![0.0f32; w * h];
-    let mut pre = vec![0.0f64; w.max(h) + 1];
+/// Reusable scratch buffers for [`box_mean_into`] to eliminate per-call allocations in guided filtering.
+#[derive(Default)]
+struct BoxScratch {
+    tmp: Vec<f32>,
+    pre: Vec<f64>,
+    col: Vec<f64>,
+}
+
+fn box_mean_into(src: &[f32], w: usize, h: usize, r: usize, scratch: &mut BoxScratch, out: &mut Vec<f32>) {
+    let n = w * h;
+    scratch.tmp.resize(n, 0.0);
+    scratch.pre.resize(w.max(h) + 1, 0.0);
+    scratch.pre[0] = 0.0;
     for y in 0..h {
         let row = &src[y * w..(y + 1) * w];
         for x in 0..w {
-            pre[x + 1] = pre[x] + row[x] as f64;
+            scratch.pre[x + 1] = scratch.pre[x] + row[x] as f64;
         }
         for x in 0..w {
             let (lo, hi) = (x.saturating_sub(r), (x + r + 1).min(w));
-            tmp[y * w + x] = ((pre[hi] - pre[lo]) / (hi - lo) as f64) as f32;
+            scratch.tmp[y * w + x] = ((scratch.pre[hi] - scratch.pre[lo]) / (hi - lo) as f64) as f32;
         }
     }
-    let mut out = vec![0.0f32; w * h];
-    let mut col = vec![0.0f64; (h + 1) * w];
+    out.resize(n, 0.0);
+    scratch.col.resize((h + 1) * w, 0.0);
+    for v in &mut scratch.col[..w] {
+        *v = 0.0;
+    }
     for y in 0..h {
+        let prev = y * w;
+        let next = (y + 1) * w;
         for x in 0..w {
-            col[(y + 1) * w + x] = col[y * w + x] + tmp[y * w + x] as f64;
+            scratch.col[next + x] = scratch.col[prev + x] + scratch.tmp[prev + x] as f64;
         }
     }
     for y in 0..h {
         let (lo, hi) = (y.saturating_sub(r), (y + r + 1).min(h));
-        let n = (hi - lo) as f64;
+        let denom = (hi - lo) as f64;
+        let lo_row = lo * w;
+        let hi_row = hi * w;
+        let out_row = y * w;
         for x in 0..w {
-            out[y * w + x] = ((col[hi * w + x] - col[lo * w + x]) / n) as f32;
+            out[out_row + x] = ((scratch.col[hi_row + x] - scratch.col[lo_row + x]) / denom) as f32;
         }
     }
+}
+
+/// Box mean with radius `r` (window clipped to the image, divided by the pixel count).
+pub fn box_mean(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    let mut scratch = BoxScratch::default();
+    let mut out = Vec::new();
+    box_mean_into(src, w, h, r, &mut scratch, &mut out);
     out
 }
 
@@ -35,17 +59,31 @@ pub fn box_mean(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
 pub fn guided_filter_color(guide: &RgbImage, p: &[f32], r: usize, eps: f32) -> Vec<f32> {
     let (w, h) = (guide.w, guide.h);
     let n = w * h;
+    let mut scratch = BoxScratch::default();
+    let mut prod = vec![0.0f32; n];
     let ch = |c: usize| -> Vec<f32> { guide.px.iter().map(|q| q[c]).collect() };
     let chans = [ch(0), ch(1), ch(2)];
-    let m: Vec<Vec<f32>> = chans.iter().map(|c| box_mean(c, w, h, r)).collect();
-    let mp = box_mean(p, w, h, r);
-    let mip: Vec<Vec<f32>> =
-        chans.iter().map(|c| box_mean(&c.iter().zip(p).map(|(a, b)| a * b).collect::<Vec<_>>(), w, h, r)).collect();
+    let mut m = [Vec::new(), Vec::new(), Vec::new()];
+    for c in 0..3 {
+        box_mean_into(&chans[c], w, h, r, &mut scratch, &mut m[c]);
+    }
+    let mut mp = Vec::new();
+    box_mean_into(p, w, h, r, &mut scratch, &mut mp);
+    let mut mip = [Vec::new(), Vec::new(), Vec::new()];
+    for c in 0..3 {
+        for i in 0..n {
+            prod[i] = chans[c][i] * p[i];
+        }
+        box_mean_into(&prod, w, h, r, &mut scratch, &mut mip[c]);
+    }
     let pairs = [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)];
-    let mii: Vec<Vec<f32>> = pairs
-        .iter()
-        .map(|&(a, b)| box_mean(&chans[a].iter().zip(&chans[b]).map(|(x, y)| x * y).collect::<Vec<_>>(), w, h, r))
-        .collect();
+    let mut mii = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    for (k, &(a, b)) in pairs.iter().enumerate() {
+        for i in 0..n {
+            prod[i] = chans[a][i] * chans[b][i];
+        }
+        box_mean_into(&prod, w, h, r, &mut scratch, &mut mii[k]);
+    }
     let mut av = [vec![0.0f32; n], vec![0.0f32; n], vec![0.0f32; n]];
     let mut bv = vec![0.0f32; n];
     for i in 0..n {
@@ -81,15 +119,31 @@ pub fn guided_filter_color(guide: &RgbImage, p: &[f32], r: usize, eps: f32) -> V
         av[2][i] = a2 as f32;
         bv[i] = (mp[i] as f64 - a0 * mu[0] - a1 * mu[1] - a2 * mu[2]) as f32;
     }
-    let ma: Vec<Vec<f32>> = av.iter().map(|a| box_mean(a, w, h, r)).collect();
-    let mb = box_mean(&bv, w, h, r);
+    let mut ma = [Vec::new(), Vec::new(), Vec::new()];
+    for c in 0..3 {
+        box_mean_into(&av[c], w, h, r, &mut scratch, &mut ma[c]);
+    }
+    let mut mb = Vec::new();
+    box_mean_into(&bv, w, h, r, &mut scratch, &mut mb);
     (0..n).map(|i| ma[0][i] * chans[0][i] + ma[1][i] * chans[1][i] + ma[2][i] * chans[2][i] + mb[i]).collect()
 }
 
-/// Separable Gaussian blur (edge-clamped).
+/// Separable Gaussian blur: exact 1D kernel for small `sigma < 2.0`, fast $O(N)$ 3-pass box blur
+/// (radius-independent, reusing scratch buffers) for large `sigma >= 2.0` (e.g. `feather = 250`).
 pub fn gaussian_blur(src: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
-    if sigma < 0.1 {
+    if sigma < 0.1 || w == 0 || h == 0 {
         return src.to_vec();
+    }
+    if sigma >= 2.0 {
+        let r_box = ((((12.0 * sigma * sigma / 3.0 + 1.0).sqrt() - 1.0).max(1.0).round() as usize) / 2).max(1);
+        let mut scratch = BoxScratch::default();
+        let mut a = src.to_vec();
+        let mut b = Vec::new();
+        for _ in 0..3 {
+            box_mean_into(&a, w, h, r_box, &mut scratch, &mut b);
+            std::mem::swap(&mut a, &mut b);
+        }
+        return a;
     }
     let r = (sigma * 3.0).ceil() as i64;
     let k: Vec<f32> = (-r..=r).map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp()).collect();

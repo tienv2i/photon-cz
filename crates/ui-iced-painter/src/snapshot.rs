@@ -395,17 +395,18 @@ impl RefineImage {
     pub(crate) fn from_preview(preview: &photon_cz_engine::painter::RefinePreview, mirrored: bool) -> Option<Self> {
         let (w, h) = (preview.size.width, preview.size.height);
         let overlay = preview.rgba.as_ref().map(|pixels| {
-            let bytes = if mirrored {
-                pixels
+            if mirrored {
+                let bytes: Vec<u8> = pixels
                     .chunks_exact(w as usize * 4)
                     .flat_map(|row| row.as_chunks::<4>().0.iter().rev().flatten().copied())
-                    .collect()
+                    .collect();
+                crate::gpu_cache::make_sync_handle(w, h, &bytes)
             } else {
-                pixels.as_ref().clone()
-            };
-            Handle::from_rgba(w, h, bytes)
+                crate::gpu_cache::make_sync_handle(w, h, pixels)
+            }
         });
-        let thumbnail = Handle::from_rgba(w, h, preview.thumbnail.as_ref().clone());
+        let (tw, th) = (preview.thumb_size.width, preview.thumb_size.height);
+        let thumbnail = crate::gpu_cache::make_sync_handle(tw, th, &preview.thumbnail);
         Some(Self { overlay, thumbnail, edges: preview.edges.clone() })
     }
 }
