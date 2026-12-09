@@ -57,6 +57,7 @@ mod pen_curve_tests;
 pub mod preview_worker;
 pub mod psd;
 pub mod quick_mask;
+pub mod remove_background;
 pub mod retouch;
 pub mod retouch_handlers;
 #[cfg(test)]

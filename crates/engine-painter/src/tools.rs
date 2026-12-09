@@ -1172,6 +1172,8 @@ pub struct PainterState {
     #[serde(skip)]
     pub active_filter: Option<ActiveFilterSession>,
     #[serde(skip)]
+    pub active_remove_bg: Option<crate::remove_background::ActiveRemoveBgSession>,
+    #[serde(skip)]
     pub active_pen: Option<ActivePenSession>,
     #[serde(skip)]
     pub active_transform: Option<ActiveTransformSession>,
@@ -1402,6 +1404,7 @@ impl Default for PainterState {
             active_float: None,
             active_selection_move: None,
             active_filter: None,
+            active_remove_bg: None,
             active_pen: None,
             active_transform: None,
             active_inline_text: None,

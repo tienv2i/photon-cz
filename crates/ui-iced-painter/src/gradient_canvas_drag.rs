@@ -105,9 +105,6 @@ pub(crate) enum GradientDragMode {
 pub(crate) struct GradientCanvasDrag {
     pub layer_id: u64,
     pub mode: GradientDragMode,
-    pub orig_start: [f64; 2],
-    pub orig_end: [f64; 2],
-    pub orig_stops: Vec<GradientStop>,
     pub cur_start: [f64; 2],
     pub cur_end: [f64; 2],
     pub cur_stops: Vec<GradientStop>,
@@ -244,9 +241,6 @@ impl PainterApp {
                 self.gradient_canvas_drag = Some(GradientCanvasDrag {
                     layer_id: summary.layer_id,
                     mode: GradientDragMode::StartEndpoint,
-                    orig_start: gd.start,
-                    orig_end: gd.end,
-                    orig_stops: gd.stops.clone(),
                     cur_start: gd.start,
                     cur_end: gd.end,
                     cur_stops: gd.stops,
@@ -265,9 +259,6 @@ impl PainterApp {
                 self.gradient_canvas_drag = Some(GradientCanvasDrag {
                     layer_id: summary.layer_id,
                     mode: GradientDragMode::EndEndpoint,
-                    orig_start: gd.start,
-                    orig_end: gd.end,
-                    orig_stops: gd.stops.clone(),
                     cur_start: gd.start,
                     cur_end: gd.end,
                     cur_stops: gd.stops,
@@ -285,9 +276,6 @@ impl PainterApp {
                 self.gradient_canvas_drag = Some(GradientCanvasDrag {
                     layer_id: summary.layer_id,
                     mode: GradientDragMode::ColorStop(idx),
-                    orig_start: gd.start,
-                    orig_end: gd.end,
-                    orig_stops: gd.stops.clone(),
                     cur_start: gd.start,
                     cur_end: gd.end,
                     cur_stops: gd.stops,
@@ -303,9 +291,6 @@ impl PainterApp {
                 self.gradient_canvas_drag = Some(GradientCanvasDrag {
                     layer_id: summary.layer_id,
                     mode: GradientDragMode::Midpoint(idx),
-                    orig_start: gd.start,
-                    orig_end: gd.end,
-                    orig_stops: gd.stops.clone(),
                     cur_start: gd.start,
                     cur_end: gd.end,
                     cur_stops: gd.stops,
@@ -412,37 +397,26 @@ impl PainterApp {
             }
         }
 
-        let params = json!({
-            "layer_id": drag.layer_id,
-            "x0": drag.cur_start[0],
-            "y0": drag.cur_start[1],
-            "x1": drag.cur_end[0],
-            "y1": drag.cur_end[1],
-            "stops": stops_to_json(&drag.cur_stops),
-        });
-        if let Ok(mut guard) = self.session.lock() {
-            let _ = guard.execute(CommandInvocation::new("painter.layer.previewGradientFill", params));
-        }
-        self.sync_active_doc_tiles_only();
+        let layer_id = drag.layer_id;
+        let cur_start = drag.cur_start;
+        let cur_end = drag.cur_end;
+        let cur_stops = drag.cur_stops.clone();
+        crate::gpu_cache::sync_live_gradient_layer_preview(
+            &self.session,
+            &mut self.gpu_cache,
+            layer_id,
+            cur_start,
+            cur_end,
+            Some(&cur_stops),
+        );
     }
 
     /// Commits an active on-canvas gradient drag as a single atomic Undo step.
     pub(crate) fn commit_gradient_widget_drag(&mut self) {
+        crate::gpu_cache::sync_live_gradient_preview(&self.session, &mut self.gpu_cache, None);
         let Some(drag) = self.gradient_canvas_drag.take() else {
             return;
         };
-        // Restore original state quietly first so the Undo snapshot captures pre-drag values!
-        let restore = json!({
-            "layer_id": drag.layer_id,
-            "x0": drag.orig_start[0],
-            "y0": drag.orig_start[1],
-            "x1": drag.orig_end[0],
-            "y1": drag.orig_end[1],
-            "stops": stops_to_json(&drag.orig_stops),
-        });
-        if let Ok(mut guard) = self.session.lock() {
-            let _ = guard.execute(CommandInvocation::new("painter.layer.previewGradientFill", restore));
-        }
         let commit = json!({
             "layer_id": drag.layer_id,
             "x0": drag.cur_start[0],
@@ -454,24 +428,13 @@ impl PainterApp {
         self.exec("grad.canvas.commit", CommandInvocation::new("painter.layer.updateGradientFill", commit));
     }
 
-    /// Cancels an in-progress on-canvas gradient drag (`Esc`) and restores original state cleanly.
+    /// Cancels an in-progress on-canvas gradient drag (`Esc`) and drops the live GPU preview cleanly.
     pub(crate) fn cancel_gradient_widget_drag(&mut self) -> bool {
         self.last_grad_stop_click = None;
-        let Some(drag) = self.gradient_canvas_drag.take() else {
+        if self.gradient_canvas_drag.take().is_none() {
             return false;
-        };
-        let restore = json!({
-            "layer_id": drag.layer_id,
-            "x0": drag.orig_start[0],
-            "y0": drag.orig_start[1],
-            "x1": drag.orig_end[0],
-            "y1": drag.orig_end[1],
-            "stops": stops_to_json(&drag.orig_stops),
-        });
-        if let Ok(mut guard) = self.session.lock() {
-            let _ = guard.execute(CommandInvocation::new("painter.layer.previewGradientFill", restore));
         }
-        self.refresh_snapshot();
+        crate::gpu_cache::sync_live_gradient_preview(&self.session, &mut self.gpu_cache, None);
         true
     }
 
@@ -549,11 +512,14 @@ impl PainterApp {
             return;
         }
         if let Some((layer_id, _, _)) = self.gradient_redraw_origin {
-            let params = json!({ "layer_id": layer_id, "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1] });
-            if let Ok(mut guard) = self.session.lock() {
-                let _ = guard.execute(CommandInvocation::new("painter.layer.previewGradientFill", params));
-            }
-            self.sync_active_doc_tiles_only();
+            crate::gpu_cache::sync_live_gradient_layer_preview(
+                &self.session,
+                &mut self.gpu_cache,
+                layer_id,
+                a,
+                b,
+                None,
+            );
         } else {
             crate::gpu_cache::sync_live_gradient_preview(&self.session, &mut self.gpu_cache, Some((a, b)));
         }
@@ -562,17 +528,7 @@ impl PainterApp {
     /// Finalizes a canvas gradient drag (`Released`), committing one atomic Undo step (redraw or create).
     pub(crate) fn finish_gradient_drag_box(&mut self, a: [f64; 2], b: [f64; 2], bw: f64, bh: f64) {
         crate::gpu_cache::sync_live_gradient_preview(&self.session, &mut self.gpu_cache, None);
-        if let Some((layer_id, orig_start, orig_end)) = self.gradient_redraw_origin.take() {
-            let restore = json!({
-                "layer_id": layer_id,
-                "x0": orig_start[0],
-                "y0": orig_start[1],
-                "x1": orig_end[0],
-                "y1": orig_end[1],
-            });
-            if let Ok(mut guard) = self.session.lock() {
-                let _ = guard.execute(CommandInvocation::new("painter.layer.previewGradientFill", restore));
-            }
+        if let Some((layer_id, _, _)) = self.gradient_redraw_origin.take() {
             if bw >= 2.0 || bh >= 2.0 {
                 self.exec(
                     "grad.canvas.redraw",
@@ -581,40 +537,21 @@ impl PainterApp {
                         json!({ "layer_id": layer_id, "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1] }),
                     ),
                 );
-            } else {
-                self.refresh_snapshot();
             }
         } else if bw >= 2.0 || bh >= 2.0 {
             self.apply_gradient_drag_box(a, b);
         }
     }
 
-    /// Cancels an active canvas gradient stroke drag (`Escape`), dropping GPU preview & restoring active layer.
+    /// Cancels an active canvas gradient stroke drag (`Escape`), dropping the live GPU preview cleanly.
     pub(crate) fn cancel_gradient_drag_box(&mut self) -> bool {
         let was_grad_box = self.drag_box.is_some_and(|d| d.tool == photon_cz_engine::PainterTool::Gradient);
         if !was_grad_box && self.gradient_redraw_origin.is_none() {
             return false;
         }
         self.drag_box = None;
+        self.gradient_redraw_origin = None;
         crate::gpu_cache::sync_live_gradient_preview(&self.session, &mut self.gpu_cache, None);
-        if let Some((layer_id, orig_start, orig_end)) = self.gradient_redraw_origin.take() {
-            let restore = json!({
-                "layer_id": layer_id,
-                "x0": orig_start[0],
-                "y0": orig_start[1],
-                "x1": orig_end[0],
-                "y1": orig_end[1],
-            });
-            if let Ok(mut guard) = self.session.lock() {
-                let _ = guard.execute(CommandInvocation::new("painter.layer.previewGradientFill", restore));
-            }
-            self.refresh_snapshot();
-        }
         true
-    }
-
-    /// Refreshes only the GPU composite tiles of the active document (zero Menu/Sidebar/Histogram rebuild).
-    fn sync_active_doc_tiles_only(&mut self) {
-        crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
     }
 }

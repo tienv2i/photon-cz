@@ -23,20 +23,20 @@ use crate::selection::SelectionMask;
 
 use components::{clean_mask, components, fill_holes_by_model, keep_seeded};
 use grid::{FREE, HARD_BG, HARD_FG, contrast_beta, d2, data_costs, grid_cut_bk_cancellable};
-pub(crate) use image::RgbImage;
-use image::Sampler;
+pub(crate) use image::{RgbImage, Sampler};
 use refine::{Labels, finish_region, finish_region_with};
 use sampling::{Rng, scale_for, subsample};
+pub(crate) use subject::select_subject_with;
 
 #[derive(Debug)]
-struct Cancelled;
+pub(crate) struct Cancelled;
 
-struct Interrupt<'a> {
-    cancel: &'a dyn Fn() -> bool,
+pub(crate) struct Interrupt<'a> {
+    pub(crate) cancel: &'a dyn Fn() -> bool,
 }
 
 impl Interrupt<'_> {
-    const NONE: Self = Self { cancel: &|| false };
+    pub(crate) const NONE: Self = Self { cancel: &|| false };
 
     fn cancelled(&self) -> bool {
         (self.cancel)()
@@ -47,13 +47,13 @@ impl Interrupt<'_> {
     }
 }
 
-struct Region {
-    bbox: PixelRect,
-    mask: Vec<u8>,
+pub(crate) struct Region {
+    pub(crate) bbox: PixelRect,
+    pub(crate) mask: Vec<u8>,
 }
 
 impl Region {
-    fn to_mask(&self, hard_edge: bool) -> SelectionMask {
+    pub(crate) fn to_mask(&self, hard_edge: bool) -> SelectionMask {
         let coverage: Vec<_> =
             self.mask.iter().map(|&v| if hard_edge { f32::from(v >= 128) } else { f32::from(v) / 255.0 }).collect();
         SelectionMask::from_region_coverage(&coverage, self.bbox)

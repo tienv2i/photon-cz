@@ -52,8 +52,8 @@
 ## 4. UI, Brush & Toolbar Contract (Full spec: [docs/UI_GUIDELINES.md](docs/UI_GUIDELINES.md))
 
 1. **Engine-First & Parity**: Business logic/validation/i18n in `L0`–`L3`. Shared/Viewer features sync across `ui-iced`, `ui-egui`, `cli`; Painter features sync across `ui-iced-painter`, `cli`, `mcp`.
-2. **100% Menu & i18n Parity (Strict Verification)**:
-   - Every UI action/toggle must exist in Top Menu Bar (`File`..`Help`).
+2. **Curated Top Menu Bar & 100% i18n Parity (Strict Verification)**:
+   - Keep Top Menu Bar (`File`..`Help`) focused and curated with primary document, editing, image, layer, selection, filter, view, and window actions only; keep tool-specific micro-options, brush/node tweaks, and secondary toggles in the Options Toolbar, Sidebar Panels, or Context Menus (never bloat top menus with extraneous items).
    - Zero hardcoded UI strings in `L5`/`L6` (including dropdown options, tooltips, tab labels, zoom labels).
    - Every `tr("...")` key referenced in `L5`/`L6` MUST exist in static `i18n.rs` with non-empty `En` + `Vi` strings (never render raw `"painter.*"` keys); verify with unit tests.
    - All compact controls (`CompactScrubber`, `pick_list`, buttons) MUST accommodate the longer `Vi` translation without clipping or value overlap (`Length::Fill` in panels, generous width on toolbars); verify visually in both `En` and `Vi`.

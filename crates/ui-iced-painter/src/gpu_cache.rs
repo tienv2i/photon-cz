@@ -259,7 +259,6 @@ pub(crate) fn sync_snapshot_with_cache(
     if !cache_hit
         && let Some(c) = gpu_cache.as_mut().filter(|c| {
             c.doc_id == doc.id
-                && c.revision == doc.revision
                 && c.preview_key == preview_key
                 && c.pixel_revision == doc.pixel_revision()
                 && c.tiles_mirrored == doc.view_mirror_h
@@ -572,15 +571,21 @@ pub(crate) fn sync_stroke_canvas_only(
     }
 
     if quick_mask_active
-        && let (Some(cache), Some(rect)) = (gpu_cache.as_mut(), ws_dirty)
+        && let Some(cache) = gpu_cache.as_mut()
         && cache.doc_id == doc.id
         && cache.pixel_revision == doc.pixel_revision()
-        && let Some(overlay) = cache.quick_mask_tiles.as_mut()
     {
-        patch_quick_mask(doc, Arc::make_mut(overlay), rect, ws_state);
+        // Release the snapshot's Arc clone first so `Arc::make_mut` mutates in-place without cloning tiles.
+        snap.quick_mask_tiles = None;
+        if let (Some(overlay), Some(rect)) = (cache.quick_mask_tiles.as_mut(), ws_dirty) {
+            patch_quick_mask(doc, Arc::make_mut(overlay), rect, ws_state);
+        } else {
+            cache.quick_mask_tiles = Some(Arc::new(quick_mask::build(doc)));
+        }
+        cache.quick_mask_active = true;
         cache.revision = doc.revision;
         cache.thumbs_dirty = true;
-        snap.quick_mask_tiles = Some(Arc::clone(overlay));
+        snap.quick_mask_tiles = cache.quick_mask_tiles.clone();
         return;
     }
 
@@ -1694,6 +1699,9 @@ fn display_pixel(
     [channel(disp[0]), channel(disp[1]), channel(disp[2]), 255]
 }
 
+/// Proxy max edge for live interactive gradient drag previews (`384x384x4 < 600 KB`, zero downscale).
+const GRADIENT_PREVIEW_MAX_DIM: u32 = 384;
+
 /// Renders a proxy-resolution live gradient preview quad during drag (0 Undo entries; committed on release).
 pub(crate) fn sync_live_gradient_preview(
     session: &SharedSession,
@@ -1711,9 +1719,9 @@ pub(crate) fn sync_live_gradient_preview(
         let docs = guard.slot::<PainterDocumentSlot>().ok()?;
         let doc = docs.active_doc()?;
         let max_dim = doc.size.width.max(doc.size.height).max(1);
-        let scale = (1024.0 / f64::from(max_dim)).min(1.0);
-        let pw = ((f64::from(doc.size.width) * scale).round() as u32).clamp(1, 1024);
-        let ph = ((f64::from(doc.size.height) * scale).round() as u32).clamp(1, 1024);
+        let scale = (f64::from(GRADIENT_PREVIEW_MAX_DIM) / f64::from(max_dim)).min(1.0);
+        let pw = ((f64::from(doc.size.width) * scale).round() as u32).clamp(1, GRADIENT_PREVIEW_MAX_DIM);
+        let ph = ((f64::from(doc.size.height) * scale).round() as u32).clamp(1, GRADIENT_PREVIEW_MAX_DIM);
         let is_classic = ws.gradient_mode == GradientToolMode::Classic;
         let opacity = if is_classic { (ws.gradient_opacity / 100.0).clamp(0.01, 1.0) } else { 1.0 };
         let preview_size = PixelSize { width: pw, height: ph };
@@ -1738,7 +1746,47 @@ pub(crate) fn sync_live_gradient_preview(
     };
     if let Some(c) = gpu_cache.as_mut().filter(|c| c.doc_id == doc_id) {
         c.gradient_preview_quad =
-            Some(StageLayerQuad { handle: make_sync_handle(pw, ph, &rgba), rect_uv: [0.0, 0.0, 1.0, 1.0], opacity });
+            Some(StageLayerQuad { handle: Handle::from_rgba(pw, ph, rgba), rect_uv: [0.0, 0.0, 1.0, 1.0], opacity });
+    }
+}
+
+/// Renders a proxy-resolution GPU preview quad while dragging an existing `GradientFill` layer's
+/// handles or redrawing its axis — avoids full-resolution CPU rasterize & tile re-upload per move.
+pub(crate) fn sync_live_gradient_layer_preview(
+    session: &SharedSession,
+    gpu_cache: &mut Option<CachedGpuDocument>,
+    layer_id: u64,
+    start: [f64; 2],
+    end: [f64; 2],
+    stops_override: Option<&[photon_cz_engine::painter::GradientStop]>,
+) {
+    let payload = session.lock().ok().and_then(|guard| {
+        let docs = guard.slot::<PainterDocumentSlot>().ok()?;
+        let doc = docs.active_doc()?;
+        let layer = doc.layer(layer_id)?;
+        let photon_cz_engine::LayerKind::GradientFill(gd) = &layer.kind else {
+            return None;
+        };
+        let max_dim = doc.size.width.max(doc.size.height).max(1);
+        let scale = (f64::from(GRADIENT_PREVIEW_MAX_DIM) / f64::from(max_dim)).min(1.0);
+        let pw = ((f64::from(doc.size.width) * scale).round() as u32).clamp(1, GRADIENT_PREVIEW_MAX_DIM);
+        let ph = ((f64::from(doc.size.height) * scale).round() as u32).clamp(1, GRADIENT_PREVIEW_MAX_DIM);
+        let mut preview = gd.clone();
+        preview.start = [start[0] * scale, start[1] * scale];
+        preview.end = [end[0] * scale, end[1] * scale];
+        if let Some(stops) = stops_override {
+            preview.stops = stops.to_vec();
+        }
+        preview.rebuild_cache(PixelSize { width: pw, height: ph });
+        let rgba = preview.cache.to_rgba8(pw, ph);
+        Some((doc.id, pw, ph, layer.opacity.clamp(0.01, 1.0), rgba))
+    });
+    let Some((doc_id, pw, ph, opacity, rgba)) = payload else {
+        return;
+    };
+    if let Some(c) = gpu_cache.as_mut().filter(|c| c.doc_id == doc_id) {
+        c.gradient_preview_quad =
+            Some(StageLayerQuad { handle: Handle::from_rgba(pw, ph, rgba), rect_uv: [0.0, 0.0, 1.0, 1.0], opacity });
     }
 }
 

@@ -3424,7 +3424,9 @@ name = "photon-cz-system-dialog"
 version = "1.0.0"
 dependencies = [
  "arboard",
+ "futures-lite",
  "rfd",
+ "zbus",
 ]
 
 [[package]]

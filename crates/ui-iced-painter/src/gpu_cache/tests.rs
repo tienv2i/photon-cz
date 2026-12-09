@@ -162,10 +162,32 @@ fn quick_mask_stroke_begin_and_move_on_4k_stay_sparse_and_skip_full_snapshot_reb
         "canvas.stroke.move",
         CommandInvocation::new("painter.stroke.move", json!({ "x": 340.0, "y": 300.0 })),
     );
+    // Sub-spacing move emits no dab: must not bump revision or rebuild the GPU cache!
+    let rev_before_sub = session
+        .lock()
+        .ok()
+        .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_doc().map(|d| d.revision)));
+    app.exec_stroke_move(
+        "canvas.stroke.move",
+        CommandInvocation::new("painter.stroke.move", json!({ "x": 340.1, "y": 300.0 })),
+    );
+    let rev_after_sub = session
+        .lock()
+        .ok()
+        .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_doc().map(|d| d.revision)));
+    assert_eq!(rev_before_sub, rev_after_sub, "sub-spacing quick mask move must not bump document revision");
     assert_eq!(app.snapshot.menu_bar.menus.len(), menu_before);
     assert_eq!(app.gpu_cache.as_ref().map(|c| c.overview.id()), overview_before);
     let tile_count = app.snapshot.quick_mask_tiles.as_ref().map_or(999, |m| m.tiles.len());
     assert!(tile_count <= 2, "expected <= 2 painted tiles on 4K canvas, got {tile_count}");
+
+    // Ending the stroke must also keep the base overview handle (selection-only sync, no full rebuild).
+    app.exec("canvas.stroke.end", CommandInvocation::new("painter.stroke.end", json!({})));
+    assert_eq!(
+        app.gpu_cache.as_ref().map(|c| c.overview.id()),
+        overview_before,
+        "ending a quick mask stroke must not rebuild the base canvas composite"
+    );
 
     // Patching cached GPU doc preserves sparse tiles instead of rebuilding all 256 tiles.
     if let (Some(cache), Ok(guard)) = (app.gpu_cache.as_mut(), session.lock())

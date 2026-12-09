@@ -129,17 +129,22 @@ fn apply(session: &mut Session, stroke: &mut ActiveMaskStroke, pts: &[StrokePoin
     let size = doc.size;
     let mut mask = doc.selection.take().unwrap_or_default();
     let dirty = stroke.push_points(&mut mask, pts, size);
-    mask.prune_empty_tiles_in_rect(dirty, size);
+    if !dirty.is_empty() {
+        mask.prune_empty_tiles_in_rect(dirty, size);
+        doc.touch_selection();
+    }
     doc.selection = (!mask.is_empty()).then_some(mask);
-    doc.touch_selection();
     Ok((dirty, doc.revision))
 }
 
 fn record_mask_dirty(session: &mut Session, doc_id: u64, revision: u64, dirty: PixelRect) {
+    if dirty.is_empty() {
+        return;
+    }
     if let Ok(ws) = session.slot_mut::<PainterState>() {
         ws.last_dirty_doc_id = doc_id;
         ws.last_dirty_revision = revision;
-        ws.last_dirty_rect = (!dirty.is_empty()).then_some(dirty);
+        ws.last_dirty_rect = Some(dirty);
     }
 }
 

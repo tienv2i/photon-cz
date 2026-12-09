@@ -243,8 +243,8 @@ impl GradientEditorDraft {
             reverse_label: tr("painter.gradient.reverse"),
             delete_label: tr("painter.gradient.stop.delete"),
             save_preset_label: tr("painter.gradient.presets.new"),
-            ok_label: tr("dialog.ok"),
-            cancel_label: tr("dialog.cancel"),
+            ok_label: tr("ui.button.ok"),
+            cancel_label: tr("ui.button.cancel"),
             presets: popover.presets,
         }
     }

@@ -225,20 +225,29 @@ pub fn save_file_sync(spec: &SystemDialogSpec) -> Option<PathBuf> {
 
 /// Runs a non-blocking OS screen color picker (XDG Desktop Portal `PickColor` on Linux with fallbacks).
 pub async fn run_pick_screen_color_async() -> Option<[u8; 4]> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(pick_screen_color_sync());
-    });
-    // Poll briefly without blocking the async executor thread.
-    loop {
-        match rx.try_recv() {
-            Ok(res) => return res,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => return None,
-            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                std::thread::yield_now();
-                std::thread::sleep(std::time::Duration::from_millis(16));
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(portal_result) = pick_color_via_xdg_portal_async().await {
+            return portal_result;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(pick_color_via_linux_cli_fallbacks());
+        });
+        loop {
+            match rx.try_recv() {
+                Ok(res) => return res,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    futures_lite::future::yield_now().await;
+                    std::thread::sleep(std::time::Duration::from_millis(16));
+                }
             }
         }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
     }
 }
 
@@ -246,23 +255,10 @@ pub async fn run_pick_screen_color_async() -> Option<[u8; 4]> {
 pub fn pick_screen_color_sync() -> Option<[u8; 4]> {
     #[cfg(target_os = "linux")]
     {
-        if let Some(rgba) = pick_color_via_xdg_portal() {
-            return Some(rgba);
+        if let Some(portal_result) = futures_lite::future::block_on(pick_color_via_xdg_portal_async()) {
+            return portal_result;
         }
-        for (bin, args) in [
-            ("hyprpicker", &["-a", "-n", "-f", "hex"][..]),
-            ("kdialog", &["--getcolor"][..]),
-            ("zenity", &["--color-selection"][..]),
-        ] {
-            if let Ok(out) = std::process::Command::new(bin).args(args).output()
-                && out.status.success()
-                && let Ok(text) = std::str::from_utf8(&out.stdout)
-                && let Some(rgba) = parse_screen_color_output(text)
-            {
-                return Some(rgba);
-            }
-        }
-        None
+        pick_color_via_linux_cli_fallbacks()
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -271,55 +267,101 @@ pub fn pick_screen_color_sync() -> Option<[u8; 4]> {
 }
 
 #[cfg(target_os = "linux")]
-fn pick_color_via_xdg_portal() -> Option<[u8; 4]> {
-    use std::io::{BufRead, BufReader};
-    use std::process::{Command, Stdio};
-
-    let token = format!(
-        "photoncz_{}",
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
-    );
-    let mut monitor = Command::new("gdbus")
-        .args(["monitor", "--session", "--dest", "org.freedesktop.portal.Desktop"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let stdout = monitor.stdout.take()?;
-    let mut reader = BufReader::new(stdout);
-    // Wait briefly until gdbus monitor prints its header so D-Bus signal matching is active before PickColor.
-    let mut first_line = String::new();
-    let _ = reader.read_line(&mut first_line);
-    let call = Command::new("gdbus")
-        .args([
-            "call",
-            "--session",
-            "--dest",
-            "org.freedesktop.portal.Desktop",
-            "--object-path",
-            "/org/freedesktop/portal/desktop",
-            "--method",
-            "org.freedesktop.portal.Screenshot.PickColor",
-            "",
-            &format!("{{'handle_token': <'{token}'>}}"),
-        ])
-        .output()
-        .ok();
-    if call.as_ref().is_none_or(|o| !o.status.success()) {
-        let _ = monitor.kill();
-        let _ = monitor.wait();
-        return None;
-    }
-    let mut result = None;
-    for line in reader.lines().map_while(Result::ok) {
-        if line.contains(&token) && line.contains("Response") {
-            result = parse_screen_color_output(&line);
-            break;
+fn pick_color_via_linux_cli_fallbacks() -> Option<[u8; 4]> {
+    for (bin, args) in [
+        ("hyprpicker", &["-a", "-n", "-f", "hex"][..]),
+        ("kdialog", &["--getcolor"][..]),
+        ("zenity", &["--color-selection"][..]),
+    ] {
+        if let Ok(out) = std::process::Command::new(bin).args(args).output()
+            && out.status.success()
+            && let Ok(text) = std::str::from_utf8(&out.stdout)
+            && let Some(rgba) = parse_screen_color_output(text)
+        {
+            return Some(rgba);
         }
     }
-    let _ = monitor.kill();
-    let _ = monitor.wait();
-    result
+    None
+}
+
+/// Uses a single D-Bus session connection to call `org.freedesktop.portal.Screenshot.PickColor`
+/// and await the unicast `org.freedesktop.portal.Request::Response` signal.
+///
+/// Returns `Some(Some(rgba))` on pick, `Some(None)` when the portal handled the request and the
+/// user cancelled, or `None` when the portal is unavailable and CLI fallbacks should be tried.
+#[cfg(target_os = "linux")]
+async fn pick_color_via_xdg_portal_async() -> Option<Option<[u8; 4]>> {
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use futures_lite::StreamExt;
+    use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+
+    static TOKEN_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    let conn = zbus::Connection::session().await.ok()?;
+    let unique_name = conn.unique_name()?.as_str();
+    let sender = unique_name.trim_start_matches(':').replace('.', "_");
+    let seq = TOKEN_SEQ.fetch_add(1, Ordering::Relaxed);
+    let token = format!("photoncz_{}_{seq}", std::process::id());
+    let expected_path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
+
+    let request_proxy = zbus::Proxy::new(
+        &conn,
+        "org.freedesktop.portal.Desktop",
+        expected_path.as_str(),
+        "org.freedesktop.portal.Request",
+    )
+    .await
+    .ok()?;
+    let mut responses = request_proxy.receive_signal("Response").await.ok()?;
+
+    let screenshot_proxy = zbus::Proxy::new(
+        &conn,
+        "org.freedesktop.portal.Desktop",
+        "/org/freedesktop/portal/desktop",
+        "org.freedesktop.portal.Screenshot",
+    )
+    .await
+    .ok()?;
+    let mut options: HashMap<&str, Value<'_>> = HashMap::new();
+    options.insert("handle_token", Value::from(token.as_str()));
+    let returned_path: OwnedObjectPath = screenshot_proxy.call("PickColor", &("", options)).await.ok()?;
+
+    if returned_path.as_str() != expected_path {
+        let alt_proxy = zbus::Proxy::new(
+            &conn,
+            "org.freedesktop.portal.Desktop",
+            returned_path.as_str(),
+            "org.freedesktop.portal.Request",
+        )
+        .await
+        .ok()?;
+        responses = alt_proxy.receive_signal("Response").await.ok()?;
+    }
+
+    let Some(signal) = responses.next().await else {
+        return Some(None);
+    };
+    let Ok((response_code, mut results)) = signal.body().deserialize::<(u32, HashMap<String, OwnedValue>)>() else {
+        return Some(None);
+    };
+    if response_code != 0 {
+        return Some(None);
+    }
+    let Some(color_val) = results.remove("color") else {
+        return Some(None);
+    };
+    let Ok((r, g, b)) = <(f64, f64, f64)>::try_from(color_val) else {
+        return Some(None);
+    };
+    Some(Some(portal_rgb_to_rgba8(r, g, b)))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn portal_rgb_to_rgba8(r: f64, g: f64, b: f64) -> [u8; 4] {
+    let to_u8 = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    [to_u8(r), to_u8(g), to_u8(b), 255]
 }
 
 /// Parses OS screen color picker outputs: XDG Portal `(r, g, b)` floats, `#RRGGBB`, or `rgb(r,g,b)`.
@@ -393,6 +435,12 @@ mod tests {
         assert_eq!(t2, Some(2));
         mgr.cancel_active();
         assert!(!mgr.is_open());
+    }
+
+    #[test]
+    fn portal_rgb_float_converts_and_clamps_to_rgba8() {
+        assert_eq!(portal_rgb_to_rgba8(0.5, 0.25, 1.0), [128, 64, 255, 255]);
+        assert_eq!(portal_rgb_to_rgba8(-0.2, 1.5, 0.0), [0, 255, 0, 255]);
     }
 
     #[test]

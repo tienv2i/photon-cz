@@ -638,21 +638,27 @@ impl PainterApp {
                 }
                 Task::none()
             }
-            PainterMsg::KeyPressed { key, modifiers } => {
+            PainterMsg::KeyPressed { key, physical_key, modifiers } => {
                 self.modifiers = modifiers;
+                let key = shortcuts::resolve_shortcut_key(&key, physical_key, modifiers);
                 if matches!(key, keyboard::Key::Named(keyboard::key::Named::Space))
                     && self.snapshot.inline_text.is_none()
                     && self.snapshot.ui_dialog.is_none()
+                    && self.snapshot.color_picker.is_none()
+                    && self.snapshot.gradient_editor.is_none()
                     && self.snapshot.new_doc_dialog.is_none()
+                    && self.renaming_layer.is_none()
                 {
                     self.space_held = true;
                     return Task::none();
                 }
                 self.handle_key_shortcut(key, modifiers)
             }
-            PainterMsg::KeyReleased { key, modifiers } => {
+            PainterMsg::KeyReleased { key, physical_key, modifiers } => {
                 self.modifiers = modifiers;
-                if matches!(key, keyboard::Key::Named(keyboard::key::Named::Space)) {
+                if matches!(key, keyboard::Key::Named(keyboard::key::Named::Space))
+                    || matches!(physical_key, keyboard::key::Physical::Code(keyboard::key::Code::Space))
+                {
                     self.space_held = false;
                 }
                 Task::none()
@@ -670,6 +676,11 @@ impl PainterApp {
             }
             PainterMsg::WindowFocused(focused) => {
                 self.window_focused = focused;
+                if !focused {
+                    // Prevent Alt+Tab / external dialogs from leaving modifier keys or Space stuck.
+                    self.modifiers = keyboard::Modifiers::empty();
+                    self.space_held = false;
+                }
                 Task::none()
             }
             PainterMsg::ModifiersChanged(modifiers) => {
@@ -931,11 +942,11 @@ fn filter_subscription_event(ev: Event, id: window::Id, pointer_bits: &AtomicU64
             }
             None
         }
-        Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-            Some(PainterMsg::KeyPressed { key, modifiers })
+        Event::Keyboard(keyboard::Event::KeyPressed { key, physical_key, modifiers, .. }) => {
+            Some(PainterMsg::KeyPressed { key, physical_key, modifiers })
         }
-        Event::Keyboard(keyboard::Event::KeyReleased { key, modifiers, .. }) => {
-            Some(PainterMsg::KeyReleased { key, modifiers })
+        Event::Keyboard(keyboard::Event::KeyReleased { key, physical_key, modifiers, .. }) => {
+            Some(PainterMsg::KeyReleased { key, physical_key, modifiers })
         }
         Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => Some(PainterMsg::ModifiersChanged(modifiers)),
         Event::Window(window::Event::Focused) => Some(PainterMsg::WindowFocused(true)),
@@ -1085,6 +1096,53 @@ mod tests {
     use photon_cz_ui_iced_kit::StudioEvent;
 
     #[test]
+    fn shortcuts_resolve_physical_keys_for_ime_and_clear_stuck_modifiers_on_unfocus() {
+        use iced::keyboard::key::{Code, Physical};
+
+        // Vietnamese IME / unidentified logical key falls back to physical key code.
+        let ime_b = crate::shortcuts::resolve_shortcut_key(
+            &keyboard::Key::Character("ư".into()),
+            Physical::Code(Code::KeyB),
+            keyboard::Modifiers::empty(),
+        );
+        assert_eq!(
+            shortcut_command(&ime_b, keyboard::Modifiers::empty(), true, false).map(|c| c.id),
+            Some("painter.tool.select".to_string())
+        );
+
+        let ime_ctrl_z = crate::shortcuts::resolve_shortcut_key(
+            &keyboard::Key::Unidentified,
+            Physical::Code(Code::KeyZ),
+            keyboard::Modifiers::COMMAND,
+        );
+        assert_eq!(
+            shortcut_command(&ime_ctrl_z, keyboard::Modifiers::COMMAND, true, false).map(|c| c.id),
+            Some("engine.history.undo".to_string())
+        );
+
+        // Shifted Ctrl+Alt+2 or Numpad + resolve cleanly via physical key.
+        let ctrl_alt_2 = crate::shortcuts::resolve_shortcut_key(
+            &keyboard::Key::Character("@".into()),
+            Physical::Code(Code::Digit2),
+            keyboard::Modifiers::COMMAND | keyboard::Modifiers::ALT,
+        );
+        assert_eq!(
+            shortcut_command(&ctrl_alt_2, keyboard::Modifiers::COMMAND | keyboard::Modifiers::ALT, true, false)
+                .map(|c| c.id),
+            Some("painter.select.load_from_channel".to_string())
+        );
+
+        // Losing window focus clears stuck modifiers and space_held.
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [800.0, 600.0]);
+        app.modifiers = keyboard::Modifiers::ALT | keyboard::Modifiers::COMMAND;
+        app.space_held = true;
+        let _ = app.update(crate::components::workspace::PainterMsg::WindowFocused(false));
+        assert!(app.modifiers.is_empty());
+        assert!(!app.space_held);
+    }
+
+    #[test]
     fn painter_snapshot_projects_startup_and_new_doc() -> photon_cz_engine::Result<()> {
         let mut s = CoreSession::from_install(painter_install());
         let snap = PainterSnapshot::from_session(&s, None, None, None, None);
@@ -1093,7 +1151,14 @@ mod tests {
         assert!(snap.doc_tabs.tabs.is_empty());
         assert!(snap.tool_rail.two_columns);
         assert!(snap.new_doc_dialog.is_none());
-        assert_eq!(snap.menu_bar.menus.len(), 12);
+        assert_eq!(snap.menu_bar.menus.len(), 10);
+        let layer_menu = snap.menu_bar.menus.iter().find(|m| m.id == "layer");
+        assert!(
+            layer_menu.is_some_and(|m| m.items.len() <= 20),
+            "layer menu must stay compact via hierarchical submenus"
+        );
+        let path_menu = snap.menu_bar.menus.iter().find(|m| m.id == "path");
+        assert!(path_menu.is_some_and(|m| m.items.len() <= 18), "path menu exposes curated vector/path commands");
         assert!(!snap.splash.new_doc_label.starts_with("painter."));
         assert!(!snap.menu_bar.menus[0].label.starts_with("painter."));
 
@@ -4492,7 +4557,25 @@ mod tests {
             .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected gradient_editor open".into()))?;
         assert_eq!(ed.stops.len(), 2);
         assert!(!ed.can_delete_selected, "cannot delete when only 2 stops exist");
-        assert!(!ed.title.contains("painter."));
+        for label in [
+            ed.title.as_str(),
+            ed.preset_name_placeholder.as_str(),
+            ed.pick_color_tooltip.as_str(),
+            ed.source_label.as_str(),
+            ed.color_label.as_str(),
+            ed.opacity_label.as_str(),
+            ed.location_label.as_str(),
+            ed.midpoint_label.as_str(),
+            ed.reverse_label.as_str(),
+            ed.delete_label.as_str(),
+            ed.save_preset_label.as_str(),
+            ed.ok_label.as_str(),
+            ed.cancel_label.as_str(),
+        ] {
+            assert!(!label.is_empty() && !label.contains('.'), "raw/empty i18n key in gradient editor: {label}");
+        }
+        assert_eq!(ed.ok_label, "OK");
+        assert_eq!(ed.cancel_label, "Cancel");
 
         // Add a middle color stop, move it past the end (auto-sorts), then delete it.
         let _ = app.handle_studio_event(StudioEvent::GradientEditorAddStop { is_alpha: false, pos: 0.5 });

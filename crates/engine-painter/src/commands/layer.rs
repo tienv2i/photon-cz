@@ -536,5 +536,54 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             move_ops::handle_layer_align,
             true,
         ),
+        cmd_schema(
+            "painter.dialog.removeBackground",
+            "Remove Background Dialog",
+            "Open the Remove Background dialog with live edge refinement preview",
+            json!({ "type": "object", "properties": {} }),
+            has_active_doc,
+            crate::remove_background::handle_dialog_open,
+            false,
+        ),
+        cmd_schema(
+            "painter.layer.removeBackground",
+            "Remove Background",
+            "Detect the subject and apply a non-destructive refined layer mask hiding the background",
+            json!({
+                "type": "object",
+                "properties": {
+                    "layer_id": { "type": "integer" },
+                    "sample_all_layers": { "type": "boolean" },
+                    "refine": { "type": "boolean" },
+                    "radius": { "type": "number", "minimum": 0.0, "maximum": 16.0 },
+                    "smart_radius": { "type": "boolean" },
+                    "smooth": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+                    "feather": { "type": "number", "minimum": 0.0, "maximum": 50.0 },
+                    "contrast": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+                    "shift_edge": { "type": "number", "minimum": -100.0, "maximum": 100.0 }
+                }
+            }),
+            has_active_doc,
+            crate::remove_background::handle_apply,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.removeBackground.preview",
+            "Preview Remove Background",
+            "Live preview Remove Background mask on the active raster layer without undo",
+            json!({ "type": "object" }),
+            has_active_doc,
+            crate::remove_background::handle_preview,
+            false,
+        ),
+        cmd_schema(
+            "painter.layer.removeBackground.cancel",
+            "Cancel Remove Background",
+            "Restore the pre-dialog layer mask when cancelling Remove Background",
+            json!({ "type": "object" }),
+            has_active_doc,
+            crate::remove_background::handle_cancel,
+            false,
+        ),
     ]
 }

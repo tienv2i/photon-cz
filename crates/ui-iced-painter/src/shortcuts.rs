@@ -225,7 +225,7 @@ impl PainterApp {
                     return Task::none();
                 }
                 keyboard::key::Named::Delete | keyboard::key::Named::Backspace => {
-                    self.handle_delete_shortcut();
+                    self.handle_delete_shortcut(modifiers);
                     return Task::none();
                 }
                 keyboard::key::Named::F6 if !self.snapshot.splash_open => {
@@ -287,8 +287,13 @@ impl PainterApp {
         Task::none()
     }
 
-    fn handle_delete_shortcut(&mut self) {
+    fn handle_delete_shortcut(&mut self, modifiers: keyboard::Modifiers) {
         if self.snapshot.splash_open {
+            return;
+        }
+        if self.snapshot.active_doc.is_some() && !modifiers.shift() && (modifiers.alt() ^ modifiers.command()) {
+            let source = if modifiers.alt() { "fg" } else { "bg" };
+            self.exec("key.fill", CommandInvocation::new("painter.edit.fill", serde_json::json!({ "source": source })));
             return;
         }
         let path_nodes_selected =
@@ -490,6 +495,96 @@ impl PainterApp {
     }
 }
 
+/// Resolves logical `key` with a `physical_key` fallback so shortcuts stay reliable under
+/// Vietnamese IME (Telex/VNI), non-US keyboard layouts, shifted symbol combos, and numpad keys.
+pub(crate) fn resolve_shortcut_key(
+    key: &keyboard::Key,
+    physical: keyboard::key::Physical,
+    mods: keyboard::Modifiers,
+) -> keyboard::Key {
+    if matches!(key, keyboard::Key::Named(_)) {
+        return key.clone();
+    }
+    let physical_resolved = match physical {
+        keyboard::key::Physical::Code(code) => physical_code_to_key(code),
+        keyboard::key::Physical::Unidentified(_) => None,
+    };
+    let is_ascii_letter =
+        matches!(key, keyboard::Key::Character(s) if s.len() == 1 && s.bytes().all(|b| b.is_ascii_alphabetic()));
+    let is_ascii_shortcut =
+        matches!(key, keyboard::Key::Character(s) if s.len() == 1 && s.bytes().all(|b| b.is_ascii_graphic()));
+    if mods.command()
+        && !is_ascii_letter
+        && let Some(phys) = physical_resolved.as_ref()
+    {
+        return phys.clone();
+    }
+    if is_ascii_shortcut { key.clone() } else { physical_resolved.unwrap_or_else(|| key.clone()) }
+}
+
+fn physical_code_to_key(code: keyboard::key::Code) -> Option<keyboard::Key> {
+    use keyboard::key::{Code, Named};
+    let ch = match code {
+        Code::KeyA => "a",
+        Code::KeyB => "b",
+        Code::KeyC => "c",
+        Code::KeyD => "d",
+        Code::KeyE => "e",
+        Code::KeyF => "f",
+        Code::KeyG => "g",
+        Code::KeyH => "h",
+        Code::KeyI => "i",
+        Code::KeyJ => "j",
+        Code::KeyK => "k",
+        Code::KeyL => "l",
+        Code::KeyM => "m",
+        Code::KeyN => "n",
+        Code::KeyO => "o",
+        Code::KeyP => "p",
+        Code::KeyQ => "q",
+        Code::KeyR => "r",
+        Code::KeyS => "s",
+        Code::KeyT => "t",
+        Code::KeyU => "u",
+        Code::KeyV => "v",
+        Code::KeyW => "w",
+        Code::KeyX => "x",
+        Code::KeyY => "y",
+        Code::KeyZ => "z",
+        Code::Digit0 | Code::Numpad0 => "0",
+        Code::Digit1 | Code::Numpad1 => "1",
+        Code::Digit2 | Code::Numpad2 => "2",
+        Code::Digit3 | Code::Numpad3 => "3",
+        Code::Digit4 | Code::Numpad4 => "4",
+        Code::Digit5 | Code::Numpad5 => "5",
+        Code::Digit6 | Code::Numpad6 => "6",
+        Code::Digit7 | Code::Numpad7 => "7",
+        Code::Digit8 | Code::Numpad8 => "8",
+        Code::Digit9 | Code::Numpad9 => "9",
+        Code::BracketLeft => "[",
+        Code::BracketRight => "]",
+        Code::Equal | Code::NumpadAdd => "+",
+        Code::Minus | Code::NumpadSubtract => "-",
+        Code::Backslash => "\\",
+        Code::Comma => ",",
+        Code::Period => ".",
+        Code::Space => return Some(keyboard::Key::Named(Named::Space)),
+        Code::Enter | Code::NumpadEnter => return Some(keyboard::Key::Named(Named::Enter)),
+        Code::Escape => return Some(keyboard::Key::Named(Named::Escape)),
+        Code::Backspace => return Some(keyboard::Key::Named(Named::Backspace)),
+        Code::Delete => return Some(keyboard::Key::Named(Named::Delete)),
+        Code::F5 => return Some(keyboard::Key::Named(Named::F5)),
+        Code::F6 => return Some(keyboard::Key::Named(Named::F6)),
+        Code::F7 => return Some(keyboard::Key::Named(Named::F7)),
+        Code::ArrowUp => return Some(keyboard::Key::Named(Named::ArrowUp)),
+        Code::ArrowDown => return Some(keyboard::Key::Named(Named::ArrowDown)),
+        Code::ArrowLeft => return Some(keyboard::Key::Named(Named::ArrowLeft)),
+        Code::ArrowRight => return Some(keyboard::Key::Named(Named::ArrowRight)),
+        _ => return None,
+    };
+    Some(keyboard::Key::Character(ch.into()))
+}
+
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn shortcut_command(
     key: &keyboard::Key,
@@ -662,10 +757,6 @@ pub(crate) fn command_modifier_shortcut(
         "n" if !shift && !alt => Some(("painter.newDocDialog.open", serde_json::json!({}))),
         "o" => Some(("painter.dialog.open", serde_json::json!({}))),
         "k" => Some(("settings.open", serde_json::json!({}))),
-        "r" if !alt => Some(("painter.view.toggleRulers", serde_json::json!({}))),
-        "z" if shift => Some(("engine.history.redo", serde_json::json!({}))),
-        "z" => Some(("engine.history.undo", serde_json::json!({}))),
-        "y" => Some(("engine.history.redo", serde_json::json!({}))),
         _ => None,
     };
     let (id, params) = if let Some(pair) = global {
@@ -680,6 +771,10 @@ pub(crate) fn command_modifier_shortcut(
 
 fn doc_modifier_shortcut(ch: &str, shift: bool, alt: bool) -> Option<(&'static str, serde_json::Value)> {
     let pair = match (ch, shift, alt) {
+        ("z", true, _) => ("engine.history.redo", serde_json::json!({})),
+        ("z", _, _) => ("engine.history.undo", serde_json::json!({})),
+        ("y", _, _) => ("engine.history.redo", serde_json::json!({})),
+        ("r", false, false) => ("painter.view.toggleRulers", serde_json::json!({})),
         ("n", true, _) => ("painter.layer.add", serde_json::json!({})),
         ("w", _, true) => ("painter.doc.closeAll", serde_json::json!({})),
         ("w", _, _) => ("painter.doc.close", serde_json::json!({})),
