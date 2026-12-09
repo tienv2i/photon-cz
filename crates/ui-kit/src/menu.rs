@@ -57,3 +57,39 @@ pub fn build_canvas_context_menu(ui: &UiState, has_image: bool, has_playlist_nav
 fn item(id: &str, label: String, shortcut: &'static str, command_id: &'static str, enabled: bool) -> ContextMenuEntry {
     ContextMenuEntry::Item { id: id.to_string(), label, shortcut, command_id, enabled }
 }
+
+/// Computes a content-fitted width for [`ContextMenuEntry`] items, clamped to `[180, 420]` and viewport.
+#[must_use]
+pub fn compute_context_entries_width(entries: &[ContextMenuEntry], font_size: f32, window_w: f32) -> f32 {
+    let rows: Vec<(&str, &str, bool)> = entries
+        .iter()
+        .filter_map(|e| match e {
+            ContextMenuEntry::Item { label, shortcut, .. } => Some((label.as_str(), *shortcut, false)),
+            ContextMenuEntry::Separator => None,
+        })
+        .collect();
+    crate::menu_bar::compute_menu_rows_width(
+        &rows,
+        font_size,
+        crate::menu_bar::MENU_WIDTH_MIN_PX,
+        crate::menu_bar::MENU_WIDTH_MAX_PX,
+        window_w,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_entries_width_fits_long_labels_and_clamps_to_viewport() {
+        let entries = vec![
+            item("a", "Sao chép đường dẫn tệp ảnh hiện tại".to_string(), "Ctrl+Shift+C", "viewer.copyPath", true),
+            ContextMenuEntry::Separator,
+        ];
+        let w = compute_context_entries_width(&entries, 12.0, 1280.0);
+        assert!(w > 260.0 && w <= crate::menu_bar::MENU_WIDTH_MAX_PX, "unexpected width {w}");
+        let narrow = compute_context_entries_width(&entries, 12.0, 220.0);
+        assert_eq!(narrow, 204.0);
+    }
+}

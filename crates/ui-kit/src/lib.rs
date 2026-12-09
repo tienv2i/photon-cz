@@ -37,8 +37,11 @@ pub use desktop::{
 pub use dialog::{DialogButtonModel, DialogFieldModel, DialogMetrics, DialogTabModel, DialogViewModel};
 pub use icons::{ALL_ICONS, IconPrimitive, icon_primitives, rasterize_icon_rgba};
 pub use inline_text_overlay::InlineTextOverlaySpec;
-pub use menu::{ContextMenuEntry, ContextMenuMetrics, build_canvas_context_menu};
-pub use menu_bar::{MenuBarMetrics, MenuBarModel, MenuNode, TopMenuSpec};
+pub use menu::{ContextMenuEntry, ContextMenuMetrics, build_canvas_context_menu, compute_context_entries_width};
+pub use menu_bar::{
+    MENU_VIEWPORT_MARGIN_PX, MENU_WIDTH_MAX_PX, MENU_WIDTH_MIN_PX, MenuBarMetrics, MenuBarModel, MenuNode, TopMenuSpec,
+    compute_menu_nodes_width, compute_menu_rows_width, estimate_menu_text_width,
+};
 pub use shortcuts::{ShortcutAction, ShortcutKey, ShortcutModifiers, resolve_viewer_shortcut};
 pub use studio::{
     BRUSH_SETTINGS_FLYOUT_ID, BRUSHES_FLYOUT_ID, BrushDynamicsUiSpec, BrushPopoverSpec, BrushPresetEntrySpec,
