@@ -1071,7 +1071,7 @@ fn build_doc_tabs(docs: &PainterDocumentSlot, splash_open: bool, tr: &dyn Fn(&st
             DocumentTabSpec {
                 id: d.id,
                 title: d.title.clone(),
-                zoom_label,
+                zoom_label: format!("{zoom_label} · {}", d.color_mode.short_tag()),
                 dirty: d.dirty,
                 active: !splash_open && docs.active_id == Some(d.id),
                 close_tooltip: tr("painter.tabs.close_tab"),

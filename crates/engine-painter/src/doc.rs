@@ -58,6 +58,16 @@ impl ColorMode {
         }
     }
 
+    pub const fn short_tag(self) -> &'static str {
+        match self {
+            Self::Rgb8 => "RGB/8",
+            Self::Rgb16 => "RGB/16",
+            Self::Rgb32f => "RGB/32",
+            Self::Cmyk8 => "CMYK/8",
+            Self::Grayscale8 => "Gray/8",
+        }
+    }
+
     pub const fn bytes_per_pixel(self) -> u64 {
         match self {
             Self::Rgb8 => 4,

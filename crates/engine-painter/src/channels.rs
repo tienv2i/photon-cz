@@ -34,10 +34,10 @@ pub enum ChannelTarget {
 }
 
 impl ChannelTarget {
-    /// Normalizes raw RGB bit flags into [`Self::Composite`] or [`Self::ColorBits`].
+    /// Normalizes raw RGB/CMYK bit flags into [`Self::Composite`] or [`Self::ColorBits`].
     pub const fn from_color_bits(bits: u8) -> Self {
-        let masked = bits & 0b111;
-        if masked == 0 || masked == 0b111 { Self::Composite } else { Self::ColorBits(masked) }
+        let masked = bits & 0b1111;
+        if masked == 0 || masked == 0b0111 || masked == 0b1111 { Self::Composite } else { Self::ColorBits(masked) }
     }
 
     /// Returns the bitmask for a single color channel index (`0=R`, `1=G`, `2=B`).
@@ -50,12 +50,13 @@ impl ChannelTarget {
         }
     }
 
-    /// Parses a named target (`composite`, `rgb`, `gray`, `r`, `g`, `b`, `mask`, `quick_mask`).
+    /// Parses a named target (`composite`, `rgb`, `cmyk`, `gray`, `r`/`c`, `g`/`m`, `b`/`y`, `k`, `mask`, `quick_mask`).
     pub fn parse_bit(raw: &str) -> Option<u8> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "r" | "red" | "gray" => Some(0b001),
-            "g" | "green" => Some(0b010),
-            "b" | "blue" => Some(0b100),
+            "r" | "red" | "gray" | "c" | "cyan" => Some(0b0001),
+            "g" | "green" | "m" | "magenta" => Some(0b0010),
+            "b" | "blue" | "y" | "yellow" => Some(0b0100),
+            "k" | "black" => Some(0b1000),
             _ => None,
         }
     }
@@ -87,11 +88,11 @@ impl ChannelTarget {
         }
     }
 
-    /// Effective 3-bit mask of active color channels (`0b111` for composite).
+    /// Effective color channel bitmask (`0b1111` for composite).
     pub const fn active_color_bits(self) -> u8 {
         match self {
-            Self::Composite => 0b111,
-            Self::ColorBits(b) => b & 0b111,
+            Self::Composite => 0b1111,
+            Self::ColorBits(b) => b & 0b1111,
             _ => 0,
         }
     }
@@ -100,6 +101,7 @@ impl ChannelTarget {
     pub const fn mode_color_count(mode: ColorMode) -> usize {
         match mode {
             ColorMode::Grayscale8 => 1,
+            ColorMode::Cmyk8 => 4,
             _ => 3,
         }
     }
@@ -274,6 +276,20 @@ pub fn alpha_display_signature(doc: &PainterDocument) -> u64 {
 #[inline]
 pub fn compose_channel_display_pixel(doc: &PainterDocument, x: i32, y: i32, composite_px: [u8; 4]) -> [u8; 4] {
     let any_alpha_visible = doc.alpha_channels.iter().any(|c| c.visible);
+    if doc.color_mode == ColorMode::Cmyk8
+        && let ChannelTarget::ColorBits(bits) = doc.channel_target
+        && bits.count_ones() == 1
+    {
+        let [c, m, y_ink, k] = crate::color_mode_ops::rgb_to_cmyk_u8(composite_px[0], composite_px[1], composite_px[2]);
+        let ink = match bits {
+            0b0001 => c,
+            0b0010 => m,
+            0b0100 => y_ink,
+            _ => k,
+        };
+        let v = 255u8.saturating_sub(ink);
+        return [v, v, v, composite_px[3]];
+    }
     let mask = doc.channel_mask;
     let vis_colors = (mask.r as u8) + (mask.g as u8) + (mask.b as u8);
     if !any_alpha_visible && (vis_colors > 0 || mask.a) {
@@ -317,7 +333,9 @@ pub fn compose_channel_display_pixel(doc: &PainterDocument, x: i32, y: i32, comp
 pub fn flatten_display_rgba(doc: &PainterDocument) -> Vec<u8> {
     let mut canvas = flatten_document(doc);
     let has_alpha_vis = doc.alpha_channels.iter().any(|c| c.visible);
-    if !has_alpha_vis {
+    let cmyk_solo = doc.color_mode == ColorMode::Cmyk8
+        && matches!(doc.channel_target, ChannelTarget::ColorBits(b) if b.count_ones() == 1);
+    if !has_alpha_vis && !cmyk_solo {
         apply_channel_view_to_rgba(doc.channel_mask, &mut canvas);
         return canvas;
     }

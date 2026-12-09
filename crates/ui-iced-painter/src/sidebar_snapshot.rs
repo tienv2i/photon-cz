@@ -972,15 +972,22 @@ fn build_channels_panel_spec(
     let mask = doc.map_or(ChannelMask::all(), |d| d.channel_mask);
     let target = doc.map_or(ChannelTarget::Composite, |d| d.channel_target);
     let is_gray = doc.is_some_and(|d| matches!(d.color_mode, ColorMode::Grayscale8));
+    let is_cmyk = doc.is_some_and(|d| matches!(d.color_mode, ColorMode::Cmyk8));
     let mut rows = Vec::new();
 
-    // 1. Composite (RGB or Gray)
+    // 1. Composite (RGB, CMYK, or Gray)
     rows.push(ChannelRowSpec {
         id: 0,
         key: "composite".to_string(),
         kind: ChannelRowKind::Composite,
         alpha_id: None,
-        label: tr(if is_gray { "painter.channels.composite_gray" } else { "painter.channels.composite_rgb" }),
+        label: tr(if is_gray {
+            "painter.channels.composite_gray"
+        } else if is_cmyk {
+            "painter.channels.composite_cmyk"
+        } else {
+            "painter.channels.composite_rgb"
+        }),
         shortcut: "Ctrl+2".to_string(),
         visible: if is_gray { mask.r } else { mask.r && mask.g && mask.b },
         active: target == ChannelTarget::Composite,
@@ -999,10 +1006,39 @@ fn build_channels_panel_spec(
             label: tr("painter.channels.gray"),
             shortcut: "Ctrl+3".to_string(),
             visible: mask.r,
-            active: (bits & 0b001) != 0,
+            active: (bits & 0b0001) != 0,
             swatch: Rgba8::rgb(190, 194, 204),
             is_spot: false,
         });
+    } else if is_cmyk {
+        let cmyk_rows = [
+            (1u64, "c", "painter.channels.cyan", "Ctrl+3", mask.r, 0b0001u8, Rgba8::rgb(0, 174, 239)),
+            (2u64, "m", "painter.channels.magenta", "Ctrl+4", mask.g, 0b0010u8, Rgba8::rgb(236, 0, 140)),
+            (3u64, "y", "painter.channels.yellow", "Ctrl+5", mask.b, 0b0100u8, Rgba8::rgb(245, 224, 39)),
+            (
+                4u64,
+                "k",
+                "painter.channels.black",
+                "Ctrl+6",
+                mask.r && mask.g && mask.b,
+                0b1000u8,
+                Rgba8::rgb(42, 44, 50),
+            ),
+        ];
+        for (id, key, label_key, sc, vis, bit, swatch) in cmyk_rows {
+            rows.push(ChannelRowSpec {
+                id,
+                key: key.to_string(),
+                kind: ChannelRowKind::Color,
+                alpha_id: None,
+                label: tr(label_key),
+                shortcut: sc.to_string(),
+                visible: vis,
+                active: (bits & bit) != 0,
+                swatch,
+                is_spot: false,
+            });
+        }
     } else {
         let color_rows = [
             (1u64, "r", "painter.channels.red", "Ctrl+3", mask.r, 0b001u8, Rgba8::rgb(232, 68, 68)),

@@ -847,7 +847,12 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.unsaved.discard", "Don't Save", "Không lưu"),
     // Channels Panel & Save/Load Selection
     ("painter.channels.composite_rgb", "RGB", "RGB"),
+    ("painter.channels.composite_cmyk", "CMYK", "CMYK"),
     ("painter.channels.composite_gray", "Gray", "Độ xám"),
+    ("painter.channels.cyan", "Cyan", "Xanh lơ (C)"),
+    ("painter.channels.magenta", "Magenta", "Hồng sẫm (M)"),
+    ("painter.channels.yellow", "Yellow", "Vàng (Y)"),
+    ("painter.channels.black", "Black", "Đen (K)"),
     ("painter.channels.gray", "Gray", "Xám"),
     ("painter.channels.quick_mask", "Quick Mask", "Mặt nạ nhanh"),
     ("painter.channels.mask_suffix", "Mask", "Mặt nạ"),
