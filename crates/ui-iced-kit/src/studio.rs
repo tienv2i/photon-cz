@@ -1044,6 +1044,72 @@ fn option_control_widget_with_tip<'a>(
             }
             with_tip_pos_enabled(tokens, b, tip, tip_pos, show_tooltips)
         }
+        OptionControlSpec::ColorSwatch {
+            label,
+            color,
+            is_stroke_ring,
+            tooltip: tip,
+            command_id,
+            params,
+            enabled,
+            ..
+        } => {
+            let swatch: Element<'a, StudioEvent> = match *color {
+                Some(rgba) => {
+                    let c = Color::from_rgba8(rgba.r, rgba.g, rgba.b, f32::from(rgba.a) / 255.0);
+                    let ring = *is_stroke_ring;
+                    let surface_col = tokens.surface;
+                    let border_col = tokens.border;
+                    container(iced::widget::Space::new().width(Length::Fixed(16.0)).height(Length::Fixed(16.0)))
+                        .width(Length::Fixed(16.0))
+                        .height(Length::Fixed(16.0))
+                        .style(move |_| container::Style {
+                            background: Some(Background::Color(if ring { surface_col } else { c })),
+                            border: Border {
+                                color: if ring { c } else { border_col },
+                                width: if ring { 3.5 } else { 1.0 },
+                                radius: 3.0.into(),
+                            },
+                            ..Default::default()
+                        })
+                        .into()
+                }
+                None => {
+                    let border_col = tokens.border;
+                    let bg_col = tokens.surface_alt;
+                    let slash_col = tokens.danger;
+                    container(center(vector_icon_widget(IconId::Cancel, 10.0, slash_col)))
+                        .width(Length::Fixed(16.0))
+                        .height(Length::Fixed(16.0))
+                        .style(move |_| container::Style {
+                            background: Some(Background::Color(bg_col)),
+                            border: Border { color: border_col, width: 1.0, radius: 3.0.into() },
+                            ..Default::default()
+                        })
+                        .into()
+                }
+            };
+            let content: Element<'a, StudioEvent> = if label.trim().is_empty() {
+                center(swatch).into()
+            } else {
+                let txt_col = if *enabled { tokens.text } else { Color { a: 0.45, ..tokens.text_muted } };
+                row![
+                    text(label.clone()).size(tokens.raw.font_size_sm).color(txt_col).wrapping(text::Wrapping::None),
+                    swatch,
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center)
+                .into()
+            };
+            let mut b = button(container(content).height(Length::Fill).align_y(Alignment::Center))
+                .height(Length::Fixed(24.0))
+                .padding(if label.trim().is_empty() { [0, 4] } else { [0, 6] })
+                .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false));
+            if *enabled {
+                b = b.on_press(StudioEvent::RunCommand { command_id: command_id.clone(), params: params.clone() });
+            }
+            with_tip_pos_enabled(tokens, b, tip, tip_pos, show_tooltips)
+        }
         OptionControlSpec::Scrubber {
             label,
             value_text,
@@ -1776,7 +1842,8 @@ fn properties_controls_body<'a>(
             OptionControlSpec::Scrubber { .. }
             | OptionControlSpec::Dropdown { .. }
             | OptionControlSpec::PopoverTrigger { .. }
-            | OptionControlSpec::IconAction { .. } => {
+            | OptionControlSpec::IconAction { .. }
+            | OptionControlSpec::ColorSwatch { .. } => {
                 col = col.push(option_control_widget(tokens, ctrl));
             }
         }

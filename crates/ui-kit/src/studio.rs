@@ -472,6 +472,16 @@ pub enum OptionControlSpec {
         active: bool,
         enabled: bool,
     },
+    ColorSwatch {
+        id: String,
+        label: String,
+        color: Option<Rgba8>,
+        is_stroke_ring: bool,
+        tooltip: String,
+        command_id: String,
+        params: Value,
+        enabled: bool,
+    },
     Divider,
 }
 

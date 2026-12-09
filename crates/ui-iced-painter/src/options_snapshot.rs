@@ -45,15 +45,19 @@ pub(crate) fn build_options_bar(
         PainterTool::Zoom => build_zoom_options(doc, &zoom_label, has_doc, tr),
         PainterTool::Hand => build_hand_options(doc, has_doc, tr),
         PainterTool::RotateView => build_rotate_view_options(doc, has_doc, tr),
-        PainterTool::FillBucket => vec![brush_scrubber(
-            "fill.opacity",
-            tr("painter.options.opacity"),
-            format!("{:.0}%", ws.brush_opacity),
-            ws.brush_opacity,
-            (1.0, 100.0, 1.0),
-            88.0,
-            "opacity",
-        )],
+        PainterTool::FillBucket => vec![
+            fg_bg_swatch_btn("fill.color", true, tr("painter.options.color_short"), ws, tr),
+            OptionControlSpec::Divider,
+            brush_scrubber(
+                "fill.opacity",
+                tr("painter.options.opacity"),
+                format!("{:.0}%", ws.brush_opacity),
+                ws.brush_opacity,
+                (1.0, 100.0, 1.0),
+                88.0,
+                "opacity",
+            ),
+        ],
         PainterTool::Gradient => build_gradient_options(ws, tr),
         PainterTool::MarqueeRect => {
             let has_sel = doc.is_some_and(|d| d.has_selection);
@@ -417,6 +421,9 @@ pub(crate) fn build_options_bar(
                     active: false,
                     enabled: vec_ready && has_node,
                 },
+                OptionControlSpec::Divider,
+                vector_color_picker_btn("direct.fill_color", true, ws, doc.and_then(|d| d.active_vector), tr),
+                vector_color_picker_btn("direct.stroke_color", false, ws, doc.and_then(|d| d.active_vector), tr),
             ]
         }
         PainterTool::Type => {
@@ -850,6 +857,8 @@ fn build_brush_options(
     ];
 
     if ws.active_tool == PainterTool::Brush {
+        controls.push(fg_bg_swatch_btn("brush.color", true, tr("painter.options.color_short"), ws, tr));
+        controls.push(OptionControlSpec::Divider);
         let mode_opts: Vec<(String, String)> = BrushBlendMode::ALL
             .iter()
             .map(|m| {
@@ -1581,6 +1590,10 @@ pub(crate) fn build_gradient_options(ws: &PainterState, tr: &dyn Fn(&str) -> Str
             tooltip: tr("painter.gradient.preset_label"),
             enabled: true,
         },
+        OptionControlSpec::Divider,
+        fg_bg_swatch_btn("grad.fg", true, tr("painter.options.fg_short"), ws, tr),
+        fg_bg_swatch_btn("grad.bg", false, tr("painter.options.bg_short"), ws, tr),
+        OptionControlSpec::Divider,
         OptionControlSpec::Toggle {
             id: "grad.reverse".to_string(),
             label: tr("painter.gradient.reverse"),
@@ -1616,6 +1629,28 @@ fn path_op_dropdown(id: &str, selected: PathOp, tr: &dyn Fn(&str) -> String) -> 
     }
 }
 
+fn fg_bg_swatch_btn(
+    id: &str,
+    is_fg: bool,
+    label: String,
+    ws: &PainterState,
+    tr: &dyn Fn(&str) -> String,
+) -> OptionControlSpec {
+    let target = if is_fg { "fg" } else { "bg" };
+    let color = if is_fg { ws.fg_color } else { ws.bg_color };
+    let tip_key = if is_fg { "painter.colorPicker.open_fg" } else { "painter.colorPicker.open_bg" };
+    OptionControlSpec::ColorSwatch {
+        id: id.to_string(),
+        label,
+        color: Some(color),
+        is_stroke_ring: false,
+        tooltip: tr(tip_key),
+        command_id: "painter.colorPicker.open".to_string(),
+        params: json!({ "target": target }),
+        enabled: true,
+    }
+}
+
 fn vector_color_picker_btn(
     id: &str,
     is_fill: bool,
@@ -1624,29 +1659,42 @@ fn vector_color_picker_btn(
     tr: &dyn Fn(&str) -> String,
 ) -> OptionControlSpec {
     let title_key = if is_fill { "painter.shape.fill_color" } else { "painter.shape.stroke_color" };
+    let label_key = if is_fill { "painter.options.fill_short" } else { "painter.options.stroke_short" };
     let target_name = if is_fill { "fill" } else { "stroke" };
     let fallback_target = if is_fill { "fg" } else { "bg" };
-    let params = match active_vector {
+    let (shown_color, params) = match active_vector {
         Some(v) => {
-            let c = if is_fill { v.fill_color.unwrap_or(ws.fg_color) } else { v.stroke_color.unwrap_or(ws.bg_color) };
-            json!({
-                "target": fallback_target,
-                "color": [c.r, c.g, c.b, c.a],
-                "title": tr(title_key),
-                "title_key": title_key,
-                "preview_command": "painter.shape.recolor",
-                "preview_params": { "layer": v.layer_id, "target": target_name },
-            })
+            let shown = if is_fill { v.fill_color } else { v.stroke_color };
+            let c = shown.unwrap_or(if is_fill { ws.fg_color } else { ws.bg_color });
+            (
+                shown,
+                json!({
+                    "target": fallback_target,
+                    "color": [c.r, c.g, c.b, c.a],
+                    "title": tr(title_key),
+                    "title_key": title_key,
+                    "preview_command": "painter.shape.recolor",
+                    "preview_params": { "layer": v.layer_id, "target": target_name },
+                }),
+            )
         }
-        None => json!({ "target": fallback_target }),
+        None => {
+            let shown = if is_fill {
+                ws.shape_fill_enabled.then_some(ws.fg_color)
+            } else {
+                ws.shape_stroke_enabled.then_some(ws.bg_color)
+            };
+            (shown, json!({ "target": fallback_target }))
+        }
     };
-    OptionControlSpec::IconAction {
+    OptionControlSpec::ColorSwatch {
         id: id.to_string(),
-        icon: if is_fill { IconId::ColorPalette } else { IconId::Swatches },
+        label: tr(label_key),
+        color: shown_color,
+        is_stroke_ring: !is_fill,
         tooltip: tr(title_key),
         command_id: "painter.colorPicker.open".to_string(),
         params,
-        active: false,
         enabled: true,
     }
 }
@@ -1961,9 +2009,11 @@ pub(crate) fn build_type_options(
 ) -> Vec<OptionControlSpec> {
     let mut controls = vec![
         OptionControlSpec::Label { text: active_font.to_string() },
-        OptionControlSpec::IconAction {
+        OptionControlSpec::ColorSwatch {
             id: "type.color".to_string(),
-            icon: IconId::ColorPalette,
+            label: tr("painter.options.color_short"),
+            color: Some(active_text.map_or(ws.fg_color, |t| t.color)),
+            is_stroke_ring: false,
             tooltip: tr("painter.colorPicker.open_text"),
             command_id: "painter.colorPicker.open".to_string(),
             params: match active_text {
@@ -1977,8 +2027,7 @@ pub(crate) fn build_type_options(
                 }),
                 None => json!({ "target": "fg" }),
             },
-            active: false,
-            enabled: has_doc && active_text.is_some(),
+            enabled: true,
         },
         sized_scrubber(
             "type.size",
@@ -2083,7 +2132,25 @@ mod wave25_options_tests {
         assert!(!path_spec.show_commit_cancel);
         assert!(
             path_spec.controls.iter().all(|c| !matches!(c, OptionControlSpec::Action { .. })),
-            "PathSelect toolbar should use IconAction buttons"
+            "PathSelect toolbar should use IconAction/ColorSwatch buttons"
         );
+        for tool in [
+            PainterTool::Brush,
+            PainterTool::FillBucket,
+            PainterTool::Gradient,
+            PainterTool::Type,
+            PainterTool::Shape,
+            PainterTool::Pen,
+            PainterTool::CurvaturePen,
+            PainterTool::PathSelect,
+            PainterTool::DirectSelect,
+        ] {
+            ws.active_tool = tool;
+            let bar = build_options_bar(&ws, &retouch, None, "Noto Sans", None, &tr);
+            assert!(
+                bar.controls.iter().any(|c| matches!(c, OptionControlSpec::ColorSwatch { .. })),
+                "expected ColorSwatch on {tool:?} options toolbar"
+            );
+        }
     }
 }

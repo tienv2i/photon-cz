@@ -49,10 +49,10 @@ fn type_color_control(app: &PainterApp) -> Result<(String, Value, String)> {
         .options_bar
         .controls
         .iter()
-        .find(|c| matches!(c, OptionControlSpec::IconAction { id, .. } if id.as_str() == "type.color"))
+        .find(|c| matches!(c, OptionControlSpec::ColorSwatch { id, .. } if id.as_str() == "type.color"))
         .ok_or_else(|| EngineError::Failed("no Type color control".into()))?;
     match control {
-        OptionControlSpec::IconAction { command_id, params, tooltip, .. } => {
+        OptionControlSpec::ColorSwatch { command_id, params, tooltip, .. } => {
             Ok((command_id.clone(), params.clone(), tooltip.clone()))
         }
         _ => Err(EngineError::Failed("Type color must be an icon action".into())),

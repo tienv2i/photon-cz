@@ -3896,7 +3896,8 @@ mod tests {
                     | OptionControlSpec::Slider { id, .. }
                     | OptionControlSpec::Scrubber { id, .. }
                     | OptionControlSpec::Dropdown { id, .. }
-                    | OptionControlSpec::IconAction { id, .. } => Some(id.clone()),
+                    | OptionControlSpec::IconAction { id, .. }
+                    | OptionControlSpec::ColorSwatch { id, .. } => Some(id.clone()),
                     OptionControlSpec::Label { .. } | OptionControlSpec::Divider => None,
                 })
                 .collect()
