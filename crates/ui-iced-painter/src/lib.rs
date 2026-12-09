@@ -7,6 +7,7 @@ pub mod components;
 mod dialog_handlers;
 use crate::gpu_cache::{CachedGpuDocument, build_vector_overlay_uv, sync_snapshot_with_cache};
 mod gpu_cache;
+mod gradient_canvas_drag;
 mod gradient_editor_state;
 mod input;
 pub mod menus;
@@ -118,6 +119,7 @@ struct PainterApp {
     brush_popover_filter: String,
     gradient_popover_filter: String,
     gradient_editor: Option<gradient_editor_state::GradientEditorDraft>,
+    gradient_canvas_drag: Option<gradient_canvas_drag::GradientCanvasDrag>,
     last_stroke_doc_pos: Option<[f64; 2]>,
     layer_filter_open: bool,
     layer_filter_query: String,
@@ -222,6 +224,7 @@ impl PainterApp {
             brush_popover_filter: String::new(),
             gradient_popover_filter: String::new(),
             gradient_editor: None,
+            gradient_canvas_drag: None,
             last_stroke_doc_pos: None,
             layer_filter_open: false,
             layer_filter_query: String::new(),
@@ -565,6 +568,7 @@ impl PainterApp {
             channel_thumbs: self.gpu_cache.as_ref().map(|c| &c.channel_thumbs),
             preview_rect_uv,
             preview_line_uv,
+            gradient_widget: self.live_gradient_widget_overlay(),
             preview_poly_uv,
             selection_phase: self.selection_phase,
             preview_poly_dashed: !self.quick_select_draft.points.is_empty()
@@ -4479,6 +4483,52 @@ mod tests {
             assert_eq!(ws.gradient_stops.len(), 3);
             assert!(ws.gradient_presets.iter().any(|p| p.name == "Studio Test"));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn live_gradient_fill_layer_and_on_canvas_widget_drag_work() -> photon_cz_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
+        app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 100, "height": 100 })));
+        app.exec("t.grad", CommandInvocation::new("painter.tool.select", json!({ "tool": "gradient" })));
+        app.exec(
+            "t.add_gf",
+            CommandInvocation::new(
+                "painter.layer.addGradientFill",
+                json!({ "x0": 10.0, "y0": 50.0, "x1": 90.0, "y1": 50.0 }),
+            ),
+        );
+
+        // StageGradientWidget projects onto canvas when Gradient tool + GradientFill layer are active.
+        let gw = app
+            .live_gradient_widget_overlay()
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected StageGradientWidget".into()))?;
+        assert!((gw.start_uv[0] - 0.10).abs() < 1e-3);
+        assert!((gw.end_uv[0] - 0.90).abs() < 1e-3);
+        assert_eq!(gw.stops.len(), 2);
+
+        // Click on the axis midpoint adds a 3rd stop.
+        assert!(app.try_begin_gradient_widget_drag([50.0, 50.0]));
+        assert_eq!(app.live_gradient_widget_overlay().map_or(0, |w| w.stops.len()), 3);
+
+        // Grab end endpoint, drag with Shift (45° snap), then Esc cancels cleanly!
+        assert!(app.try_begin_gradient_widget_drag([90.0, 50.0]));
+        app.update_gradient_widget_drag([80.0, 70.0]);
+        assert!(app.cancel_gradient_widget_drag());
+        let restored = app
+            .live_gradient_widget_overlay()
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected widget after Esc".into()))?;
+        assert!((restored.end_uv[0] - 0.90).abs() < 1e-3);
+
+        // Grab end endpoint, drag, and commit.
+        assert!(app.try_begin_gradient_widget_drag([90.0, 50.0]));
+        app.update_gradient_widget_drag([70.0, 50.0]);
+        app.commit_gradient_widget_drag();
+        let committed = app
+            .live_gradient_widget_overlay()
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected widget after commit".into()))?;
+        assert!((committed.end_uv[0] - 0.70).abs() < 1e-3);
         Ok(())
     }
 }

@@ -546,6 +546,10 @@ impl PainterApp {
             PainterTool::DeleteAnchor => self.on_delete_anchor_press(ev),
             PainterTool::ConvertPoint => self.on_convert_point_press(ev),
             PainterTool::MarqueeRect | PainterTool::Crop | PainterTool::Shape | PainterTool::Gradient => {
+                if self.snapshot.active_tool == PainterTool::Gradient && self.try_begin_gradient_widget_drag(ev.doc_pos)
+                {
+                    return Task::none();
+                }
                 if self.snapshot.active_tool == PainterTool::MarqueeRect
                     && !self.modifiers.shift()
                     && !self.modifiers.alt()
@@ -680,6 +684,15 @@ impl PainterApp {
     }
 
     pub(crate) fn on_stage_move(&mut self, ev: StagePointerEvent) -> Task<PainterMsg> {
+        if self.gradient_canvas_drag.is_some() {
+            self.last_doc_pointer = Some(ev.doc_pos);
+            self.update_gradient_widget_drag(ev.doc_pos);
+            return Task::none();
+        }
+        self.on_stage_move_inner(ev)
+    }
+
+    fn on_stage_move_inner(&mut self, ev: StagePointerEvent) -> Task<PainterMsg> {
         let prev_doc = self.last_doc_pointer.replace(ev.doc_pos);
         if let Some(prev) = self.last_pointer.replace(ev.stage_pos) {
             if let Some(zd) = self.zooming_drag {
@@ -1348,6 +1361,14 @@ impl PainterApp {
     }
 
     pub(crate) fn on_stage_release(&mut self, btn: mouse::Button) -> Task<PainterMsg> {
+        if btn == mouse::Button::Left && self.gradient_canvas_drag.is_some() {
+            self.commit_gradient_widget_drag();
+            return Task::none();
+        }
+        self.on_stage_release_inner(btn)
+    }
+
+    fn on_stage_release_inner(&mut self, btn: mouse::Button) -> Task<PainterMsg> {
         self.panning = false;
         self.zooming_drag = None;
         self.rotating_view = false;
@@ -1439,13 +1460,7 @@ impl PainterApp {
                         ),
                     );
                 } else if tool == PainterTool::Gradient {
-                    self.exec(
-                        "canvas.gradient",
-                        CommandInvocation::new(
-                            "painter.tool.gradient",
-                            serde_json::json!({ "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1] }),
-                        ),
-                    );
+                    self.apply_gradient_drag_box(a, b);
                 } else if tool == PainterTool::MarqueeRect && bw >= 1.0 && bh >= 1.0 {
                     let shape = if self.snapshot.marquee_mode == MarqueeMode::Ellipse { "ellipse" } else { "rect" };
                     self.exec(

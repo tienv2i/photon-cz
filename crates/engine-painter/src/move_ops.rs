@@ -77,6 +77,7 @@ fn layer_hits_point(layer: &LayerNode, x: i32, y: i32, doc_bounds: PixelRect) ->
         LayerKind::Raster(surf) => surf.read_pixel(x, y)[3] > 0,
         LayerKind::Vector(vec_data) => vec_data.cache.read_pixel(x, y)[3] > 0,
         LayerKind::Text(text_data) => text_data.cache.read_pixel(x, y)[3] > 0,
+        LayerKind::GradientFill(grad) => grad.cache.read_pixel(x, y)[3] > 0,
         LayerKind::SolidFill { color } => color.a > 0 && doc_bounds.contains_point(x, y),
         LayerKind::Adjustment(_) => false,
         LayerKind::Group { .. } => false,

@@ -14,6 +14,7 @@ use crate::channels::{ChannelTarget, ChannelWriteMask};
 use crate::color::BlendMode;
 use crate::effects::LayerEffects;
 use crate::geom::{PixelRect, PixelSize};
+use crate::gradient_layer::GradientLayerData;
 use crate::mask::{LayerEditTarget, LayerMask};
 use crate::new_doc::{DocBgMode, NewDocumentDraft, NewDocumentModalState, PresetCategory, SavedDocumentPreset};
 use crate::selection::SelectionMask;
@@ -98,6 +99,7 @@ pub enum LayerKind {
     Text(TextLayerData),
     Group { children: Vec<LayerNode>, pass_through: bool },
     SolidFill { color: Rgba8 },
+    GradientFill(GradientLayerData),
     Adjustment(AdjustmentData),
 }
 
@@ -109,6 +111,7 @@ impl LayerKind {
             Self::Text(_) => "Text",
             Self::Group { .. } => "Group",
             Self::SolidFill { .. } => "Fill",
+            Self::GradientFill(_) => "Gradient",
             Self::Adjustment(_) => "Adjustment",
         }
     }
@@ -716,6 +719,7 @@ fn resize_layers_rec(layers: &mut [LayerNode], old_size: PixelSize, new_size: Pi
                 text_data.rebuild_cache(clip, 72, true);
             }
             LayerKind::Group { children, .. } => resize_layers_rec(children, old_size, new_size),
+            LayerKind::GradientFill(grad) => grad.scale_axes(sx, sy, new_size),
             LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) => {}
         }
     }
@@ -728,6 +732,11 @@ fn translate_layers_rec(layers: &mut [LayerNode], dx: i32, dy: i32, clip: Option
             LayerKind::Vector(vec_data) => vec_data.translate(f64::from(dx), f64::from(dy), clip),
             LayerKind::Text(text_data) => text_data.translate(f64::from(dx), f64::from(dy), clip, 72, true),
             LayerKind::Group { children, .. } => translate_layers_rec(children, dx, dy, clip),
+            LayerKind::GradientFill(grad) => {
+                let sz = clip
+                    .map_or(PixelSize { width: 0, height: 0 }, |c| PixelSize { width: c.width(), height: c.height() });
+                grad.translate(f64::from(dx), f64::from(dy), sz);
+            }
             LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) => {}
         }
     }

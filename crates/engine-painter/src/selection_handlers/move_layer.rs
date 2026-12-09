@@ -27,6 +27,7 @@ pub fn layer_content_bounds(layer: &LayerNode, mask_only: bool) -> Option<PixelR
         LayerKind::Raster(surf) => surf.content_bounds(),
         LayerKind::Vector(vec_data) => vec_data.cache.content_bounds(),
         LayerKind::Text(text_data) => text_data.cache.content_bounds(),
+        LayerKind::GradientFill(grad) => grad.cache.content_bounds(),
         LayerKind::Group { children, .. } => {
             let mut acc = PixelRect::EMPTY;
             for child in children {
@@ -68,6 +69,11 @@ fn translate_kind_from_base(
             let mut next = text_data.clone();
             next.translate(dx, dy, Some(bounds), dpi, fonts_loaded);
             LayerKind::Text(next)
+        }
+        LayerKind::GradientFill(grad) => {
+            let mut next = grad.clone();
+            next.translate(dx, dy, crate::geom::PixelSize { width: bounds.width(), height: bounds.height() });
+            LayerKind::GradientFill(next)
         }
         LayerKind::Group { children, pass_through } => {
             let next_children = children

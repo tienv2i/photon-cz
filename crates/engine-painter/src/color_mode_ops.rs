@@ -103,6 +103,16 @@ fn convert_layer_rec(layer: &mut LayerNode, mode: ColorMode) {
         LayerKind::SolidFill { color } => {
             *color = constrain_rgba_for_mode(*color, mode);
         }
+        LayerKind::GradientFill(grad) => {
+            grad.fg = constrain_rgba_for_mode(grad.fg, mode);
+            grad.bg = constrain_rgba_for_mode(grad.bg, mode);
+            for stop in &mut grad.stops {
+                if let crate::gradient::StopColor::Fixed(c) = &mut stop.color {
+                    *c = constrain_rgba_for_mode(*c, mode);
+                }
+            }
+            grad.cache.map_tiles_in_place(|tile| constrain_rgba_slice_in_place(tile, mode));
+        }
         LayerKind::Group { children, .. } => {
             for child in children {
                 convert_layer_rec(child, mode);

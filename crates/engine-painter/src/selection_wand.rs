@@ -30,6 +30,7 @@ impl SampleBuffer {
                             LayerKind::Raster(s) => s.read_pixel(x, y),
                             LayerKind::Vector(v) => v.cache.read_pixel(x, y),
                             LayerKind::Text(t) => t.cache.read_pixel(x, y),
+                            LayerKind::GradientFill(g) => g.cache.read_pixel(x, y),
                             LayerKind::SolidFill { color } => [color.r, color.g, color.b, color.a],
                             LayerKind::Group { .. } | LayerKind::Adjustment(_) => [0, 0, 0, 0],
                         };

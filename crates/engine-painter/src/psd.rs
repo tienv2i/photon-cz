@@ -1139,6 +1139,7 @@ fn extract_tight_layer_rgba(kind: &LayerKind, canvas: PixelSize) -> (PixelRect, 
         LayerKind::Raster(s) => s.to_rgba8(canvas.width, canvas.height),
         LayerKind::Vector(v) => v.cache.to_rgba8(canvas.width, canvas.height),
         LayerKind::Text(t) => t.cache.to_rgba8(canvas.width, canvas.height),
+        LayerKind::GradientFill(g) => g.cache.to_rgba8(canvas.width, canvas.height),
         LayerKind::SolidFill { color } => {
             TiledSurface::solid_rect(PixelRect::from_size(canvas), *color).to_rgba8(canvas.width, canvas.height)
         }

@@ -155,6 +155,7 @@ pub struct PainterSnapshot {
     pub ui_dialog: Option<DialogViewModel>,
     pub color_picker: Option<ColorPickerSpec>,
     pub gradient_editor: Option<photon_cz_ui_kit::GradientEditorSpec>,
+    pub active_gradient_layer: Option<crate::gradient_canvas_drag::ActiveGradientLayerSummary>,
     pub color_picker_preview: Option<ColorPickerPreviewSpec>,
     pub dialog_pos: Option<[f32; 2]>,
     pub dialog_size: Option<[f32; 2]>,
@@ -300,6 +301,7 @@ impl Default for PainterSnapshot {
             ui_dialog: None,
             color_picker: None,
             gradient_editor: None,
+            active_gradient_layer: None,
             color_picker_preview: None,
             dialog_pos: None,
             dialog_size: None,
@@ -510,7 +512,10 @@ impl PainterSnapshot {
                 editing_mask: doc.is_editing_mask(),
                 has_vector_layer: matches!(active_kind, Some(LayerKind::Vector(_))),
                 has_live_shape: matches!(active_kind, Some(LayerKind::Vector(d)) if d.live_shape.is_some()),
-                can_rasterize: matches!(active_kind, Some(LayerKind::Vector(_) | LayerKind::Text(_))),
+                can_rasterize: matches!(
+                    active_kind,
+                    Some(LayerKind::Vector(_) | LayerKind::Text(_) | LayerKind::GradientFill(_))
+                ),
                 symmetry_mode: doc.symmetry_mode,
                 active_text,
                 active_vector,
@@ -925,6 +930,15 @@ impl PainterSnapshot {
             ui_dialog,
             color_picker,
             gradient_editor: None,
+            active_gradient_layer: docs.active_doc().and_then(|doc| {
+                let layer = doc.active_layer()?;
+                match &layer.kind {
+                    LayerKind::GradientFill(gd) => {
+                        Some(crate::gradient_canvas_drag::ActiveGradientLayerSummary::from_data(layer.id, gd))
+                    }
+                    _ => None,
+                }
+            }),
             color_picker_preview: ws.color_picker_preview.as_ref().filter(|p| p.key != 0).map(|p| {
                 ColorPickerPreviewSpec { key: p.key, damage: [p.damage.x0, p.damage.y0, p.damage.x1, p.damage.y1] }
             }),

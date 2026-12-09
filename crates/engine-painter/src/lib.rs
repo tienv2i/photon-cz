@@ -23,6 +23,7 @@ pub mod float_selection;
 pub mod geom;
 pub mod gradient;
 pub mod gradient_handlers;
+pub mod gradient_layer;
 pub mod gradient_presets;
 #[cfg(test)]
 mod gradient_tests;
@@ -150,6 +151,7 @@ pub use gradient::{
     AlphaStop, GradientKind, GradientMethod, GradientParams, GradientPreset, GradientStop, GradientToolMode, StopColor,
     sample_gradient_stops,
 };
+pub use gradient_layer::GradientLayerData;
 pub use gradient_presets::{GradientPresetCategory, GradientPresetDef, default_gradient_presets};
 pub use inline_text::ActiveInlineTextSession;
 pub use io::{ExportDocumentReport, ImportDocumentReport, open_document_from_path, save_document_to_path};

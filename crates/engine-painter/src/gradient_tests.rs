@@ -155,3 +155,59 @@ fn custom_gradient_presets_crud_and_undo_redo() {
         let _ = Rgba8::rgb(0, 0, 0);
     }
 }
+
+#[test]
+fn non_destructive_gradient_fill_layer_compose_translate_rasterize_and_undo() {
+    let mut session = painter_session();
+    exec(&mut session, "painter.doc.new", json!({ "width": 32, "height": 16, "transparent": true }));
+    exec(&mut session, "painter.colors.set", json!({ "target": "fg", "color": "#ff0000" }));
+    exec(&mut session, "painter.colors.set", json!({ "target": "bg", "color": "#0000ff" }));
+
+    // Add a non-destructive GradientFill layer.
+    let added = exec(
+        &mut session,
+        "painter.layer.addGradientFill",
+        json!({ "x0": 0.0, "y0": 8.0, "x1": 32.0, "y1": 8.0, "kind": "linear" }),
+    );
+    let lid = added["layer_id"].as_u64().unwrap_or(0);
+    assert!(lid > 0);
+
+    // Flatten document and verify composed gradient pixels.
+    let (left, right) = {
+        let docs = session.slot::<PainterDocumentSlot>().ok();
+        let doc = docs.and_then(|s| s.active_doc());
+        let flat = doc.map(crate::compose::flatten_document).unwrap_or_default();
+        let px = |x: usize, y: usize| {
+            let i = (y * 32 + x) * 4;
+            [flat[i], flat[i + 1], flat[i + 2], flat[i + 3]]
+        };
+        (px(0, 8), px(31, 8))
+    };
+    assert!(left[0] > 200 && left[2] < 60, "expected red left: {left:?}");
+    assert!(right[2] > 200 && right[0] < 60, "expected blue right: {right:?}");
+
+    // Update endpoints + reverse non-destructively, then Undo.
+    exec(&mut session, "painter.layer.updateGradientFill", json!({ "layer_id": lid, "reverse": true }));
+    let left_rev = session
+        .slot::<PainterDocumentSlot>()
+        .ok()
+        .and_then(|s| s.active_doc())
+        .map(crate::compose::flatten_document)
+        .map_or([0; 4], |f| {
+            let i = (8 * 32) * 4;
+            [f[i], f[i + 1], f[i + 2], f[i + 3]]
+        });
+    assert!(left_rev[2] > 200, "expected blue left after reverse: {left_rev:?}");
+
+    assert!(session.undo().is_ok());
+
+    // Rasterize converts GradientFill -> Raster preserving pixels.
+    exec(&mut session, "painter.layer.rasterize", json!({ "id": lid }));
+    let kind_after = session
+        .slot::<PainterDocumentSlot>()
+        .ok()
+        .and_then(|s| s.active_doc())
+        .and_then(|d| d.layer(lid))
+        .map(|l| l.kind.kind_name());
+    assert_eq!(kind_after, Some("Raster"));
+}

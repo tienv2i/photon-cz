@@ -2,7 +2,7 @@ use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
 use serde_json::json;
 
 use super::{cmd, cmd_schema, has_active_doc};
-use crate::{gradient_handlers, gradient_presets, handlers, paint_handlers, transform_handlers};
+use crate::{gradient_handlers, gradient_layer, gradient_presets, handlers, paint_handlers, transform_handlers};
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
@@ -307,6 +307,30 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             has_active_doc,
             gradient_handlers::handle_tool_gradient,
             true,
+        ),
+        cmd(
+            "painter.layer.addGradientFill",
+            "New Gradient Fill Layer",
+            "Insert a non-destructive live Gradient Fill layer above the active layer",
+            has_active_doc,
+            gradient_layer::handle_gradient_layer_new,
+            true,
+        ),
+        cmd(
+            "painter.layer.updateGradientFill",
+            "Update Gradient Fill Layer",
+            "Update endpoints, kind, stops, or options of a non-destructive Gradient Fill layer",
+            has_active_doc,
+            gradient_layer::handle_gradient_layer_update,
+            true,
+        ),
+        cmd(
+            "painter.layer.previewGradientFill",
+            "Preview Gradient Fill Layer",
+            "Live hot-path preview update of a non-destructive Gradient Fill layer during drag (no Undo entry)",
+            has_active_doc,
+            gradient_layer::handle_gradient_layer_update,
+            false,
         ),
         cmd_schema(
             "painter.transform.begin",

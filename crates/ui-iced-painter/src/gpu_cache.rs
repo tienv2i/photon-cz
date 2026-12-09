@@ -1041,7 +1041,7 @@ fn can_gpu_layer_preview_base(doc: &PainterDocument, layer_id: u64) -> Option<us
         || doc.layers.get(idx + 1).is_some_and(|n| n.clip_to_below)
         || layer.blend != BlendMode::Normal
         || layer.effects.has_any_enabled()
-        || matches!(layer.kind, LayerKind::SolidFill { .. } | LayerKind::Adjustment(_))
+        || matches!(layer.kind, LayerKind::SolidFill { .. } | LayerKind::GradientFill(_) | LayerKind::Adjustment(_))
         || doc.layers[idx + 1..].iter().any(|l| l.visible && matches!(l.kind, LayerKind::Adjustment(_)))
     {
         return None;

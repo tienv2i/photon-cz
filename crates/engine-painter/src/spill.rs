@@ -269,7 +269,11 @@ fn count_layers_tiles(layers: &[LayerNode]) -> (usize, usize) {
                 tiles = tiles.saturating_add(ct);
                 bytes = bytes.saturating_add(cb);
             }
-            LayerKind::SolidFill { .. } | LayerKind::Vector(_) | LayerKind::Text(_) | LayerKind::Adjustment(_) => {}
+            LayerKind::SolidFill { .. }
+            | LayerKind::GradientFill(_)
+            | LayerKind::Vector(_)
+            | LayerKind::Text(_)
+            | LayerKind::Adjustment(_) => {}
         }
         if let Some(mask) = &layer.mask {
             let mn = mask.tiles.len();

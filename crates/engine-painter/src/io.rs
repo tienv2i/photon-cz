@@ -502,6 +502,7 @@ fn write_stack_nodes(
                     LayerKind::Raster(surface) => surface.to_rgba8(canvas.width, canvas.height),
                     LayerKind::Vector(vec_data) => vec_data.cache.to_rgba8(canvas.width, canvas.height),
                     LayerKind::Text(text_data) => text_data.cache.to_rgba8(canvas.width, canvas.height),
+                    LayerKind::GradientFill(grad) => grad.cache.to_rgba8(canvas.width, canvas.height),
                     LayerKind::SolidFill { color } => TiledSurface::solid_rect(
                         crate::geom::PixelRect { x0: 0, y0: 0, x1: canvas.width as i32, y1: canvas.height as i32 },
                         *color,

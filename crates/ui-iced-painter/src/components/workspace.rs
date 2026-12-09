@@ -60,6 +60,7 @@ pub struct CanvasGpuView<'a> {
     pub channel_thumbs: Option<&'a LayerThumbMap>,
     pub preview_rect_uv: Option<[f32; 4]>,
     pub preview_line_uv: Option<([f32; 2], [f32; 2])>,
+    pub gradient_widget: Option<photon_cz_ui_iced_kit::StageGradientWidget>,
     pub preview_poly_uv: Vec<[f32; 2]>,
     pub preview_poly_dashed: bool,
     pub selection_phase: f32,
@@ -417,6 +418,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let guides = snap.guides.clone();
             let preview_rect_uv = gpu.preview_rect_uv;
             let preview_line_uv = gpu.preview_line_uv;
+            let gradient_widget = gpu.gradient_widget.clone();
             let preview_poly_uv = gpu.preview_poly_uv;
             let vector_lines_uv = gpu.vector_lines_uv;
             let vector_handle_arms_uv = gpu.vector_handle_arms_uv;
@@ -439,6 +441,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     selection_phase: gpu.selection_phase,
                     preview_rect_uv,
                     preview_line_uv,
+                    gradient_widget: gradient_widget.clone(),
                     preview_poly_uv: preview_poly_uv.clone(),
                     preview_poly_dashed: gpu.preview_poly_dashed,
                     vector_lines_uv: vector_lines_uv.clone(),

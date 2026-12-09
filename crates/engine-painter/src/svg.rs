@@ -164,7 +164,7 @@ fn write_svg_layer(layer: &LayerNode, canvas: PixelSize, dpi: u16, out: &mut Str
                 ));
             }
         }
-        LayerKind::Adjustment(_) => {}
+        LayerKind::Adjustment(_) | LayerKind::GradientFill(_) => {}
     }
     Ok(())
 }

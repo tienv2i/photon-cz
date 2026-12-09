@@ -325,6 +325,19 @@ pub struct StageAnchorMarker {
     pub smooth: bool,
 }
 
+/// On-canvas interactive live gradient axis, endpoint handles, color stops, and midpoints (`L5`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StageGradientWidget {
+    pub start_uv: [f32; 2],
+    pub end_uv: [f32; 2],
+    /// Normalized stop positions (`0.0..=1.0`) and resolved display colors.
+    pub stops: Vec<(f32, photon_cz_engine_ui::Rgba8)>,
+    /// Midpoint positions (`0.0..=1.0` along the full axis) between adjacent stops.
+    pub midpoints: Vec<f32>,
+    /// Currently selected/active stop index (for accent highlight).
+    pub active_stop: Option<usize>,
+}
+
 /// Non-destructive canvas overlay rendered over [`InteractiveImageStage`] (selections, marquee/crop drag, vector nodes, gradient vector).
 #[derive(Clone, Debug, Default)]
 pub struct StageOverlay {
@@ -339,6 +352,8 @@ pub struct StageOverlay {
     pub preview_rect_uv: Option<[f32; 4]>,
     /// Live rubber-band line in normalized image UVs `([u0, v0], [u1, v1])` (e.g. Gradient tool).
     pub preview_line_uv: Option<([f32; 2], [f32; 2])>,
+    /// Interactive live Gradient Fill layer widget (axis + endpoints + color stop handles + midpoints).
+    pub gradient_widget: Option<StageGradientWidget>,
     /// Live Lasso polyline points in normalized image UVs `[u, v]`.
     pub preview_poly_uv: Vec<[f32; 2]>,
     pub preview_poly_dashed: bool,
@@ -1022,6 +1037,9 @@ fn draw_stage_overlay<Renderer>(
             draw_uv_segment(renderer, &m, a, b, border_col);
             draw_uv_marker(renderer, &m, a, 7.0, true, true, border_col);
             draw_uv_marker(renderer, &m, b, 7.0, false, true, border_col);
+        }
+        if let Some(gw) = overlay.gradient_widget.as_ref() {
+            draw_gradient_widget(renderer, &m, gw, border_col);
         }
         let halo_col = Color::from_rgba(0.0, 0.0, 0.0, 0.45);
         for &(a, b) in &overlay.vector_lines_uv {
@@ -1746,6 +1764,54 @@ fn draw_dashed_preview<Renderer: CoreRenderer>(renderer: &mut Renderer, m: &UvMa
         }
         phase = (phase + distance) % 10.0;
     }
+}
+
+fn draw_gradient_widget<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    m: &UvMap,
+    gw: &StageGradientWidget,
+    border_col: Color,
+) {
+    let halo = Color::from_rgba(0.0, 0.0, 0.0, 0.55);
+    draw_uv_segment_duo(renderer, m, gw.start_uv, gw.end_uv, 2.0, Color::WHITE, halo);
+    for &mp in &gw.midpoints {
+        let uv = [
+            gw.start_uv[0] + (gw.end_uv[0] - gw.start_uv[0]) * mp,
+            gw.start_uv[1] + (gw.end_uv[1] - gw.start_uv[1]) * mp,
+        ];
+        let (px, py) = m.map(uv);
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle { x: px - 3.0, y: py - 3.0, width: 6.0, height: 6.0 },
+                border: Border { color: Color::from_rgba(0.0, 0.0, 0.0, 0.7), width: 1.0, radius: 3.0.into() },
+                ..Quad::default()
+            },
+            Color::WHITE,
+        );
+    }
+    for (idx, &(pos, col)) in gw.stops.iter().enumerate() {
+        let uv = [
+            gw.start_uv[0] + (gw.end_uv[0] - gw.start_uv[0]) * pos,
+            gw.start_uv[1] + (gw.end_uv[1] - gw.start_uv[1]) * pos,
+        ];
+        let (px, py) = m.map(uv);
+        let active = gw.active_stop == Some(idx);
+        let r = if active { 6.0 } else { 5.0 };
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle { x: px - r, y: py - r, width: r * 2.0, height: r * 2.0 },
+                border: Border {
+                    color: if active { border_col } else { Color::WHITE },
+                    width: if active { 2.0 } else { 1.5 },
+                    radius: r.into(),
+                },
+                ..Quad::default()
+            },
+            crate::theme::to_iced_color(photon_cz_engine_ui::Rgba8::rgb(col.r, col.g, col.b)),
+        );
+    }
+    draw_uv_marker(renderer, m, gw.start_uv, 9.0, true, true, border_col);
+    draw_uv_marker(renderer, m, gw.end_uv, 9.0, false, true, border_col);
 }
 
 fn draw_uv_segment<Renderer: CoreRenderer>(renderer: &mut Renderer, m: &UvMap, a: [f32; 2], b: [f32; 2], color: Color) {

@@ -850,6 +850,14 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         has_doc,
                         flags.active_clipped,
                     ),
+                    act(
+                        "layer.new_gradient_fill",
+                        "painter.gradient.layer.new",
+                        "",
+                        "painter.layer.addGradientFill",
+                        json!({}),
+                        has_doc,
+                    ),
                     MenuNode::Submenu {
                         id: "layer.adj".to_string(),
                         label: tr("painter.menu.layer.new_adjustment"),

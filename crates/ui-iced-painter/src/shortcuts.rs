@@ -159,10 +159,25 @@ impl PainterApp {
             match named {
                 keyboard::key::Named::F5 => return self.handle_f5_shortcut(modifiers),
                 keyboard::key::Named::Escape => {
+                    if self.gradient_editor.is_some() {
+                        self.handle_gradient_editor_event(&photon_cz_ui_iced_kit::StudioEvent::GradientEditorCancel);
+                        return Task::none();
+                    }
+                    if self.cancel_gradient_widget_drag() {
+                        return Task::none();
+                    }
                     self.handle_escape_shortcut();
                     return Task::none();
                 }
                 keyboard::key::Named::Enter => {
+                    if self.gradient_editor.is_some() {
+                        self.handle_gradient_editor_event(&photon_cz_ui_iced_kit::StudioEvent::GradientEditorConfirm);
+                        return Task::none();
+                    }
+                    if self.gradient_canvas_drag.is_some() {
+                        self.commit_gradient_widget_drag();
+                        return Task::none();
+                    }
                     if self.snapshot.transform_overlay.is_some() {
                         self.transform_drag = None;
                         self.transform_interactive_cpu = false;

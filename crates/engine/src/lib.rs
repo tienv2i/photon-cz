@@ -17,7 +17,7 @@ pub use photon_cz_engine_painter::{
     self as painter, ActiveInlineTextSession, ActiveTransformSession, AdjustmentData, AlphaChannel, BlendMode,
     BrushPreset, ChannelIndicates, ChannelMask, ChannelTarget, ChannelWriteMask, ClipboardBuffer, ColorMode,
     ColorModelId, CompositeOutput, DEFAULT_MAX_RAM_BYTES, DEFAULT_SNAP_THRESHOLD_PX, DIRTY_TILE_SIZE, DocBgMode,
-    DocBgPreset, DocUnit, DocumentPreset, FillRule, GradientKind, GradientMethod, GradientPreset,
+    DocBgPreset, DocUnit, DocumentPreset, FillRule, GradientKind, GradientLayerData, GradientMethod, GradientPreset,
     GradientPresetCategory, GradientPresetDef, GradientStop, GradientToolMode, Guide, Homography, LassoMode,
     LayerEditTarget, LayerEffects, LayerKind, LayerLabelColor, LayerMask, LayerNode, LazyFontCatalog, MAX_RECENT_FILES,
     MarqueeMode, MemoryStats, ModelValues, MoveAutoTarget, MovePosition, NewDocumentDraft, NewDocumentModalState,

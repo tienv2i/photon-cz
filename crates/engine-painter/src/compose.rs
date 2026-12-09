@@ -217,6 +217,7 @@ fn sample_layer_pixel(layer: &LayerNode, x: i32, y: i32, clip_a: u8, dst: &mut [
                 LayerKind::Raster(s) => s.read_pixel(x, y),
                 LayerKind::Vector(v) => v.cache.read_pixel(x, y),
                 LayerKind::Text(t) => t.cache.read_pixel(x, y),
+                LayerKind::GradientFill(g) => g.cache.read_pixel(x, y),
                 LayerKind::SolidFill { color } => [color.r, color.g, color.b, color.a],
                 LayerKind::Group { .. } | LayerKind::Adjustment(_) => [0, 0, 0, 0],
             };
@@ -325,6 +326,7 @@ fn compute_layer_region_alpha(layer: &LayerNode, ctx: RegionCtx<'_>) -> Vec<u8> 
                 LayerKind::Raster(s) => s.read_pixel(wx, wy)[3],
                 LayerKind::Vector(v) => v.cache.read_pixel(wx, wy)[3],
                 LayerKind::Text(t) => t.cache.read_pixel(wx, wy)[3],
+                LayerKind::GradientFill(g) => g.cache.read_pixel(wx, wy)[3],
                 LayerKind::SolidFill { color } => color.a,
                 LayerKind::Adjustment(_) => 255,
                 LayerKind::Group { .. } => 0,
@@ -357,6 +359,9 @@ fn composite_single_layer(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop: &mut 
         }
         LayerKind::Text(text_data) => {
             composite_surface_region(&text_data.cache, layer.blend, opacity, mask, ctx, backdrop);
+        }
+        LayerKind::GradientFill(grad_data) => {
+            composite_surface_region(&grad_data.cache, layer.blend, opacity, mask, ctx, backdrop);
         }
         LayerKind::SolidFill { color } => {
             composite_solid_region(*color, layer.blend, opacity, mask, ctx, backdrop);
@@ -552,6 +557,7 @@ fn rasterize_layer_to_local(
                 LayerKind::Raster(s) => s.read_pixel(wx, wy),
                 LayerKind::Vector(v) => v.cache.read_pixel(wx, wy),
                 LayerKind::Text(t) => t.cache.read_pixel(wx, wy),
+                LayerKind::GradientFill(g) => g.cache.read_pixel(wx, wy),
                 LayerKind::SolidFill { color } => [color.r, color.g, color.b, color.a],
                 LayerKind::Group { .. } | LayerKind::Adjustment(_) => [0, 0, 0, 0],
             };
