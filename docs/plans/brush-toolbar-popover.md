@@ -3,6 +3,7 @@
 - **Status:** Active (Plan mode — pending execution)
 - **References:**
   - `../photon-painter`: `crates/gui/src/app/toolbar.rs` (Brush Studio 3-surface toolbar), `crates/ui-components/src/brush_studio.rs` (`brush_preset_dropdown`), `crates/ui-components/src/brush_ui.rs` (`paint_brush_tip_preview`, `brush_preset_picker`), `crates/ui-components/src/options_toolbar_ui.rs` (`render_brush_scalars_and_symmetry_bar`).
+  - `../photocraft` `v0.24.4 (e90d70d04a)`: `#17657` (hiển thị tiêu đề nhóm khi lọc preset), `#17650/#17655` (phím `Delete` không xoá nhầm preset, double-click đổi tên tại chỗ), `#17659` (nút Brush Settings đặt ngay cạnh Size/Brush Picker).
   - `photon-cz`: `crates/ui-kit/src/studio.rs` (`OptionControlSpec`, `OptionsBarSpec`), `crates/ui-iced-kit/src/{studio.rs,tool_flyout.rs,lib.rs}`, `crates/ui-iced-painter/src/{options_snapshot.rs,components/workspace.rs,studio_handlers.rs,shortcuts.rs}`.
 
 ---
