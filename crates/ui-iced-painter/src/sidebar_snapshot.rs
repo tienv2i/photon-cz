@@ -265,7 +265,24 @@ pub(crate) fn build_tool_rail(
     }
 }
 
-pub(crate) fn build_layers_panel(doc: Option<&PainterDocument>, tr: &dyn Fn(&str) -> String) -> LayersPanelSpec {
+fn format_background_tag(bg: [u8; 4], tr: &dyn Fn(&str) -> String) -> String {
+    if bg[3] == 0 {
+        tr("painter.layers.bg_transparent")
+    } else if bg == [255, 255, 255, 255] {
+        tr("painter.layers.bg_white")
+    } else if bg == [0, 0, 0, 255] {
+        tr("painter.layers.bg_black")
+    } else {
+        format!("#{:02X}{:02X}{:02X}", bg[0], bg[1], bg[2])
+    }
+}
+
+pub(crate) fn build_layers_panel(
+    doc: Option<&PainterDocument>,
+    ws: &PainterState,
+    tr: &dyn Fn(&str) -> String,
+) -> LayersPanelSpec {
+    let fg_rgba = [ws.fg_color.r, ws.fg_color.g, ws.fg_color.b, ws.fg_color.a];
     let Some(doc) = doc else {
         return LayersPanelSpec {
             add_label: tr("painter.layers.add"),
@@ -305,6 +322,18 @@ pub(crate) fn build_layers_panel(doc: Option<&PainterDocument>, tr: &dyn Fn(&str
             show_filter: false,
             renaming_layer_id: None,
             rename_draft: String::new(),
+            background_rgba: [0, 0, 0, 0],
+            background_label: tr("painter.layers.background_row"),
+            background_tag: tr("painter.layers.bg_transparent"),
+            background_tooltip: tr("painter.layers.background_tip"),
+            bg_popup_open: false,
+            bg_transparent_label: tr("painter.layers.bg_transparent"),
+            bg_white_label: tr("painter.layers.bg_white"),
+            bg_black_label: tr("painter.layers.bg_black"),
+            bg_use_fg_label: tr("painter.layers.bg_use_fg"),
+            bg_clone_label: tr("painter.layers.bg_clone"),
+            fg_rgba,
+            add_kind_tooltip: tr("painter.layers.add_kind_tip"),
             rows: Vec::new(),
         };
     };
@@ -362,6 +391,18 @@ pub(crate) fn build_layers_panel(doc: Option<&PainterDocument>, tr: &dyn Fn(&str
         show_filter: false,
         renaming_layer_id: None,
         rename_draft: String::new(),
+        background_rgba: doc.background_rgba,
+        background_label: tr("painter.layers.background_row"),
+        background_tag: format_background_tag(doc.background_rgba, tr),
+        background_tooltip: tr("painter.layers.background_tip"),
+        bg_popup_open: false,
+        bg_transparent_label: tr("painter.layers.bg_transparent"),
+        bg_white_label: tr("painter.layers.bg_white"),
+        bg_black_label: tr("painter.layers.bg_black"),
+        bg_use_fg_label: tr("painter.layers.bg_use_fg"),
+        bg_clone_label: tr("painter.layers.bg_clone"),
+        fg_rgba,
+        add_kind_tooltip: tr("painter.layers.add_kind_tip"),
         rows,
     }
 }
@@ -709,7 +750,7 @@ pub(crate) fn build_right_sidebar(
     };
 
     let layers_tab = SidebarPanelTab {
-        layers_panel: Some(build_layers_panel(doc, tr)),
+        layers_panel: Some(build_layers_panel(doc, ws, tr)),
         ..summary_tab("layers", tr("painter.panel.layers"), IconId::Layers, Vec::new())
     };
 

@@ -118,6 +118,7 @@ struct PainterApp {
     last_stroke_doc_pos: Option<[f64; 2]>,
     layer_filter_open: bool,
     layer_filter_query: String,
+    bg_popup_open: bool,
     renaming_layer: Option<(u64, String)>,
     system_dialogs: SystemDialogManager,
     system_clipboard: SystemClipboard,
@@ -217,6 +218,7 @@ impl PainterApp {
             last_stroke_doc_pos: None,
             layer_filter_open: false,
             layer_filter_query: String::new(),
+            bg_popup_open: false,
             renaming_layer: None,
             system_dialogs: SystemDialogManager::new(),
             #[cfg(test)]

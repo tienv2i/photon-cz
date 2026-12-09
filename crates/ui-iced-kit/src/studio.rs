@@ -106,6 +106,8 @@ pub enum StudioEvent {
     SetLayerBlend(String),
     SetLayerOpacity(f32),
     OpenLayerContextMenu(u64),
+    ToggleBackgroundPopup,
+    OpenBackgroundContextMenu,
     ToggleLayerFilter,
     LayerFilterChanged(String),
     StartLayerRename(u64),

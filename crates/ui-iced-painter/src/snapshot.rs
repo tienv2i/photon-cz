@@ -1009,13 +1009,20 @@ impl PainterSnapshot {
         }
     }
 
-    pub fn apply_layer_ui_state(&mut self, show_filter: bool, filter_query: &str, renaming: Option<(u64, &str)>) {
+    pub fn apply_layer_ui_state(
+        &mut self,
+        show_filter: bool,
+        filter_query: &str,
+        renaming: Option<(u64, &str)>,
+        bg_popup_open: bool,
+    ) {
         let q = filter_query.trim().to_ascii_lowercase();
         for grp in &mut self.right_sidebar.expanded_groups {
             for tab in &mut grp.tabs {
                 if let Some(lp) = tab.layers_panel.as_mut() {
                     lp.show_filter = show_filter;
                     lp.filter_query = filter_query.to_string();
+                    lp.bg_popup_open = bg_popup_open;
                     if let Some((rid, draft)) = renaming {
                         lp.renaming_layer_id = Some(rid);
                         lp.rename_draft = draft.to_string();

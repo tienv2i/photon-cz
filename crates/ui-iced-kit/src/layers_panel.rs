@@ -106,18 +106,18 @@ pub fn layers_panel_body<'a>(
         rows_col = rows_col.push(layer_row_widget(tokens, layers, layer_row, thumb));
     }
     let footer = layers_footer(tokens, layers);
+    let bg_row = background_layer_row(tokens, layers);
 
-    column![
-        header,
-        divider(tokens),
-        scrollable(rows_col).width(Length::Fill).height(Length::Fill),
-        divider(tokens),
-        footer,
-    ]
-    .spacing(0)
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
+    let mut body = column![header, divider(tokens), scrollable(rows_col).width(Length::Fill).height(Length::Fill),]
+        .spacing(0)
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+    if layers.bg_popup_open {
+        body = body.push(divider(tokens)).push(background_color_popover(tokens, layers));
+    }
+
+    body.push(divider(tokens)).push(bg_row).push(divider(tokens)).push(footer).into()
 }
 
 fn layers_header<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Element<'a, StudioEvent> {
@@ -603,9 +603,13 @@ fn layers_footer<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Elemen
         _ => mini_icon_btn(tokens, IconId::Trash, false, false, StudioEvent::AddLayer),
     };
     let del_btn = with_tip(tokens, del_raw, &layers.delete_label);
+    let sep = container(space()).width(Length::Fixed(1.0)).height(Length::Fixed(14.0)).style(move |_| {
+        container::Style { background: Some(Background::Color(tokens.border)), ..container::Style::default() }
+    });
 
+    // `photon-painter` priority order: [+ New Layer] [New Group] [Add Mask] | [Clip] [Adj] [fx] ... [Trash]
     container(
-        row![fx_btn, mask_btn, clip_btn, adj_btn, new_group_btn, add_btn, space::horizontal(), del_btn]
+        row![add_btn, new_group_btn, mask_btn, sep, clip_btn, adj_btn, fx_btn, space::horizontal(), del_btn]
             .spacing(3)
             .align_y(Alignment::Center),
     )
@@ -613,4 +617,114 @@ fn layers_footer<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Elemen
     .width(Length::Fill)
     .style(move |_| tokens.dialog_header_style())
     .into()
+}
+
+fn background_layer_row<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Element<'a, StudioEvent> {
+    let bg = layers.background_rgba;
+    let swatch: Element<'a, StudioEvent> = if bg[3] == 0 {
+        let light = Color::from_rgb8(210, 214, 222);
+        let dark = Color::from_rgb8(130, 134, 144);
+        let cell = |c: Color| {
+            container(space()).width(Length::Fixed(9.0)).height(Length::Fixed(9.0)).style(move |_| container::Style {
+                background: Some(Background::Color(c)),
+                ..container::Style::default()
+            })
+        };
+        let checker = column![row![cell(light), cell(dark)], row![cell(dark), cell(light)]];
+        container(checker)
+            .width(Length::Fixed(20.0))
+            .height(Length::Fixed(20.0))
+            .padding(1)
+            .style(move |_| container::Style {
+                border: Border { color: tokens.border, width: 1.0, radius: 2.0.into() },
+                ..container::Style::default()
+            })
+            .into()
+    } else {
+        let fill = Color::from_rgba8(bg[0], bg[1], bg[2], f32::from(bg[3]) / 255.0);
+        container(space())
+            .width(Length::Fixed(20.0))
+            .height(Length::Fixed(20.0))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(fill)),
+                border: Border { color: tokens.border, width: 1.0, radius: 2.0.into() },
+                ..container::Style::default()
+            })
+            .into()
+    };
+
+    let row_content = row![
+        vector_icon_widget(IconId::Lock, 11.0, tokens.text_muted),
+        swatch,
+        text(layers.background_label.clone())
+            .size(tokens.raw.font_size_sm)
+            .color(tokens.text)
+            .wrapping(text::Wrapping::None),
+        space::horizontal(),
+        text(layers.background_tag.clone())
+            .size(tokens.raw.font_size_sm - 1.0)
+            .color(tokens.text_muted)
+            .wrapping(text::Wrapping::None),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+
+    let active = layers.bg_popup_open;
+    let btn = button(container(row_content).padding([4, 8]).width(Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fixed(30.0))
+        .padding(0)
+        .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, active))
+        .on_press(StudioEvent::ToggleBackgroundPopup);
+    let interactive = mouse_area(btn).on_right_press(StudioEvent::OpenBackgroundContextMenu);
+    with_tip(tokens, interactive, &layers.background_tooltip)
+}
+
+fn background_color_popover<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Element<'a, StudioEvent> {
+    let preset_btn = |label: String, rgba_val: [u8; 4]| -> Element<'a, StudioEvent> {
+        let active = layers.background_rgba == rgba_val;
+        let fg = tokens.button_style(button::Status::Active, ButtonVariant::Secondary, active).text_color;
+        button(text(label).size(tokens.raw.font_size_sm - 0.5).color(fg).wrapping(text::Wrapping::None))
+            .padding([3, 6])
+            .style(move |_, st| tokens.button_style(st, ButtonVariant::Secondary, active))
+            .on_press(StudioEvent::RunCommand {
+                command_id: "painter.doc.setBackground".to_string(),
+                params: json!({ "rgba": rgba_val }),
+            })
+            .into()
+    };
+
+    let row1 = row![
+        preset_btn(layers.bg_transparent_label.clone(), [0, 0, 0, 0]),
+        preset_btn(layers.bg_white_label.clone(), [255, 255, 255, 255]),
+        preset_btn(layers.bg_black_label.clone(), [0, 0, 0, 255]),
+    ]
+    .spacing(4)
+    .width(Length::Fill);
+
+    let fg_btn = preset_btn(layers.bg_use_fg_label.clone(), layers.fg_rgba);
+    let clone_fg = tokens.button_style(button::Status::Active, ButtonVariant::Secondary, false).text_color;
+    let clone_btn = button(
+        text(layers.bg_clone_label.clone())
+            .size(tokens.raw.font_size_sm - 0.5)
+            .color(clone_fg)
+            .wrapping(text::Wrapping::None),
+    )
+    .padding([3, 6])
+    .width(Length::Fill)
+    .style(move |_, st| tokens.button_style(st, ButtonVariant::Secondary, false))
+    .on_press(StudioEvent::RunCommand {
+        command_id: "painter.doc.cloneBackgroundToLayer".to_string(),
+        params: json!({}),
+    });
+
+    container(column![row1, row![fg_btn, clone_btn].spacing(4).width(Length::Fill)].spacing(4).width(Length::Fill))
+        .padding([6, 8])
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(tokens.surface_alt)),
+            ..container::Style::default()
+        })
+        .into()
 }

@@ -581,6 +581,8 @@ impl PainterApp {
             | StudioEvent::SetLayerBlend(_)
             | StudioEvent::SetLayerOpacity(_)
             | StudioEvent::OpenLayerContextMenu(_)
+            | StudioEvent::ToggleBackgroundPopup
+            | StudioEvent::OpenBackgroundContextMenu
             | StudioEvent::ToggleLayerFilter
             | StudioEvent::LayerFilterChanged(_)
             | StudioEvent::StartLayerRename(_)
@@ -669,6 +671,10 @@ impl PainterApp {
                 self.tab_context_menu = None;
                 let anchor = self.window_pointer.map_or(Point::new(1100.0, 420.0), |p| Point::new(p.x, p.y.max(0.0)));
                 self.layer_context_menu = Some((id, anchor));
+                self.refresh_snapshot();
+            }
+            StudioEvent::ToggleBackgroundPopup | StudioEvent::OpenBackgroundContextMenu => {
+                self.bg_popup_open = !self.bg_popup_open;
                 self.refresh_snapshot();
             }
             StudioEvent::ToggleLayerFilter => {

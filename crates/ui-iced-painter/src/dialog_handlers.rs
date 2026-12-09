@@ -726,7 +726,12 @@ impl PainterApp {
             self.renaming_layer = None;
         }
         let rename_ref = self.renaming_layer.as_ref().map(|(id, s)| (*id, s.as_str()));
-        self.snapshot.apply_layer_ui_state(self.layer_filter_open, &self.layer_filter_query, rename_ref);
+        self.snapshot.apply_layer_ui_state(
+            self.layer_filter_open,
+            &self.layer_filter_query,
+            rename_ref,
+            self.bg_popup_open,
+        );
         self.snapshot.apply_tab_context(self.tab_context_menu);
         self.tab_context_menu = self.snapshot.tab_context_menu;
         self.snapshot.apply_layer_context(self.layer_context_menu);

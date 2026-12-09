@@ -643,6 +643,30 @@ pub struct LayersPanelSpec {
     pub renaming_layer_id: Option<u64>,
     #[serde(default)]
     pub rename_draft: String,
+    #[serde(default)]
+    pub background_rgba: [u8; 4],
+    #[serde(default)]
+    pub background_label: String,
+    #[serde(default)]
+    pub background_tag: String,
+    #[serde(default)]
+    pub background_tooltip: String,
+    #[serde(default)]
+    pub bg_popup_open: bool,
+    #[serde(default)]
+    pub bg_transparent_label: String,
+    #[serde(default)]
+    pub bg_white_label: String,
+    #[serde(default)]
+    pub bg_black_label: String,
+    #[serde(default)]
+    pub bg_use_fg_label: String,
+    #[serde(default)]
+    pub bg_clone_label: String,
+    #[serde(default)]
+    pub fg_rgba: [u8; 4],
+    #[serde(default)]
+    pub add_kind_tooltip: String,
     pub rows: Vec<LayerRowSpec>,
 }
 
