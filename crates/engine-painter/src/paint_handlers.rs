@@ -104,34 +104,64 @@ pub(crate) fn resolve_brush_params(ws: &mut PainterState, args: &Value) -> Brush
             .and_then(Value::as_f64)
             .map_or(ws.brush_angle_deg, |v| v as f32),
         roundness: args.get("roundness").and_then(Value::as_f64).map_or(ws.brush_roundness, |v| v as f32),
-        scatter: args.get("scatter").and_then(Value::as_f64).map_or(ws.brush_scatter, |v| v as f32),
+        scatter: args
+            .get("scatter")
+            .and_then(Value::as_f64)
+            .map_or(if ws.brush_scattering_enabled { ws.brush_scatter } else { 0.0 }, |v| v as f32),
         scatter_count: args
             .get("scatter_count")
             .and_then(Value::as_u64)
-            .map_or(ws.brush_scatter_count, |v| v.clamp(1, 16) as u8),
-        size_jitter: args.get("size_jitter").and_then(Value::as_f64).map_or(ws.brush_size_jitter, |v| v as f32),
+            .map_or(if ws.brush_scattering_enabled { ws.brush_scatter_count } else { 1 }, |v| v.clamp(1, 16) as u8),
+        size_jitter: args
+            .get("size_jitter")
+            .and_then(Value::as_f64)
+            .map_or(if ws.brush_shape_dynamics_enabled { ws.brush_size_jitter } else { 0.0 }, |v| v as f32),
         opacity_jitter: args
             .get("opacity_jitter")
             .and_then(Value::as_f64)
-            .map_or(ws.brush_opacity_jitter, |v| v as f32),
-        angle_jitter: args.get("angle_jitter").and_then(Value::as_f64).map_or(ws.brush_angle_jitter, |v| v as f32),
+            .map_or(if ws.brush_transfer_enabled { ws.brush_opacity_jitter } else { 0.0 }, |v| v as f32),
+        angle_jitter: args
+            .get("angle_jitter")
+            .and_then(Value::as_f64)
+            .map_or(if ws.brush_shape_dynamics_enabled { ws.brush_angle_jitter } else { 0.0 }, |v| v as f32),
         roundness_jitter: args
             .get("roundness_jitter")
             .and_then(Value::as_f64)
-            .map_or(ws.brush_roundness_jitter, |v| v as f32),
+            .map_or(if ws.brush_shape_dynamics_enabled { ws.brush_roundness_jitter } else { 0.0 }, |v| v as f32),
         follow_direction: args.get("follow_direction").and_then(Value::as_bool).unwrap_or(ws.brush_follow_direction),
-        hue_jitter: args.get("hue_jitter").and_then(Value::as_f64).map_or(ws.brush_hue_jitter, |v| v as f32),
-        fg_bg_jitter: args.get("fg_bg_jitter").and_then(Value::as_f64).map_or(ws.brush_fg_bg_jitter, |v| v as f32),
+        hue_jitter: args
+            .get("hue_jitter")
+            .and_then(Value::as_f64)
+            .map_or(if ws.brush_color_dynamics_enabled { ws.brush_hue_jitter } else { 0.0 }, |v| v as f32),
+        fg_bg_jitter: args
+            .get("fg_bg_jitter")
+            .and_then(Value::as_f64)
+            .map_or(if ws.brush_color_dynamics_enabled { ws.brush_fg_bg_jitter } else { 0.0 }, |v| v as f32),
         bg_color: args.get("bg_color").and_then(parse_rgba).unwrap_or(ws.bg_color),
-        smoothing: args.get("smoothing").and_then(Value::as_f64).map_or(ws.brush_smoothing, |v| v as f32),
-        catch_up: args.get("catch_up").and_then(Value::as_bool).unwrap_or(ws.brush_catch_up),
-        taper_start: args.get("taper_start").and_then(Value::as_f64).map_or(ws.brush_taper_start, |v| v as f32),
-        taper_end: args.get("taper_end").and_then(Value::as_f64).map_or(ws.brush_taper_end, |v| v as f32),
+        smoothing: args
+            .get("smoothing")
+            .and_then(Value::as_f64)
+            .map_or(if ws.brush_smoothing_enabled { ws.brush_smoothing } else { 0.0 }, |v| v as f32),
+        catch_up: args
+            .get("catch_up")
+            .and_then(Value::as_bool)
+            .unwrap_or(ws.brush_smoothing_enabled && ws.brush_catch_up),
+        taper_start: args
+            .get("taper_start")
+            .and_then(Value::as_f64)
+            .map_or(if ws.brush_taper_enabled { ws.brush_taper_start } else { 0.0 }, |v| v as f32),
+        taper_end: args
+            .get("taper_end")
+            .and_then(Value::as_f64)
+            .map_or(if ws.brush_taper_enabled { ws.brush_taper_end } else { 0.0 }, |v| v as f32),
         taper_tip_size: args
             .get("taper_tip_size")
             .and_then(Value::as_f64)
             .map_or(ws.brush_taper_tip_size, |v| v as f32),
-        taper_opacity: args.get("taper_opacity").and_then(Value::as_bool).unwrap_or(ws.brush_taper_opacity),
+        taper_opacity: args
+            .get("taper_opacity")
+            .and_then(Value::as_bool)
+            .unwrap_or(ws.brush_taper_enabled && ws.brush_taper_opacity),
         seed,
     }
     .clamped()
@@ -611,6 +641,24 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
     }
     apply_brush_dynamics_args(ws, args);
     apply_taper_args(ws, args)?;
+    if let Some(v) = args.get("taper_enabled").and_then(Value::as_bool) {
+        ws.brush_taper_enabled = v;
+    }
+    if let Some(v) = args.get("shape_dynamics_enabled").and_then(Value::as_bool) {
+        ws.brush_shape_dynamics_enabled = v;
+    }
+    if let Some(v) = args.get("scattering_enabled").and_then(Value::as_bool) {
+        ws.brush_scattering_enabled = v;
+    }
+    if let Some(v) = args.get("color_dynamics_enabled").and_then(Value::as_bool) {
+        ws.brush_color_dynamics_enabled = v;
+    }
+    if let Some(v) = args.get("transfer_enabled").and_then(Value::as_bool) {
+        ws.brush_transfer_enabled = v;
+    }
+    if let Some(v) = args.get("smoothing_enabled").and_then(Value::as_bool) {
+        ws.brush_smoothing_enabled = v;
+    }
     if let Some(fg) = args.get("color").and_then(parse_rgba) {
         ws.fg_color = fg;
     }

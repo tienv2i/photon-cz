@@ -399,6 +399,35 @@ fn floating_right_sidebar_mode_and_pin_commands_work_headlessly() -> Result<()> 
 }
 
 #[test]
+fn brush_section_enable_flags_preserve_stored_sliders() -> Result<()> {
+    let mut session = boot_painter_session();
+    session.execute(CommandInvocation::new(
+        "painter.brush.set",
+        json!({ "scatter": 45.0, "size_jitter": 60.0, "taper_start": 32.0 }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.brush.set",
+        json!({ "scattering_enabled": false, "shape_dynamics_enabled": false, "taper_enabled": false }),
+    ))?;
+    {
+        let ws = session.slot_mut::<PainterState>()?;
+        // Stored slider values are preserved even while sections are toggled off.
+        assert_eq!(ws.brush_scatter, 45.0);
+        assert_eq!(ws.brush_size_jitter, 60.0);
+        assert_eq!(ws.brush_taper_start, 32.0);
+        let resolved = crate::paint_handlers::resolve_brush_params(ws, &json!({}));
+        assert_eq!(resolved.scatter, 0.0);
+        assert_eq!(resolved.size_jitter, 0.0);
+        assert_eq!(resolved.taper_start, 0.0);
+    }
+    session.execute(CommandInvocation::new("painter.brush.set", json!({ "scattering_enabled": true })))?;
+    let ws = session.slot_mut::<PainterState>()?;
+    let resolved = crate::paint_handlers::resolve_brush_params(ws, &json!({}));
+    assert_eq!(resolved.scatter, 45.0);
+    Ok(())
+}
+
+#[test]
 fn tab_close_commands_work_headlessly() -> Result<()> {
     let mut session = boot_painter_session();
     for name in ["A", "B", "C", "D"] {

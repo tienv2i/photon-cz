@@ -968,6 +968,18 @@ pub struct PainterState {
     pub brush_taper_tip_size: f32,
     #[serde(default)]
     pub brush_taper_opacity: bool,
+    #[serde(default = "default_true")]
+    pub brush_taper_enabled: bool,
+    #[serde(default = "default_true")]
+    pub brush_shape_dynamics_enabled: bool,
+    #[serde(default = "default_true")]
+    pub brush_scattering_enabled: bool,
+    #[serde(default = "default_true")]
+    pub brush_color_dynamics_enabled: bool,
+    #[serde(default = "default_true")]
+    pub brush_transfer_enabled: bool,
+    #[serde(default = "default_true")]
+    pub brush_smoothing_enabled: bool,
     pub fg_color: Rgba8,
     pub bg_color: Rgba8,
     pub picker_hue_deg: f32,
@@ -1240,6 +1252,12 @@ impl Default for PainterState {
             brush_taper_end: 0.0,
             brush_taper_tip_size: default_taper_tip_size(),
             brush_taper_opacity: false,
+            brush_taper_enabled: true,
+            brush_shape_dynamics_enabled: true,
+            brush_scattering_enabled: true,
+            brush_color_dynamics_enabled: true,
+            brush_transfer_enabled: true,
+            brush_smoothing_enabled: true,
             fg_color: Rgba8::rgb(24, 24, 28),
             bg_color: Rgba8::rgb(255, 255, 255),
             picker_hue_deg: 240.0,

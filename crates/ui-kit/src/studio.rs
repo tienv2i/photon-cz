@@ -976,6 +976,41 @@ pub struct BrushPresetEntrySpec {
     pub builtin: bool,
 }
 
+/// Active tab inside the Photoshop-style floating Brush Studio panel (`F5`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrushPanelTab {
+    #[default]
+    Settings,
+    Presets,
+}
+
+/// Active left-column section inside the 2-column Photoshop-style Brush Settings tab.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrushSettingsSection {
+    #[default]
+    TipShape,
+    Taper,
+    ShapeDynamics,
+    Scattering,
+    ColorDynamics,
+    Transfer,
+    Smoothing,
+}
+
+impl BrushSettingsSection {
+    pub const ALL: [Self; 7] = [
+        Self::TipShape,
+        Self::Taper,
+        Self::ShapeDynamics,
+        Self::Scattering,
+        Self::ColorDynamics,
+        Self::Transfer,
+        Self::Smoothing,
+    ];
+}
+
 /// Active brush tip & dynamics state + localized labels for the Brushes panel and right-click Picker (`L4`, zero GUI).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BrushDynamicsUiSpec {
@@ -1012,6 +1047,40 @@ pub struct BrushDynamicsUiSpec {
     /// Whether both tapered ends also fade opacity.
     #[serde(default)]
     pub taper_opacity: bool,
+    #[serde(default)]
+    pub smoothing: f32,
+    #[serde(default)]
+    pub taper_enabled: bool,
+    #[serde(default)]
+    pub shape_dynamics_enabled: bool,
+    #[serde(default)]
+    pub scattering_enabled: bool,
+    #[serde(default)]
+    pub color_dynamics_enabled: bool,
+    #[serde(default)]
+    pub transfer_enabled: bool,
+    #[serde(default)]
+    pub smoothing_enabled: bool,
+    #[serde(default)]
+    pub sec_tip_label: String,
+    #[serde(default)]
+    pub sec_taper_label: String,
+    #[serde(default)]
+    pub sec_shape_label: String,
+    #[serde(default)]
+    pub sec_scatter_label: String,
+    #[serde(default)]
+    pub sec_color_label: String,
+    #[serde(default)]
+    pub sec_transfer_label: String,
+    #[serde(default)]
+    pub sec_smoothing_label: String,
+    #[serde(default)]
+    pub tab_settings_label: String,
+    #[serde(default)]
+    pub tab_presets_label: String,
+    #[serde(default)]
+    pub smoothing_label: String,
     pub size_label: String,
     pub hardness_label: String,
     #[serde(default)]
