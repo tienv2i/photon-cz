@@ -233,28 +233,41 @@ where
         shell: &mut Shell<'_, StudioEvent>,
         _viewport: &Rectangle,
     ) {
-        let iced::Event::Mouse(mouse_ev) = event else {
-            return;
-        };
         let bounds = layout.bounds();
         let state = tree.state.downcast_mut::<DragState>();
 
-        match mouse_ev {
-            mouse::Event::ButtonPressed(mouse::Button::Left) => {
+        match event {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(local) = cursor.position_in(bounds) {
                     state.dragging = true;
                     shell.publish(self.emit_at(local, bounds.size()));
                     shell.capture_event();
                 }
             }
-            mouse::Event::CursorMoved { .. } if state.dragging => {
+            iced::Event::Touch(iced::touch::Event::FingerPressed { position, .. }) => {
+                if bounds.contains(*position) {
+                    state.dragging = true;
+                    let local = Point::new(position.x - bounds.x, position.y - bounds.y);
+                    shell.publish(self.emit_at(local, bounds.size()));
+                    shell.capture_event();
+                }
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) if state.dragging => {
                 if let Some(abs) = cursor.position() {
                     let local = Point::new(abs.x - bounds.x, abs.y - bounds.y);
                     shell.publish(self.emit_at(local, bounds.size()));
                     shell.capture_event();
                 }
             }
-            mouse::Event::ButtonReleased(mouse::Button::Left) if state.dragging => {
+            iced::Event::Touch(iced::touch::Event::FingerMoved { position, .. }) if state.dragging => {
+                let local = Point::new(position.x - bounds.x, position.y - bounds.y);
+                shell.publish(self.emit_at(local, bounds.size()));
+                shell.capture_event();
+            }
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | iced::Event::Touch(iced::touch::Event::FingerLifted { .. } | iced::touch::Event::FingerLost { .. })
+                if state.dragging =>
+            {
                 state.dragging = false;
                 shell.capture_event();
             }

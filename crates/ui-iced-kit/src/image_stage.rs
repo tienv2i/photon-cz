@@ -645,9 +645,6 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
-        let iced::Event::Mouse(mouse_ev) = event else {
-            return;
-        };
         let bounds = layout.bounds();
         let state = tree.state.downcast_mut::<InteractiveState>();
         let stage_size = bounds.size();
@@ -656,9 +653,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
             self.handle_touch_event(touch_ev, bounds, state, shell);
             return;
         }
+        let iced::Event::Mouse(mouse_ev) = event else {
+            return;
+        };
         // iced/winit may synthesize mouse events from a primary touch. Keep mouse handling
         // byte-for-byte identical while a touch gesture owns the stage.
-        if state.touch.is_active() && matches!(event, iced::Event::Mouse(_)) {
+        if state.touch.is_active() {
             return;
         }
 

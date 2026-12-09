@@ -255,16 +255,20 @@ impl<'a, Message: 'a> CompactScrubber<'a, Message> {
                     let (chg, rel) = self.commit_editing(state);
                     return (false, chg, rel);
                 }
+                Event::Touch(iced::touch::Event::FingerPressed { position, .. }) => {
+                    if bounds.contains(*position) {
+                        state.select_all = false;
+                        return (true, None, false);
+                    }
+                    let (chg, rel) = self.commit_editing(state);
+                    return (false, chg, rel);
+                }
                 _ => return (false, None, false),
             }
         }
 
-        let Event::Mouse(mev) = event else {
-            return (false, None, false);
-        };
-
-        match mev {
-            mouse::Event::ButtonPressed(mouse::Button::Left) => {
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(pos) = cursor.position_in(bounds) {
                     state.dragging = true;
                     state.moved_during_drag = false;
@@ -274,7 +278,20 @@ impl<'a, Message: 'a> CompactScrubber<'a, Message> {
                     return (true, None, false);
                 }
             }
-            mouse::Event::CursorMoved { position } if state.dragging => {
+            Event::Touch(iced::touch::Event::FingerPressed { position, .. }) => {
+                if bounds.contains(*position) {
+                    state.dragging = true;
+                    state.moved_during_drag = false;
+                    state.last_emitted_val = None;
+                    state.drag_start_x = position.x;
+                    state.drag_start_val = self.value;
+                    return (true, None, false);
+                }
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position })
+            | Event::Touch(iced::touch::Event::FingerMoved { position, .. })
+                if state.dragging =>
+            {
                 let dx = position.x - state.drag_start_x;
                 if !state.moved_during_drag && dx.abs() < DRAG_THRESHOLD_PX {
                     return (true, None, false);
@@ -290,7 +307,10 @@ impl<'a, Message: 'a> CompactScrubber<'a, Message> {
                 }
                 return (true, None, false);
             }
-            mouse::Event::ButtonReleased(mouse::Button::Left) if state.dragging => {
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | Event::Touch(iced::touch::Event::FingerLifted { .. } | iced::touch::Event::FingerLost { .. })
+                if state.dragging =>
+            {
                 state.dragging = false;
                 let moved = state.moved_during_drag;
                 state.moved_during_drag = false;
@@ -300,7 +320,7 @@ impl<'a, Message: 'a> CompactScrubber<'a, Message> {
                 }
                 return (true, None, released);
             }
-            mouse::Event::WheelScrolled { delta } if cursor.is_over(bounds) => {
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
                 let dy = match *delta {
                     mouse::ScrollDelta::Lines { y, .. } => y,
                     mouse::ScrollDelta::Pixels { y, .. } => y / 24.0,
@@ -666,5 +686,24 @@ mod tests {
         assert_eq!(chg, Some(64.0));
         assert!(rel);
         assert!(!st2.editing);
+    }
+
+    #[test]
+    fn touch_drag_updates_scrubber_and_releases_cleanly() {
+        let tokens = ThemeTokens::from_mode(UiThemeMode::Dark);
+        let scrubber = CompactScrubber::new(tokens, "Opacity", "50%", 50.0, 0.0, 100.0, 1.0, 100.0, true, Some);
+        let mut state = ScrubberState::default();
+        let bounds = Rectangle::new(Point::new(10.0, 10.0), Size::new(100.0, 24.0));
+        let finger = iced::touch::Finger(1);
+        let press = Event::Touch(iced::touch::Event::FingerPressed { id: finger, position: Point::new(40.0, 20.0) });
+        let moved = Event::Touch(iced::touch::Event::FingerMoved { id: finger, position: Point::new(90.0, 20.0) });
+        let lifted = Event::Touch(iced::touch::Event::FingerLifted { id: finger, position: Point::new(90.0, 20.0) });
+
+        let (cap, _, _) = scrubber.process_event(&mut state, &press, bounds, mouse::Cursor::Unavailable);
+        assert!(cap && state.dragging);
+        let (cap, chg, rel) = scrubber.process_event(&mut state, &moved, bounds, mouse::Cursor::Unavailable);
+        assert!(cap && chg.is_some_and(|v| v > 50.0) && !rel);
+        let (cap, _, rel) = scrubber.process_event(&mut state, &lifted, bounds, mouse::Cursor::Unavailable);
+        assert!(cap && rel && !state.dragging);
     }
 }
