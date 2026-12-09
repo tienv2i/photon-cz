@@ -89,6 +89,19 @@ pub fn flatten_slice(size: crate::geom::PixelSize, layers: &[LayerNode]) -> Vec<
     canvas
 }
 
+/// Flattens `layers` over ONLY `region` into a tight `region.width() x region.height()` straight-RGBA8 buffer.
+pub fn flatten_slice_region(size: crate::geom::PixelSize, layers: &[LayerNode], region: PixelRect) -> Vec<u8> {
+    let w = region.width() as usize;
+    let h = region.height() as usize;
+    let mut out = vec![0u8; w.saturating_mul(h).saturating_mul(4)];
+    if w == 0 || h == 0 {
+        return out;
+    }
+    let ctx = RegionCtx::isolated_region(size.width, size.height, region);
+    composite_stack_region(layers, ctx, &mut out);
+    out
+}
+
 /// Flattens `doc` layers bottom-to-top into straight-alpha `width x height` RGBA8 bytes.
 pub fn flatten_document(doc: &PainterDocument) -> Vec<u8> {
     flatten_slice(doc.size, &doc.layers)

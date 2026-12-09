@@ -1,19 +1,21 @@
 //! Selection mask, clipboard (Copy/Cut/Paste), interactive layer Move, and canvas Crop handlers (`L2`, zero GUI).
 
-use std::sync::Arc;
-
 use photon_cz_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
-use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
+use crate::doc::PainterDocumentSlot;
 use crate::geom::PixelRect;
 use crate::selection::{SelectOp, SelectionMask};
 use crate::selection_wand::combine_selection;
 use crate::sidebar_ops::{DEFAULT_SNAP_THRESHOLD_PX, snap_coord_to_guides};
-use crate::surface::TiledSurface;
-use crate::tools::{ClipboardBuffer, PainterState};
+use crate::tools::PainterState;
 
+mod clipboard;
 mod move_layer;
+pub use clipboard::{
+    handle_clipboard_set, handle_edit_copy, handle_edit_copy_merged, handle_edit_cut, handle_edit_paste,
+    handle_edit_paste_in_place,
+};
 pub(crate) use move_layer::{any_descendant_locked, translate_layer_from_base};
 pub use move_layer::{
     handle_layer_move, handle_layer_move_begin, handle_layer_move_cancel, handle_layer_move_end,
@@ -176,80 +178,6 @@ pub fn handle_select_delete(session: &mut Session, _args: &Value) -> Result<Valu
     ws.last_dirty_revision = revision;
     ws.last_dirty_rect = (!dirty.is_empty()).then_some(dirty);
     Ok(json!({ "cleared": !dirty.is_empty() }))
-}
-
-fn copy_active_region(session: &Session) -> Result<(u64, u64, PixelRect, ClipboardBuffer)> {
-    let slot = session.slot::<PainterDocumentSlot>()?;
-    let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let layer_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
-    let layer = doc.layer(layer_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
-    let LayerKind::Raster(surf) = &layer.kind else {
-        return Err(EngineError::Failed(format!("layer `{}` is not a raster layer", layer.name)));
-    };
-    let domain = doc
-        .selection
-        .as_ref()
-        .and_then(SelectionMask::bounds)
-        .unwrap_or_else(|| PixelRect::from_size(doc.size))
-        .intersect(&PixelRect::from_size(doc.size));
-    let rgba = surf.copy_rect_rgba8(domain, doc.selection.as_ref());
-    let clip = ClipboardBuffer {
-        width: domain.width(),
-        height: domain.height(),
-        offset_x: domain.x0,
-        offset_y: domain.y0,
-        rgba: Arc::new(rgba),
-    };
-    Ok((doc.id, layer_id, domain, clip))
-}
-
-pub fn handle_edit_copy(session: &mut Session, _args: &Value) -> Result<Value> {
-    let (_, _, domain, clip) = copy_active_region(session)?;
-    let (w, h) = (clip.width, clip.height);
-    session.slot_mut::<PainterState>()?.clipboard = Some(clip);
-    Ok(json!({ "width": w, "height": h, "x": domain.x0, "y": domain.y0 }))
-}
-
-pub fn handle_edit_cut(session: &mut Session, _args: &Value) -> Result<Value> {
-    let (doc_id, layer_id, domain, clip) = copy_active_region(session)?;
-    let (w, h) = (clip.width, clip.height);
-    session.slot_mut::<PainterState>()?.clipboard = Some(clip);
-
-    let (dirty, revision) = {
-        let slot = session.slot_mut::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-        let sel = doc.selection.clone();
-        let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
-        let d = surf.clear_masked(domain, sel.as_ref());
-        if !d.is_empty() {
-            doc.touch();
-        }
-        (d, doc.revision)
-    };
-    let ws = session.slot_mut::<PainterState>()?;
-    ws.last_dirty_doc_id = doc_id;
-    ws.last_dirty_revision = revision;
-    ws.last_dirty_rect = (!dirty.is_empty()).then_some(dirty);
-    Ok(json!({ "width": w, "height": h, "cleared": !dirty.is_empty() }))
-}
-
-pub fn handle_edit_paste(session: &mut Session, _args: &Value) -> Result<Value> {
-    let clip = session
-        .slot::<PainterState>()?
-        .clipboard
-        .clone()
-        .ok_or_else(|| EngineError::Failed("clipboard is empty".to_string()))?;
-    if clip.width == 0 || clip.height == 0 {
-        return Err(EngineError::Failed("clipboard image is empty".to_string()));
-    }
-    let slot = session.slot_mut::<PainterDocumentSlot>()?;
-    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let id = doc.alloc_layer_id();
-    let surf = TiledSurface::from_rgba8_offset(clip.offset_x, clip.offset_y, clip.width, clip.height, &clip.rgba);
-    doc.layers.push(LayerNode::new(id, format!("Pasted Layer {id}"), LayerKind::Raster(surf)));
-    doc.active_layer_id = Some(id);
-    doc.touch();
-    Ok(json!({ "layer_id": id, "width": clip.width, "height": clip.height, "layer_count": doc.layers.len() }))
 }
 
 pub fn handle_doc_crop(session: &mut Session, args: &Value) -> Result<Value> {

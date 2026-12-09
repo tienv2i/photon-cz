@@ -27,6 +27,31 @@ pub enum ReorderAction {
     MoveTo { parent_id: Option<u64>, index: Option<usize> },
 }
 
+/// Inserts `layer` directly above `doc.active_layer_id` in the same container (Photoshop semantics).
+///
+/// If the active layer is part of a clipping mask chain, `layer` inherits `clipping_mask = true`
+/// so pasting/adding above a clipped layer never breaks the clipping stack.
+pub(crate) fn insert_layer_above_active(doc: &mut PainterDocument, mut layer: LayerNode) -> u64 {
+    let new_id = layer.id;
+    if let Some(active_id) = doc.active_layer_id
+        && let Some((parent_id, idx)) = find_parent_and_index(&doc.layers, active_id)
+    {
+        if doc.layer(active_id).is_some_and(|l| l.clip_to_below) {
+            layer.clip_to_below = true;
+        }
+        if let Some(container) = children_vec_mut(&mut doc.layers, parent_id) {
+            container.insert(idx + 1, layer);
+            doc.active_layer_id = Some(new_id);
+            doc.edit_target = LayerEditTarget::Content;
+            return new_id;
+        }
+    }
+    doc.layers.push(layer);
+    doc.active_layer_id = Some(new_id);
+    doc.edit_target = LayerEditTarget::Content;
+    new_id
+}
+
 /// Duplicates `target_id` (deep-cloning any group subtree with fresh IDs) directly above the original.
 pub fn duplicate_layer(doc: &mut PainterDocument, target_id: u64) -> Result<u64, String> {
     let (parent_id, idx) =

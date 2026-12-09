@@ -122,10 +122,10 @@ fn selection_clipboard_move_and_crop_work_headlessly() -> Result<()> {
     assert_eq!(inside.data.get("color"), Some(&json!([12, 120, 220, 255])));
     assert_eq!(outside.data.get("color"), Some(&json!([255, 255, 255, 255])));
 
-    // Copy & Paste creates layer 2, Move shifts layer 2 pixels right by 30 px.
+    // Copy & Paste in Place creates layer 2 at original (20, 20), Move shifts layer 2 pixels right by 30 px.
     session.execute(CommandInvocation::new("painter.edit.copy", json!({})))?;
     session.execute(CommandInvocation::new("painter.select.deselect", json!({})))?;
-    session.execute(CommandInvocation::new("painter.edit.paste", json!({})))?;
+    session.execute(CommandInvocation::new("painter.edit.pasteInPlace", json!({})))?;
     session.execute(CommandInvocation::new("painter.layer.move", json!({ "dx": 30, "dy": 0 })))?;
     let moved = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 55.0, "y": 30.0 })))?;
     assert_eq!(moved.data.get("color"), Some(&json!([12, 120, 220, 255])));
@@ -180,6 +180,106 @@ fn new_document_modal_and_clipboard_work_headlessly() -> Result<()> {
         .active_doc()
         .ok_or_else(|| EngineError::Failed("missing clip doc".into()))?;
     assert_eq!((clip_doc.size.width, clip_doc.size.height), (64, 32));
+    Ok(())
+}
+
+#[test]
+fn photoshop_clipboard_paste_non_destructive_and_new_doc_preset() -> Result<()> {
+    let mut session = boot_painter_session();
+    session
+        .execute(CommandInvocation::new("painter.doc.new", json!({ "width": 20, "height": 20, "title": "PastePS" })))?;
+    // Add a top layer so we have [L1 (idx 0), L2 (idx 1)], then select L1 (bottom) as active.
+    session.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "Top" })))?;
+    let base_id = session
+        .slot::<PainterDocumentSlot>()?
+        .active_doc()
+        .and_then(|d| d.layers.first().map(|l| l.id))
+        .ok_or_else(|| EngineError::Failed("missing base layer".into()))?;
+    session.execute(CommandInvocation::new("painter.layer.select", json!({ "id": base_id })))?;
+
+    // Inject a 30x10 red system clipboard image (wider than the 20x20 canvas -> must NOT clip out-of-bounds pixels).
+    let mut red_rgba = vec![0u8; 30 * 10 * 4];
+    for px in red_rgba.as_chunks_mut::<4>().0 {
+        px.copy_from_slice(&[200, 40, 20, 255]);
+    }
+    // Put a unique green marker pixel at local (0, 0) which lands at world x = -5 (out of canvas bounds!).
+    red_rgba[0..4].copy_from_slice(&[10, 240, 30, 255]);
+    session.execute(CommandInvocation::new(
+        "painter.clipboard.set",
+        json!({ "width": 30, "height": 10, "rgba": red_rgba, "from_system": true }),
+    ))?;
+
+    // Paste: must create a NEW raster layer (never flatten), inserted directly ABOVE base_id (index 1, below "Top"),
+    // centered on canvas at (-5, 5), keeping the out-of-bounds green pixel at (-5, 5) intact!
+    let res = session.execute(CommandInvocation::new("painter.edit.paste", json!({})))?;
+    assert_eq!(res.data.get("x"), Some(&json!(-5)));
+    assert_eq!(res.data.get("y"), Some(&json!(5)));
+    {
+        let docs = session.slot::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+        assert_eq!(doc.layers.len(), 3);
+        let pasted_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("missing active".into()))?;
+        assert_eq!(doc.layers[1].id, pasted_id, "pasted layer must insert directly above active layer");
+        assert_eq!(doc.layers[2].name, "Top");
+        let crate::doc::LayerKind::Raster(surf) = &doc.layers[1].kind else {
+            return Err(EngineError::Failed("expected raster layer".into()));
+        };
+        assert_eq!(surf.read_pixel(-5, 5), [10, 240, 30, 255], "out-of-bounds pixel must be preserved");
+    }
+
+    // Move pasted layer right by +6 px -> green marker moves from (-5, 5) to (1, 5) inside canvas!
+    session.execute(CommandInvocation::new("painter.layer.move", json!({ "dx": 6, "dy": 0 })))?;
+    let sampled = session.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 1.0, "y": 5.0 })))?;
+    assert_eq!(sampled.data.get("color"), Some(&json!([10, 240, 30, 255])));
+
+    // Selection-centered Paste: select [10, 20) x [0, 10) and paste 4x4 -> lands at (13, 3) and clears selection.
+    let blue_4x4 = [0u8, 80, 255, 255].repeat(16);
+    session.execute(CommandInvocation::new(
+        "painter.clipboard.set",
+        json!({ "width": 4, "height": 4, "rgba": blue_4x4, "from_system": true }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.select.rect",
+        json!({ "x0": 10.0, "y0": 0.0, "x1": 20.0, "y1": 10.0 }),
+    ))?;
+    let sel_paste = session.execute(CommandInvocation::new("painter.edit.paste", json!({})))?;
+    assert_eq!(sel_paste.data.get("x"), Some(&json!(13)));
+    assert_eq!(sel_paste.data.get("y"), Some(&json!(3)));
+    assert!(
+        session.slot::<PainterDocumentSlot>()?.active_doc().is_some_and(|d| d.selection.is_none()),
+        "selection should be cleared after selection-centered paste"
+    );
+
+    // Copy Merged composites all visible layers inside selection.
+    session.execute(CommandInvocation::new(
+        "painter.select.rect",
+        json!({ "x0": 13.0, "y0": 3.0, "x1": 17.0, "y1": 7.0 }),
+    ))?;
+    let merged = session.execute(CommandInvocation::new("painter.edit.copyMerged", json!({})))?;
+    assert_eq!(merged.data.get("width"), Some(&json!(4)));
+    assert_eq!(merged.data.get("height"), Some(&json!(4)));
+    let clip = session
+        .slot::<PainterState>()?
+        .clipboard
+        .clone()
+        .ok_or_else(|| EngineError::Failed("missing merged clip".into()))?;
+    assert_eq!(&clip.rgba[0..4], &[0, 80, 255, 255]);
+
+    // New Document modal: selecting preset "clipboard" applies 4x4 px @ 72 PPI, and newFromClipboard closes modal.
+    session.execute(CommandInvocation::new("painter.newDocDialog.open", json!({})))?;
+    session.execute(CommandInvocation::new("painter.newDocDialog.selectPreset", json!({ "id": "clipboard" })))?;
+    {
+        let modal = session
+            .slot::<PainterDocumentSlot>()?
+            .new_doc_modal
+            .as_ref()
+            .ok_or_else(|| EngineError::Failed("missing modal".into()))?;
+        assert_eq!((modal.draft.width_px, modal.draft.height_px, modal.draft.ppi), (4, 4, 72));
+    }
+    session.execute(CommandInvocation::new("painter.doc.newFromClipboard", json!({})))?;
+    let docs = session.slot::<PainterDocumentSlot>()?;
+    assert!(docs.new_doc_modal.is_none(), "newFromClipboard must close open New Document modal");
+    assert_eq!(docs.active_doc().map(|d| (d.size.width, d.size.height)), Some((4, 4)));
     Ok(())
 }
 

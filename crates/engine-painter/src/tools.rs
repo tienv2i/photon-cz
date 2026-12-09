@@ -454,6 +454,34 @@ pub struct ClipboardBuffer {
     pub offset_x: i32,
     pub offset_y: i32,
     pub rgba: Arc<Vec<u8>>,
+    /// Deterministic FNV-1a 64-bit hash of `(width, height, rgba)` used to detect internal roundtrips.
+    pub content_hash: u64,
+    /// `true` when imported from the OS system clipboard rather than copied inside `photon-cz`.
+    pub from_system: bool,
+}
+
+impl ClipboardBuffer {
+    /// Constructs a new straight-RGBA8 clipboard buffer and computes its content hash.
+    #[must_use]
+    pub fn new(width: u32, height: u32, offset_x: i32, offset_y: i32, rgba: Vec<u8>, from_system: bool) -> Self {
+        let content_hash = hash_rgba8_payload(width, height, &rgba);
+        Self { width, height, offset_x, offset_y, rgba: Arc::new(rgba), content_hash, from_system }
+    }
+}
+
+/// Computes a fast deterministic 64-bit FNV-1a hash of `(width, height, rgba)` for clipboard identity checks.
+#[must_use]
+pub fn hash_rgba8_payload(width: u32, height: u32, rgba: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in width.to_le_bytes().into_iter().chain(height.to_le_bytes()) {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    for &byte in rgba {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
 }
 
 /// Auto-Select target mode for the Move tool (`Layer` vs `Group`).

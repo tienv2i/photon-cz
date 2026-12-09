@@ -68,12 +68,26 @@ pub fn handle_new_dialog_select_preset(session: &mut Session, args: &Value) -> R
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("painter.newDocDialog.selectPreset", "missing preset `id`"))?;
     let create_now = args.get("confirm").and_then(Value::as_bool).unwrap_or(false);
+    let clipboard_dims = session
+        .slot::<PainterState>()?
+        .clipboard
+        .as_ref()
+        .filter(|c| c.width > 0 && c.height > 0)
+        .map(|c| (c.width, c.height));
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let mut modal =
         slot.new_doc_modal.take().ok_or_else(|| EngineError::Failed("new document dialog is not open".to_string()))?;
 
     let mut matched = false;
-    if let Some(idx_str) = id.strip_prefix("recent-")
+    if id == "clipboard" {
+        if let Some((cw, ch)) = clipboard_dims {
+            modal.draft.width_px = cw;
+            modal.draft.height_px = ch;
+            modal.draft.ppi = 72;
+            modal.draft.unit = DocUnit::Pixels;
+            matched = true;
+        }
+    } else if let Some(idx_str) = id.strip_prefix("recent-")
         && let Ok(idx) = idx_str.parse::<usize>()
         && let Some(rec) = slot.recent_presets.get(idx)
     {
@@ -257,7 +271,9 @@ pub fn handle_doc_new_from_clipboard(session: &mut Session, _args: &Value) -> Re
         }
     }
     doc.touch();
-    let doc_id = session.slot_mut::<PainterDocumentSlot>()?.push_document(doc);
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    slot.close_new_doc_modal();
+    let doc_id = slot.push_document(doc);
     Ok(json!({ "doc_id": doc_id, "width": clip.width, "height": clip.height }))
 }
 

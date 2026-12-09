@@ -95,9 +95,17 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd(
             "painter.edit.copy",
             "Copy",
-            "Copy selected pixels from active raster layer to clipboard",
+            "Copy selected pixels from active layer to clipboard",
             has_active_doc,
             selection_handlers::handle_edit_copy,
+            false,
+        ),
+        cmd(
+            "painter.edit.copyMerged",
+            "Copy Merged",
+            "Copy merged visible pixels across all layers to clipboard",
+            has_active_doc,
+            selection_handlers::handle_edit_copy_merged,
             false,
         ),
         cmd(
@@ -111,10 +119,38 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd(
             "painter.edit.paste",
             "Paste",
-            "Paste clipboard pixels as a new raster layer",
+            "Paste clipboard pixels as a new raster layer above active layer",
             has_active_doc,
             selection_handlers::handle_edit_paste,
             true,
+        ),
+        cmd(
+            "painter.edit.pasteInPlace",
+            "Paste in Place",
+            "Paste clipboard pixels at their original pixel coordinates as a new layer",
+            has_active_doc,
+            selection_handlers::handle_edit_paste_in_place,
+            true,
+        ),
+        cmd_schema(
+            "painter.clipboard.set",
+            "Set Clipboard Pixels",
+            "Populate the raster clipboard buffer with straight RGBA8 pixels",
+            json!({
+                "type": "object",
+                "required": ["width", "height", "rgba"],
+                "properties": {
+                    "width": { "type": "integer", "minimum": 1 },
+                    "height": { "type": "integer", "minimum": 1 },
+                    "rgba": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 } },
+                    "offset_x": { "type": "integer", "default": 0 },
+                    "offset_y": { "type": "integer", "default": 0 },
+                    "from_system": { "type": "boolean", "default": true }
+                }
+            }),
+            |_| Ok(()),
+            selection_handlers::handle_clipboard_set,
+            false,
         ),
         cmd_schema(
             "painter.select.magic_wand",
