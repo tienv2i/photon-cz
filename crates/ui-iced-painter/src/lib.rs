@@ -323,8 +323,8 @@ impl PainterApp {
             self.exec(
                 "picker.screen_color",
                 CommandInvocation::new(
-                    "painter.colorPicker.setRgba",
-                    serde_json::json!({ "dialog_id": dialog_id, "color": [r, g, b, a] }),
+                    "painter.colorPicker.set",
+                    serde_json::json!({ "dialog_id": dialog_id, "rgba": [r, g, b, a] }),
                 ),
             );
         } else {
@@ -1317,6 +1317,22 @@ mod tests {
         let _ =
             app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Escape), keyboard::Modifiers::empty());
         assert!(app.snapshot.color_picker.is_none(), "Escape still closes the picker");
+        Ok(())
+    }
+
+    #[test]
+    fn screen_color_picked_updates_open_color_picker_dialog_and_hex() -> photon_cz_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
+        app.exec("test.open", CommandInvocation::new("painter.colorPicker.open", json!({ "target": "fg" })));
+        let _ = app.update(crate::components::workspace::PainterMsg::ScreenColorPicked(Some([0x12, 0xB4, 0x5A, 255])));
+        let picker = app
+            .snapshot
+            .color_picker
+            .as_ref()
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected open color_picker".into()))?;
+        assert_eq!(picker.color, photon_cz_engine::Rgba8::rgba(0x12, 0xB4, 0x5A, 255));
+        assert!(picker.hex.eq_ignore_ascii_case("12B45A") || picker.hex.eq_ignore_ascii_case("#12B45A"));
         Ok(())
     }
 

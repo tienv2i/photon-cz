@@ -280,18 +280,16 @@ fn pick_color_via_xdg_portal() -> Option<[u8; 4]> {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
     );
     let mut monitor = Command::new("gdbus")
-        .args([
-            "monitor",
-            "--session",
-            "--dest",
-            "org.freedesktop.portal.Desktop",
-            "--object-path",
-            "/org/freedesktop/portal/desktop/request",
-        ])
+        .args(["monitor", "--session", "--dest", "org.freedesktop.portal.Desktop"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    let stdout = monitor.stdout.take()?;
+    let mut reader = BufReader::new(stdout);
+    // Wait briefly until gdbus monitor prints its header so D-Bus signal matching is active before PickColor.
+    let mut first_line = String::new();
+    let _ = reader.read_line(&mut first_line);
     let call = Command::new("gdbus")
         .args([
             "call",
@@ -312,8 +310,6 @@ fn pick_color_via_xdg_portal() -> Option<[u8; 4]> {
         let _ = monitor.wait();
         return None;
     }
-    let stdout = monitor.stdout.take()?;
-    let reader = BufReader::new(stdout);
     let mut result = None;
     for line in reader.lines().map_while(Result::ok) {
         if line.contains(&token) && line.contains("Response") {
