@@ -1610,8 +1610,10 @@ mod tests {
         app.exec("t.new", CommandInvocation::new("painter.doc.new", json!({ "width": 200, "height": 100 })));
         app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
 
-        // 0. Default is PhotoCraft mode (`krita_canvas_mode == false`):
+        // 0. Default is Krita mode (`krita_canvas_mode == true`); disable it to verify PhotoCraft mode:
         //    M -> Marquee, Alt+Shift+. -> Rotate Right 15°, Shift+Left-drag does NOT resize brush.
+        assert!(app.snapshot.krita_canvas_mode);
+        app.exec("t.photocraft", CommandInvocation::new("settings.apply", json!({ "krita_canvas_mode": false })));
         assert!(!app.snapshot.krita_canvas_mode);
         let m_photocraft = crate::shortcuts::shortcut_command_with_mode(
             &keyboard::Key::Character("m".into()),
@@ -2010,7 +2012,11 @@ mod tests {
         });
         assert_eq!(sel_bounds2, Some(photon_cz_engine::PixelRect::new(18, 18, 34, 34)));
 
-        // 3. Ctrl/Cmd + Drag from Brush tool temporarily floats & moves selected pixels.
+        // 3. Ctrl/Cmd + Drag from Brush tool temporarily floats & moves selected pixels (PhotoCraft mode).
+        app.exec(
+            "test.pc",
+            CommandInvocation::new("settings.apply", serde_json::json!({ "krita_canvas_mode": false })),
+        );
         app.exec("test.brush", CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "brush" })));
         app.modifiers = keyboard::Modifiers::CTRL;
         let _ = app.handle_stage_pointer(StagePointerEvent {
@@ -3095,6 +3101,8 @@ mod tests {
         app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
         app.exec("b.init", CommandInvocation::new("painter.brush.set", json!({ "size": 30.0, "hardness": 50.0 })));
 
+        assert!(app.snapshot.krita_canvas_mode);
+        app.exec("t.photocraft", CommandInvocation::new("settings.apply", json!({ "krita_canvas_mode": false })));
         assert!(!app.snapshot.krita_canvas_mode);
         app.modifiers = keyboard::Modifiers::ALT;
         let _ = app.handle_stage_pointer(StagePointerEvent {

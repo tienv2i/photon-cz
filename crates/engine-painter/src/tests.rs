@@ -955,3 +955,42 @@ fn pen_tool_bezier_drag_handle_and_undo() -> Result<()> {
     assert!(compat.data.get("layer_id").and_then(serde_json::Value::as_u64).is_some());
     Ok(())
 }
+
+#[test]
+fn brush_set_updates_active_stroke_size_live_mid_stroke() -> Result<()> {
+    let mut s = boot_painter_session();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 })))?;
+    s.execute(CommandInvocation::new("painter.colors.set", json!({ "color": [20, 200, 40, 255] })))?;
+    s.execute(CommandInvocation::new(
+        "painter.brush.set",
+        json!({ "size": 4.0, "hardness": 100.0, "opacity": 100.0, "flow": 100.0 }),
+    ))?;
+
+    // Begin stroke at (20, 64) with small 4 px brush
+    s.execute(CommandInvocation::new("painter.stroke.begin", json!({ "x": 20.0, "y": 64.0 })))?;
+    s.execute(CommandInvocation::new("painter.stroke.move", json!({ "x": 40.0, "y": 64.0 })))?;
+
+    // Resize brush mid-stroke to 32 px (e.g. pressing `]` while painting)
+    s.execute(CommandInvocation::new("painter.brush.set", json!({ "size": 32.0 })))?;
+    assert_eq!(s.slot::<PainterState>()?.active_stroke.as_ref().map(|st| st.params.size), Some(32.0));
+
+    // Continue stroke to (90, 64) and commit
+    s.execute(CommandInvocation::new("painter.stroke.move", json!({ "x": 90.0, "y": 64.0 })))?;
+    s.execute(CommandInvocation::new("painter.stroke.end", json!({})))?;
+
+    let doc = s.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+    let crate::LayerKind::Raster(ref surf) =
+        doc.active_layer().ok_or_else(|| EngineError::Failed("missing active layer".into()))?.kind
+    else {
+        return Err(EngineError::Failed("expected Raster layer".into()));
+    };
+    // 10 px above the early narrow segment (x=25, y=54) must remain untouched white canvas
+    assert_eq!(surf.read_pixel(25, 54), [255, 255, 255, 255], "early narrow segment should stay 4 px wide");
+    // 10 px above the widened segment (x=85, y=54) must be painted by the 32 px mid-stroke resize
+    assert_eq!(
+        surf.read_pixel(85, 54),
+        [20, 200, 40, 255],
+        "later segment should reflect live 32 px mid-stroke resize"
+    );
+    Ok(())
+}

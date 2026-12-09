@@ -483,7 +483,7 @@ impl Default for UiState {
             auto_hide_toolbar: false,
             show_viewer_controls: true,
             show_status_bar: false,
-            krita_canvas_mode: false,
+            krita_canvas_mode: true,
             revision: 1,
             next_id: 2,
         };

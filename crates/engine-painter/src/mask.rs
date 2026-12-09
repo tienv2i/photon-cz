@@ -470,6 +470,10 @@ pub struct ActiveLayerMaskStroke {
 }
 
 impl ActiveLayerMaskStroke {
+    pub fn update_live_size_hardness(&mut self, size: f32, hardness: f32) {
+        self.stroke.update_live_size_hardness(size, hardness);
+    }
+
     pub fn new(
         doc_id: u64,
         layer_id: u64,

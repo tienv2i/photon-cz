@@ -590,6 +590,17 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
     if brush_param_keys.iter().any(|k| args.get(*k).is_some()) {
         ws.active_brush_preset_id = None;
     }
+    let live_size = ws.brush_size;
+    let live_hardness = ws.brush_hardness;
+    if let Some(stroke) = ws.active_stroke.as_mut() {
+        stroke.update_live_size_hardness(live_size, live_hardness);
+    }
+    if let Some(mask_stroke) = ws.active_mask_stroke.as_mut() {
+        mask_stroke.update_live_size_hardness(live_size, live_hardness);
+    }
+    if let Some(layer_mask_stroke) = ws.active_layer_mask_stroke.as_mut() {
+        layer_mask_stroke.update_live_size_hardness(live_size, live_hardness);
+    }
     Ok(json!({
         "size": ws.brush_size,
         "hardness": ws.brush_hardness,

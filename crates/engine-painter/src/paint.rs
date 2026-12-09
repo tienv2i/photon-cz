@@ -603,6 +603,13 @@ impl ActiveStrokeSession {
         }
     }
 
+    /// Updates brush size and hardness mid-stroke, recalculating dab spacing immediately.
+    pub fn update_live_size_hardness(&mut self, size: f32, hardness: f32) {
+        self.params.size = size.clamp(1.0, 1000.0);
+        self.params.hardness = hardness.clamp(0.0, 100.0);
+        self.walker.step_px = (f64::from(self.params.size) * f64::from(self.params.spacing)).max(0.5);
+    }
+
     /// Configures symmetry mode and center axis for this stroke session.
     pub fn with_symmetry(mut self, mode: SymmetryMode, center: [f64; 2]) -> Self {
         self.symmetry_mode = mode.normalized();

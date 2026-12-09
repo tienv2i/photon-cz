@@ -310,7 +310,7 @@ impl Default for PainterSnapshot {
             inline_text_body: None,
             show_rulers: false,
             show_guides: true,
-            krita_canvas_mode: false,
+            krita_canvas_mode: true,
             has_floating_selection: false,
             move_auto_select: true,
             move_show_transform_box_uv: None,

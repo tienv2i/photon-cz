@@ -505,29 +505,8 @@ impl PainterApp {
                 );
                 return Task::none();
             }
-            if let Some(mut br) = self.resizing_brush {
-                let dx = ev.stage_pos.x - br.start_x;
-                let dy = ev.stage_pos.y - br.start_y;
-                let zoom = self
-                    .snapshot
-                    .active_doc
-                    .as_ref()
-                    .and_then(|d| d.zoom_override)
-                    .unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size))
-                    .max(0.05);
-                let size_scale = 0.5 / zoom.clamp(0.25, 1.0);
-                let next_size = (br.start_size + dx * size_scale).clamp(1.0, 500.0);
-                br.dragging = br.dragging || dx.hypot(dy) >= 1.0;
-                br.current_size = next_size;
-                let params = if br.adjust_hardness {
-                    let next_hardness = (br.start_hardness - dy * 0.5).clamp(0.0, 100.0);
-                    br.current_hardness = next_hardness;
-                    serde_json::json!({ "size": next_size, "hardness": next_hardness })
-                } else {
-                    serde_json::json!({ "size": next_size })
-                };
-                self.resizing_brush = Some(br);
-                self.exec_brush_resize("canvas.brush.resize", CommandInvocation::new("painter.brush.set", params));
+            if let Some(br) = self.resizing_brush {
+                self.step_brush_resize(br, ev.stage_pos, ev.stage_size);
                 return Task::none();
             }
             if self.panning {
@@ -846,6 +825,44 @@ impl PainterApp {
             );
         }
         Task::none()
+    }
+
+    fn step_brush_resize(&mut self, mut br: BrushResizeState, stage_pos: iced::Point, stage_size: iced::Size) {
+        let dx = stage_pos.x - br.start_x;
+        let dy = stage_pos.y - br.start_y;
+        let zoom = self
+            .snapshot
+            .active_doc
+            .as_ref()
+            .and_then(|d| d.zoom_override)
+            .unwrap_or_else(|| self.compute_fit_zoom(stage_size))
+            .max(0.05);
+        // 1:1 screen-radius tracking (Krita style): moving dx screen px shifts diameter by 2*dx/zoom doc px.
+        let (eff_dx, eff_dy) = if br.adjust_hardness {
+            let ax = dx.abs();
+            let ay = dy.abs();
+            if ax > 4.0 && ay < ax * 0.35 {
+                (dx, 0.0)
+            } else if ay > 4.0 && ax < ay * 0.35 {
+                (0.0, dy)
+            } else {
+                (dx, dy)
+            }
+        } else {
+            (dx, 0.0)
+        };
+        let next_size = (br.start_size + (eff_dx * 2.0) / zoom).clamp(1.0, 1000.0);
+        br.dragging = br.dragging || dx.hypot(dy) >= 1.0;
+        br.current_size = next_size;
+        let params = if br.adjust_hardness {
+            let next_hardness = (br.start_hardness - eff_dy * 0.5).clamp(0.0, 100.0);
+            br.current_hardness = next_hardness;
+            serde_json::json!({ "size": next_size, "hardness": next_hardness })
+        } else {
+            serde_json::json!({ "size": next_size })
+        };
+        self.resizing_brush = Some(br);
+        self.exec_brush_resize("canvas.brush.resize", CommandInvocation::new("painter.brush.set", params));
     }
 
     fn begin_brush_resize(&mut self, stage_pos: iced::Point, adjust_hardness: bool) {

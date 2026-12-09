@@ -106,8 +106,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub show_status_bar: bool,
     /// When enabled in Painter, switches canvas navigation gestures & shortcuts to Krita mode
-    /// (default `false`: PhotoCraft/Photoshop canvas controls and shortcuts).
-    #[serde(default)]
+    /// (default `true`; disable for PhotoCraft/Photoshop canvas controls and shortcuts).
+    #[serde(default = "default_true")]
     pub krita_canvas_mode: bool,
 }
 
@@ -122,7 +122,7 @@ impl Default for AppSettings {
             auto_hide_toolbar: false,
             show_viewer_controls: true,
             show_status_bar: false,
-            krita_canvas_mode: false,
+            krita_canvas_mode: true,
         }
     }
 }

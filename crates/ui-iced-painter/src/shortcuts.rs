@@ -240,6 +240,10 @@ impl PainterApp {
             if cmd.id == "painter.menu.saveStub" && self.active_doc_has_no_path() {
                 return self.open_system_file_dialog(SystemDialogKind::SaveFile);
             }
+            if cmd.id == "painter.brush.set" {
+                self.exec_brush_resize("shortcut", cmd);
+                return Task::none();
+            }
             self.exec("shortcut", cmd);
         }
         Task::none()

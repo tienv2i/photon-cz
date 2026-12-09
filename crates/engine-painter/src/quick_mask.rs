@@ -28,6 +28,9 @@ pub fn luma01(c: photon_cz_engine_ui::Rgba8) -> f32 {
 }
 
 impl ActiveMaskStroke {
+    pub fn update_live_size_hardness(&mut self, size: f32, hardness: f32) {
+        self.stroke.update_live_size_hardness(size, hardness);
+    }
     pub fn new(
         doc_id: u64,
         pre: Option<SelectionMask>,
