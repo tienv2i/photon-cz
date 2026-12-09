@@ -473,6 +473,40 @@ pub struct GradientPopoverSpec {
     pub presets: Vec<GradientPresetItemSpec>,
 }
 
+/// Opacity stop projected for the Gradient Editor dialog (`L4`, zero GUI).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GradientEditorAlphaStopSpec {
+    pub pos: f32,
+    pub alpha: f32,
+    pub midpoint: f32,
+}
+
+/// Pure view-model for the Gradient Editor Dialog (`Pattern C`, `L4`, zero GUI).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GradientEditorSpec {
+    pub title: String,
+    pub preset_name: String,
+    pub preset_name_placeholder: String,
+    pub stops: Vec<GradientSwatchStopSpec>,
+    pub alpha_stops: Vec<GradientEditorAlphaStopSpec>,
+    pub preview_stops: Vec<GradientSwatchStopSpec>,
+    pub reverse: bool,
+    pub selected_is_alpha: bool,
+    pub selected_index: usize,
+    pub hex_input: String,
+    pub can_delete_selected: bool,
+    pub color_label: String,
+    pub opacity_label: String,
+    pub location_label: String,
+    pub midpoint_label: String,
+    pub reverse_label: String,
+    pub delete_label: String,
+    pub save_preset_label: String,
+    pub ok_label: String,
+    pub cancel_label: String,
+    pub presets: Vec<GradientPresetItemSpec>,
+}
+
 /// Individual widget rendered inside the horizontal contextual Options Toolbar.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

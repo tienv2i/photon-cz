@@ -154,6 +154,7 @@ pub struct PainterSnapshot {
     pub new_doc_dialog: Option<NewDocumentDialogSpec>,
     pub ui_dialog: Option<DialogViewModel>,
     pub color_picker: Option<ColorPickerSpec>,
+    pub gradient_editor: Option<photon_cz_ui_kit::GradientEditorSpec>,
     pub color_picker_preview: Option<ColorPickerPreviewSpec>,
     pub dialog_pos: Option<[f32; 2]>,
     pub dialog_size: Option<[f32; 2]>,
@@ -298,6 +299,7 @@ impl Default for PainterSnapshot {
             new_doc_dialog: None,
             ui_dialog: None,
             color_picker: None,
+            gradient_editor: None,
             color_picker_preview: None,
             dialog_pos: None,
             dialog_size: None,
@@ -922,6 +924,7 @@ impl PainterSnapshot {
             new_doc_dialog,
             ui_dialog,
             color_picker,
+            gradient_editor: None,
             color_picker_preview: ws.color_picker_preview.as_ref().filter(|p| p.key != 0).map(|p| {
                 ColorPickerPreviewSpec { key: p.key, damage: [p.damage.x0, p.damage.y0, p.damage.x1, p.damage.y1] }
             }),

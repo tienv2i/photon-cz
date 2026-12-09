@@ -10,9 +10,10 @@ use photon_cz_ui_iced_kit::{
     DebugScreenshotOutcome, GRADIENT_POPOVER_WIDTH, ImageStage, InteractiveImageStage, KitEvent, LayerThumbMap,
     NewDocDraftInputs, StageAnchorMarker, StageLayerQuad, StageOverlay, StagePointerEvent, StageTransformQuad,
     StudioEvent, ThemeTokens, TileQuad, brush_popover_content, brush_popover_list_height,
-    color_picker::color_picker_dialog_card, gradient_popover_content, gradient_popover_list_height,
-    inline_text_editor_card, kit::dialog_model_overlay, kit::dialog_model_panel, kit::divider, kit::modal_overlay,
-    new_document_dialog_overlay, studio, tool_flyout_overlay, toolbar_popover_max_height, toolbar_popover_overlay,
+    color_picker::color_picker_dialog_card, gradient_editor_dialog_card, gradient_popover_content,
+    gradient_popover_list_height, inline_text_editor_card, kit::dialog_model_overlay, kit::dialog_model_panel,
+    kit::divider, kit::modal_overlay, new_document_dialog_overlay, studio, tool_flyout_overlay,
+    toolbar_popover_max_height, toolbar_popover_overlay,
 };
 
 use crate::snapshot::{ActiveDocSummary, PainterSnapshot};
@@ -268,6 +269,21 @@ pub fn view<'a>(
             snap.dialog_size,
             window_size,
             PainterMsg::Studio,
+        );
+    }
+
+    if let Some(editor) = snap.gradient_editor.as_ref() {
+        let metrics = photon_cz_ui_kit::DialogMetrics::from_tokens(&tokens.raw);
+        let avail = [window_size.width.max(200.0), window_size.height.max(160.0)];
+        let [_, cap_h] = metrics.max_viewport_size(avail);
+        let max_card_h = snap.dialog_pos.map_or(cap_h, |pos| cap_h.min((avail[1] - pos[1] - 12.0).max(160.0)));
+        return modal_overlay(
+            tokens,
+            base,
+            gradient_editor_dialog_card(tokens, editor, Some(max_card_h)).map(PainterMsg::Studio),
+            snap.dialog_pos,
+            snap.dialog_size,
+            window_size,
         );
     }
 

@@ -660,11 +660,22 @@ impl PainterApp {
             self.active_toolbar_popover = None;
         }
         self.sync_toolbar_popover_state();
+        if let Some(draft) = self.gradient_editor.as_ref()
+            && let Ok(guard) = self.session.lock()
+            && let Ok(ws) = guard.slot::<photon_cz_engine::PainterState>()
+            && let Ok(ui) = guard.slot::<photon_cz_engine::UiState>()
+        {
+            let tr = |k: &str| ui.i18n.tr(ui.locale, k);
+            self.snapshot.gradient_editor = Some(draft.to_spec(ws, &tr));
+        } else {
+            self.snapshot.gradient_editor = None;
+        }
         let next_dialog_id = self
             .snapshot
             .new_doc_dialog
             .as_ref()
             .map(|_| u64::MAX)
+            .or_else(|| self.snapshot.gradient_editor.as_ref().map(|_| u64::MAX - 1))
             .or_else(|| self.snapshot.color_picker.as_ref().map(|picker| picker.dialog_id))
             .or_else(|| self.snapshot.ui_dialog.as_ref().map(|dialog| dialog.id));
         if next_dialog_id != self.last_dialog_id {

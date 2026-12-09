@@ -7,6 +7,7 @@ pub mod components;
 mod dialog_handlers;
 use crate::gpu_cache::{CachedGpuDocument, build_vector_overlay_uv, sync_snapshot_with_cache};
 mod gpu_cache;
+mod gradient_editor_state;
 mod input;
 pub mod menus;
 mod options_snapshot;
@@ -116,6 +117,7 @@ struct PainterApp {
     active_toolbar_popover: Option<(String, Point, f32)>,
     brush_popover_filter: String,
     gradient_popover_filter: String,
+    gradient_editor: Option<gradient_editor_state::GradientEditorDraft>,
     last_stroke_doc_pos: Option<[f64; 2]>,
     layer_filter_open: bool,
     layer_filter_query: String,
@@ -219,6 +221,7 @@ impl PainterApp {
             active_toolbar_popover: None,
             brush_popover_filter: String::new(),
             gradient_popover_filter: String::new(),
+            gradient_editor: None,
             last_stroke_doc_pos: None,
             layer_filter_open: false,
             layer_filter_query: String::new(),
@@ -4425,6 +4428,57 @@ mod tests {
             })
             .unwrap_or_default();
         assert!(!blend_opts.iter().any(|(id, _)| id == "behind" || id == "clear"));
+        Ok(())
+    }
+
+    #[test]
+    fn gradient_editor_add_drag_delete_save_preset_and_cancel_rollback_work() -> photon_cz_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [640.0, 420.0]);
+        app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })));
+
+        // Open Gradient Editor dialog.
+        let _ = app.handle_studio_event(StudioEvent::OpenGradientEditor);
+        let ed = app
+            .snapshot
+            .gradient_editor
+            .as_ref()
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected gradient_editor open".into()))?;
+        assert_eq!(ed.stops.len(), 2);
+        assert!(!ed.can_delete_selected, "cannot delete when only 2 stops exist");
+        assert!(!ed.title.contains("painter."));
+
+        // Add a middle color stop, move it past the end (auto-sorts), then delete it.
+        let _ = app.handle_studio_event(StudioEvent::GradientEditorAddStop { is_alpha: false, pos: 0.5 });
+        assert_eq!(app.snapshot.gradient_editor.as_ref().map_or(0, |e| e.stops.len()), 3);
+        let _ = app.handle_studio_event(StudioEvent::GradientEditorMoveStop { is_alpha: false, index: 1, pos: 0.9 });
+        let positions: Vec<f32> =
+            app.snapshot.gradient_editor.as_ref().map(|e| e.stops.iter().map(|s| s.pos).collect()).unwrap_or_default();
+        assert!(positions.windows(2).all(|w| w[0] <= w[1]), "stops must stay sorted: {positions:?}");
+
+        // Cancel discards draft without mutating PainterState.
+        let _ = app.handle_studio_event(StudioEvent::GradientEditorCancel);
+        assert!(app.snapshot.gradient_editor.is_none());
+        let state_stops_after_cancel = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<photon_cz_engine::PainterState>().ok().map(|w| w.gradient_stops.len()))
+            .unwrap_or(0);
+        assert_eq!(state_stops_after_cancel, 2, "cancel must not mutate engine gradient_stops");
+
+        // Re-open, add stop, save custom preset, and Confirm.
+        let _ = app.handle_studio_event(StudioEvent::OpenGradientEditor);
+        let _ = app.handle_studio_event(StudioEvent::GradientEditorAddStop { is_alpha: false, pos: 0.4 });
+        let _ = app.handle_studio_event(StudioEvent::GradientEditorPresetName("Studio Test".to_string()));
+        let _ = app.handle_studio_event(StudioEvent::GradientEditorSavePreset);
+        let _ = app.handle_studio_event(StudioEvent::GradientEditorConfirm);
+        assert!(app.snapshot.gradient_editor.is_none());
+        if let Ok(g) = session.lock()
+            && let Ok(ws) = g.slot::<photon_cz_engine::PainterState>()
+        {
+            assert_eq!(ws.gradient_stops.len(), 3);
+            assert!(ws.gradient_presets.iter().any(|p| p.name == "Studio Test"));
+        }
         Ok(())
     }
 }

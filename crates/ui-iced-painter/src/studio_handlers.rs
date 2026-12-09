@@ -97,9 +97,6 @@ impl PainterApp {
                     self.sync_toolbar_popover_state();
                 }
             }
-            StudioEvent::OpenGradientEditor => {
-                self.close_toolbar_popover();
-            }
             _ => return false,
         }
         true
@@ -328,9 +325,26 @@ impl PainterApp {
             StudioEvent::ToggleToolbarPopover { .. }
             | StudioEvent::CloseToolbarPopover
             | StudioEvent::SetBrushPopoverFilter(_)
-            | StudioEvent::GradientPopoverSearch(_)
-            | StudioEvent::OpenGradientEditor => {
+            | StudioEvent::GradientPopoverSearch(_) => {
                 self.handle_toolbar_popover_event(&ev);
+                Task::none()
+            }
+            StudioEvent::OpenGradientEditor
+            | StudioEvent::GradientEditorCancel
+            | StudioEvent::GradientEditorConfirm
+            | StudioEvent::GradientEditorSelectStop { .. }
+            | StudioEvent::GradientEditorAddStop { .. }
+            | StudioEvent::GradientEditorMoveStop { .. }
+            | StudioEvent::GradientEditorDeleteStop { .. }
+            | StudioEvent::GradientEditorSetMidpoint { .. }
+            | StudioEvent::GradientEditorSetHex(_)
+            | StudioEvent::GradientEditorSetColor(_)
+            | StudioEvent::GradientEditorSetAlpha(_)
+            | StudioEvent::GradientEditorToggleReverse
+            | StudioEvent::GradientEditorPresetName(_)
+            | StudioEvent::GradientEditorSavePreset
+            | StudioEvent::GradientEditorLoadPreset(_) => {
+                self.handle_gradient_editor_event(&ev);
                 Task::none()
             }
             StudioEvent::ToggleRailColumns => {
