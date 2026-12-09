@@ -45,6 +45,7 @@ pub struct ActiveDocSummary {
     pub dirty: bool,
     pub has_selection: bool,
     pub has_vector_layer: bool,
+    pub has_live_shape: bool,
     pub can_rasterize: bool,
     pub symmetry_mode: SymmetryMode,
     /// Active Text layer's id and color, so Type options can open the picker on it.
@@ -112,6 +113,10 @@ pub struct PainterSnapshot {
     pub active_doc: Option<ActiveDocSummary>,
     pub pen_knots: Vec<photon_cz_engine::painter::shapes::VectorKnot>,
     pub pen_rubber_band: bool,
+    pub shape_kind: photon_cz_engine::painter::ShapeKind,
+    pub shape_corner_radius: f32,
+    pub shape_sides: u32,
+    pub shape_star_inner_ratio: f32,
     /// Document-space endpoints of open subpaths on the active vector layer (Pen resume hit-test).
     pub pen_resume_endpoints: Vec<[f64; 2]>,
     pub selected_path_node: Option<SelectedPathNode>,
@@ -207,6 +212,10 @@ impl Default for PainterSnapshot {
             active_doc: None,
             pen_knots: Vec::new(),
             pen_rubber_band: true,
+            shape_kind: photon_cz_engine::painter::ShapeKind::Rectangle,
+            shape_corner_radius: 12.0,
+            shape_sides: 5,
+            shape_star_inner_ratio: 0.45,
             pen_resume_endpoints: Vec::new(),
             selected_path_node: None,
             vector_knots: Vec::new(),
@@ -465,6 +474,7 @@ impl PainterSnapshot {
                 dirty: doc.dirty,
                 has_selection: doc.selection.as_ref().is_some_and(|s| !s.is_empty()),
                 has_vector_layer: matches!(active_kind, Some(LayerKind::Vector(_))),
+                has_live_shape: matches!(active_kind, Some(LayerKind::Vector(d)) if d.live_shape.is_some()),
                 can_rasterize: matches!(active_kind, Some(LayerKind::Vector(_) | LayerKind::Text(_))),
                 symmetry_mode: doc.symmetry_mode,
                 active_text,
@@ -715,6 +725,10 @@ impl PainterSnapshot {
             .filter(|p| active_doc.as_ref().is_some_and(|d| d.id == p.doc_id))
             .map_or_else(Vec::new, |p| p.knots.clone());
         let pen_rubber_band = ws.pen_rubber_band;
+        let shape_kind = ws.shape_kind;
+        let shape_corner_radius = ws.shape_corner_radius;
+        let shape_sides = ws.shape_sides;
+        let shape_star_inner_ratio = ws.shape_star_inner_ratio;
         let pen_resume_endpoints: Vec<[f64; 2]> = if doc_visible
             && matches!(ws.active_tool, PainterTool::Pen | PainterTool::CurvaturePen)
             && ws.active_pen.is_none()
@@ -830,6 +844,10 @@ impl PainterSnapshot {
             active_doc,
             pen_knots,
             pen_rubber_band,
+            shape_kind,
+            shape_corner_radius,
+            shape_sides,
+            shape_star_inner_ratio,
             pen_resume_endpoints,
             selected_path_node,
             vector_knots,

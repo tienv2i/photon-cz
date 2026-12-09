@@ -6,6 +6,9 @@ use photon_cz_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
 use crate::geom::PixelRect;
+use crate::stroke_style::{
+    ArrowheadKind, StrokeAlign, StrokeCap, StrokeDash, StrokeJoin, StrokeStyleSpec, stroke_polylines_styled,
+};
 use crate::surface::TiledSurface;
 use crate::vector::{FillRule, PathOp, Rasterizer, flatten_cubic, overlay_surface, stroke_polylines};
 
@@ -167,6 +170,64 @@ impl VectorPath {
         r.add_component(&expanded, PathOp::Combine, FillRule::NonZero);
         r
     }
+
+    pub fn compile_stroke_rasterizer_styled(&self, width: f64, style: StrokeStyleSpec, tol: f64) -> Rasterizer {
+        let polys: Vec<(Vec<(f64, f64)>, bool)> = self.subpaths.iter().map(|s| s.to_polyline(tol)).collect();
+        let eff_width = match style.align {
+            StrokeAlign::Center => width,
+            StrokeAlign::Inside | StrokeAlign::Outside => width * 2.0,
+        };
+        let expanded = stroke_polylines_styled(&polys, eff_width, style);
+        let mut r = Rasterizer::new(false);
+        r.add_component(&expanded, PathOp::Combine, FillRule::NonZero);
+        r
+    }
+
+    pub fn render_stroke_coverage(&self, width: f64, style: StrokeStyleSpec, tol: f64, rect: PixelRect) -> Vec<f32> {
+        let mut cov = self.compile_stroke_rasterizer_styled(width, style, tol).render(rect);
+        if style.align != StrokeAlign::Center && self.subpaths.iter().any(|s| s.closed) {
+            let fill_cov = self.compile_fill_rasterizer(tol).render(rect);
+            for (s, &f) in cov.iter_mut().zip(fill_cov.iter()) {
+                *s = match style.align {
+                    StrokeAlign::Inside => *s * f.clamp(0.0, 1.0),
+                    StrokeAlign::Outside => *s * (1.0 - f.clamp(0.0, 1.0)),
+                    StrokeAlign::Center => *s,
+                };
+            }
+        }
+        cov
+    }
+
+    pub fn render_stroke_to_surface(
+        &self,
+        width: f64,
+        style: StrokeStyleSpec,
+        tol: f64,
+        rect: PixelRect,
+        color: Rgba8,
+    ) -> TiledSurface {
+        if style.align == StrokeAlign::Center || !self.subpaths.iter().any(|s| s.closed) {
+            return self.compile_stroke_rasterizer_styled(width, style, tol).render_to_surface(rect, color);
+        }
+        let cov = self.render_stroke_coverage(width, style, tol, rect);
+        let mut surf = TiledSurface::empty();
+        let w = rect.width() as usize;
+        let h = rect.height() as usize;
+        let fa = f32::from(color.a);
+        for y in 0..h {
+            for x in 0..w {
+                let a = cov[y * w + x];
+                if a <= 1e-4 {
+                    continue;
+                }
+                let alpha = if a >= 1.0 - 1e-4 { color.a } else { (fa * a.clamp(0.0, 1.0)).round() as u8 };
+                if alpha > 0 {
+                    surf.write_pixel(rect.x0 + x as i32, rect.y0 + y as i32, [color.r, color.g, color.b, alpha]);
+                }
+            }
+        }
+        surf
+    }
 }
 
 /// Vector contour stroke styling.
@@ -175,11 +236,77 @@ pub struct ShapeStroke {
     pub enabled: bool,
     pub width: f32,
     pub color: Rgba8,
+    #[serde(default)]
+    pub cap: StrokeCap,
+    #[serde(default)]
+    pub join: StrokeJoin,
+    #[serde(default)]
+    pub align: StrokeAlign,
+    #[serde(default)]
+    pub dash: StrokeDash,
+    #[serde(default)]
+    pub arrowhead: ArrowheadKind,
+}
+
+impl ShapeStroke {
+    pub const fn style(self) -> StrokeStyleSpec {
+        StrokeStyleSpec {
+            cap: self.cap,
+            join: self.join,
+            align: self.align,
+            dash: self.dash,
+            arrowhead: self.arrowhead,
+        }
+    }
 }
 
 impl Default for ShapeStroke {
     fn default() -> Self {
-        Self { enabled: false, width: 2.0, color: Rgba8::rgb(20, 20, 24) }
+        Self {
+            enabled: false,
+            width: 2.0,
+            color: Rgba8::rgb(20, 20, 24),
+            cap: StrokeCap::Round,
+            join: StrokeJoin::Round,
+            align: StrokeAlign::Center,
+            dash: StrokeDash::Solid,
+            arrowhead: ArrowheadKind::None,
+        }
+    }
+}
+
+/// Parametric live-shape parameters stored on a [`VectorLayerData`] until converted to a free path.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LiveShapeSpec {
+    pub kind: ShapeKind,
+    pub bounds: [f64; 4],
+    pub corner_radius: f64,
+    pub sides: u32,
+    pub star_inner_ratio: f64,
+    #[serde(default)]
+    pub op: PathOp,
+}
+
+impl LiveShapeSpec {
+    pub fn to_subpath(self) -> VectorSubpath {
+        build_shape_subpath(ShapeBuildSpec {
+            kind: self.kind,
+            x0: self.bounds[0],
+            y0: self.bounds[1],
+            x1: self.bounds[2],
+            y1: self.bounds[3],
+            corner_radius: self.corner_radius,
+            sides: self.sides,
+            star_ratio: self.star_inner_ratio,
+            op: self.op,
+        })
+    }
+
+    pub fn translate(&mut self, dx: f64, dy: f64) {
+        self.bounds[0] += dx;
+        self.bounds[1] += dy;
+        self.bounds[2] += dx;
+        self.bounds[3] += dy;
     }
 }
 
@@ -189,6 +316,8 @@ pub struct VectorLayerData {
     pub path: VectorPath,
     pub fill_color: Option<Rgba8>,
     pub stroke: Option<ShapeStroke>,
+    #[serde(default)]
+    pub live_shape: Option<LiveShapeSpec>,
     #[serde(default)]
     pub cache: TiledSurface,
 }
@@ -200,7 +329,19 @@ impl VectorLayerData {
         stroke: Option<ShapeStroke>,
         doc_bounds: PixelRect,
     ) -> Self {
-        let mut data = Self { path, fill_color, stroke, cache: TiledSurface::empty() };
+        let mut data = Self { path, fill_color, stroke, live_shape: None, cache: TiledSurface::empty() };
+        data.rebuild_cache(doc_bounds);
+        data
+    }
+
+    pub fn new_live(
+        path: VectorPath,
+        fill_color: Option<Rgba8>,
+        stroke: Option<ShapeStroke>,
+        live_shape: Option<LiveShapeSpec>,
+        doc_bounds: PixelRect,
+    ) -> Self {
+        let mut data = Self { path, fill_color, stroke, live_shape, cache: TiledSurface::empty() };
         data.rebuild_cache(doc_bounds);
         data
     }
@@ -227,7 +368,16 @@ impl VectorLayerData {
         if !min_x.is_finite() {
             return None;
         }
-        let pad = self.stroke.filter(|s| s.enabled && s.width > 0.0).map_or(4, |s| s.width.ceil() as i32 + 4);
+        let pad = self.stroke.filter(|s| s.enabled && s.width > 0.0).map_or(4, |s| {
+            let mult = if s.arrowhead != ArrowheadKind::None {
+                3.5
+            } else if s.join == StrokeJoin::Miter || s.align == StrokeAlign::Outside {
+                2.5
+            } else {
+                1.2
+            };
+            (s.width * mult).ceil() as i32 + 6
+        });
         let raw = PixelRect::new(
             (min_x.floor() as i32) - pad,
             (min_y.floor() as i32) - pad,
@@ -312,7 +462,7 @@ impl VectorLayerData {
             && !scaled_path.subpaths.is_empty()
         {
             let sw = (f64::from(stroke.width) * inv).max(1.0);
-            let cov = scaled_path.compile_stroke_rasterizer(sw, DEFAULT_FLATTEN_TOL).render(proxy_rect);
+            let cov = scaled_path.render_stroke_coverage(sw, stroke.style(), DEFAULT_FLATTEN_TOL, proxy_rect);
             let sa_base = f32::from(stroke.color.a) / 255.0;
             for (i, &a) in cov.iter().enumerate() {
                 if a <= 1e-4 {
@@ -359,10 +509,13 @@ impl VectorLayerData {
             && stroke.color.a > 0
             && !self.path.subpaths.is_empty()
         {
-            let stroke_surf = self
-                .path
-                .compile_stroke_rasterizer(f64::from(stroke.width), DEFAULT_FLATTEN_TOL)
-                .render_to_surface(render_bounds, stroke.color);
+            let stroke_surf = self.path.render_stroke_to_surface(
+                f64::from(stroke.width),
+                stroke.style(),
+                DEFAULT_FLATTEN_TOL,
+                render_bounds,
+                stroke.color,
+            );
             overlay_surface(&mut out, &stroke_surf, render_bounds);
         }
         self.cache = out;
@@ -370,6 +523,9 @@ impl VectorLayerData {
 
     pub fn translate(&mut self, dx: f64, dy: f64, doc_bounds: Option<PixelRect>) {
         self.path.translate(dx, dy);
+        if let Some(live) = &mut self.live_shape {
+            live.translate(dx, dy);
+        }
         if let Some(bounds) = doc_bounds {
             self.rebuild_cache(bounds);
         } else {

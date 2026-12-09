@@ -160,7 +160,10 @@ pub(crate) fn build_options_bar(
                 },
             ]
         }
-        PainterTool::Shape => build_shape_options(ws, has_doc, has_vector, tr),
+        PainterTool::Shape => {
+            let has_live = doc.is_some_and(|d| d.has_live_shape);
+            build_shape_options(ws, has_doc, has_vector, has_live, tr)
+        }
         PainterTool::Pen => build_pen_options(ws, has_doc, has_vector, can_rasterize, false, tr),
         PainterTool::CurvaturePen => build_pen_options(ws, has_doc, has_vector, can_rasterize, true, tr),
         PainterTool::PathSelect => {
@@ -204,6 +207,15 @@ pub(crate) fn build_options_bar(
                     enabled: has_doc && has_vector && has_node,
                 },
                 OptionControlSpec::Divider,
+                OptionControlSpec::IconAction {
+                    id: "path.swap_fill_stroke".to_string(),
+                    icon: IconId::Swap,
+                    tooltip: tr("painter.shape.swap_fill_stroke"),
+                    command_id: "painter.shape.swapFillStroke".to_string(),
+                    params: json!({}),
+                    active: false,
+                    enabled: true,
+                },
                 OptionControlSpec::IconAction {
                     id: "path.to_sel".to_string(),
                     icon: IconId::Marquee,
@@ -1425,10 +1437,21 @@ pub(crate) fn build_shape_options(
     ws: &PainterState,
     has_doc: bool,
     has_vector: bool,
+    has_live_shape: bool,
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<OptionControlSpec> {
+    use photon_cz_engine::painter::{ArrowheadKind, StrokeAlign, StrokeCap, StrokeDash, StrokeJoin};
+    let live_cmd = if has_doc && has_vector { "painter.shape.updateLive" } else { "painter.shape.set" };
     let kind_opts: Vec<(String, String)> =
         ShapeKind::ALL.iter().map(|k| (k.id().to_string(), tr(&format!("painter.shape.kind.{}", k.id())))).collect();
+    let cap_opts: Vec<(String, String)> =
+        StrokeCap::ALL.iter().map(|k| (k.id().to_string(), tr(&format!("painter.shape.cap.{}", k.id())))).collect();
+    let join_opts: Vec<(String, String)> =
+        StrokeJoin::ALL.iter().map(|k| (k.id().to_string(), tr(&format!("painter.shape.join.{}", k.id())))).collect();
+    let align_opts: Vec<(String, String)> =
+        StrokeAlign::ALL.iter().map(|k| (k.id().to_string(), tr(&format!("painter.shape.align.{}", k.id())))).collect();
+    let dash_opts: Vec<(String, String)> =
+        StrokeDash::ALL.iter().map(|k| (k.id().to_string(), tr(&format!("painter.shape.dash.{}", k.id())))).collect();
     let mut controls = vec![
         OptionControlSpec::Dropdown {
             id: "shape.kind".to_string(),
@@ -1441,27 +1464,94 @@ pub(crate) fn build_shape_options(
             enabled: true,
         },
         OptionControlSpec::Divider,
-        path_op_dropdown("shape.op", ws.shape_path_op, tr),
-        OptionControlSpec::Toggle {
-            id: "shape.add_active".to_string(),
-            label: tr("painter.shape.add_active"),
-            command_id: "painter.shape.set".to_string(),
-            params: json!({ "add_to_active": !ws.shape_add_to_active }),
-            checked: ws.shape_add_to_active,
+        OptionControlSpec::IconAction {
+            id: "shape.fill".to_string(),
+            icon: IconId::Fill,
+            tooltip: tr("painter.shape.toggle_fill"),
+            command_id: live_cmd.to_string(),
+            params: json!({ "fill_enabled": !ws.shape_fill_enabled }),
+            active: ws.shape_fill_enabled,
             enabled: true,
         },
-        OptionControlSpec::Divider,
+        OptionControlSpec::IconAction {
+            id: "shape.stroke_toggle".to_string(),
+            icon: IconId::Paths,
+            tooltip: tr("painter.shape.toggle_stroke"),
+            command_id: live_cmd.to_string(),
+            params: json!({ "stroke_enabled": !ws.shape_stroke_enabled }),
+            active: ws.shape_stroke_enabled,
+            enabled: true,
+        },
+        OptionControlSpec::IconAction {
+            id: "shape.swap_fill_stroke".to_string(),
+            icon: IconId::Swap,
+            tooltip: tr("painter.shape.swap_fill_stroke"),
+            command_id: "painter.shape.swapFillStroke".to_string(),
+            params: json!({}),
+            active: false,
+            enabled: true,
+        },
     ];
     let stroke_val = if ws.shape_stroke_enabled { ws.shape_stroke_width } else { 0.0 };
     controls.push(sized_scrubber(
         "shape.stroke",
         tr("painter.shape.stroke"),
         format!("{stroke_val:.0} px"),
-        (stroke_val, 0.0, 40.0, 1.0),
-        92.0,
-        ("painter.shape.set", "stroke_width"),
+        (stroke_val, 0.0, 64.0, 1.0),
+        96.0,
+        (live_cmd, "stroke_width"),
         true,
     ));
+    controls.push(OptionControlSpec::Dropdown {
+        id: "shape.dash".to_string(),
+        selected: ws.shape_stroke_dash.id().to_string(),
+        options: dash_opts,
+        width: 102.0,
+        command_id: live_cmd.to_string(),
+        param_key: "stroke_dash".to_string(),
+        tooltip: tr("painter.shape.dash_label"),
+        enabled: true,
+    });
+    controls.push(OptionControlSpec::Dropdown {
+        id: "shape.cap".to_string(),
+        selected: ws.shape_stroke_cap.id().to_string(),
+        options: cap_opts,
+        width: 86.0,
+        command_id: live_cmd.to_string(),
+        param_key: "stroke_cap".to_string(),
+        tooltip: tr("painter.shape.cap_label"),
+        enabled: true,
+    });
+    controls.push(OptionControlSpec::Dropdown {
+        id: "shape.join".to_string(),
+        selected: ws.shape_stroke_join.id().to_string(),
+        options: join_opts,
+        width: 88.0,
+        command_id: live_cmd.to_string(),
+        param_key: "stroke_join".to_string(),
+        tooltip: tr("painter.shape.join_label"),
+        enabled: true,
+    });
+    controls.push(OptionControlSpec::Dropdown {
+        id: "shape.align".to_string(),
+        selected: ws.shape_stroke_align.id().to_string(),
+        options: align_opts,
+        width: 86.0,
+        command_id: live_cmd.to_string(),
+        param_key: "stroke_align".to_string(),
+        tooltip: tr("painter.shape.align_label"),
+        enabled: true,
+    });
+    controls.push(OptionControlSpec::Divider);
+    controls.push(path_op_dropdown("shape.op", ws.shape_path_op, tr));
+    controls.push(OptionControlSpec::Toggle {
+        id: "shape.add_active".to_string(),
+        label: tr("painter.shape.add_active"),
+        command_id: "painter.shape.set".to_string(),
+        params: json!({ "add_to_active": !ws.shape_add_to_active }),
+        checked: ws.shape_add_to_active,
+        enabled: true,
+    });
     if ws.shape_kind == ShapeKind::RoundedRect {
         controls.push(sized_scrubber(
             "shape.radius",
@@ -1469,7 +1559,7 @@ pub(crate) fn build_shape_options(
             format!("{:.0} px", ws.shape_corner_radius),
             (ws.shape_corner_radius, 0.0, 80.0, 2.0),
             92.0,
-            ("painter.shape.set", "corner_radius"),
+            (live_cmd, "corner_radius"),
             true,
         ));
     } else if matches!(ws.shape_kind, ShapeKind::Polygon | ShapeKind::Star) {
@@ -1479,20 +1569,55 @@ pub(crate) fn build_shape_options(
             ws.shape_sides.to_string(),
             (ws.shape_sides as f32, 3.0, 16.0, 1.0),
             88.0,
-            ("painter.shape.set", "sides"),
+            (live_cmd, "sides"),
             true,
         ));
-    }
-    if has_vector && has_doc {
-        controls.push(OptionControlSpec::Action {
-            id: "shape.to_sel".to_string(),
-            label: tr("painter.pen.to_selection"),
-            command_id: "painter.path.toSelection".to_string(),
-            params: json!({}),
-            active: false,
+        if ws.shape_kind == ShapeKind::Star {
+            controls.push(sized_scrubber(
+                "shape.star_ratio",
+                tr("painter.shape.star_ratio"),
+                format!("{:.0}%", ws.shape_star_inner_ratio * 100.0),
+                (ws.shape_star_inner_ratio, 0.1, 0.9, 0.05),
+                96.0,
+                (live_cmd, "star_inner_ratio"),
+                true,
+            ));
+        }
+    } else if ws.shape_kind == ShapeKind::Line {
+        let arrow_opts: Vec<(String, String)> = ArrowheadKind::ALL
+            .iter()
+            .map(|k| (k.id().to_string(), tr(&format!("painter.shape.arrow.{}", k.id()))))
+            .collect();
+        controls.push(OptionControlSpec::Dropdown {
+            id: "shape.arrow".to_string(),
+            selected: ws.shape_arrowhead.id().to_string(),
+            options: arrow_opts,
+            width: 118.0,
+            command_id: live_cmd.to_string(),
+            param_key: "arrowhead".to_string(),
+            tooltip: tr("painter.shape.arrow_label"),
             enabled: true,
         });
     }
+    controls.push(OptionControlSpec::Divider);
+    controls.push(OptionControlSpec::IconAction {
+        id: "shape.convert_path".to_string(),
+        icon: IconId::Pen,
+        tooltip: tr("painter.shape.convert_to_path"),
+        command_id: "painter.shape.convertToPath".to_string(),
+        params: json!({}),
+        active: false,
+        enabled: has_doc && has_live_shape,
+    });
+    controls.push(OptionControlSpec::IconAction {
+        id: "shape.to_sel".to_string(),
+        icon: IconId::Marquee,
+        tooltip: tr("painter.pen.to_selection"),
+        command_id: "painter.path.toSelection".to_string(),
+        params: json!({}),
+        active: false,
+        enabled: has_doc && has_vector,
+    });
     controls
 }
 
@@ -1522,6 +1647,15 @@ pub(crate) fn build_pen_options(
             command_id: "painter.shape.set".to_string(),
             params: json!({ "stroke_enabled": !ws.shape_stroke_enabled }),
             active: ws.shape_stroke_enabled,
+            enabled: true,
+        },
+        OptionControlSpec::IconAction {
+            id: "pen.swap_fill_stroke".to_string(),
+            icon: IconId::Swap,
+            tooltip: tr("painter.shape.swap_fill_stroke"),
+            command_id: "painter.shape.swapFillStroke".to_string(),
+            params: json!({}),
+            active: false,
             enabled: true,
         },
         sized_scrubber(

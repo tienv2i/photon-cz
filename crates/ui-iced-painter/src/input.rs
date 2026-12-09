@@ -747,7 +747,7 @@ impl PainterApp {
                 end[0] += dx;
                 end[1] += dy;
             } else {
-                *end = if *tool == PainterTool::MarqueeRect {
+                *end = if matches!(*tool, PainterTool::MarqueeRect | PainterTool::Shape) {
                     ev.doc_pos
                 } else {
                     constrain_drag_end(*tool, *start, ev.doc_pos, self.modifiers.shift())
@@ -1209,11 +1209,18 @@ impl PainterApp {
                 } else if tool == PainterTool::Crop && bw >= 2.0 && bh >= 2.0 {
                     self.crop_draft = Some([a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]);
                 } else if tool == PainterTool::Shape {
+                    let (sa, sb) = constrain_shape_box(
+                        a,
+                        b,
+                        self.snapshot.shape_kind,
+                        self.modifiers.shift(),
+                        self.modifiers.alt(),
+                    );
                     self.exec(
                         "canvas.shape",
                         CommandInvocation::new(
                             "painter.shape.create",
-                            serde_json::json!({ "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1] }),
+                            serde_json::json!({ "x0": sa[0], "y0": sa[1], "x1": sb[0], "y1": sb[1] }),
                         ),
                     );
                 } else if tool == PainterTool::Gradient {
@@ -1743,6 +1750,34 @@ pub(crate) fn constrain_drag_end(tool: PainterTool, start: [f64; 2], pos: [f64; 
     }
 }
 
+/// Applies `Shift` (1:1 aspect ratio, or 45° angle for `Line`) and `Alt` (draw from center) to a Shape drag.
+pub(crate) fn constrain_shape_box(
+    start: [f64; 2],
+    end: [f64; 2],
+    kind: photon_cz_engine::painter::ShapeKind,
+    shift: bool,
+    alt: bool,
+) -> ([f64; 2], [f64; 2]) {
+    let mut b = end;
+    if shift {
+        let dx = b[0] - start[0];
+        let dy = b[1] - start[1];
+        if kind == photon_cz_engine::painter::ShapeKind::Line {
+            let len = dx.hypot(dy);
+            if len >= 1e-6 {
+                let step = std::f64::consts::FRAC_PI_4;
+                let snapped = (dy.atan2(dx) / step).round() * step;
+                b = [start[0] + len * snapped.cos(), start[1] + len * snapped.sin()];
+            }
+        } else {
+            let side = dx.abs().max(dy.abs());
+            b = [start[0] + side * dx.signum(), start[1] + side * dy.signum()];
+        }
+    }
+    let a = if alt { [2.0 * start[0] - b[0], 2.0 * start[1] - b[1]] } else { start };
+    (a, b)
+}
+
 /// Screen-space grab radius (`13 px`, within `12–14 px`) converted to document units for anchor hit-testing.
 pub(crate) fn pen_anchor_grab_radius(zoom: f32) -> f64 {
     (13.0 / f64::from(zoom.max(0.05))).clamp(5.0, 56.0)
@@ -1755,7 +1790,8 @@ pub(crate) fn path_handle_grab_radius(zoom: f32) -> f64 {
 
 #[cfg(test)]
 mod vector_grab_radius_tests {
-    use super::{path_handle_grab_radius, pen_anchor_grab_radius};
+    use super::{constrain_shape_box, path_handle_grab_radius, pen_anchor_grab_radius};
+    use photon_cz_engine::painter::ShapeKind;
 
     #[test]
     fn anchor_and_handle_grab_radii_scale_with_zoom_and_clamp() {
@@ -1767,5 +1803,21 @@ mod vector_grab_radius_tests {
         assert!(path_handle_grab_radius(10.0) >= 4.5);
         assert!(pen_anchor_grab_radius(0.05) <= 56.0);
         assert!(path_handle_grab_radius(0.05) <= 48.0);
+    }
+
+    #[test]
+    fn shape_drag_modifiers_constrain_ratio_center_and_line_angle() {
+        // Shift locks 1:1 square/circle.
+        let (a, b) = constrain_shape_box([10.0, 10.0], [50.0, 30.0], ShapeKind::Rectangle, true, false);
+        assert_eq!(a, [10.0, 10.0]);
+        assert_eq!(b, [50.0, 50.0]);
+        // Alt draws symmetrically from center.
+        let (a, b) = constrain_shape_box([50.0, 50.0], [70.0, 60.0], ShapeKind::Ellipse, false, true);
+        assert_eq!(a, [30.0, 40.0]);
+        assert_eq!(b, [70.0, 60.0]);
+        // Shift on Line snaps to 45° multiples.
+        let (a, b) = constrain_shape_box([0.0, 0.0], [100.0, 5.0], ShapeKind::Line, true, false);
+        assert_eq!(a, [0.0, 0.0]);
+        assert!(b[1].abs() < 1e-6);
     }
 }

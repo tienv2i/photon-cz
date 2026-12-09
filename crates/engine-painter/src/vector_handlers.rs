@@ -13,10 +13,11 @@ use crate::paint_handlers::parse_rgba;
 use crate::path_edit_handlers::vector_data_dirty_rect;
 use crate::selection::SelectionMask;
 use crate::shapes::{
-    DEFAULT_FLATTEN_TOL, ShapeBuildSpec, ShapeKind, ShapeStroke, VectorKnot, VectorLayerData, VectorPath,
-    VectorSubpath, build_shape_subpath,
+    DEFAULT_FLATTEN_TOL, LiveShapeSpec, ShapeBuildSpec, ShapeKind, ShapeStroke, VectorKnot, VectorLayerData,
+    VectorPath, VectorSubpath, build_shape_subpath,
 };
 use crate::sidebar_ops::{DEFAULT_SNAP_THRESHOLD_PX, snap_point_to_guides};
+use crate::stroke_style::{ArrowheadKind, StrokeAlign, StrokeCap, StrokeDash, StrokeJoin};
 use crate::text::{TextAlign, TextLayerData};
 use crate::tools::{ActivePenSession, PainterState, PenResumeTarget};
 use crate::vector::{FillRule, PathOp};
@@ -41,6 +42,9 @@ pub fn handle_shape_set(session: &mut Session, args: &Value) -> Result<Value> {
     if let Some(s) = args.get("sides").and_then(Value::as_u64) {
         ws.shape_sides = (s as u32).clamp(3, 64);
     }
+    if let Some(sr) = args.get("star_inner_ratio").and_then(Value::as_f64) {
+        ws.shape_star_inner_ratio = (sr as f32).clamp(0.1, 0.95);
+    }
     if let Some(fe) = args.get("fill_enabled").and_then(Value::as_bool) {
         ws.shape_fill_enabled = fe;
     }
@@ -55,6 +59,26 @@ pub fn handle_shape_set(session: &mut Session, args: &Value) -> Result<Value> {
             ws.shape_stroke_enabled = false;
         }
     }
+    if let Some(raw_cap) = args.get("stroke_cap").and_then(Value::as_str) {
+        ws.shape_stroke_cap = StrokeCap::from_id(raw_cap)
+            .ok_or_else(|| invalid("painter.shape.set", format!("unknown stroke_cap `{raw_cap}`")))?;
+    }
+    if let Some(raw_join) = args.get("stroke_join").and_then(Value::as_str) {
+        ws.shape_stroke_join = StrokeJoin::from_id(raw_join)
+            .ok_or_else(|| invalid("painter.shape.set", format!("unknown stroke_join `{raw_join}`")))?;
+    }
+    if let Some(raw_align) = args.get("stroke_align").and_then(Value::as_str) {
+        ws.shape_stroke_align = StrokeAlign::from_id(raw_align)
+            .ok_or_else(|| invalid("painter.shape.set", format!("unknown stroke_align `{raw_align}`")))?;
+    }
+    if let Some(raw_dash) = args.get("stroke_dash").and_then(Value::as_str) {
+        ws.shape_stroke_dash = StrokeDash::from_id(raw_dash)
+            .ok_or_else(|| invalid("painter.shape.set", format!("unknown stroke_dash `{raw_dash}`")))?;
+    }
+    if let Some(raw_arrow) = args.get("arrowhead").and_then(Value::as_str) {
+        ws.shape_arrowhead = ArrowheadKind::from_id(raw_arrow)
+            .ok_or_else(|| invalid("painter.shape.set", format!("unknown arrowhead `{raw_arrow}`")))?;
+    }
     if let Some(raw_op) = args.get("path_op").and_then(Value::as_str) {
         ws.shape_path_op =
             PathOp::from_key(raw_op).ok_or_else(|| invalid("painter.shape.set", format!("unknown op `{raw_op}`")))?;
@@ -66,10 +90,212 @@ pub fn handle_shape_set(session: &mut Session, args: &Value) -> Result<Value> {
         "kind": ws.shape_kind.id(),
         "corner_radius": ws.shape_corner_radius,
         "sides": ws.shape_sides,
+        "star_inner_ratio": ws.shape_star_inner_ratio,
+        "fill_enabled": ws.shape_fill_enabled,
         "stroke_enabled": ws.shape_stroke_enabled,
         "stroke_width": ws.shape_stroke_width,
+        "stroke_cap": ws.shape_stroke_cap.id(),
+        "stroke_join": ws.shape_stroke_join.id(),
+        "stroke_align": ws.shape_stroke_align.id(),
+        "stroke_dash": ws.shape_stroke_dash.id(),
+        "arrowhead": ws.shape_arrowhead.id(),
         "path_op": ws.shape_path_op.key(),
         "add_to_active": ws.shape_add_to_active,
+    }))
+}
+
+/// Live-updates the active vector layer's parametric `LiveShapeSpec` and/or stroke & fill styling (undoable).
+pub fn handle_shape_update_live(session: &mut Session, args: &Value) -> Result<Value> {
+    let _ = handle_shape_set(session, args)?;
+    let (fg_color, bg_color, ws_stroke) = {
+        let ws = session.slot::<PainterState>()?;
+        (
+            ws.fg_color,
+            ws.bg_color,
+            ShapeStroke {
+                enabled: ws.shape_stroke_enabled,
+                width: ws.shape_stroke_width.max(1.0),
+                color: ws.bg_color,
+                cap: ws.shape_stroke_cap,
+                join: ws.shape_stroke_join,
+                align: ws.shape_stroke_align,
+                dash: ws.shape_stroke_dash,
+                arrowhead: ws.shape_arrowhead,
+            },
+        )
+    };
+    let (doc_id, rev, dirty, layer_id, has_live) = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let doc_size = doc.size;
+        let bounds = PixelRect::from_size(doc_size);
+        let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+        let layer = doc.layer_mut(lid).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
+        if layer.locked {
+            return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+        }
+        let LayerKind::Vector(ref mut data) = layer.kind else {
+            return Err(EngineError::Failed("active layer is not a Vector layer".to_string()));
+        };
+        let old_dirty = vector_data_dirty_rect(data, doc_size);
+        if let Some(ref mut live) = data.live_shape {
+            if let Some(r) = args.get("corner_radius").and_then(Value::as_f64) {
+                live.corner_radius = r.clamp(0.0, 200.0);
+            }
+            if let Some(s) = args.get("sides").and_then(Value::as_u64) {
+                live.sides = (s as u32).clamp(3, 64);
+            }
+            if let Some(sr) = args.get("star_inner_ratio").and_then(Value::as_f64) {
+                live.star_inner_ratio = sr.clamp(0.1, 0.95);
+            }
+            let regenerated = live.to_subpath();
+            if data.path.subpaths.is_empty() {
+                data.path.subpaths.push(regenerated);
+            } else {
+                data.path.subpaths[0] = regenerated;
+            }
+        }
+        if let Some(fe) = args.get("fill_enabled").and_then(Value::as_bool) {
+            data.fill_color = if fe { Some(data.fill_color.unwrap_or(fg_color)) } else { None };
+        }
+        if args.get("stroke_enabled").is_some()
+            || args.get("stroke_width").is_some()
+            || args.get("stroke_cap").is_some()
+            || args.get("stroke_join").is_some()
+            || args.get("stroke_align").is_some()
+            || args.get("stroke_dash").is_some()
+            || args.get("arrowhead").is_some()
+        {
+            let mut st = data.stroke.unwrap_or(ShapeStroke { color: bg_color, ..ws_stroke });
+            if let Some(se) = args.get("stroke_enabled").and_then(Value::as_bool) {
+                st.enabled = se;
+            }
+            if let Some(sw) = args.get("stroke_width").and_then(Value::as_f64) {
+                st.width = (sw as f32).clamp(0.0, 100.0);
+                if args.get("stroke_enabled").is_none() {
+                    st.enabled = sw > 0.0;
+                }
+            }
+            if let Some(raw) = args.get("stroke_cap").and_then(Value::as_str).and_then(StrokeCap::from_id) {
+                st.cap = raw;
+            }
+            if let Some(raw) = args.get("stroke_join").and_then(Value::as_str).and_then(StrokeJoin::from_id) {
+                st.join = raw;
+            }
+            if let Some(raw) = args.get("stroke_align").and_then(Value::as_str).and_then(StrokeAlign::from_id) {
+                st.align = raw;
+            }
+            if let Some(raw) = args.get("stroke_dash").and_then(Value::as_str).and_then(StrokeDash::from_id) {
+                st.dash = raw;
+            }
+            if let Some(raw) = args.get("arrowhead").and_then(Value::as_str).and_then(ArrowheadKind::from_id) {
+                st.arrowhead = raw;
+            }
+            data.stroke = Some(st);
+        }
+        data.rebuild_cache(bounds);
+        let new_dirty = vector_data_dirty_rect(data, doc_size);
+        let dirty = match (old_dirty, new_dirty) {
+            (Some(a), Some(b)) => Some(a.union(&b)),
+            (a, b) => a.or(b),
+        };
+        let has_live = data.live_shape.is_some();
+        doc.touch();
+        (doc.id, doc.revision, dirty, lid, has_live)
+    };
+    session.slot_mut::<PainterState>()?.record_dirty(doc_id, rev, dirty);
+    Ok(json!({ "layer_id": layer_id, "live_shape": has_live }))
+}
+
+/// Converts a live parametric shape layer into a free editable Bézier path (undoable).
+pub fn handle_shape_convert_to_path(session: &mut Session, _args: &Value) -> Result<Value> {
+    let (layer_id, converted) = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+        let layer = doc.layer_mut(lid).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
+        if layer.locked {
+            return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+        }
+        let LayerKind::Vector(ref mut data) = layer.kind else {
+            return Err(EngineError::Failed("active layer is not a Vector layer".to_string()));
+        };
+        let was_live = data.live_shape.take().is_some();
+        if was_live {
+            doc.touch();
+        }
+        (lid, was_live)
+    };
+    Ok(json!({ "layer_id": layer_id, "converted": converted }))
+}
+
+/// Swaps Fill and Stroke colors/enabled state on tool defaults and on the active Vector layer if unlocked.
+pub fn handle_shape_swap_fill_stroke(session: &mut Session, _args: &Value) -> Result<Value> {
+    let (fill_enabled, stroke_enabled, ws_stroke) = {
+        let ws = session.slot_mut::<PainterState>()?;
+        std::mem::swap(&mut ws.fg_color, &mut ws.bg_color);
+        std::mem::swap(&mut ws.shape_fill_enabled, &mut ws.shape_stroke_enabled);
+        let st = ShapeStroke {
+            enabled: ws.shape_stroke_enabled,
+            width: ws.shape_stroke_width.max(1.0),
+            color: ws.bg_color,
+            cap: ws.shape_stroke_cap,
+            join: ws.shape_stroke_join,
+            align: ws.shape_stroke_align,
+            dash: ws.shape_stroke_dash,
+            arrowhead: ws.shape_arrowhead,
+        };
+        (ws.shape_fill_enabled, ws.shape_stroke_enabled, st)
+    };
+    let updated = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        if let Some(doc) = slot.active_doc_mut()
+            && let Some(lid) = doc.active_layer_id
+        {
+            let doc_size = doc.size;
+            let bounds = PixelRect::from_size(doc_size);
+            if let Some(layer) = doc.layer_mut(lid)
+                && !layer.locked
+                && let LayerKind::Vector(ref mut data) = layer.kind
+            {
+                let old_dirty = vector_data_dirty_rect(data, doc_size);
+                let old_fill = data.fill_color;
+                let old_stroke = data.stroke;
+                let new_fill = old_stroke.filter(|s| s.enabled).map(|s| s.color);
+                let mut new_stroke = old_stroke.unwrap_or(ws_stroke);
+                if let Some(fc) = old_fill {
+                    new_stroke.enabled = true;
+                    new_stroke.color = fc;
+                    if new_stroke.width <= 0.0 {
+                        new_stroke.width = ws_stroke.width.max(2.0);
+                    }
+                } else {
+                    new_stroke.enabled = false;
+                }
+                data.fill_color = new_fill;
+                data.stroke = Some(new_stroke);
+                data.rebuild_cache(bounds);
+                let new_dirty = vector_data_dirty_rect(data, doc_size);
+                let dirty = match (old_dirty, new_dirty) {
+                    (Some(a), Some(b)) => Some(a.union(&b)),
+                    (a, b) => a.or(b),
+                };
+                doc.touch();
+                Some((doc.id, doc.revision, dirty))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    if let Some((doc_id, rev, dirty)) = updated {
+        session.slot_mut::<PainterState>()?.record_dirty(doc_id, rev, dirty);
+    }
+    Ok(json!({
+        "fill_enabled": fill_enabled,
+        "stroke_enabled": stroke_enabled,
+        "updated_layer": updated.is_some(),
     }))
 }
 
@@ -113,16 +339,53 @@ pub fn handle_shape_create(session: &mut Session, args: &Value) -> Result<Value>
             enabled: true,
             width: stroke_width.max(1.0) as f32,
             color: args.get("stroke_color").and_then(parse_rgba).unwrap_or(ws.bg_color),
+            cap: args
+                .get("stroke_cap")
+                .and_then(Value::as_str)
+                .and_then(StrokeCap::from_id)
+                .unwrap_or(ws.shape_stroke_cap),
+            join: args
+                .get("stroke_join")
+                .and_then(Value::as_str)
+                .and_then(StrokeJoin::from_id)
+                .unwrap_or(ws.shape_stroke_join),
+            align: args
+                .get("stroke_align")
+                .and_then(Value::as_str)
+                .and_then(StrokeAlign::from_id)
+                .unwrap_or(ws.shape_stroke_align),
+            dash: args
+                .get("stroke_dash")
+                .and_then(Value::as_str)
+                .and_then(StrokeDash::from_id)
+                .unwrap_or(ws.shape_stroke_dash),
+            arrowhead: if kind == ShapeKind::Line {
+                args.get("arrowhead")
+                    .and_then(Value::as_str)
+                    .and_then(ArrowheadKind::from_id)
+                    .unwrap_or(ws.shape_arrowhead)
+            } else {
+                ArrowheadKind::None
+            },
         });
         let add_to_active = args.get("add_to_active").and_then(Value::as_bool).unwrap_or(ws.shape_add_to_active);
         (kind, corner_radius, sides, op, fill_color, stroke, add_to_active)
     };
-    let star_ratio = args.get("star_ratio").and_then(Value::as_f64).unwrap_or(0.45);
+    let star_ratio = args
+        .get("star_ratio")
+        .or_else(|| args.get("star_inner_ratio"))
+        .and_then(Value::as_f64)
+        .unwrap_or_else(|| session.slot::<PainterState>().map_or(0.45, |ws| f64::from(ws.shape_star_inner_ratio)));
 
+    let live_spec =
+        LiveShapeSpec { kind, bounds: [x0, y0, x1, y1], corner_radius, sides, star_inner_ratio: star_ratio, op };
     let sub = build_shape_subpath(ShapeBuildSpec { kind, x0, y0, x1, y1, corner_radius, sides, star_ratio, op });
     let label = format!("{} Shape", kind.label());
-    let (layer_id, subpath_count) = upsert_vector_subpath(session, sub, fill_color, stroke, &label, add_to_active)?;
-    Ok(json!({ "layer_id": layer_id, "kind": kind.id(), "op": op.key(), "subpaths": subpath_count }))
+    let (layer_id, subpath_count) =
+        upsert_vector_subpath(session, sub, fill_color, stroke, Some(live_spec), &label, add_to_active)?;
+    Ok(
+        json!({ "layer_id": layer_id, "kind": kind.id(), "op": op.key(), "subpaths": subpath_count, "live_shape": !add_to_active }),
+    )
 }
 
 fn subpath_dirty_rect(sub: &VectorSubpath, stroke: Option<ShapeStroke>, bounds: PixelRect) -> Option<PixelRect> {
@@ -160,6 +423,7 @@ fn upsert_vector_subpath(
     sub: VectorSubpath,
     fill_color: Option<photon_cz_engine_ui::Rgba8>,
     stroke: Option<ShapeStroke>,
+    live_shape: Option<LiveShapeSpec>,
     layer_name: &str,
     add_to_active: bool,
 ) -> Result<(u64, usize)> {
@@ -174,6 +438,7 @@ fn upsert_vector_subpath(
             && let LayerKind::Vector(ref mut vec_data) = layer.kind
         {
             let dirty = subpath_dirty_rect(&sub, vec_data.stroke, bounds);
+            vec_data.live_shape = None;
             vec_data.path.subpaths.push(sub);
             vec_data.rebuild_cache(bounds);
             let count = vec_data.path.subpaths.len();
@@ -183,7 +448,7 @@ fn upsert_vector_subpath(
             let dirty = subpath_dirty_rect(&sub, stroke, bounds);
             let id = doc.alloc_layer_id();
             let path = VectorPath { subpaths: vec![sub], fill_rule: FillRule::NonZero, inverted: false };
-            let data = VectorLayerData::new(path, fill_color, stroke, bounds);
+            let data = VectorLayerData::new_live(path, fill_color, stroke, live_shape, bounds);
             doc.layers.push(LayerNode::new(id, format!("{layer_name} {id}"), LayerKind::Vector(data)));
             doc.active_layer_id = Some(id);
             doc.touch();
@@ -487,6 +752,11 @@ pub fn handle_pen_close(session: &mut Session, args: &Value) -> Result<Value> {
             enabled: true,
             width: ws.shape_stroke_width.max(1.5),
             color: if closed { ws.bg_color } else { ws.fg_color },
+            cap: ws.shape_stroke_cap,
+            join: ws.shape_stroke_join,
+            align: ws.shape_stroke_align,
+            dash: ws.shape_stroke_dash,
+            arrowhead: if closed { ArrowheadKind::None } else { ws.shape_arrowhead },
         });
         (ws.shape_path_op, fill, stroke, ws.shape_add_to_active)
     };
@@ -524,7 +794,7 @@ pub fn handle_pen_close(session: &mut Session, args: &Value) -> Result<Value> {
             }
         }
     }
-    let (layer_id, _) = upsert_vector_subpath(session, sub, fill, stroke, "Pen Path", add_to_active)?;
+    let (layer_id, _) = upsert_vector_subpath(session, sub, fill, stroke, None, "Pen Path", add_to_active)?;
     Ok(json!({ "layer_id": layer_id, "closed": closed, "resumed": false }))
 }
 

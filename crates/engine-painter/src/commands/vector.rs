@@ -22,6 +22,48 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             vector_handlers::handle_shape_create,
             true,
         ),
+        cmd_schema(
+            "painter.shape.updateLive",
+            "Update Live Shape",
+            "Live-update active parametric shape parameters and stroke/fill styling (undoable)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "corner_radius": { "type": "number" },
+                    "sides": { "type": "integer", "minimum": 3, "maximum": 64 },
+                    "star_inner_ratio": { "type": "number", "minimum": 0.1, "maximum": 0.95 },
+                    "fill_enabled": { "type": "boolean" },
+                    "stroke_enabled": { "type": "boolean" },
+                    "stroke_width": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+                    "stroke_cap": { "type": "string", "enum": ["butt", "round", "square"] },
+                    "stroke_join": { "type": "string", "enum": ["miter", "round", "bevel"] },
+                    "stroke_align": { "type": "string", "enum": ["center", "inside", "outside"] },
+                    "stroke_dash": { "type": "string", "enum": ["solid", "dashed", "dotted", "dash_dot"] },
+                    "arrowhead": { "type": "string", "enum": ["none", "end", "both"] }
+                }
+            }),
+            has_active_vector_layer,
+            vector_handlers::handle_shape_update_live,
+            true,
+        ),
+        cmd_schema(
+            "painter.shape.convertToPath",
+            "Convert Shape to Path",
+            "Convert the active live parametric shape into a free editable Bézier path",
+            json!({ "type": "object", "properties": {} }),
+            has_active_vector_layer,
+            vector_handlers::handle_shape_convert_to_path,
+            true,
+        ),
+        cmd_schema(
+            "painter.shape.swapFillStroke",
+            "Swap Fill & Stroke",
+            "Swap Fill and Stroke colors and enabled flags on tool defaults and active Vector layer",
+            json!({ "type": "object", "properties": {} }),
+            |_| Ok(()),
+            vector_handlers::handle_shape_swap_fill_stroke,
+            true,
+        ),
         cmd(
             "painter.pen.begin",
             "Begin Pen Path",
@@ -655,4 +697,16 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             true,
         ),
     ]
+}
+
+fn has_active_vector_layer(s: &photon_cz_engine_core::Session) -> std::result::Result<(), String> {
+    let docs = s.slot::<crate::PainterDocumentSlot>().map_err(|e| e.to_string())?;
+    let doc = docs.active_doc().ok_or_else(|| "no active document".to_string())?;
+    let lid = doc.active_layer_id.ok_or_else(|| "no active layer".to_string())?;
+    let layer = doc.layer(lid).ok_or_else(|| "active layer not found".to_string())?;
+    if matches!(layer.kind, crate::LayerKind::Vector(_)) {
+        Ok(())
+    } else {
+        Err("active layer is not a Vector layer".to_string())
+    }
 }

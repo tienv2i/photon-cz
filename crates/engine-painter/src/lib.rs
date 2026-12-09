@@ -85,6 +85,7 @@ pub mod stabilizer;
 mod step2_tests;
 #[cfg(test)]
 mod step5_tests;
+pub mod stroke_style;
 pub mod surface;
 pub mod svg;
 pub mod symmetry;
@@ -150,7 +151,7 @@ pub use retouch::{
 };
 pub use selection::{SelectOp, SelectionMask};
 pub use selection_wand::{SampleBuffer, magic_wand_mask, quick_select_mask};
-pub use shapes::{ShapeKind, ShapeStroke, VectorLayerData};
+pub use shapes::{LiveShapeSpec, ShapeKind, ShapeStroke, VectorLayerData};
 pub use sidebar_ops::{
     ChannelMask, DEFAULT_SNAP_THRESHOLD_PX, Guide, SavedPath, snap_coord_to_guides, snap_point_to_guides,
 };
@@ -159,6 +160,7 @@ pub use spill::{
     count_document_tiles,
 };
 pub use stabilizer::StrokeStabilizer;
+pub use stroke_style::{ArrowheadKind, StrokeAlign, StrokeCap, StrokeDash, StrokeJoin, StrokeStyleSpec};
 pub use surface::{TILE_BYTES, TILE_SIZE, TiledSurface};
 pub use symmetry::{SymmetryDab, SymmetryMode, symmetry_axis_segments_uv, transform_dab};
 pub use text::{TextAlign, TextLayerData};

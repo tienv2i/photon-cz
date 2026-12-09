@@ -870,6 +870,22 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         has_doc && flags.can_rasterize,
                     ),
                     act(
+                        "layer.shape.convert_to_path",
+                        "painter.shape.convert_to_path",
+                        "",
+                        "painter.shape.convertToPath",
+                        json!({}),
+                        has_doc && flags.has_vector_layer,
+                    ),
+                    act(
+                        "layer.shape.swap_fill_stroke",
+                        "painter.shape.swap_fill_stroke",
+                        "",
+                        "painter.shape.swapFillStroke",
+                        json!({}),
+                        true,
+                    ),
+                    act(
                         "layer.to_selection",
                         "painter.menu.layer.to_selection",
                         "",

@@ -208,3 +208,96 @@ fn de_casteljau_insert_anchor_preserves_shape_headlessly() -> Result<()> {
     assert_eq!(knots[0].out_ctrl, old_knots[0].anchor);
     Ok(())
 }
+
+#[test]
+fn wave3_live_shape_regeneration_convert_to_path_and_undo_redo() -> Result<()> {
+    let mut s = session();
+    new_doc(&mut s)?;
+    let created = s.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({ "kind": "polygon", "x0": 20.0, "y0": 20.0, "x1": 100.0, "y1": 100.0, "sides": 5 }),
+    ))?;
+    assert_eq!(created.data["live_shape"], json!(true));
+    let layer_id = created.data["layer_id"].as_u64().ok_or_else(|| failed("missing layer id"))?;
+    assert_eq!(vector_subpath(&s, layer_id)?.1, 5);
+
+    s.execute(CommandInvocation::new("painter.shape.updateLive", json!({ "sides": 8 })))?;
+    assert_eq!(vector_subpath(&s, layer_id)?.1, 8);
+
+    s.undo()?;
+    assert_eq!(vector_subpath(&s, layer_id)?.1, 5);
+    s.redo()?;
+    assert_eq!(vector_subpath(&s, layer_id)?.1, 8);
+
+    let conv = s.execute(CommandInvocation::new("painter.shape.convertToPath", json!({})))?;
+    assert_eq!(conv.data["converted"], json!(true));
+    // Updating live params after convertToPath no longer regenerates the polygon knot count.
+    s.execute(CommandInvocation::new("painter.shape.updateLive", json!({ "sides": 3 })))?;
+    assert_eq!(vector_subpath(&s, layer_id)?.1, 8);
+    Ok(())
+}
+
+#[test]
+fn wave3_stroke_styles_alignment_dash_arrowhead_and_swap_fill_stroke() -> Result<()> {
+    let mut s = session();
+    new_doc(&mut s)?;
+    let rect_inside = s.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({
+            "kind": "rectangle",
+            "x0": 20.0,
+            "y0": 20.0,
+            "x1": 80.0,
+            "y1": 80.0,
+            "fill_enabled": false,
+            "stroke_enabled": true,
+            "stroke_width": 8.0,
+            "stroke_align": "inside",
+            "stroke_join": "miter",
+            "stroke_dash": "solid",
+        }),
+    ))?;
+    let inside_id = rect_inside.data["layer_id"].as_u64().ok_or_else(|| failed("missing id"))?;
+    let (inside_px, outside_px) = {
+        let docs = s.slot::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| failed("no doc"))?;
+        let crate::LayerKind::Vector(ref data) = doc.layer(inside_id).ok_or_else(|| failed("no layer"))?.kind else {
+            return Err(failed("not vector"));
+        };
+        (data.cache.read_pixel(24, 50)[3], data.cache.read_pixel(16, 50)[3])
+    };
+    assert!(inside_px > 200, "inside-aligned stroke must cover interior border pixels");
+    assert_eq!(outside_px, 0, "inside-aligned stroke must not bleed outside rectangle");
+
+    // Dashed line with Both arrowheads produces non-empty stroke pixels including arrow tips.
+    let line_out = s.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({
+            "kind": "line",
+            "x0": 20.0,
+            "y0": 100.0,
+            "x1": 120.0,
+            "y1": 100.0,
+            "stroke_enabled": true,
+            "stroke_width": 4.0,
+            "stroke_cap": "square",
+            "stroke_dash": "dashed",
+            "arrowhead": "both",
+        }),
+    ))?;
+    let line_id = line_out.data["layer_id"].as_u64().ok_or_else(|| failed("missing id"))?;
+    let has_arrow_wing = {
+        let docs = s.slot::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| failed("no doc"))?;
+        let crate::LayerKind::Vector(ref data) = doc.layer(line_id).ok_or_else(|| failed("no layer"))?.kind else {
+            return Err(failed("not vector"));
+        };
+        data.cache.read_pixel(112, 96)[3] > 0 && data.cache.read_pixel(28, 96)[3] > 0
+    };
+    assert!(has_arrow_wing, "both arrowheads must rasterize wings near both line endpoints");
+
+    // Swap fill & stroke toggles enabled state and updates active vector layer.
+    let swap = s.execute(CommandInvocation::new("painter.shape.swapFillStroke", json!({})))?;
+    assert_eq!(swap.data["updated_layer"], json!(true));
+    Ok(())
+}

@@ -571,6 +571,7 @@ impl SvgImportCtx {
                 enabled: style.stroke_width > 0.0,
                 width: (style.stroke_width * xf_scale as f32).max(0.5),
                 color: c,
+                ..ShapeStroke::default()
             }
         });
         let path = VectorPath { subpaths, fill_rule: style.fill_rule, inverted: false };
@@ -1114,7 +1115,7 @@ mod tests {
         let vec_layer = VectorLayerData::new(
             VectorPath { subpaths: vec![sub, hole], fill_rule: FillRule::NonZero, inverted: false },
             Some(Rgba8::rgb(40, 120, 220)),
-            Some(ShapeStroke { enabled: true, width: 2.0, color: Rgba8::rgb(10, 20, 40) }),
+            Some(ShapeStroke { enabled: true, width: 2.0, color: Rgba8::rgb(10, 20, 40), ..ShapeStroke::default() }),
             PixelRect::from_size(size),
         );
         let mut text_data = TextLayerData {

@@ -340,6 +340,15 @@ impl PainterApp {
                 let (a, b_end) =
                     input::selection::constrain_marquee_box(&self.snapshot, b.start, b.end, self.modifiers);
                 (b.tool, a, b_end)
+            } else if b.tool == PainterTool::Shape {
+                let (a, b_end) = input::constrain_shape_box(
+                    b.start,
+                    b.end,
+                    self.snapshot.shape_kind,
+                    self.modifiers.shift(),
+                    self.modifiers.alt(),
+                );
+                (b.tool, a, b_end)
             } else {
                 (b.tool, b.start, b.end)
             }
@@ -349,6 +358,7 @@ impl PainterApp {
         let active_box = drag_box
             .filter(|(t, _, _)| {
                 *t != PainterTool::Gradient
+                    && *t != PainterTool::Shape
                     && !(*t == PainterTool::MarqueeRect && self.snapshot.marquee_mode == MarqueeMode::Ellipse)
             })
             .map(|(_, a, b)| [a[0], a[1], b[0], b[1]])
@@ -391,6 +401,9 @@ impl PainterApp {
         }
         let (mut vector_lines_uv, vector_handle_arms_uv, vector_markers_uv) =
             build_vector_overlay_uv(&self.snapshot.vector_knots, &self.snapshot.vector_wire_segments, doc_w, doc_h);
+        if let Some((PainterTool::Shape, a, b)) = drag_box {
+            push_shape_preview_lines(&self.snapshot, a, b, doc_w, doc_h, &mut vector_lines_uv);
+        }
         let hovered_vector_lines_uv = self
             .snapshot
             .hovered_vector_segments
@@ -923,6 +936,38 @@ impl iced::advanced::subscription::Recipe for PointerEventsRecipe {
 
 fn control_server_status(port: u16, running: bool) -> Option<String> {
     if running { None } else { Some(format!("Live RPC port {port} busy (running GUI locally)")) }
+}
+
+fn push_shape_preview_lines(
+    snapshot: &PainterSnapshot,
+    a: [f64; 2],
+    b: [f64; 2],
+    doc_w: f32,
+    doc_h: f32,
+    out: &mut Vec<([f32; 2], [f32; 2])>,
+) {
+    let sub =
+        photon_cz_engine::painter::shapes::build_shape_subpath(photon_cz_engine::painter::shapes::ShapeBuildSpec {
+            kind: snapshot.shape_kind,
+            x0: a[0],
+            y0: a[1],
+            x1: b[0],
+            y1: b[1],
+            corner_radius: f64::from(snapshot.shape_corner_radius),
+            sides: snapshot.shape_sides,
+            star_ratio: f64::from(snapshot.shape_star_inner_ratio),
+            op: photon_cz_engine::painter::vector::PathOp::Combine,
+        });
+    let (pts, closed) = sub.to_polyline(1.5);
+    if pts.len() < 2 {
+        return;
+    }
+    let seg_count = if closed { pts.len() } else { pts.len() - 1 };
+    for i in 0..seg_count {
+        let p0 = pts[i];
+        let p1 = pts[(i + 1) % pts.len()];
+        out.push(([(p0.0 as f32) / doc_w, (p0.1 as f32) / doc_h], [(p1.0 as f32) / doc_w, (p1.1 as f32) / doc_h]));
+    }
 }
 
 fn ellipse_preview_poly_uv(a: [f64; 2], b: [f64; 2], doc_w: f32, doc_h: f32) -> Vec<[f32; 2]> {

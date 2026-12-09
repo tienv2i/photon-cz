@@ -926,12 +926,24 @@ pub struct PainterState {
     pub shape_corner_radius: f32,
     #[serde(default = "default_shape_sides")]
     pub shape_sides: u32,
+    #[serde(default = "default_shape_star_inner_ratio")]
+    pub shape_star_inner_ratio: f32,
     #[serde(default = "default_true")]
     pub shape_fill_enabled: bool,
     #[serde(default)]
     pub shape_stroke_enabled: bool,
     #[serde(default = "default_shape_stroke_width")]
     pub shape_stroke_width: f32,
+    #[serde(default)]
+    pub shape_stroke_cap: crate::stroke_style::StrokeCap,
+    #[serde(default)]
+    pub shape_stroke_join: crate::stroke_style::StrokeJoin,
+    #[serde(default)]
+    pub shape_stroke_align: crate::stroke_style::StrokeAlign,
+    #[serde(default)]
+    pub shape_stroke_dash: crate::stroke_style::StrokeDash,
+    #[serde(default)]
+    pub shape_arrowhead: crate::stroke_style::ArrowheadKind,
     #[serde(default)]
     pub shape_path_op: PathOp,
     #[serde(default)]
@@ -1024,6 +1036,10 @@ const fn default_shape_corner_radius() -> f32 {
 
 const fn default_shape_sides() -> u32 {
     5
+}
+
+const fn default_shape_star_inner_ratio() -> f32 {
+    0.45
 }
 
 const fn default_true() -> bool {
@@ -1148,9 +1164,15 @@ impl Default for PainterState {
             shape_kind: ShapeKind::Rectangle,
             shape_corner_radius: default_shape_corner_radius(),
             shape_sides: default_shape_sides(),
+            shape_star_inner_ratio: default_shape_star_inner_ratio(),
             shape_fill_enabled: true,
             shape_stroke_enabled: false,
             shape_stroke_width: default_shape_stroke_width(),
+            shape_stroke_cap: crate::stroke_style::StrokeCap::Round,
+            shape_stroke_join: crate::stroke_style::StrokeJoin::Round,
+            shape_stroke_align: crate::stroke_style::StrokeAlign::Center,
+            shape_stroke_dash: crate::stroke_style::StrokeDash::Solid,
+            shape_arrowhead: crate::stroke_style::ArrowheadKind::None,
             shape_path_op: PathOp::Combine,
             shape_add_to_active: false,
             pen_rubber_band: true,
