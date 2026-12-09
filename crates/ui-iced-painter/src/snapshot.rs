@@ -1,5 +1,7 @@
 //! Lightweight snapshot projecting engine `Session` state into pure `ui-kit` studio specs.
 
+use std::sync::Arc;
+
 use iced::Point;
 use iced::widget::image::Handle;
 use photon_cz_engine::painter::RetouchState;
@@ -115,8 +117,8 @@ pub struct PainterSnapshot {
     pub object_finder: bool,
     pub object_lasso: bool,
     pub object_show_all: bool,
-    pub selection_tint: Option<photon_cz_ui_iced_kit::image_stage::SparseMaskOverlay>,
-    pub object_tint: Option<photon_cz_ui_iced_kit::image_stage::SparseMaskOverlay>,
+    pub selection_tint: Option<Arc<photon_cz_ui_iced_kit::image_stage::SparseMaskOverlay>>,
+    pub object_tint: Option<Arc<photon_cz_ui_iced_kit::image_stage::SparseMaskOverlay>>,
     pub show_selection_edges: bool,
     pub marquee_mode: MarqueeMode,
     pub lasso_mode: LassoMode,
@@ -185,7 +187,7 @@ pub struct PainterSnapshot {
     pub selection_edges_uv: std::sync::Arc<photon_cz_engine::painter::selection::OutlineRuns>,
     /// Document-UV translation applied to `selection_edges_uv` during deferred outline/float drags.
     pub selection_offset_uv: [f32; 2],
-    pub quick_mask_tiles: Option<photon_cz_ui_iced_kit::image_stage::SparseMaskOverlay>,
+    pub quick_mask_tiles: Option<Arc<photon_cz_ui_iced_kit::image_stage::SparseMaskOverlay>>,
     pub clone_source_uv: Option<[f32; 2]>,
     pub transform_overlay: Option<TransformOverlaySnapshot>,
     pub warp_overlay: Option<WarpOverlaySpec>,

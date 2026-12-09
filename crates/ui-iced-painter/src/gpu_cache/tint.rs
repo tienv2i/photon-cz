@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use iced::widget::image::Handle;
 use photon_cz_engine::painter::PixelSize;
 use photon_cz_engine::{
@@ -10,7 +12,7 @@ use super::{CachedGpuDocument, GPU_TILE_PX};
 pub(super) struct CachedSelectionTint {
     revision: u64,
     color: Rgba8,
-    pub(super) overlay: SparseMaskOverlay,
+    pub(super) overlay: Arc<SparseMaskOverlay>,
 }
 
 struct Tint {
@@ -36,21 +38,22 @@ pub(super) fn sync(
             return;
         }
         if let Some(dirty) = dirty {
+            let overlay = Arc::make_mut(&mut cached.overlay);
             for tile in dirty_tiles_for_rect(dirty, doc.size) {
                 let coord = (tile.tx as i32, tile.ty as i32);
                 let bytes = doc.selection.as_ref().and_then(|s| s.tile_bytes(coord.0, coord.1));
-                tint.update(&mut cached.overlay, coord, bytes);
+                tint.update(overlay, coord, bytes);
             }
             cached.revision = doc.revision;
             return;
         }
     }
-    let overlay = tint.build(doc.selection.as_ref());
+    let overlay = Arc::new(tint.build(doc.selection.as_ref()));
     cache.selection_tint = Some(CachedSelectionTint { revision: doc.revision, color, overlay });
 }
 
-pub(crate) fn object_tint(mask: &SelectionMask, size: PixelSize, mirrored: bool) -> SparseMaskOverlay {
-    Tint { color: Rgba8::rgba(25, 172, 246, 112), size, mirrored }.build(Some(mask))
+pub(crate) fn object_tint(mask: &SelectionMask, size: PixelSize, mirrored: bool) -> Arc<SparseMaskOverlay> {
+    Arc::new(Tint { color: Rgba8::rgba(25, 172, 246, 112), size, mirrored }.build(Some(mask)))
 }
 
 impl Tint {

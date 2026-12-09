@@ -141,3 +141,39 @@ fn picker_preview_patches_the_canvas_and_cancel_leaves_no_trace() -> photon_cz_e
     }
     Ok(())
 }
+
+#[test]
+fn quick_mask_stroke_begin_and_move_on_4k_stay_sparse_and_skip_full_snapshot_rebuild() -> photon_cz_engine::Result<()> {
+    let session = Arc::new(Mutex::new(Session::painter()));
+    let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1200.0, 800.0]);
+    app.exec("test", CommandInvocation::new("painter.doc.new", json!({ "width": 4096, "height": 4096 })));
+    app.exec("test", CommandInvocation::new("painter.colors.set", json!({ "target": "fg", "color": "#000000" })));
+    app.exec("test", CommandInvocation::new("painter.view.toggleQuickMask", json!({})));
+    assert_eq!(app.snapshot.quick_mask_tiles.as_ref().map_or(999, |m| m.tiles.len()), 0);
+
+    // Paint begin + move using the stroke hot-path: must NOT rebuild menu_bar & keeps sparse tiles!
+    let menu_before = app.snapshot.menu_bar.menus.len();
+    let overview_before = app.gpu_cache.as_ref().map(|c| c.overview.id());
+    app.exec_stroke_move(
+        "canvas.stroke.begin",
+        CommandInvocation::new("painter.stroke.begin", json!({ "x": 300.0, "y": 300.0 })),
+    );
+    app.exec_stroke_move(
+        "canvas.stroke.move",
+        CommandInvocation::new("painter.stroke.move", json!({ "x": 340.0, "y": 300.0 })),
+    );
+    assert_eq!(app.snapshot.menu_bar.menus.len(), menu_before);
+    assert_eq!(app.gpu_cache.as_ref().map(|c| c.overview.id()), overview_before);
+    let tile_count = app.snapshot.quick_mask_tiles.as_ref().map_or(999, |m| m.tiles.len());
+    assert!(tile_count <= 2, "expected <= 2 painted tiles on 4K canvas, got {tile_count}");
+
+    // Patching cached GPU doc preserves sparse tiles instead of rebuilding all 256 tiles.
+    if let (Some(cache), Ok(guard)) = (app.gpu_cache.as_mut(), session.lock())
+        && let Ok(slot) = guard.slot::<PainterDocumentSlot>()
+        && let Some(doc) = slot.active_doc()
+    {
+        patch_cached_gpu_doc(cache, doc, PixelRect::new(280, 280, 360, 320), true, false);
+        assert!(cache.quick_mask_tiles.as_ref().is_some_and(|m| m.tiles.len() <= 2));
+    }
+    Ok(())
+}

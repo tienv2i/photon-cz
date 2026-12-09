@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::doc::PainterDocumentSlot;
 use crate::geom::{PixelRect, PixelSize};
-use crate::paint::{ActiveStrokeSession, BrushParams, StrokePoint};
+use crate::paint::{ActiveStrokeSession, BrushParams, COV_TILE, StrokePoint};
 use crate::selection::SelectionMask;
 use crate::symmetry::SymmetryMode;
 use crate::tools::{PainterState, PainterTool};
@@ -56,17 +56,44 @@ impl ActiveMaskStroke {
             return;
         }
         let default_base = if self.pre_selection.is_none() && !self.select { 255u8 } else { 0u8 };
-        for wy in clipped.y0..clipped.y1 {
-            for wx in clipped.x0..clipped.x1 {
-                let cov = self.stroke.coverage_at(wx, wy);
-                if cov <= 1e-4 {
+        let mask_side = crate::surface::TILE_SIZE as i32;
+        let sub = mask_side / COV_TILE;
+        let cx0 = clipped.x0.div_euclid(COV_TILE);
+        let cy0 = clipped.y0.div_euclid(COV_TILE);
+        let cx1 = (clipped.x1 - 1).div_euclid(COV_TILE);
+        let cy1 = (clipped.y1 - 1).div_euclid(COV_TILE);
+        for cty in cy0..=cy1 {
+            let wy0 = clipped.y0.max(cty * COV_TILE);
+            let wy1 = clipped.y1.min((cty + 1) * COV_TILE);
+            let ty = cty.div_euclid(sub);
+            for ctx in cx0..=cx1 {
+                let Some(cov_tile) = self.stroke.coverage_tile((ctx, cty)) else {
+                    continue;
+                };
+                let tx = ctx.div_euclid(sub);
+                let pre_tile = self.pre_selection.as_ref().and_then(|p| p.tile_bytes(tx, ty));
+                if !self.select && pre_tile.is_none() && default_base == 0 {
                     continue;
                 }
-                let a = (cov * opacity).clamp(0.0, 1.0);
-                let base = self.pre_selection.as_ref().map_or(default_base, |p| p.byte_at(wx, wy));
-                let cur = f32::from(base);
-                let next = if self.select { cur + (255.0 - cur) * a } else { cur * (1.0 - a) };
-                mask.write_byte(wx, wy, next.round().clamp(0.0, 255.0) as u8);
+                let wx0 = clipped.x0.max(ctx * COV_TILE);
+                let wx1 = clipped.x1.min((ctx + 1) * COV_TILE);
+                let dst_tile = mask.tile_bytes_mut((tx, ty), default_base);
+                for wy in wy0..wy1 {
+                    let cov_row = (wy - cty * COV_TILE) as usize * COV_TILE as usize;
+                    let mask_row = (wy - ty * mask_side) as usize * crate::surface::TILE_SIZE;
+                    for wx in wx0..wx1 {
+                        let cov = cov_tile[cov_row + (wx - ctx * COV_TILE) as usize];
+                        if cov <= 1e-4 {
+                            continue;
+                        }
+                        let mask_idx = mask_row + (wx - tx * mask_side) as usize;
+                        let a = (cov * opacity).clamp(0.0, 1.0);
+                        let base = pre_tile.map_or(default_base, |p| p[mask_idx]);
+                        let cur = f32::from(base);
+                        let next = if self.select { cur + (255.0 - cur) * a } else { cur * (1.0 - a) };
+                        dst_tile[mask_idx] = next.round().clamp(0.0, 255.0) as u8;
+                    }
+                }
             }
         }
         mask.expand_bounds(clipped, size);
@@ -102,7 +129,7 @@ fn apply(session: &mut Session, stroke: &mut ActiveMaskStroke, pts: &[StrokePoin
     let size = doc.size;
     let mut mask = doc.selection.take().unwrap_or_default();
     let dirty = stroke.push_points(&mut mask, pts, size);
-    mask.normalize();
+    mask.prune_empty_tiles_in_rect(dirty, size);
     doc.selection = (!mask.is_empty()).then_some(mask);
     doc.touch_selection();
     Ok((dirty, doc.revision))
@@ -220,4 +247,45 @@ pub fn cancel(session: &mut Session) -> bool {
         doc.touch_selection();
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use photon_cz_engine_core::registry::Install;
+    use photon_cz_engine_core::{CommandInvocation, Session};
+    use serde_json::json;
+
+    use crate::doc::PainterDocumentSlot;
+
+    #[test]
+    fn quick_mask_hoisted_composite_and_incremental_prune_preserve_accuracy_on_4k() -> photon_cz_engine_core::Result<()>
+    {
+        let mut install = Install::new();
+        photon_cz_engine_ui::register(&mut install);
+        crate::register(&mut install);
+        let mut session = Session::from_install(install);
+        session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 4096, "height": 4096 })))?;
+        session.execute(CommandInvocation::new("painter.view.toggleQuickMask", json!({})))?;
+        session.execute(CommandInvocation::new(
+            "painter.brush.set",
+            json!({ "size": 40.0, "hardness": 100.0, "opacity": 100.0, "color": [0, 0, 0, 255] }),
+        ))?;
+
+        // Painting mask onto unselected 4K canvas starts from select_all and masks strictly the dab area.
+        session.execute(CommandInvocation::new("painter.stroke.begin", json!({ "x": 128.0, "y": 128.0 })))?;
+        session.execute(CommandInvocation::new(
+            "painter.stroke.move",
+            json!({ "points": [{ "x": 380.0, "y": 128.0 }] }),
+        ))?;
+        session.execute(CommandInvocation::new("painter.stroke.end", json!({})))?;
+
+        let docs = session.slot::<PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let mask =
+            doc.selection.as_ref().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no mask".into()))?;
+        assert_eq!(mask.byte_at(128, 128), 0, "painted mask center must be masked out (0)");
+        assert_eq!(mask.byte_at(380, 128), 0, "moved stroke end must be masked out (0)");
+        assert_eq!(mask.byte_at(3900, 3900), 255, "untouched corner remains selected (255)");
+        Ok(())
+    }
 }

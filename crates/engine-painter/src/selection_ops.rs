@@ -105,6 +105,40 @@ impl SelectionMask {
         Arc::make_mut(entry)[idx] = value;
     }
 
+    /// Returns a mutable slice for one mask tile `(tx, ty)`, performing `contour.take()` and CoW once per tile.
+    pub(crate) fn tile_bytes_mut(&mut self, coord: (i32, i32), fill: u8) -> &mut [u8] {
+        self.contour.take();
+        let entry = self.tiles.entry(coord).or_insert_with(|| Arc::new(vec![fill; MASK_TILE_LEN]));
+        Arc::make_mut(entry).as_mut_slice()
+    }
+
+    /// Drops all-zero tiles strictly inside `rect` in `O(dirty_tiles)` (skips full-canvas scans mid-stroke).
+    pub fn prune_empty_tiles_in_rect(&mut self, rect: PixelRect, size: PixelSize) {
+        self.contour.take();
+        let clipped = rect.intersect(&PixelRect::from_size(size));
+        if clipped.is_empty() {
+            if self.tiles.is_empty() {
+                self.bounds = None;
+            }
+            return;
+        }
+        let side = TILE_SIZE as i32;
+        let tx0 = clipped.x0.div_euclid(side);
+        let ty0 = clipped.y0.div_euclid(side);
+        let tx1 = (clipped.x1 - 1).div_euclid(side);
+        let ty1 = (clipped.y1 - 1).div_euclid(side);
+        for ty in ty0..=ty1 {
+            for tx in tx0..=tx1 {
+                if self.tiles.get(&(tx, ty)).is_some_and(|t| t.iter().all(|&v| v == 0)) {
+                    self.tiles.remove(&(tx, ty));
+                }
+            }
+        }
+        if self.tiles.is_empty() {
+            self.bounds = None;
+        }
+    }
+
     /// Expands tracked mask bounds to include `area` clipped to `size`.
     pub fn expand_bounds(&mut self, area: PixelRect, size: PixelSize) {
         self.contour.take();

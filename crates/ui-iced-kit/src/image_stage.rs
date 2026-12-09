@@ -369,7 +369,7 @@ pub struct StageOverlay {
     pub accent: Option<Color>,
     /// Quick Mask tint image (`doc_width x doc_height` RGBA8) drawn above the canvas, below selection/vector overlays.
     pub quick_mask_overlay: Option<Handle>,
-    pub quick_mask_tiles: Option<SparseMaskOverlay>,
+    pub quick_mask_tiles: Option<Arc<SparseMaskOverlay>>,
     /// Clone Stamp source anchor in normalized image UVs (crosshair + ring reticle).
     pub clone_source_uv: Option<[f32; 2]>,
     /// Free Transform (`Ctrl+T`) bounding box with 8 scale handles, rotation handle & pivot.

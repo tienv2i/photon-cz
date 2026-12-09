@@ -531,7 +531,7 @@ impl PainterApp {
                 }
                 self.painting = true;
                 self.last_stroke_doc_pos = Some(ev.doc_pos);
-                self.exec(
+                self.exec_stroke_move(
                     "canvas.stroke.begin",
                     CommandInvocation::new(
                         "painter.stroke.begin",

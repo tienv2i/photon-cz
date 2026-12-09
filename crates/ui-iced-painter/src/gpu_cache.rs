@@ -96,7 +96,7 @@ pub(crate) struct CachedGpuDocument {
     pub(crate) selection_outline: Option<Handle>,
     pub(crate) selection_edges_uv: Arc<SelectionEdges>,
     pub(crate) quick_mask_active: bool,
-    pub(crate) quick_mask_tiles: Option<SparseMaskOverlay>,
+    pub(crate) quick_mask_tiles: Option<Arc<SparseMaskOverlay>>,
     selection_tint: Option<tint::CachedSelectionTint>,
     pixel_revision: u64,
     pub(crate) channel_mask: ChannelMask,
@@ -272,9 +272,9 @@ pub(crate) fn sync_snapshot_with_cache(
         if !quick_mask_active {
             (c.selection_outline, c.selection_edges_uv) = selection_preview(doc);
         } else if let (Some(overlay), Some(rect)) = (c.quick_mask_tiles.as_mut(), ws_dirty) {
-            patch_quick_mask(doc, overlay, rect, ws_state);
+            patch_quick_mask(doc, Arc::make_mut(overlay), rect, ws_state);
         } else {
-            c.quick_mask_tiles = Some(quick_mask::build(doc));
+            c.quick_mask_tiles = Some(Arc::new(quick_mask::build(doc)));
         }
     } else if !cache_hit {
         let expected_len = (doc.size.width as usize).saturating_mul(doc.size.height as usize).saturating_mul(4);
@@ -307,7 +307,7 @@ pub(crate) fn sync_snapshot_with_cache(
         && c.quick_mask_active != quick_mask_active
     {
         c.quick_mask_active = quick_mask_active;
-        c.quick_mask_tiles = quick_mask_active.then(|| quick_mask::build(doc));
+        c.quick_mask_tiles = quick_mask_active.then(|| Arc::new(quick_mask::build(doc)));
     }
 
     let histogram_open = docs.right_flyout.as_deref() == Some("histogram");
@@ -577,10 +577,10 @@ pub(crate) fn sync_stroke_canvas_only(
         && cache.pixel_revision == doc.pixel_revision()
         && let Some(overlay) = cache.quick_mask_tiles.as_mut()
     {
-        patch_quick_mask(doc, overlay, rect, ws_state);
+        patch_quick_mask(doc, Arc::make_mut(overlay), rect, ws_state);
         cache.revision = doc.revision;
         cache.thumbs_dirty = true;
-        snap.quick_mask_tiles = Some(overlay.clone());
+        snap.quick_mask_tiles = Some(Arc::clone(overlay));
         return;
     }
 
@@ -683,9 +683,15 @@ fn patch_cached_gpu_doc(
     } else {
         c.thumbs_dirty = true;
     }
-    if c.quick_mask_active != quick_mask_active || quick_mask_active {
+    if c.quick_mask_active != quick_mask_active {
         c.quick_mask_active = quick_mask_active;
-        c.quick_mask_tiles = quick_mask_active.then(|| quick_mask::build(doc));
+        c.quick_mask_tiles = quick_mask_active.then(|| Arc::new(quick_mask::build(doc)));
+    } else if quick_mask_active {
+        if let Some(overlay) = c.quick_mask_tiles.as_mut() {
+            patch_quick_mask(doc, Arc::make_mut(overlay), rect, None);
+        } else {
+            c.quick_mask_tiles = Some(Arc::new(quick_mask::build(doc)));
+        }
     }
 }
 
@@ -776,7 +782,7 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
     let mip_levels = composed.pyramid.as_ref().map(|levels| levels.iter().skip(1).cloned().collect::<Vec<_>>());
     let tile_handles = lod::build_tiles(doc, &composed.rgba8, mip_levels.as_deref().unwrap_or_default());
     let (selection_outline, selection_edges_uv) = selection_preview(doc);
-    let quick_mask_tiles = quick_mask_active.then(|| quick_mask::build(doc));
+    let quick_mask_tiles = quick_mask_active.then(|| Arc::new(quick_mask::build(doc)));
     let channel_thumbs = build_channel_thumbs(doc, &composed.rgba8);
     drop(composed.pyramid);
     drop(composed.overview_rgba8);
