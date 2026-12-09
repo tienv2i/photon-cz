@@ -1,6 +1,7 @@
 # Plan: Thêm 2 Menu `Object` & `Path` cho Quy trình Xử lý Vector
 
-- **Status:** Active (Pending execution)
+- **Status:** Active (Pending execution — core vector/node/fill/stroke commands already landed; menu wiring & Boolean/Geometry ops remaining)
+- **Completed Prerequisites:** `painter.shape.swapFillStroke`, `painter.shape.convertToPath`, `painter.shape.recolor`, `painter.shape.updateLive`, `painter.path.setNodeMode` (`sharp`/`cusp`/`smooth`/`symmetric`), `painter.path.subdivide`, `painter.path.cutAtNode`, `painter.path.breakSegment`, `painter.path.joinNodes` (`Ctrl+J`), `painter.path.reverse`, `painter.path.strokeWithBrush`, `painter.path.fillToRaster`, Photoshop `Pen` 5-tool flyout & `PathSelect`/`DirectSelect` split.
 - **References:**
   - `crates/engine-painter/src/{vector.rs,vector_handlers.rs,path_edit_handlers.rs,shapes.rs,svg.rs,commands/vector.rs,i18n.rs}`.
   - `crates/ui-iced-painter/src/menus.rs` (hiện có: `File | Edit | Image | Layer | Type | Select | Filter | View | Window | Help`).
@@ -60,24 +61,23 @@ Tách bạch rõ trách nhiệm giữa 2 menu:
 
 ## Kiến trúc & Phases
 
-### Phase 1 — Bố trí 2 Menu `Object` & `Path` + Các Command Đã Có & Core Object Commands (`L2` + `L6`)
+### Phase 1 — Bố trí 2 Menu `Object` & `Path` + Kết nối các Command Đã Có (`L2` + `L6`)
 - **Files:** `crates/engine-painter/src/{commands/vector.rs,vector_handlers.rs,i18n.rs}`, `crates/ui-iced-painter/src/menus.rs`
 - **Công việc:**
   - Thêm i18n `En` + `Vi` đầy đủ cho 2 top-level menu `Object` (`Đối tượng`) & `Path` (`Đường dẫn`) và các mục cơ bản.
-  - Bổ sung các command nền tảng (`undoable: true`, `journal: true`, `enabled` predicate chính xác theo active vector layer / selection):
-    - `painter.object.swapFillStroke`, `painter.object.toggleFill`, `painter.object.toggleStroke`, `painter.object.convertToPath`.
-    - `painter.path.setFillRule` (`{ "rule": "non_zero" | "even_odd" }`), `painter.path.reverse`, `painter.path.toggleClosed`.
-  - Dựng 2 `TopMenuSpec` (`"object"` và `"path"`) trong `menus.rs`, gom các lệnh path đang rải rác trong `Layer` (`Path to Selection`, `Smooth Anchor`, `Delete Anchor`) về đúng menu `Path` (tránh lặp menu không cần thiết).
-- **DoD:** Unit tests headless trên `Session` cho toàn bộ command mới + i18n `En`/`Vi` completeness test + `MenuBar` snapshot test; pass `cargo xtask ci`.
+  - Bổ sung các command còn thiếu (`undoable: true`, `journal: true`, `enabled` predicate chính xác):
+    - `painter.path.setFillRule` (`{ "rule": "non_zero" | "even_odd" }`) và `painter.path.toggleClosed`.
+    - *(Đã có sẵn: `painter.shape.swapFillStroke`, `painter.shape.convertToPath`, `painter.shape.recolor`, `painter.path.setNodeMode`, `painter.path.subdivide`, `painter.path.cutAtNode`, `painter.path.breakSegment`, `painter.path.joinNodes`, `painter.path.reverse`, `painter.path.strokeWithBrush`, `painter.path.fillToRaster`.)*
+  - Dựng 2 `TopMenuSpec` (`"object"` và `"path"`) trong `menus.rs`, gom các lệnh vector/path đang nằm trong `Layer` về đúng 2 menu `Object` và `Path` (tránh lặp menu không cần thiết).
+- **DoD:** Unit tests headless trên `Session` cho các command mới + i18n `En`/`Vi` completeness test + `MenuBar` snapshot test; pass `cargo xtask ci`.
 
-### Phase 2 — Vector Boolean, Compound Path & Anchor Ops (`L2` `engine-painter` + `L6` `menus.rs`)
-- **Files:** `crates/engine-painter/src/{vector_ops.rs,path_edit_handlers.rs,commands/vector.rs,i18n.rs}`, `crates/ui-iced-painter/src/menus.rs` (giữ mỗi file ≤ ~300 LOC)
+### Phase 2 — Vector Boolean & Compound Path Ops (`L2` `engine-painter` + `L6` `menus.rs`)
+- **Files:** `crates/engine-painter/src/{vector_ops.rs,commands/vector.rs,i18n.rs}`, `crates/ui-iced-painter/src/menus.rs` (giữ mỗi file ≤ ~300 LOC)
 - **Công việc:**
   - Implement lệnh Boolean trực tiếp trên vector layers/subpaths đang chọn: `painter.path.boolean` (`combine` | `subtract` | `intersect` | `exclude`) — gộp vào 1 vector layer kết quả với đầy đủ Undo/Redo và dirty-rect rasterize.
   - Implement `painter.path.breakApart` (tách các subpath ra từng vector layer riêng) và `painter.path.combineLayers` (gộp các vector layer đang chọn thành compound path).
-  - Implement thao tác node bổ sung: `painter.path.subdivide` (thêm điểm neo giữa đoạn) và `painter.path.joinEndpoints`.
   - Wire toàn bộ vào menu `Path` + CLI/MCP parity.
-- **DoD:** Headless tests cho cả 4 phép Boolean, Break Apart, Combine, Subdivide, Join + Undo/Redo; pass `cargo xtask ci`.
+- **DoD:** Headless tests cho cả 4 phép Boolean, Break Apart, Combine + Undo/Redo; pass `cargo xtask ci`.
 
 ### Phase 3 — Geometry Ops Nâng cao & Selection ↔ Path Bridge (`L2` `engine-painter` + `L6` `menus.rs`)
 - **Files:** `crates/engine-painter/src/{vector_geom_ops.rs,vector_handlers.rs,commands/vector.rs,i18n.rs}`, `crates/ui-iced-painter/src/menus.rs`

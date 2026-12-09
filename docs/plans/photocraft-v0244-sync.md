@@ -30,7 +30,7 @@ Sau khi lọc bỏ các PR đặc thù hạ tầng riêng của `photocraft` (pi
 - **Phạm vi:**
   1. **Double-click dòng Layer mở Layer Style (`#21727`, `4ec88707d3`)** — `crates/ui-iced-kit/src/layers_panel.rs`, `crates/ui-iced-painter/src/studio_handlers.rs`:
      - Double-click vùng trống bên cạnh tên layer (không đè lên ô tên đang rename) mở thẳng hộp thoại `Layer Style (fx)`.
-  2. **Brushes Panel an toàn phím `Delete` & đổi tên tại chỗ (`#17650`, `#17655`, `#17657`)** — đồng bộ cùng kế hoạch [brush-toolbar-popover.md](brush-toolbar-popover.md):
+  2. **Brushes Panel an toàn phím `Delete` & đổi tên tại chỗ (`#17650`, `#17655`, `#17657`)** — đồng bộ cùng kế hoạch [brush-panel-photoshop-layout.md](brush-panel-photoshop-layout.md) (và [archive/brush-toolbar-popover.md](archive/brush-toolbar-popover.md)):
      - Phím `Delete` không tự xoá brush preset khi focus ở panel; tìm kiếm preset giữ tiêu đề nhóm khớp; double-click đổi tên preset tuỳ chỉnh tại chỗ.
   3. **Brush HUD kéo trục độc lập (`#17614`, `78b8df048a`) & Spacebar tạm thời Hand từ mọi panel (`#21595`, `a9913f588b`)** — `crates/ui-iced-painter/src/{input.rs,shortcuts.rs}`.
   4. **Con trỏ ngữ cảnh Selection & Lasso (`#19884`, `#19882`, `#19895`)**:

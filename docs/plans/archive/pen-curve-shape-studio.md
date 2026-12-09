@@ -1,6 +1,6 @@
 # Plan: Hoàn thiện Bộ Công cụ Pen / Curve / Shape & Chỉnh sửa Đường dẫn Vector
 
-- **Status:** Active (Waves 1–2.5 complete; Wave 3 pending)
+- **Status:** Completed & Archived (Waves 1–3 complete + Photoshop Pen 5-tool flyout, Path Selection vs Direct Selection split, Sharp/Cusp/Smooth/Symmetric node modes, Add/Delete/Cut/Break/Join/Reverse topology ops, Fill/Stroke live ColorSwatch, Brush Stroke along Path, Screen Color Picker, and touchscreen fixes)
 - **Related Plan:** [vector-object-and-path-menus.md](vector-object-and-path-menus.md) (Menu `Object` & `Path`).
 - **References:**
   - `crates/engine-painter/src/{shapes.rs,vector.rs,vector_handlers.rs,path_edit_handlers.rs,commands/vector.rs,tools.rs,i18n.rs}`.

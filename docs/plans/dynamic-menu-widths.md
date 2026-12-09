@@ -33,7 +33,7 @@ Toàn bộ menu xổ xuống và flyout đang dùng `Length::Fixed(...)` cứng,
 2. **Định vị thông minh (`menu_pin.rs` & submenu flip)**:
    - Truyền `menu_w` và `sub_w` đã tính động vào `MenuPin` và logic flip trái/phải của submenu để submenu không bị che hoặc tràn mép phải khi menu chính rộng hơn `248 px`.
 3. **Options Toolbar `pick_list` (nếu cần width an toàn `En`+`Vi`)**:
-   - Đảm bảo các `OptionControlSpec::Dropdown` dùng min-width tính từ nhãn dài nhất (hoặc chuyển những dropdown giàu nội dung như Brush Preset sang `ToolbarPopover` theo [brush-toolbar-popover.md](brush-toolbar-popover.md)).
+   - Đảm bảo các `OptionControlSpec::Dropdown` dùng min-width tính từ nhãn dài nhất (các dropdown giàu nội dung như Brush Preset đã chuyển sang `ToolbarPopover` theo [archive/brush-toolbar-popover.md](archive/brush-toolbar-popover.md)).
 
 ---
 
