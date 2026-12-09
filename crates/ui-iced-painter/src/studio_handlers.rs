@@ -653,10 +653,27 @@ impl PainterApp {
     fn handle_layer_studio_event(&mut self, ev: StudioEvent) {
         match ev {
             StudioEvent::SelectLayer(id) => {
+                let now = std::time::Instant::now();
+                let dbl = self.renaming_layer.is_none()
+                    && self
+                        .last_layer_click
+                        .as_ref()
+                        .is_some_and(|(prev, t)| *prev == id && now.duration_since(*t).as_millis() <= 400);
+                self.last_layer_click = Some((id, now));
                 self.exec(
                     "layers.select",
-                    CommandInvocation::new("painter.layer.select", serde_json::json!({ "id": id })),
+                    CommandInvocation::new(
+                        "painter.layer.select",
+                        serde_json::json!({ "id": id, "target": "content" }),
+                    ),
                 );
+                if dbl {
+                    self.last_layer_click = None;
+                    self.exec(
+                        "layers.dblclick.effects",
+                        CommandInvocation::new("painter.effectsDialog.open", serde_json::json!({ "id": id })),
+                    );
+                }
             }
             StudioEvent::ToggleLayerVisibility(id) => {
                 self.exec(

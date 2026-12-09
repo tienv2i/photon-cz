@@ -403,10 +403,7 @@ fn layer_row_widget<'a>(
             .width(Length::Fill)
             .padding(0)
             .style(flat_row_style(tokens, content_focused))
-            .on_press(StudioEvent::RunCommand {
-                command_id: "painter.layer.select".to_string(),
-                params: json!({ "id": lid, "target": "content" }),
-            });
+            .on_press(StudioEvent::SelectLayer(lid));
         with_tip(tokens, select_btn, &full_tip)
     };
     row_items = row_items.push(center_el);

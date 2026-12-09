@@ -178,6 +178,7 @@ struct PainterApp {
     inline_text_content: widget::text_editor::Content,
     inline_text_layer_id: Option<u64>,
     last_preset_click: Option<(String, Instant)>,
+    last_layer_click: Option<(u64, Instant)>,
     active_screenshot_id: Option<u64>,
 }
 
@@ -282,6 +283,7 @@ impl PainterApp {
             inline_text_content: widget::text_editor::Content::new(),
             inline_text_layer_id: None,
             last_preset_click: None,
+            last_layer_click: None,
             active_screenshot_id: None,
         };
         (app, Task::none())
