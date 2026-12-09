@@ -341,22 +341,38 @@ impl PainterApp {
                 }
             }
             PainterTool::Pen => {
-                let close_snap = self.snapshot.pen_points.first().filter(|&&[fx, fy]| {
-                    self.snapshot.pen_points.len() >= 3 && (ev.doc_pos[0] - fx).hypot(ev.doc_pos[1] - fy) <= 10.0
+                let zoom = self
+                    .snapshot
+                    .active_doc
+                    .as_ref()
+                    .and_then(|d| d.zoom_override)
+                    .unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size))
+                    .max(0.05);
+                let snap_radius = (10.0 / f64::from(zoom)).clamp(4.0, 32.0);
+                let close_snap = self.snapshot.pen_knots.first().filter(|first| {
+                    self.snapshot.pen_knots.len() >= 3
+                        && (ev.doc_pos[0] - first.anchor[0]).hypot(ev.doc_pos[1] - first.anchor[1]) <= snap_radius
                 });
                 if close_snap.is_some() {
+                    self.dragging_pen_handle = false;
+                    self.pen_options_dirty = false;
                     self.exec(
                         "canvas.pen.close",
                         CommandInvocation::new("painter.pen.close", serde_json::json!({ "closed": true })),
                     );
                 } else {
-                    self.exec_pen_add_point(
+                    let prev_len = self.snapshot.pen_knots.len();
+                    self.exec_pen_hot_path(
                         "canvas.pen.add",
                         CommandInvocation::new(
                             "painter.pen.addPoint",
                             serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
                         ),
                     );
+                    self.dragging_pen_handle = true;
+                    if prev_len < 2 {
+                        self.pen_options_dirty = true;
+                    }
                 }
             }
             PainterTool::Type => {
@@ -551,6 +567,29 @@ impl PainterApp {
                     serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
                 ),
             );
+        } else if self.dragging_pen_handle {
+            let already_curved =
+                self.snapshot.pen_knots.last().is_some_and(|k| {
+                    k.smooth || (k.out_ctrl[0] - k.anchor[0]).hypot(k.out_ctrl[1] - k.anchor[1]) > 0.5
+                });
+            let dist = self
+                .snapshot
+                .pen_knots
+                .last()
+                .map_or(0.0, |k| (ev.doc_pos[0] - k.anchor[0]).hypot(ev.doc_pos[1] - k.anchor[1]));
+            if already_curved || dist >= 2.0 {
+                self.exec_pen_hot_path(
+                    "canvas.pen.drag_handle",
+                    CommandInvocation::new(
+                        "painter.pen.dragHandle",
+                        serde_json::json!({
+                            "x": ev.doc_pos[0],
+                            "y": ev.doc_pos[1],
+                            "break_smooth": self.modifiers.alt(),
+                        }),
+                    ),
+                );
+            }
         } else if self.editing_path_node {
             self.last_path_step_pos = Some(ev.doc_pos);
             let now = std::time::Instant::now();
@@ -625,6 +664,16 @@ impl PainterApp {
             self.queue_object_hover(ev.doc_pos);
         }
         Task::none()
+    }
+
+    fn finish_pen_handle_drag(&mut self) {
+        if self.dragging_pen_handle {
+            self.dragging_pen_handle = false;
+            if self.pen_options_dirty {
+                self.pen_options_dirty = false;
+                self.refresh_snapshot();
+            }
+        }
     }
 
     fn begin_lasso(&mut self, doc_pos: [f64; 2]) {
@@ -705,6 +754,7 @@ impl PainterApp {
             self.exec("canvas.path.node_end", CommandInvocation::new("painter.path.moveNodeEnd", params));
         }
         if btn == mouse::Button::Left {
+            self.finish_pen_handle_drag();
             self.finish_left_move_and_outline_drags();
         }
         if btn == mouse::Button::Left

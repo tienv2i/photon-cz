@@ -528,10 +528,11 @@ impl PainterApp {
         }
     }
 
-    /// Hot-path pen point append: executes `painter.pen.addPoint` and updates only
-    /// `snapshot.pen_points`, skipping a full `PainterSnapshot` rebuild.
-    pub(crate) fn exec_pen_add_point(&mut self, control_id: &str, cmd: CommandInvocation) {
-        let mut pen_points = None;
+    /// Hot-path pen edit (`addPoint`, `dragHandle`, `popPoint`): updates only `snapshot.pen_knots`
+    /// and the projected vector overlay knots/wireframes, skipping a full `PainterSnapshot` rebuild.
+    pub(crate) fn exec_pen_hot_path(&mut self, control_id: &str, cmd: CommandInvocation) {
+        let mut pen_knots = None;
+        let mut overlay = None;
         if let Ok(mut guard) = self.session.lock() {
             let src = CommandSource::Gui { window_id: "win:1".to_string(), control_id: control_id.to_string() };
             match guard.execute_from(src, cmd) {
@@ -542,16 +543,23 @@ impl PainterApp {
                 (guard.slot::<photon_cz_engine::PainterState>(), guard.slot::<PainterDocumentSlot>())
             {
                 let active_id = docs.active_id;
-                pen_points = Some(
+                pen_knots = Some(
                     ws.active_pen
                         .as_ref()
                         .filter(|p| active_id == Some(p.doc_id))
-                        .map_or_else(Vec::new, |p| p.knots.iter().map(|k| k.anchor).collect()),
+                        .map_or_else(Vec::new, |p| p.knots.clone()),
                 );
+                if let Some(doc) = docs.active_doc() {
+                    overlay = Some(crate::snapshot::project_vector_overlay(doc, ws));
+                }
             }
         }
-        if let Some(points) = pen_points {
-            self.snapshot.pen_points = points;
+        if let Some(knots) = pen_knots {
+            self.snapshot.pen_knots = knots;
+        }
+        if let Some((knots, wires)) = overlay {
+            self.snapshot.vector_knots = knots;
+            self.snapshot.vector_wire_segments = wires;
         }
     }
 

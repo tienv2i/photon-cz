@@ -136,7 +136,9 @@ impl PainterApp {
                                 serde_json::json!({ "x0": x0, "y0": y0, "x1": x1, "y1": y1 }),
                             ),
                         );
-                    } else if self.snapshot.pen_points.len() >= 2 {
+                    } else if self.snapshot.pen_knots.len() >= 2 {
+                        self.dragging_pen_handle = false;
+                        self.pen_options_dirty = false;
                         self.exec(
                             "pen.commit",
                             CommandInvocation::new("painter.pen.close", serde_json::json!({ "closed": true })),
@@ -164,6 +166,8 @@ impl PainterApp {
                     self.crop_draft = None;
                     self.drag_box = None;
                     self.lasso_draft.clear();
+                    self.dragging_pen_handle = false;
+                    self.pen_options_dirty = false;
                     self.exec(
                         "session.pen_cancel",
                         CommandInvocation::new("painter.pen.cancel", serde_json::json!({})),

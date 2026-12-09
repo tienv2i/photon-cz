@@ -182,30 +182,21 @@ impl PainterApp {
                     {
                         let draft = std::mem::take(&mut self.lasso_draft);
                         self.exec("lasso.commit", self.lasso_invocation(draft.points, draft.op));
-                    } else if self.snapshot.pen_points.len() >= 2 {
+                    } else if self.snapshot.pen_knots.len() >= 2 {
+                        self.dragging_pen_handle = false;
+                        self.pen_options_dirty = false;
                         self.exec(
                             "pen.commit",
-                            CommandInvocation::new("painter.pen.close", serde_json::json!({ "closed": true })),
+                            CommandInvocation::new(
+                                "painter.pen.close",
+                                serde_json::json!({ "closed": !modifiers.shift() }),
+                            ),
                         );
                     }
                     return Task::none();
                 }
                 keyboard::key::Named::Delete | keyboard::key::Named::Backspace => {
-                    if !self.snapshot.splash_open {
-                        if self.snapshot.active_tool == PainterTool::PathSelect
-                            && self.snapshot.selected_path_node.is_some()
-                        {
-                            self.exec(
-                                "key.delete.path_node",
-                                CommandInvocation::new("painter.path.deleteNode", serde_json::json!({})),
-                            );
-                        } else if self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_selection) {
-                            self.exec(
-                                "key.delete",
-                                CommandInvocation::new("painter.select.delete", serde_json::json!({})),
-                            );
-                        }
-                    }
+                    self.handle_delete_shortcut();
                     return Task::none();
                 }
                 keyboard::key::Named::F6 if !self.snapshot.splash_open => {
@@ -254,6 +245,28 @@ impl PainterApp {
         Task::none()
     }
 
+    fn handle_delete_shortcut(&mut self) {
+        if self.snapshot.splash_open {
+            return;
+        }
+        if self.snapshot.active_tool == PainterTool::PathSelect && self.snapshot.selected_path_node.is_some() {
+            self.exec("key.delete.path_node", CommandInvocation::new("painter.path.deleteNode", serde_json::json!({})));
+        } else if !self.snapshot.pen_knots.is_empty() {
+            self.dragging_pen_handle = false;
+            let prev_len = self.snapshot.pen_knots.len();
+            self.exec_pen_hot_path(
+                "key.backspace.pen",
+                CommandInvocation::new("painter.pen.popPoint", serde_json::json!({})),
+            );
+            if prev_len <= 2 {
+                self.pen_options_dirty = false;
+                self.refresh_snapshot();
+            }
+        } else if self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_selection) {
+            self.exec("key.delete", CommandInvocation::new("painter.select.delete", serde_json::json!({})));
+        }
+    }
+
     fn handle_escape_shortcut(&mut self) {
         if self.snapshot.transform_overlay.is_some() {
             self.transform_drag = None;
@@ -295,7 +308,9 @@ impl PainterApp {
             self.move_start_doc_pos = None;
             self.temp_move_cmd = false;
             self.exec("key.escape.move", CommandInvocation::new("painter.layer.moveCancel", serde_json::json!({})));
-        } else if !self.snapshot.pen_points.is_empty() {
+        } else if !self.snapshot.pen_knots.is_empty() {
+            self.dragging_pen_handle = false;
+            self.pen_options_dirty = false;
             self.exec("key.escape.pen", CommandInvocation::new("painter.pen.cancel", serde_json::json!({})));
         } else if self.magnetic_lasso.is_active() {
             self.magnetic_lasso = Default::default();

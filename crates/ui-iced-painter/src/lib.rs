@@ -144,6 +144,8 @@ struct PainterApp {
     temp_move_cmd: bool,
     move_start_doc_pos: Option<[f64; 2]>,
     editing_path_node: bool,
+    dragging_pen_handle: bool,
+    pen_options_dirty: bool,
     last_path_step_at: Option<Instant>,
     last_path_step_pos: Option<[f64; 2]>,
     transform_drag: Option<input::TransformDragState>,
@@ -234,6 +236,8 @@ impl PainterApp {
             temp_move_cmd: false,
             move_start_doc_pos: None,
             editing_path_node: false,
+            dragging_pen_handle: false,
+            pen_options_dirty: false,
             last_path_step_at: None,
             last_path_step_pos: None,
             transform_drag: None,
@@ -356,14 +360,14 @@ impl PainterApp {
         } else if self.magnetic_lasso.is_active() {
             self.magnetic_lasso.points().map(|[x, y]| [x as f32 / doc_w, y as f32 / doc_h]).collect()
         } else {
-            let poly_src = if !self.lasso_draft.points.is_empty() {
+            let poly_src: &[[f64; 2]] = if !self.lasso_draft.points.is_empty() {
                 &self.lasso_draft.points
             } else if !self.quick_select_draft.points.is_empty()
                 && self.snapshot.wand_mode != photon_cz_engine::WandToolMode::MagicWand
             {
                 &self.quick_select_draft.points
             } else {
-                &self.snapshot.pen_points
+                &[]
             };
             poly_src.iter().map(|&[x, y]| [(x as f32) / doc_w, (y as f32) / doc_h]).collect()
         };
@@ -374,8 +378,43 @@ impl PainterApp {
         {
             preview_poly_uv.push([(cx as f32) / doc_w, (cy as f32) / doc_h]);
         }
-        let (vector_lines_uv, vector_markers_uv) =
+        let (mut vector_lines_uv, vector_markers_uv) =
             build_vector_overlay_uv(&self.snapshot.vector_knots, &self.snapshot.vector_wire_segments, doc_w, doc_h);
+        if self.snapshot.active_tool == PainterTool::Pen
+            && !self.dragging_pen_handle
+            && let Some(last) = self.snapshot.pen_knots.last()
+            && let Some(cursor) = self.last_doc_pointer
+        {
+            let zoom = self
+                .snapshot
+                .active_doc
+                .as_ref()
+                .and_then(|d| d.zoom_override)
+                .unwrap_or(self.snapshot.fit_zoom_hint)
+                .max(0.05);
+            let snap_radius = (10.0 / f64::from(zoom)).clamp(4.0, 32.0);
+            let (target_in, target_anchor) = self
+                .snapshot
+                .pen_knots
+                .first()
+                .filter(|first| {
+                    self.snapshot.pen_knots.len() >= 3
+                        && (cursor[0] - first.anchor[0]).hypot(cursor[1] - first.anchor[1]) <= snap_radius
+                })
+                .map_or((cursor, cursor), |first| (first.in_ctrl, first.anchor));
+            let mut rubber = vec![(last.anchor[0], last.anchor[1])];
+            photon_cz_engine::painter::vector::flatten_cubic(
+                [last.anchor, last.out_ctrl, target_in, target_anchor],
+                1.5,
+                &mut rubber,
+            );
+            for w in rubber.windows(2) {
+                vector_lines_uv.push((
+                    [(w[0].0 as f32) / doc_w, (w[0].1 as f32) / doc_h],
+                    [(w[1].0 as f32) / doc_w, (w[1].1 as f32) / doc_h],
+                ));
+            }
+        }
 
         let cursor_override = if self.panning {
             Some(mouse::Interaction::Grabbing)
@@ -3232,5 +3271,79 @@ mod tests {
         let _ =
             app.update(crate::components::workspace::PainterMsg::Studio(StudioEvent::OpenLayerContextMenu(layer_id)));
         assert_eq!(app.snapshot.layer_context_menu, Some((layer_id, Point::new(1250.0, 510.0))));
+    }
+
+    #[test]
+    fn pen_tool_click_drag_produces_curved_overlay_and_commits() {
+        use iced::{Point, Size, mouse};
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 200, "height": 200 })));
+        app.exec("t.pen", CommandInvocation::new("painter.tool.select", json!({ "tool": "pen" })));
+
+        let stage_size = Size::new(800.0, 800.0);
+        let ptr = |kind, doc_pos: [f64; 2]| StagePointerEvent {
+            kind,
+            doc_pos,
+            stage_pos: Point::new(doc_pos[0] as f32, doc_pos[1] as f32),
+            stage_size,
+        };
+
+        // 1. Click & drag knot 0 at (20, 80) -> pull handle up to (20, 10)
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [20.0, 80.0]));
+        assert!(app.dragging_pen_handle);
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Moved, [20.0, 10.0]));
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Released(mouse::Button::Left), [20.0, 10.0]));
+        assert!(!app.dragging_pen_handle);
+        assert_eq!(app.snapshot.pen_knots.len(), 1);
+        assert!(app.snapshot.pen_knots[0].smooth);
+        assert_eq!(app.snapshot.pen_knots[0].out_ctrl, [20.0, 10.0]);
+        assert_eq!(app.snapshot.pen_knots[0].in_ctrl, [20.0, 150.0]);
+        assert!(app.snapshot.vector_knots.last().is_some_and(|k| k.selected));
+
+        // 2. Click & drag knot 1 at (100, 80) -> smooth to (100, 150), then Alt-break out_ctrl to (100, 80)
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [100.0, 80.0]));
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Moved, [100.0, 150.0]));
+        app.modifiers = keyboard::Modifiers::ALT;
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Moved, [100.0, 80.0]));
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Released(mouse::Button::Left), [100.0, 80.0]));
+        app.modifiers = keyboard::Modifiers::empty();
+        assert_eq!(app.snapshot.pen_knots.len(), 2);
+        assert!(!app.snapshot.pen_knots[1].smooth);
+        assert_eq!(app.snapshot.pen_knots[1].in_ctrl, [100.0, 10.0]);
+        assert_eq!(app.snapshot.pen_knots[1].out_ctrl, [100.0, 80.0]);
+        assert!(
+            app.snapshot.vector_wire_segments.len() > 2,
+            "expected flattened cubic Bezier wire segments, got {}",
+            app.snapshot.vector_wire_segments.len()
+        );
+
+        // 3. Place knot 2 at (60, 120), Backspace pops it, place again, then click near knot 0 to close
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [60.0, 120.0]));
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Released(mouse::Button::Left), [60.0, 120.0]));
+        assert_eq!(app.snapshot.pen_knots.len(), 3);
+        let _ = app
+            .handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Backspace), keyboard::Modifiers::empty());
+        assert_eq!(app.snapshot.pen_knots.len(), 2);
+
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [60.0, 120.0]));
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Released(mouse::Button::Left), [60.0, 120.0]));
+        assert_eq!(app.snapshot.pen_knots.len(), 3);
+
+        // Click near knot 0 -> close path & create Vector layer
+        let _ = app.handle_stage_pointer(ptr(StagePointerKind::Pressed(mouse::Button::Left), [21.0, 81.0]));
+        assert!(app.snapshot.pen_knots.is_empty());
+        let vector_knot_out = session.lock().ok().and_then(|g| {
+            let docs = g.slot::<PainterDocumentSlot>().ok()?;
+            let doc = docs.active_doc()?;
+            let layer = doc.active_layer()?;
+            match &layer.kind {
+                photon_cz_engine::LayerKind::Vector(v) => Some(v.path.subpaths[0].knots[0].out_ctrl),
+                _ => None,
+            }
+        });
+        assert_eq!(vector_knot_out, Some([20.0, 10.0]));
     }
 }

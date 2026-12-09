@@ -108,7 +108,7 @@ pub struct PainterSnapshot {
     pub lasso_mode: LassoMode,
     pub window_title: String,
     pub active_doc: Option<ActiveDocSummary>,
-    pub pen_points: Vec<[f64; 2]>,
+    pub pen_knots: Vec<photon_cz_engine::painter::shapes::VectorKnot>,
     pub selected_path_node: Option<SelectedPathNode>,
     pub vector_knots: Vec<VectorOverlayKnot>,
     pub vector_wire_segments: Vec<([f64; 2], [f64; 2])>,
@@ -195,7 +195,7 @@ impl Default for PainterSnapshot {
             lasso_mode: LassoMode::Freehand,
             window_title: "Photon Painter".to_string(),
             active_doc: None,
-            pen_points: Vec::new(),
+            pen_knots: Vec::new(),
             selected_path_node: None,
             vector_knots: Vec::new(),
             vector_wire_segments: Vec::new(),
@@ -678,11 +678,11 @@ impl PainterSnapshot {
         } else {
             (None, None)
         };
-        let pen_points = ws
+        let pen_knots = ws
             .active_pen
             .as_ref()
             .filter(|p| active_doc.as_ref().is_some_and(|d| d.id == p.doc_id))
-            .map_or_else(Vec::new, |p| p.knots.iter().map(|k| k.anchor).collect());
+            .map_or_else(Vec::new, |p| p.knots.clone());
         let selected_path_node = ws.selected_path_node.filter(|sel| {
             doc_visible
                 && docs.active_doc().is_some_and(|d| {
@@ -779,7 +779,7 @@ impl PainterSnapshot {
             lasso_mode: ws.lasso_mode,
             window_title,
             active_doc,
-            pen_points,
+            pen_knots,
             selected_path_node,
             vector_knots,
             vector_wire_segments,
@@ -1057,13 +1057,13 @@ pub(crate) fn build_warp_overlay_spec(
 /// A single polyline segment (`start`, `end`) in document coordinates for vector wireframe overlays.
 pub(crate) type VectorWireSegment = ([f64; 2], [f64; 2]);
 
-/// Projects active vector layer knots/wireframes (when `PathSelect` is active) and visible saved
-/// path wireframes for the canvas overlay.
+/// Projects active vector layer knots/wireframes (when `PathSelect` is active), active Pen
+/// cubic Bézier knots/wireframes, and visible saved path wireframes for the canvas overlay.
 pub(crate) fn project_vector_overlay(
     doc: &PainterDocument,
     ws: &PainterState,
 ) -> (Vec<VectorOverlayKnot>, Vec<VectorWireSegment>) {
-    let (knots, mut wires) = if ws.active_tool == PainterTool::PathSelect {
+    let (mut knots, mut wires) = if ws.active_tool == PainterTool::PathSelect {
         doc.active_layer_id
             .and_then(|lid| {
                 let LayerKind::Vector(vec_data) = &doc.layer(lid)?.kind else {
@@ -1099,6 +1099,33 @@ pub(crate) fn project_vector_overlay(
     } else {
         (Vec::new(), Vec::new())
     };
+    if let Some(pen) = ws.active_pen.as_ref().filter(|p| p.doc_id == doc.id && !p.knots.is_empty()) {
+        if pen.knots.len() >= 2 {
+            let mut poly = Vec::with_capacity(pen.knots.len() * 8);
+            poly.push((pen.knots[0].anchor[0], pen.knots[0].anchor[1]));
+            for seg in pen.knots.windows(2) {
+                let a = &seg[0];
+                let b = &seg[1];
+                photon_cz_engine::painter::vector::flatten_cubic(
+                    [a.anchor, a.out_ctrl, b.in_ctrl, b.anchor],
+                    1.5,
+                    &mut poly,
+                );
+            }
+            for w in poly.windows(2) {
+                wires.push(([w[0].0, w[0].1], [w[1].0, w[1].1]));
+            }
+        }
+        let last_idx = pen.knots.len() - 1;
+        for (ki, k) in pen.knots.iter().enumerate() {
+            knots.push(VectorOverlayKnot {
+                anchor: k.anchor,
+                in_ctrl: k.in_ctrl,
+                out_ctrl: k.out_ctrl,
+                selected: ki == last_idx,
+            });
+        }
+    }
     for saved in &doc.saved_paths {
         if !saved.visible {
             continue;
