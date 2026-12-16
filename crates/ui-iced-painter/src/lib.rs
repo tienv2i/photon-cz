@@ -17,6 +17,8 @@ mod sidebar_snapshot;
 pub mod snapshot;
 mod splash_snapshot;
 mod studio_handlers;
+mod tone_dialog_handlers;
+mod tone_dialog_state;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -119,6 +121,9 @@ struct PainterApp {
     brush_popover_filter: String,
     gradient_popover_filter: String,
     gradient_editor: Option<gradient_editor_state::GradientEditorDraft>,
+    levels_dialog: Option<tone_dialog_state::LevelsDialogState>,
+    curves_dialog: Option<tone_dialog_state::CurvesDialogState>,
+    custom_curve_presets: Vec<tone_dialog_state::CustomCurvePreset>,
     gradient_stop_picker: Option<(usize, photon_cz_engine::painter::StopColor, photon_cz_engine::Rgba8)>,
     gradient_canvas_drag: Option<gradient_canvas_drag::GradientCanvasDrag>,
     gradient_redraw_origin: Option<(u64, [f64; 2], [f64; 2])>,
@@ -232,6 +237,9 @@ impl PainterApp {
             brush_popover_filter: String::new(),
             gradient_popover_filter: String::new(),
             gradient_editor: None,
+            levels_dialog: None,
+            curves_dialog: None,
+            custom_curve_presets: Vec::new(),
             gradient_stop_picker: None,
             gradient_canvas_drag: None,
             gradient_redraw_origin: None,
@@ -663,6 +671,9 @@ impl PainterApp {
             PainterMsg::KeyPressed { key, physical_key, modifiers } => {
                 self.modifiers = modifiers;
                 let key = shortcuts::resolve_shortcut_key(&key, physical_key, modifiers);
+                if self.try_curves_dialog_key(&key, modifiers) {
+                    return Task::none();
+                }
                 if matches!(key, keyboard::Key::Named(keyboard::key::Named::Space))
                     && self.snapshot.inline_text.is_none()
                     && self.snapshot.ui_dialog.is_none()
@@ -851,6 +862,8 @@ impl PainterApp {
                 let _ = self.flush_dialog_preview_debounce(dialog_id, seq);
                 Task::none()
             }
+            PainterMsg::LevelsDialog(ev) => self.handle_levels_dialog_event(ev),
+            PainterMsg::CurvesDialog(ev) => self.handle_curves_dialog_event(ev),
         }
     }
 
@@ -5169,5 +5182,96 @@ mod tests {
         assert_eq!(app.snapshot.guides.len(), 1);
         assert!(!app.snapshot.guides[0].horizontal, "Alt flips horizontal guide drag to vertical");
         assert!((app.snapshot.guides[0].pos_px - 75.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn levels_and_curves_floating_dialogs_presets_eyedroppers_tat_and_i18n_work() {
+        use iced::mouse;
+        use photon_cz_ui_iced_kit::{
+            CurvesDialogEvent, LevelsDialogEvent, LevelsGraphEvent, StagePointerEvent, StagePointerKind,
+            ToneEyedropperSlot,
+        };
+        use photon_cz_ui_kit::{LevelsHandle, ToneChannel};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [640.0, 420.0]);
+        app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })));
+        app.exec(
+            "t.grad",
+            CommandInvocation::new(
+                "painter.tool.gradient",
+                json!({
+                    "x0": 0.0, "y0": 32.0, "x1": 64.0, "y1": 32.0,
+                    "stops": [
+                        { "pos": 0.0, "color": [40, 60, 80, 255], "midpoint": 0.5 },
+                        { "pos": 1.0, "color": [180, 200, 220, 255], "midpoint": 0.5 }
+                    ]
+                }),
+            ),
+        );
+
+        // 1. Levels (Ctrl+L) opens Pattern C floating dialog with resolved En + Vi labels.
+        let _ = app.handle_key_shortcut(keyboard::Key::Character("l".into()), keyboard::Modifiers::CTRL);
+        assert!(app.snapshot.levels_dialog.is_some(), "Ctrl+L must open LevelsDialogSpec");
+        if let Some(lv) = app.snapshot.levels_dialog.as_ref() {
+            assert!(!lv.title.starts_with("painter.") && !lv.label_auto.starts_with("painter."));
+        }
+        // Switch channel, trigger Auto, Alt-clipping drag, and Eyedropper canvas click.
+        let _ = app.handle_levels_dialog_event(LevelsDialogEvent::SelectChannel(ToneChannel::Red));
+        let _ = app.handle_levels_dialog_event(LevelsDialogEvent::Auto);
+        let _ = app.handle_levels_dialog_event(LevelsDialogEvent::Graph(LevelsGraphEvent::InputChanged {
+            in_black: 50.0,
+            gamma: 1.2,
+            in_white: 210.0,
+            clipping: Some(LevelsHandle::InputBlack),
+            dragging: true,
+        }));
+        let _ = app.handle_levels_dialog_event(LevelsDialogEvent::ToggleEyedropper(ToneEyedropperSlot::Black));
+        let ev = StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            stage_pos: iced::Point::new(100.0, 100.0),
+            stage_size: iced::Size::new(400.0, 300.0),
+            doc_pos: [10.0, 10.0],
+        };
+        let _ = app.on_stage_press(mouse::Button::Left, ev);
+        assert!(app.levels_dialog.as_ref().is_some_and(|s| s.eyedropper.is_none()));
+        let _ = app.handle_levels_dialog_event(LevelsDialogEvent::Confirm);
+        assert!(app.snapshot.levels_dialog.is_none());
+
+        // 2. Curves (Ctrl+M) opens Pattern C floating dialog in Vi locale, supports Presets, Pencil, TAT & Arrow keys.
+        app.exec("t.vi", CommandInvocation::new("ui.locale.set", json!({ "locale": "vi" })));
+        let _ = app.handle_key_shortcut(keyboard::Key::Character("m".into()), keyboard::Modifiers::CTRL);
+        assert!(app.snapshot.curves_dialog.is_some(), "Ctrl+M must open CurvesDialogSpec");
+        if let Some(cv) = app.snapshot.curves_dialog.as_ref() {
+            assert!(!cv.title.starts_with("painter.") && !cv.label_tat.starts_with("painter."));
+            assert!(cv.presets.len() >= 8);
+        }
+        let _ = app.handle_curves_dialog_event(CurvesDialogEvent::SelectPreset("medium_contrast".to_string()));
+        let _ = app.handle_curves_dialog_event(CurvesDialogEvent::SavePreset);
+        assert_eq!(app.custom_curve_presets.len(), 1);
+        let _ = app.handle_curves_dialog_event(CurvesDialogEvent::DeletePreset);
+        assert!(app.custom_curve_presets.is_empty());
+
+        // On-Image TAT drag inserts & lifts a control point, then Arrow key nudges it.
+        let _ = app.handle_curves_dialog_event(CurvesDialogEvent::ToggleTat);
+        let _ = app.on_stage_press(mouse::Button::Left, ev);
+        let ev_up = StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            stage_pos: iced::Point::new(100.0, 60.0),
+            stage_size: iced::Size::new(400.0, 300.0),
+            doc_pos: [10.0, 10.0],
+        };
+        let _ = app.on_stage_move(ev_up);
+        let _ = app.on_stage_release(mouse::Button::Left);
+        assert!(app.curves_dialog.as_ref().is_some_and(|s| s.selected_idx.is_some()));
+        assert!(
+            app.try_curves_dialog_key(&keyboard::Key::Named(keyboard::key::Named::ArrowUp), keyboard::Modifiers::SHIFT)
+        );
+
+        // Pencil mode + Smooth + Cancel cleanly closes and rolls back.
+        let _ = app.handle_curves_dialog_event(CurvesDialogEvent::SetPencilMode(true));
+        let _ = app.handle_curves_dialog_event(CurvesDialogEvent::SmoothPencil);
+        let _ = app.handle_curves_dialog_event(CurvesDialogEvent::Cancel);
+        assert!(app.snapshot.curves_dialog.is_none());
     }
 }

@@ -10,10 +10,10 @@ use photon_cz_ui_iced_kit::{
     DebugScreenshotOutcome, GRADIENT_POPOVER_WIDTH, ImageStage, InteractiveImageStage, KitEvent, LayerThumbMap,
     NewDocDraftInputs, StageAnchorMarker, StageLayerQuad, StageOverlay, StagePointerEvent, StageTransformQuad,
     StudioEvent, ThemeTokens, TileQuad, brush_popover_content, brush_popover_list_height,
-    color_picker::color_picker_dialog_card, gradient_editor_dialog_card, gradient_popover_content,
-    gradient_popover_list_height, inline_text_editor_card, kit::dialog_model_overlay, kit::dialog_model_panel,
-    kit::divider, kit::modal_overlay, new_document_dialog_overlay, studio, tool_flyout_overlay,
-    toolbar_popover_max_height, toolbar_popover_overlay,
+    color_picker::color_picker_dialog_card, curves_dialog_card, floating_tone_dialog_overlay,
+    gradient_editor_dialog_card, gradient_popover_content, gradient_popover_list_height, inline_text_editor_card,
+    kit::dialog_model_overlay, kit::dialog_model_panel, kit::divider, kit::modal_overlay, levels_dialog_card,
+    new_document_dialog_overlay, studio, tool_flyout_overlay, toolbar_popover_max_height, toolbar_popover_overlay,
 };
 
 use crate::snapshot::{ActiveDocSummary, PainterSnapshot};
@@ -46,6 +46,8 @@ pub enum PainterMsg {
     GlobalPointerMove(Point),
     GlobalPointerReleased,
     DialogPreviewDebounceTick { dialog_id: u64, seq: u64 },
+    LevelsDialog(photon_cz_ui_iced_kit::LevelsDialogEvent),
+    CurvesDialog(photon_cz_ui_iced_kit::CurvesDialogEvent),
 }
 
 /// Map `(lod, tx, ty) -> (content_w, content_h, gpu_handle)` for large tiled canvases.
@@ -306,6 +308,18 @@ pub fn view<'a>(
             );
         }
         return stacked;
+    }
+
+    if let Some(levels) = snap.levels_dialog.as_ref() {
+        let max_h = (window_size.height - 24.0).max(200.0);
+        let card = levels_dialog_card(tokens, levels, Some(max_h), PainterMsg::LevelsDialog);
+        return floating_tone_dialog_overlay(tokens, base, card, snap.dialog_pos, window_size);
+    }
+
+    if let Some(curves) = snap.curves_dialog.as_ref() {
+        let max_h = (window_size.height - 24.0).max(200.0);
+        let card = curves_dialog_card(tokens, curves, Some(max_h), PainterMsg::CurvesDialog);
+        return floating_tone_dialog_overlay(tokens, base, card, snap.dialog_pos, window_size);
     }
 
     if let Some(model) = snap.ui_dialog.clone() {

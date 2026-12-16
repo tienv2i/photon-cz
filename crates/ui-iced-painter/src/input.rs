@@ -422,7 +422,10 @@ impl PainterApp {
         self.last_pointer = Some(ev.stage_pos);
         self.last_doc_pointer = Some(ev.doc_pos);
         let scheme = self.snapshot.canvas_control_scheme;
-        if self.try_begin_nav_gesture(btn, ev) || self.try_press_ruler(btn, ev) {
+        if self.try_tone_dialog_canvas_press(btn, ev)
+            || self.try_begin_nav_gesture(btn, ev)
+            || self.try_press_ruler(btn, ev)
+        {
             return Task::none();
         }
         if btn == mouse::Button::Left && self.snapshot.active_tool == PainterTool::Hand {
@@ -751,6 +754,9 @@ impl PainterApp {
     }
 
     pub(crate) fn on_stage_move(&mut self, ev: StagePointerEvent) -> Task<PainterMsg> {
+        if self.try_tone_dialog_canvas_move(ev) {
+            return Task::none();
+        }
         if self.gradient_canvas_drag.is_some() {
             self.last_doc_pointer = Some(ev.doc_pos);
             self.update_gradient_widget_drag(ev.doc_pos);
@@ -1461,6 +1467,9 @@ impl PainterApp {
     }
 
     pub(crate) fn on_stage_release(&mut self, btn: mouse::Button) -> Task<PainterMsg> {
+        if btn == mouse::Button::Left && self.try_tone_dialog_canvas_release() {
+            return Task::none();
+        }
         if btn == mouse::Button::Left && self.gradient_canvas_drag.is_some() {
             self.commit_gradient_widget_drag();
             return Task::none();

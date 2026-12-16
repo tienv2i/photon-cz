@@ -590,7 +590,7 @@ fn build_properties_controls(doc: Option<&PainterDocument>, tr: &dyn Fn(&str) ->
                     "contrast",
                 ));
             }
-            AdjustmentData::Levels { black_in, gamma, white_in, .. } => {
+            AdjustmentData::Levels { black_in, gamma, white_in, black_out, white_out, .. } => {
                 controls.push(prop_slider(
                     "prop.adj.blk",
                     tr("painter.filter.black_in"),
@@ -605,7 +605,7 @@ fn build_properties_controls(doc: Option<&PainterDocument>, tr: &dyn Fn(&str) ->
                     tr("painter.filter.gamma"),
                     format!("{gamma:.2}"),
                     *gamma,
-                    (0.1, 5.0, 0.05),
+                    (0.1, 9.99, 0.05),
                     "painter.layer.updateAdjustment",
                     "gamma",
                 ));
@@ -617,6 +617,24 @@ fn build_properties_controls(doc: Option<&PainterDocument>, tr: &dyn Fn(&str) ->
                     (2.0, 255.0, 1.0),
                     "painter.layer.updateAdjustment",
                     "white_in",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.out_blk",
+                    tr("painter.adjust.black_out"),
+                    format!("{black_out:.0}"),
+                    *black_out,
+                    (0.0, 255.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "black_out",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.out_wht",
+                    tr("painter.adjust.white_out"),
+                    format!("{white_out:.0}"),
+                    *white_out,
+                    (0.0, 255.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "white_out",
                 ));
             }
             AdjustmentData::HueSaturation { hue, saturation, lightness } => {

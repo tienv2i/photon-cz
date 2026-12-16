@@ -159,6 +159,8 @@ pub struct PainterSnapshot {
     pub ui_dialog: Option<DialogViewModel>,
     pub color_picker: Option<ColorPickerSpec>,
     pub gradient_editor: Option<photon_cz_ui_kit::GradientEditorSpec>,
+    pub levels_dialog: Option<photon_cz_ui_iced_kit::LevelsDialogSpec>,
+    pub curves_dialog: Option<photon_cz_ui_iced_kit::CurvesDialogSpec>,
     pub active_gradient_layer: Option<crate::gradient_canvas_drag::ActiveGradientLayerSummary>,
     pub color_picker_preview: Option<ColorPickerPreviewSpec>,
     pub dialog_pos: Option<[f32; 2]>,
@@ -308,6 +310,8 @@ impl Default for PainterSnapshot {
             ui_dialog: None,
             color_picker: None,
             gradient_editor: None,
+            levels_dialog: None,
+            curves_dialog: None,
             active_gradient_layer: None,
             color_picker_preview: None,
             dialog_pos: None,
@@ -941,6 +945,8 @@ impl PainterSnapshot {
             ui_dialog,
             color_picker,
             gradient_editor: None,
+            levels_dialog: None,
+            curves_dialog: None,
             active_gradient_layer: docs.active_doc().and_then(|doc| {
                 let layer = doc.active_layer()?;
                 match &layer.kind {

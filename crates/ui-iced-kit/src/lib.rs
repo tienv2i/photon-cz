@@ -26,6 +26,7 @@ pub mod sidebar_panels;
 pub mod studio;
 pub mod theme;
 pub mod titlebar;
+pub mod tone_dialogs;
 pub mod tone_graph;
 pub(crate) mod tool_flyout;
 pub mod toolbar_popover;
@@ -67,6 +68,10 @@ pub use theme::{ThemeTokens, to_iced_color};
 pub use titlebar::{
     WindowChromeEvent, handle_window_chrome_event, window_control_cluster, window_titlebar, wrap_with_window_chrome,
     wrap_with_window_frame,
+};
+pub use tone_dialogs::{
+    CurvesDialogEvent, CurvesDialogSpec, CurvesPresetChoice, LevelsDialogEvent, LevelsDialogSpec, ToneEyedropperSlot,
+    curves_dialog_card, floating_tone_dialog_overlay, levels_dialog_card,
 };
 pub use tone_graph::{CurvesGraphEvent, LevelsGraphEvent, curves_graph_widget, levels_graph_widget};
 pub use tool_flyout::tool_flyout_overlay;

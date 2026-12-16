@@ -776,6 +776,7 @@ impl PainterApp {
             self.snapshot.gradient_editor = None;
         }
         self.sync_gradient_stop_picker_live();
+        self.sync_tone_dialogs();
         let next_dialog_id = self
             .snapshot
             .new_doc_dialog
