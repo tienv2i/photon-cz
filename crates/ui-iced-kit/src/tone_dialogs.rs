@@ -282,7 +282,7 @@ pub fn levels_dialog_card<'a, Message: Clone + 'a>(
         on_event(LevelsDialogEvent::Cancel),
     );
 
-    card_shell(tokens, 360.0, header, body, footer)
+    card_shell(tokens, 380.0, header, body, footer)
 }
 
 /// Renders the Pattern C **Curves** editor dialog card.
@@ -343,31 +343,10 @@ pub fn curves_dialog_card<'a, Message: Clone + 'a>(
     let mode_opts = vec![spec.label_mode_point.clone(), spec.label_mode_pencil.clone()];
     let active_mode = if spec.graph.pencil { &spec.label_mode_pencil } else { &spec.label_mode_point };
     let pencil_lbl = spec.label_mode_pencil.clone();
-    let mut tools_col = column![
+    let mut mode_row = row![
         segmented_group(tokens, &mode_opts, active_mode, true, move |chosen| {
             on_event(CurvesDialogEvent::SetPencilMode(chosen == pencil_lbl))
         }),
-        row![
-            eyedropper_btn(
-                tokens,
-                Color::from_rgb(0.12, 0.12, 0.12),
-                spec.active_eyedropper == Some(ToneEyedropperSlot::Black),
-                on_event(CurvesDialogEvent::ToggleEyedropper(ToneEyedropperSlot::Black)),
-            ),
-            eyedropper_btn(
-                tokens,
-                Color::from_rgb(0.52, 0.52, 0.52),
-                spec.active_eyedropper == Some(ToneEyedropperSlot::Gray),
-                on_event(CurvesDialogEvent::ToggleEyedropper(ToneEyedropperSlot::Gray)),
-            ),
-            eyedropper_btn(
-                tokens,
-                Color::from_rgb(0.95, 0.95, 0.95),
-                spec.active_eyedropper == Some(ToneEyedropperSlot::White),
-                on_event(CurvesDialogEvent::ToggleEyedropper(ToneEyedropperSlot::White)),
-            ),
-        ]
-        .spacing(4),
         compact_action_btn(
             tokens,
             &spec.label_tat,
@@ -375,11 +354,10 @@ pub fn curves_dialog_card<'a, Message: Clone + 'a>(
             on_event(CurvesDialogEvent::ToggleTat),
         ),
     ]
-    .spacing(8)
-    .width(Length::Fill);
-
+    .spacing(6)
+    .align_y(Alignment::Center);
     if spec.graph.pencil {
-        tools_col = tools_col.push(compact_action_btn(
+        mode_row = mode_row.push(compact_action_btn(
             tokens,
             &spec.label_smooth,
             ButtonVariant::Secondary,
@@ -390,43 +368,67 @@ pub fn curves_dialog_card<'a, Message: Clone + 'a>(
     let in_val = f32::from(spec.selected_input.unwrap_or(0));
     let out_val = f32::from(spec.selected_output.unwrap_or(0));
     let has_sel = spec.selected_input.is_some() && !spec.graph.pencil;
-    tools_col = tools_col
-        .push(
-            CompactScrubber::new(
-                tokens,
-                &spec.label_input,
-                if has_sel { format!("{in_val:.0}") } else { "—".to_string() },
-                in_val,
-                0.0,
-                255.0,
-                1.0,
-                0.0,
-                has_sel,
-                move |v| on_event(CurvesDialogEvent::SetSelectedInput(v)),
-            )
-            .on_release(move || on_event(CurvesDialogEvent::FlushPreview)),
+    let io_row = row![
+        CompactScrubber::new(
+            tokens,
+            &spec.label_input,
+            if has_sel { format!("{in_val:.0}") } else { "—".to_string() },
+            in_val,
+            0.0,
+            255.0,
+            1.0,
+            0.0,
+            has_sel,
+            move |v| on_event(CurvesDialogEvent::SetSelectedInput(v)),
         )
-        .push(
-            CompactScrubber::new(
-                tokens,
-                &spec.label_output,
-                if has_sel { format!("{out_val:.0}") } else { "—".to_string() },
-                out_val,
-                0.0,
-                255.0,
-                1.0,
-                0.0,
-                has_sel,
-                move |v| on_event(CurvesDialogEvent::SetSelectedOutput(v)),
-            )
-            .on_release(move || on_event(CurvesDialogEvent::FlushPreview)),
+        .on_release(move || on_event(CurvesDialogEvent::FlushPreview)),
+        CompactScrubber::new(
+            tokens,
+            &spec.label_output,
+            if has_sel { format!("{out_val:.0}") } else { "—".to_string() },
+            out_val,
+            0.0,
+            255.0,
+            1.0,
+            0.0,
+            has_sel,
+            move |v| on_event(CurvesDialogEvent::SetSelectedOutput(v)),
         )
-        .push(toggle_control(tokens, spec.live_preview, &spec.label_preview, true, move |v| {
-            on_event(CurvesDialogEvent::TogglePreview(v))
-        }));
+        .on_release(move || on_event(CurvesDialogEvent::FlushPreview)),
+    ]
+    .spacing(6);
 
-    let main_row = row![graph, tools_col].spacing(10).align_y(Alignment::Start);
-    let body_content = column![preset_row, ch_row, main_row].spacing(8).padding([10, 12]).width(Length::Fill);
+    let eyedropper_row = row![
+        eyedropper_btn(
+            tokens,
+            Color::from_rgb(0.12, 0.12, 0.12),
+            spec.active_eyedropper == Some(ToneEyedropperSlot::Black),
+            on_event(CurvesDialogEvent::ToggleEyedropper(ToneEyedropperSlot::Black)),
+        ),
+        eyedropper_btn(
+            tokens,
+            Color::from_rgb(0.52, 0.52, 0.52),
+            spec.active_eyedropper == Some(ToneEyedropperSlot::Gray),
+            on_event(CurvesDialogEvent::ToggleEyedropper(ToneEyedropperSlot::Gray)),
+        ),
+        eyedropper_btn(
+            tokens,
+            Color::from_rgb(0.95, 0.95, 0.95),
+            spec.active_eyedropper == Some(ToneEyedropperSlot::White),
+            on_event(CurvesDialogEvent::ToggleEyedropper(ToneEyedropperSlot::White)),
+        ),
+        space::horizontal(),
+        toggle_control(tokens, spec.live_preview, &spec.label_preview, true, move |v| {
+            on_event(CurvesDialogEvent::TogglePreview(v))
+        }),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+
+    let body_content = column![preset_row, ch_row, graph, mode_row, io_row, eyedropper_row]
+        .spacing(8)
+        .padding([10, 12])
+        .width(Length::Fill);
 
     let body: Element<'a, Message> = if let Some(cap) = max_height {
         container(scrollable(body_content)).max_height((cap - 92.0).max(110.0)).into()
@@ -444,7 +446,7 @@ pub fn curves_dialog_card<'a, Message: Clone + 'a>(
         on_event(CurvesDialogEvent::Cancel),
     );
 
-    card_shell(tokens, 420.0, header, body, footer)
+    card_shell(tokens, 380.0, header, body, footer)
 }
 
 /// Floats a tone dialog card over `base` without an opaque backdrop so canvas clicks remain live.

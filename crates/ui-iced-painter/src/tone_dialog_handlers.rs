@@ -27,7 +27,8 @@ impl PainterApp {
 
         if let Some(id) = levels_id {
             if self.levels_dialog.as_ref().is_none_or(|s| s.dialog_id != id) {
-                self.levels_dialog = Some(LevelsDialogState::new(id));
+                let hist = self.compute_active_filter_histogram();
+                self.levels_dialog = Some(LevelsDialogState::new(id, hist));
             }
         } else {
             self.levels_dialog = None;
@@ -35,7 +36,8 @@ impl PainterApp {
 
         if let Some(id) = curves_id {
             if self.curves_dialog.as_ref().is_none_or(|s| s.dialog_id != id) {
-                self.curves_dialog = Some(CurvesDialogState::new(id));
+                let hist = self.compute_active_filter_histogram();
+                self.curves_dialog = Some(CurvesDialogState::new(id, hist));
             }
         } else {
             self.curves_dialog = None;
@@ -351,6 +353,24 @@ impl PainterApp {
         let docs = guard.slot::<PainterDocumentSlot>().ok()?;
         let doc = docs.active_doc().filter(|d| d.id == sess.doc_id)?;
         Some(auto_levels_analyze(&sess.base_surface, doc.size, doc.selection.as_ref(), AutoLevelsKind::Tone))
+    }
+
+    fn compute_active_filter_histogram(&self) -> Option<photon_cz_engine::RgbHistogram256> {
+        let guard = self.session.lock().ok()?;
+        let sess = guard.slot::<PainterState>().ok()?.active_filter.as_ref()?;
+        let docs = guard.slot::<PainterDocumentSlot>().ok()?;
+        let doc = docs.active_doc().filter(|d| d.id == sess.doc_id)?;
+        let rect = photon_cz_engine::painter::PixelRect::from_size(doc.size);
+        let max_dim = doc.size.width.max(doc.size.height);
+        let scale = (max_dim / 512).max(1);
+        let rgba = if scale > 1 {
+            let (small, small_size) =
+                photon_cz_engine::painter::filters::downsample_region_box(&sess.base_surface, rect, scale);
+            small.copy_rect_rgba8(photon_cz_engine::painter::PixelRect::from_size(small_size), None)
+        } else {
+            sess.base_surface.copy_rect_rgba8(rect, None)
+        };
+        Some(photon_cz_engine::RgbHistogram256::from_rgba8(&rgba))
     }
 
     fn compute_auto_curves_for_active_session(&self) -> Option<CurvesParams> {

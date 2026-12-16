@@ -62,16 +62,16 @@ pub fn levels_graph_widget<'a, Message: 'a>(
         .into()
 }
 
-/// Interactive Curves widget: square spline/pencil graph with background histogram and control points.
+/// Interactive Curves widget: full-width spline/pencil graph with background histogram and control points.
 pub fn curves_graph_widget<'a, Message: 'a>(
     tokens: ThemeTokens,
     spec: CurvesGraphSpec,
     on_event: impl Fn(CurvesGraphEvent) -> Message + 'a,
 ) -> Element<'a, Message> {
-    let side = spec.graph_size.clamp(140.0, 280.0);
+    let h = spec.graph_size.clamp(150.0, 260.0);
     Canvas::new(CurvesProgram { tokens, spec, on_event: Box::new(on_event) })
-        .width(Length::Fixed(side))
-        .height(Length::Fixed(side))
+        .width(Length::Fill)
+        .height(Length::Fixed(h))
         .into()
 }
 
@@ -203,13 +203,14 @@ impl<Message> canvas::Program<Message> for LevelsProgram<'_, Message> {
         );
 
         // 2. Input handles (Black, Gamma, White)
+        let handle_stroke = Color { a: 0.85, ..self.tokens.text };
         let in_y = hist_h + 2.0;
         let bx = PAD_X + (s.in_black / 255.0).clamp(0.0, 1.0) * track_w;
         let gx = PAD_X + levels_gamma_pos_norm(s.in_black, s.gamma, s.in_white) * track_w;
         let wx = PAD_X + (s.in_white / 255.0).clamp(0.0, 1.0) * track_w;
-        draw_triangle_handle(&mut frame, bx, in_y, Color::from_rgb(0.12, 0.12, 0.12), border);
-        draw_triangle_handle(&mut frame, gx, in_y, Color::from_rgb(0.52, 0.52, 0.52), border);
-        draw_triangle_handle(&mut frame, wx, in_y, Color::from_rgb(0.95, 0.95, 0.95), border);
+        draw_triangle_handle(&mut frame, bx, in_y, Color::from_rgb(0.10, 0.10, 0.10), handle_stroke);
+        draw_triangle_handle(&mut frame, gx, in_y, Color::from_rgb(0.52, 0.52, 0.52), handle_stroke);
+        draw_triangle_handle(&mut frame, wx, in_y, Color::from_rgb(0.96, 0.96, 0.96), handle_stroke);
 
         // 3. Output gradient bar & handles
         let bar_y = hist_h + HANDLE_ROW_H + SECTION_GAP;
@@ -230,8 +231,8 @@ impl<Message> canvas::Program<Message> for LevelsProgram<'_, Message> {
         let out_y = bar_y + GRAD_BAR_H + 2.0;
         let obx = PAD_X + (s.out_black / 255.0).clamp(0.0, 1.0) * track_w;
         let owx = PAD_X + (s.out_white / 255.0).clamp(0.0, 1.0) * track_w;
-        draw_triangle_handle(&mut frame, obx, out_y, Color::from_rgb(0.12, 0.12, 0.12), border);
-        draw_triangle_handle(&mut frame, owx, out_y, Color::from_rgb(0.95, 0.95, 0.95), border);
+        draw_triangle_handle(&mut frame, obx, out_y, Color::from_rgb(0.10, 0.10, 0.10), handle_stroke);
+        draw_triangle_handle(&mut frame, owx, out_y, Color::from_rgb(0.96, 0.96, 0.96), handle_stroke);
 
         vec![frame.into_geometry()]
     }
@@ -269,9 +270,12 @@ impl<Message> canvas::Program<Message> for CurvesProgram<'_, Message> {
         let Event::Mouse(mev) = event else {
             return None;
         };
+        const CURVE_PAD: f32 = 6.0;
+        let inner_w = (bounds.width - CURVE_PAD * 2.0).max(1.0);
+        let inner_h = (bounds.height - CURVE_PAD * 2.0).max(1.0);
         let to_norm = |pt: Point| -> (f32, f32) {
-            let x = ((pt.x - bounds.x) / bounds.width.max(1.0)).clamp(0.0, 1.0);
-            let y = (1.0 - (pt.y - bounds.y) / bounds.height.max(1.0)).clamp(0.0, 1.0);
+            let x = ((pt.x - bounds.x - CURVE_PAD) / inner_w).clamp(0.0, 1.0);
+            let y = (1.0 - (pt.y - bounds.y - CURVE_PAD) / inner_h).clamp(0.0, 1.0);
             (x, y)
         };
 
@@ -398,8 +402,11 @@ impl<Message> canvas::Program<Message> for CurvesProgram<'_, Message> {
         _cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let mut frame = canvas::Frame::new(renderer, bounds.size());
+        const CURVE_PAD: f32 = 6.0;
         let w = bounds.width;
         let h = bounds.height;
+        let pw = (w - CURVE_PAD * 2.0).max(1.0);
+        let ph = (h - CURVE_PAD * 2.0).max(1.0);
         let bg = self.tokens.background;
         let border = self.tokens.border;
         let grid_col = Color { a: 0.28, ..border };
@@ -411,29 +418,29 @@ impl<Message> canvas::Program<Message> for CurvesProgram<'_, Message> {
         draw_histogram_bars(
             &mut frame,
             &self.spec.histogram,
-            Rectangle::new(Point::new(1.0, 1.0), Size::new(w - 2.0, h - 2.0)),
+            Rectangle::new(Point::new(CURVE_PAD, CURVE_PAD), Size::new(pw, ph)),
             self.spec.channel,
             self.tokens,
-            0.32,
+            0.42,
         );
 
         // Grid divisions (4x4 or 10x10)
         let divs = self.spec.grid_divisions.clamp(2, 10) as usize;
-        for i in 1..divs {
+        for i in 0..=divs {
             let t = i as f32 / divs as f32;
             frame.stroke(
-                &Path::line(Point::new(t * w, 0.0), Point::new(t * w, h)),
+                &Path::line(Point::new(CURVE_PAD + t * pw, CURVE_PAD), Point::new(CURVE_PAD + t * pw, CURVE_PAD + ph)),
                 Stroke::default().with_color(grid_col).with_width(1.0),
             );
             frame.stroke(
-                &Path::line(Point::new(0.0, t * h), Point::new(w, t * h)),
+                &Path::line(Point::new(CURVE_PAD, CURVE_PAD + t * ph), Point::new(CURVE_PAD + pw, CURVE_PAD + t * ph)),
                 Stroke::default().with_color(grid_col).with_width(1.0),
             );
         }
 
         // Reference diagonal
         frame.stroke(
-            &Path::line(Point::new(0.0, h), Point::new(w, 0.0)),
+            &Path::line(Point::new(CURVE_PAD, CURVE_PAD + ph), Point::new(CURVE_PAD + pw, CURVE_PAD)),
             Stroke::default().with_color(diag_col).with_width(1.0),
         );
 
@@ -441,7 +448,7 @@ impl<Message> canvas::Program<Message> for CurvesProgram<'_, Message> {
         let curve_col = channel_iced_color(self.spec.channel, self.tokens.text);
         let path = Path::new(|b| {
             for (k, &v) in self.spec.lut.iter().enumerate() {
-                let pt = Point::new((k as f32 / 255.0) * w, (1.0 - f32::from(v) / 255.0) * h);
+                let pt = Point::new(CURVE_PAD + (k as f32 / 255.0) * pw, CURVE_PAD + (1.0 - f32::from(v) / 255.0) * ph);
                 if k == 0 {
                     b.move_to(pt);
                 } else {
@@ -455,7 +462,8 @@ impl<Message> canvas::Program<Message> for CurvesProgram<'_, Message> {
         if !self.spec.pencil {
             let accent = self.tokens.accent;
             for (i, p) in self.spec.points.iter().enumerate() {
-                let c = Point::new(p[0].clamp(0.0, 1.0) * w, (1.0 - p[1].clamp(0.0, 1.0)) * h);
+                let c =
+                    Point::new(CURVE_PAD + p[0].clamp(0.0, 1.0) * pw, CURVE_PAD + (1.0 - p[1].clamp(0.0, 1.0)) * ph);
                 let selected = self.spec.selected_idx == Some(i);
                 let circle = Path::circle(c, if selected { 4.5 } else { 3.5 });
                 frame.fill(&circle, if selected { accent } else { bg });

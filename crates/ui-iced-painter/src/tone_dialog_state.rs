@@ -28,17 +28,19 @@ pub struct LevelsDialogState {
     pub dialog_id: u64,
     pub channel: ToneChannel,
     pub params: LevelsParams,
+    pub histogram: Option<RgbHistogram256>,
     pub live_preview: bool,
     pub eyedropper: Option<ToneEyedropperSlot>,
     pub clipping: Option<LevelsHandle>,
 }
 
 impl LevelsDialogState {
-    pub fn new(dialog_id: u64) -> Self {
+    pub fn new(dialog_id: u64, histogram: Option<RgbHistogram256>) -> Self {
         Self {
             dialog_id,
             channel: ToneChannel::Rgb,
             params: LevelsParams::default(),
+            histogram,
             live_preview: true,
             eyedropper: None,
             clipping: None,
@@ -65,7 +67,7 @@ impl LevelsDialogState {
 
     pub fn to_spec(&self, hist: Option<&RgbHistogram256>, tr: &impl Fn(&str) -> String) -> LevelsDialogSpec {
         let ch = self.active_channel().clamped();
-        let bins = histogram_for_channel(hist, self.channel);
+        let bins = histogram_for_channel(self.histogram.as_ref().or(hist), self.channel);
         LevelsDialogSpec {
             dialog_id: self.dialog_id,
             title: tr("painter.menu.image.adj_levels"),
@@ -84,7 +86,7 @@ impl LevelsDialogState {
                 in_white: ch.in_white,
                 out_black: ch.out_black,
                 out_white: ch.out_white,
-                histogram_height: 86.0,
+                histogram_height: 92.0,
             },
             label_input: tr("painter.adjust.input_levels"),
             label_output: tr("painter.adjust.output_levels"),
@@ -92,10 +94,10 @@ impl LevelsDialogState {
             label_gamma: tr("painter.filter.gamma"),
             label_white: tr("painter.filter.white_in"),
             label_auto: tr("painter.adjust.auto"),
-            label_preview: tr("ui.dialog.live_preview"),
-            label_reset: tr("ui.dialog.reset"),
-            label_ok: tr("ui.dialog.ok"),
-            label_cancel: tr("ui.dialog.cancel"),
+            label_preview: tr("ui.button.live_preview"),
+            label_reset: tr("ui.button.reset"),
+            label_ok: tr("ui.button.ok"),
+            label_cancel: tr("ui.button.cancel"),
             tip_eyedropper_black: tr("painter.adjust.eyedropper_black"),
             tip_eyedropper_gray: tr("painter.adjust.eyedropper_gray"),
             tip_eyedropper_white: tr("painter.adjust.eyedropper_white"),
@@ -187,6 +189,7 @@ pub struct CurvesDialogState {
     pub dialog_id: u64,
     pub channel: ToneChannel,
     pub params: CurvesParams,
+    pub histogram: Option<RgbHistogram256>,
     pub selected_idx: Option<usize>,
     pub active_preset_id: String,
     pub live_preview: bool,
@@ -196,11 +199,12 @@ pub struct CurvesDialogState {
 }
 
 impl CurvesDialogState {
-    pub fn new(dialog_id: u64) -> Self {
+    pub fn new(dialog_id: u64, histogram: Option<RgbHistogram256>) -> Self {
         Self {
             dialog_id,
             channel: ToneChannel::Rgb,
             params: CurvesParams::default(),
+            histogram,
             selected_idx: None,
             active_preset_id: "default".to_string(),
             live_preview: true,
@@ -256,7 +260,7 @@ impl CurvesDialogState {
             ],
             graph: CurvesGraphSpec {
                 channel: self.channel,
-                histogram: histogram_for_channel(hist, self.channel),
+                histogram: histogram_for_channel(self.histogram.as_ref().or(hist), self.channel),
                 points: ch.points.clone(),
                 lut,
                 pencil: ch.pencil,
@@ -277,10 +281,10 @@ impl CurvesDialogState {
             label_tat: tr("painter.curves.tat"),
             label_save_preset: tr("painter.curves.save_preset"),
             label_delete_preset: tr("painter.curves.delete_preset"),
-            label_preview: tr("ui.dialog.live_preview"),
-            label_reset: tr("ui.dialog.reset"),
-            label_ok: tr("ui.dialog.ok"),
-            label_cancel: tr("ui.dialog.cancel"),
+            label_preview: tr("ui.button.live_preview"),
+            label_reset: tr("ui.button.reset"),
+            label_ok: tr("ui.button.ok"),
+            label_cancel: tr("ui.button.cancel"),
             tip_eyedropper_black: tr("painter.adjust.eyedropper_black"),
             tip_eyedropper_gray: tr("painter.adjust.eyedropper_gray"),
             tip_eyedropper_white: tr("painter.adjust.eyedropper_white"),

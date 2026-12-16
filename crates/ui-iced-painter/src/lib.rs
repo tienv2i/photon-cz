@@ -5214,7 +5214,10 @@ mod tests {
         let _ = app.handle_key_shortcut(keyboard::Key::Character("l".into()), keyboard::Modifiers::CTRL);
         assert!(app.snapshot.levels_dialog.is_some(), "Ctrl+L must open LevelsDialogSpec");
         if let Some(lv) = app.snapshot.levels_dialog.as_ref() {
-            assert!(!lv.title.starts_with("painter.") && !lv.label_auto.starts_with("painter."));
+            for s in [&lv.title, &lv.label_auto, &lv.label_preview, &lv.label_reset, &lv.label_ok, &lv.label_cancel] {
+                assert!(!s.starts_with("painter.") && !s.starts_with("ui."), "unresolved key: {s}");
+            }
+            assert!(lv.graph.histogram.iter().any(|&b| b > 0), "Levels histogram must be populated");
         }
         // Switch channel, trigger Auto, Alt-clipping drag, and Eyedropper canvas click.
         let _ = app.handle_levels_dialog_event(LevelsDialogEvent::SelectChannel(ToneChannel::Red));
@@ -5243,7 +5246,10 @@ mod tests {
         let _ = app.handle_key_shortcut(keyboard::Key::Character("m".into()), keyboard::Modifiers::CTRL);
         assert!(app.snapshot.curves_dialog.is_some(), "Ctrl+M must open CurvesDialogSpec");
         if let Some(cv) = app.snapshot.curves_dialog.as_ref() {
-            assert!(!cv.title.starts_with("painter.") && !cv.label_tat.starts_with("painter."));
+            for s in [&cv.title, &cv.label_tat, &cv.label_preview, &cv.label_reset, &cv.label_ok, &cv.label_cancel] {
+                assert!(!s.starts_with("painter.") && !s.starts_with("ui."), "unresolved key: {s}");
+            }
+            assert!(cv.graph.histogram.iter().any(|&b| b > 0), "Curves histogram must be populated");
             assert!(cv.presets.len() >= 8);
         }
         let _ = app.handle_curves_dialog_event(CurvesDialogEvent::SelectPreset("medium_contrast".to_string()));
