@@ -2,6 +2,7 @@
 
 pub mod adjustment_layer;
 pub mod adjustments;
+pub mod adjustments_pack;
 pub mod alpha_channel_handlers;
 pub mod alpha_channels;
 #[cfg(test)]
@@ -127,6 +128,8 @@ pub mod vector_hybrid_ops;
 pub mod vector_ops;
 #[cfg(test)]
 mod wave4_tests;
+#[cfg(test)]
+mod wave6_tests;
 pub use vector_ops::{can_boolean_vectors, can_break_apart_vector, can_combine_vector_layers};
 
 use photon_cz_engine_core::registry::Install;
@@ -159,7 +162,10 @@ pub use doc::{
     ColorMode, LayerKind, LayerLabelColor, LayerNode, LazyFontCatalog, MAX_RECENT_FILES, PainterDocument,
     PainterDocumentSlot, PainterHistoryStore, RecentEntry, SharedRgbaBuffer, normalize_deg,
 };
-pub use effects::{ColorOverlayEffect, DropShadowEffect, LayerEffects, OuterGlowEffect, StrokeEffect, StrokePosition};
+pub use effects::{
+    BevelEmbossEffect, BlendIfRamp, ColorOverlayEffect, DropShadowEffect, GradientOverlayEffect, InnerGlowEffect,
+    InnerShadowEffect, LayerEffects, OuterGlowEffect, StrokeEffect, StrokePosition,
+};
 pub use filters::RgbHistogram256;
 pub use float_selection::{ActiveSelectionMove, FloatingSelection};
 pub use geom::{PixelRect, PixelSize};

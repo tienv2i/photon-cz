@@ -182,6 +182,10 @@ fn default_expanded() -> bool {
 }
 
 /// Single layer entry inside a layered painting document.
+fn default_fill_opacity() -> f32 {
+    1.0
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LayerNode {
     pub id: u64,
@@ -191,6 +195,9 @@ pub struct LayerNode {
     #[serde(default)]
     pub lock_alpha: bool,
     pub opacity: f32,
+    /// Interior fill opacity independent of layer effects (`0.0..=1.0`, Photoshop Fill Opacity).
+    #[serde(default = "default_fill_opacity")]
+    pub fill_opacity: f32,
     pub blend: BlendMode,
     pub kind: LayerKind,
     #[serde(default)]
@@ -215,6 +222,7 @@ impl LayerNode {
             locked: false,
             lock_alpha: false,
             opacity: 1.0,
+            fill_opacity: 1.0,
             blend: BlendMode::Normal,
             kind,
             mask: None,

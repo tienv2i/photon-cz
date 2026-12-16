@@ -74,6 +74,37 @@ pub enum AdjustmentData {
     Threshold {
         level: u8,
     },
+    BlackAndWhite {
+        reds: f32,
+        yellows: f32,
+        greens: f32,
+        cyans: f32,
+        blues: f32,
+        magentas: f32,
+        tint_enabled: bool,
+        tint_color: [u8; 3],
+    },
+    PhotoFilter {
+        color: [u8; 3],
+        density: f32,
+        #[serde(default = "default_true")]
+        preserve_luminosity: bool,
+    },
+    GradientMap {
+        shadow_color: [u8; 3],
+        highlight_color: [u8; 3],
+        reverse: bool,
+    },
+    ChannelMixer {
+        red: [f32; 4],
+        green: [f32; 4],
+        blue: [f32; 4],
+        monochrome: bool,
+    },
+    ShadowsHighlights {
+        shadows: f32,
+        highlights: f32,
+    },
     Invert,
 }
 
@@ -120,6 +151,29 @@ impl AdjustmentData {
             }),
             "posterize" => Some(Self::Posterize { levels: 4 }),
             "threshold" => Some(Self::Threshold { level: 128 }),
+            "black_and_white" | "bw" => Some(Self::BlackAndWhite {
+                reds: 40.0,
+                yellows: 60.0,
+                greens: 40.0,
+                cyans: 60.0,
+                blues: 20.0,
+                magentas: 80.0,
+                tint_enabled: false,
+                tint_color: [225, 200, 160],
+            }),
+            "photo_filter" => {
+                Some(Self::PhotoFilter { color: [236, 138, 0], density: 25.0, preserve_luminosity: true })
+            }
+            "gradient_map" => {
+                Some(Self::GradientMap { shadow_color: [0, 0, 0], highlight_color: [255, 255, 255], reverse: false })
+            }
+            "channel_mixer" => Some(Self::ChannelMixer {
+                red: [100.0, 0.0, 0.0, 0.0],
+                green: [0.0, 100.0, 0.0, 0.0],
+                blue: [0.0, 0.0, 100.0, 0.0],
+                monochrome: false,
+            }),
+            "shadows_highlights" => Some(Self::ShadowsHighlights { shadows: 35.0, highlights: 0.0 }),
             "invert" => Some(Self::Invert),
             _ => None,
         }
@@ -136,6 +190,11 @@ impl AdjustmentData {
             Self::ColorBalance { .. } => "color_balance",
             Self::Posterize { .. } => "posterize",
             Self::Threshold { .. } => "threshold",
+            Self::BlackAndWhite { .. } => "black_and_white",
+            Self::PhotoFilter { .. } => "photo_filter",
+            Self::GradientMap { .. } => "gradient_map",
+            Self::ChannelMixer { .. } => "channel_mixer",
+            Self::ShadowsHighlights { .. } => "shadows_highlights",
             Self::Invert => "invert",
         }
     }
@@ -151,6 +210,11 @@ impl AdjustmentData {
             Self::ColorBalance { .. } => "Color Balance",
             Self::Posterize { .. } => "Posterize",
             Self::Threshold { .. } => "Threshold",
+            Self::BlackAndWhite { .. } => "Black & White",
+            Self::PhotoFilter { .. } => "Photo Filter",
+            Self::GradientMap { .. } => "Gradient Map",
+            Self::ChannelMixer { .. } => "Channel Mixer",
+            Self::ShadowsHighlights { .. } => "Shadows/Highlights",
             Self::Invert => "Invert",
         }
     }
@@ -226,7 +290,71 @@ impl AdjustmentData {
                     *level = (v.round() as i32).clamp(1, 255) as u8;
                 }
             }
+            Self::BlackAndWhite { .. }
+            | Self::PhotoFilter { .. }
+            | Self::GradientMap { .. }
+            | Self::ChannelMixer { .. }
+            | Self::ShadowsHighlights { .. } => self.patch_extended_from_json(args),
             Self::Invert => {}
+        }
+    }
+
+    fn patch_extended_from_json(&mut self, args: &Value) {
+        let patch_f = |key: &str, min: f32, max: f32, dst: &mut f32| {
+            if let Some(v) = args.get(key).and_then(Value::as_f64) {
+                *dst = (v as f32).clamp(min, max);
+            }
+        };
+        match self {
+            Self::BlackAndWhite { reds, yellows, greens, cyans, blues, magentas, tint_enabled, tint_color } => {
+                patch_f("reds", -200.0, 300.0, reds);
+                patch_f("yellows", -200.0, 300.0, yellows);
+                patch_f("greens", -200.0, 300.0, greens);
+                patch_f("cyans", -200.0, 300.0, cyans);
+                patch_f("blues", -200.0, 300.0, blues);
+                patch_f("magentas", -200.0, 300.0, magentas);
+                if let Some(v) = args.get("tint_enabled").and_then(Value::as_bool) {
+                    *tint_enabled = v;
+                }
+                if let Some(c) = args.get("tint_color").and_then(crate::paint_handlers::parse_rgba) {
+                    *tint_color = [c.r, c.g, c.b];
+                }
+            }
+            Self::PhotoFilter { color, density, preserve_luminosity } => {
+                if let Some(c) = args.get("color").and_then(crate::paint_handlers::parse_rgba) {
+                    *color = [c.r, c.g, c.b];
+                }
+                patch_f("density", 0.0, 100.0, density);
+                if let Some(v) = args.get("preserve_luminosity").and_then(Value::as_bool) {
+                    *preserve_luminosity = v;
+                }
+            }
+            Self::GradientMap { shadow_color, highlight_color, reverse } => {
+                if let Some(c) = args.get("shadow_color").and_then(crate::paint_handlers::parse_rgba) {
+                    *shadow_color = [c.r, c.g, c.b];
+                }
+                if let Some(c) = args.get("highlight_color").and_then(crate::paint_handlers::parse_rgba) {
+                    *highlight_color = [c.r, c.g, c.b];
+                }
+                if let Some(v) = args.get("reverse").and_then(Value::as_bool) {
+                    *reverse = v;
+                }
+            }
+            Self::ChannelMixer { red, green, blue, monochrome } => {
+                patch_f("red_r", -200.0, 200.0, &mut red[0]);
+                patch_f("red_g", -200.0, 200.0, &mut red[1]);
+                patch_f("red_b", -200.0, 200.0, &mut red[2]);
+                patch_f("green_g", -200.0, 200.0, &mut green[1]);
+                patch_f("blue_b", -200.0, 200.0, &mut blue[2]);
+                if let Some(v) = args.get("monochrome").and_then(Value::as_bool) {
+                    *monochrome = v;
+                }
+            }
+            Self::ShadowsHighlights { shadows, highlights } => {
+                patch_f("shadows", 0.0, 100.0, shadows);
+                patch_f("highlights", 0.0, 100.0, highlights);
+            }
+            _ => {}
         }
     }
 
@@ -291,6 +419,39 @@ impl AdjustmentData {
             }
             Self::Posterize { levels } => CompiledAdjustment::Lut(Box::new(crate::adjustments::posterize_lut(*levels))),
             Self::Threshold { level } => CompiledAdjustment::Threshold { level: *level },
+            Self::BlackAndWhite { reds, yellows, greens, cyans, blues, magentas, tint_enabled, tint_color } => {
+                CompiledAdjustment::BlackAndWhite(crate::adjustments_pack::BlackWhiteParams {
+                    reds: *reds,
+                    yellows: *yellows,
+                    greens: *greens,
+                    cyans: *cyans,
+                    blues: *blues,
+                    magentas: *magentas,
+                    tint_enabled: *tint_enabled,
+                    tint_color: *tint_color,
+                })
+            }
+            Self::PhotoFilter { color, density, preserve_luminosity } => CompiledAdjustment::PhotoFilter {
+                color: *color,
+                density: *density,
+                preserve_luminosity: *preserve_luminosity,
+            },
+            Self::GradientMap { shadow_color, highlight_color, reverse } => CompiledAdjustment::GradientMap {
+                shadow_color: *shadow_color,
+                highlight_color: *highlight_color,
+                reverse: *reverse,
+            },
+            Self::ChannelMixer { red, green, blue, monochrome } => {
+                CompiledAdjustment::ChannelMixer(crate::adjustments_pack::ChannelMixerParams {
+                    red: *red,
+                    green: *green,
+                    blue: *blue,
+                    monochrome: *monochrome,
+                })
+            }
+            Self::ShadowsHighlights { shadows, highlights } => {
+                CompiledAdjustment::ShadowsHighlights { shadows: *shadows, highlights: *highlights }
+            }
             Self::Invert => {
                 let mut lut = [0u8; 256];
                 for (i, slot) in lut.iter_mut().enumerate() {
@@ -310,6 +471,11 @@ pub enum CompiledAdjustment {
     Hsl { h_shift: f32, s_delta: f32, l_delta: f32 },
     Vibrance { vibrance: f32, saturation: f32, temperature: f32, tint: f32 },
     Threshold { level: u8 },
+    BlackAndWhite(crate::adjustments_pack::BlackWhiteParams),
+    PhotoFilter { color: [u8; 3], density: f32, preserve_luminosity: bool },
+    GradientMap { shadow_color: [u8; 3], highlight_color: [u8; 3], reverse: bool },
+    ChannelMixer(crate::adjustments_pack::ChannelMixerParams),
+    ShadowsHighlights { shadows: f32, highlights: f32 },
 }
 
 impl CompiledAdjustment {
@@ -338,6 +504,17 @@ impl CompiledAdjustment {
                 crate::adjustments::vibrance_pixel(px, *vibrance, *saturation, *temperature, *tint)
             }
             Self::Threshold { level } => crate::adjustments::threshold_pixel(px, *level),
+            Self::BlackAndWhite(p) => crate::adjustments_pack::black_and_white_pixel(px, *p),
+            Self::PhotoFilter { color, density, preserve_luminosity } => {
+                crate::adjustments_pack::photo_filter_pixel(px, *color, *density, *preserve_luminosity)
+            }
+            Self::GradientMap { shadow_color, highlight_color, reverse } => {
+                crate::adjustments_pack::gradient_map_pixel(px, *shadow_color, *highlight_color, *reverse)
+            }
+            Self::ChannelMixer(p) => crate::adjustments_pack::channel_mixer_pixel(px, *p),
+            Self::ShadowsHighlights { shadows, highlights } => {
+                crate::adjustments_pack::shadows_highlights_pixel(px, *shadows, *highlights)
+            }
         }
     }
 }

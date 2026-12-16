@@ -1007,6 +1007,11 @@ fn encode_psd_adjustment_block(adj: &AdjustmentData) -> (&'static [u8; 4], Vec<u
             push_u16(&mut d, 0);
             (b"thrs", d)
         }
+        AdjustmentData::BlackAndWhite { .. } => (b"blwh", Vec::new()),
+        AdjustmentData::PhotoFilter { .. } => (b"phfl", Vec::new()),
+        AdjustmentData::GradientMap { .. } => (b"grdm", Vec::new()),
+        AdjustmentData::ChannelMixer { .. } => (b"mixr", Vec::new()),
+        AdjustmentData::ShadowsHighlights { .. } => (b"shhi", Vec::new()),
         AdjustmentData::Invert => (b"nvrt", Vec::new()),
     }
 }

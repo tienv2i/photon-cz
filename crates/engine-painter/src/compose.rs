@@ -11,7 +11,7 @@ use photon_cz_engine_ui::Rgba8;
 use crate::adjustment_layer::AdjustmentData;
 use crate::color::{BlendMode, composite_pixel, f32_to_rgba8, rgba8_to_f32};
 use crate::doc::{LayerKind, LayerNode, PainterDocument};
-use crate::effects::{StrokePosition, blur_alpha_u8, morph_alpha_u8};
+use crate::effects::{BlendIfRamp, GradientOverlayEffect, LayerEffects, StrokePosition, blur_alpha_u8, morph_alpha_u8};
 use crate::geom::PixelRect;
 use crate::mask::LayerMask;
 use crate::surface::{TILE_SIZE, TiledSurface};
@@ -345,7 +345,10 @@ fn compute_layer_region_alpha(layer: &LayerNode, ctx: RegionCtx<'_>) -> Vec<u8> 
 
 fn composite_single_layer(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop: &mut [u8]) {
     let opacity = layer.opacity.clamp(0.0, 1.0);
-    if layer.effects.has_any_enabled() && !matches!(layer.kind, LayerKind::Adjustment(_)) {
+    let has_fx_or_blending = layer.effects.has_any_enabled()
+        || layer.effects.blend_if.is_active()
+        || (layer.fill_opacity - 1.0).abs() > 1e-4;
+    if has_fx_or_blending && !matches!(layer.kind, LayerKind::Adjustment(_)) {
         composite_layer_with_effects(layer, ctx, backdrop);
         return;
     }
@@ -441,7 +444,7 @@ fn composite_layer_with_effects(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop:
     let layer_op = layer.opacity.clamp(0.0, 1.0);
 
     // 1. Drop Shadow (behind layer)
-    if fx.drop_shadow.enabled && fx.drop_shadow.opacity > 0.0 {
+    if fx.enabled && fx.drop_shadow.enabled && fx.drop_shadow.opacity > 0.0 {
         let ds = fx.drop_shadow;
         let rad = ds.angle_deg.to_radians();
         let ox = (-rad.cos() * ds.distance).round() as isize;
@@ -464,7 +467,7 @@ fn composite_layer_with_effects(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop:
     }
 
     // 2. Outer Glow (behind layer)
-    if fx.outer_glow.enabled && fx.outer_glow.opacity > 0.0 {
+    if fx.enabled && fx.outer_glow.enabled && fx.outer_glow.opacity > 0.0 {
         let og = fx.outer_glow;
         let spread =
             if og.spread > 0.5 { morph_alpha_u8(&src_alpha, pw, ph, og.spread, true) } else { src_alpha.clone() };
@@ -475,31 +478,48 @@ fn composite_layer_with_effects(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop:
         composite_effect_alpha(&glow, padded, og.color, og.blend, og.opacity * layer_op, ctx, backdrop);
     }
 
-    // 3. Layer Content (+ Color Overlay)
-    if fx.color_overlay.enabled && fx.color_overlay.opacity > 0.0 {
-        let co = fx.color_overlay;
-        let co_px = [co.color.r, co.color.g, co.color.b, 255];
-        for py in 0..ph {
-            let wy = (padded.y0 + py as i32) as u32;
-            for px in 0..pw {
-                let idx = (py * pw + px) * 4;
-                let a = layer_rgba[idx + 3];
-                if a == 0 {
-                    continue;
+    // 3. Layer Content (+ Color Overlay + Gradient Overlay) with Fill Opacity & Blend If.
+    let fill_op = layer.fill_opacity.clamp(0.0, 1.0);
+    if fill_op > 0.0 {
+        if fx.enabled && fx.color_overlay.enabled && fx.color_overlay.opacity > 0.0 {
+            let co = fx.color_overlay;
+            let co_px = [co.color.r, co.color.g, co.color.b, 255];
+            for py in 0..ph {
+                let wy = (padded.y0 + py as i32) as u32;
+                for px in 0..pw {
+                    let idx = (py * pw + px) * 4;
+                    if layer_rgba[idx + 3] == 0 {
+                        continue;
+                    }
+                    let wx = (padded.x0 + px as i32) as u32;
+                    let base_px = [layer_rgba[idx], layer_rgba[idx + 1], layer_rgba[idx + 2], 255];
+                    let over = composite_u8(co.blend, base_px, co_px, co.opacity, wx, wy);
+                    layer_rgba[idx] = over[0];
+                    layer_rgba[idx + 1] = over[1];
+                    layer_rgba[idx + 2] = over[2];
                 }
-                let wx = (padded.x0 + px as i32) as u32;
-                let base_px = [layer_rgba[idx], layer_rgba[idx + 1], layer_rgba[idx + 2], 255];
-                let over = composite_u8(co.blend, base_px, co_px, co.opacity, wx, wy);
-                layer_rgba[idx] = over[0];
-                layer_rgba[idx + 1] = over[1];
-                layer_rgba[idx + 2] = over[2];
             }
         }
+        if fx.enabled && fx.gradient_overlay.enabled && fx.gradient_overlay.opacity > 0.0 {
+            apply_gradient_overlay_in_place(&mut layer_rgba, padded, pw, ph, fx.gradient_overlay);
+        }
+        composite_local_rgba_blend_if(
+            &layer_rgba,
+            padded,
+            (layer.blend, layer_op * fill_op),
+            &fx.blend_if,
+            ctx,
+            backdrop,
+        );
     }
-    composite_local_rgba(&layer_rgba, padded, layer.blend, layer_op, ctx, backdrop);
+
+    // 3b. Interior effects (Inner Shadow, Inner Glow, Bevel & Emboss) — unaffected by Fill Opacity.
+    if fx.enabled {
+        composite_inner_effects(&src_alpha, padded, fx, layer_op, ctx, backdrop);
+    }
 
     // 4. Stroke (on top)
-    if fx.stroke.enabled && fx.stroke.opacity > 0.0 && fx.stroke.size >= 0.5 {
+    if fx.enabled && fx.stroke.enabled && fx.stroke.opacity > 0.0 && fx.stroke.size >= 0.5 {
         let st = fx.stroke;
         let stroke_a = match st.position {
             StrokePosition::Outside => {
@@ -606,15 +626,154 @@ fn composite_effect_alpha(
     }
 }
 
-fn composite_local_rgba(
-    local: &[u8],
+fn apply_gradient_overlay_in_place(
+    layer_rgba: &mut [u8],
     padded: PixelRect,
-    mode: BlendMode,
-    opacity: f32,
+    pw: usize,
+    ph: usize,
+    go: GradientOverlayEffect,
+) {
+    let rad = go.angle_deg.to_radians();
+    let dx = rad.cos();
+    let dy = -rad.sin();
+    let cx = (pw as f32 - 1.0) * 0.5;
+    let cy = (ph as f32 - 1.0) * 0.5;
+    let half_span = (cx.abs() * dx.abs() + cy.abs() * dy.abs()).max(1.0);
+    for py in 0..ph {
+        let wy = (padded.y0 + py as i32) as u32;
+        for px in 0..pw {
+            let idx = (py * pw + px) * 4;
+            if layer_rgba[idx + 3] == 0 {
+                continue;
+            }
+            let proj = (px as f32 - cx) * dx + (py as f32 - cy) * dy;
+            let t = ((proj / (2.0 * half_span)) + 0.5).clamp(0.0, 1.0);
+            let gr = (f32::from(go.start_color.r) * (1.0 - t) + f32::from(go.end_color.r) * t).round() as u8;
+            let gg = (f32::from(go.start_color.g) * (1.0 - t) + f32::from(go.end_color.g) * t).round() as u8;
+            let gb = (f32::from(go.start_color.b) * (1.0 - t) + f32::from(go.end_color.b) * t).round() as u8;
+            let wx = (padded.x0 + px as i32) as u32;
+            let base_px = [layer_rgba[idx], layer_rgba[idx + 1], layer_rgba[idx + 2], 255];
+            let over = composite_u8(go.blend, base_px, [gr, gg, gb, 255], go.opacity, wx, wy);
+            layer_rgba[idx] = over[0];
+            layer_rgba[idx + 1] = over[1];
+            layer_rgba[idx + 2] = over[2];
+        }
+    }
+}
+
+fn composite_inner_effects(
+    src_alpha: &[u8],
+    padded: PixelRect,
+    fx: &LayerEffects,
+    layer_op: f32,
     ctx: RegionCtx<'_>,
     backdrop: &mut [u8],
 ) {
     let pw = padded.width() as usize;
+    let ph = padded.height() as usize;
+    if fx.inner_shadow.enabled && fx.inner_shadow.opacity > 0.0 {
+        let is = fx.inner_shadow;
+        let rad = is.angle_deg.to_radians();
+        let ox = (-rad.cos() * is.distance).round() as isize;
+        let oy = (rad.sin() * is.distance).round() as isize;
+        let mut inv_shifted = vec![255u8; pw * ph];
+        for y in 0..ph {
+            let sy = y as isize - oy;
+            if sy < 0 || sy >= ph as isize {
+                continue;
+            }
+            for x in 0..pw {
+                let sx = x as isize - ox;
+                if sx >= 0 && sx < pw as isize {
+                    inv_shifted[y * pw + x] = 255 - src_alpha[sy as usize * pw + sx as usize];
+                }
+            }
+        }
+        let mut blurred = blur_alpha_u8(&inv_shifted, pw, ph, is.blur_radius);
+        for (b, &sa) in blurred.iter_mut().zip(src_alpha.iter()) {
+            *b = scale_u8_u8(*b, sa);
+        }
+        composite_effect_alpha(&blurred, padded, is.color, is.blend, is.opacity * layer_op, ctx, backdrop);
+    }
+
+    if fx.inner_glow.enabled && fx.inner_glow.opacity > 0.0 {
+        let ig = fx.inner_glow;
+        let inv: Vec<u8> = src_alpha.iter().map(|&a| 255 - a).collect();
+        let choked = if ig.choke > 0.5 { morph_alpha_u8(&inv, pw, ph, ig.choke, true) } else { inv };
+        let mut glow = blur_alpha_u8(&choked, pw, ph, ig.blur_radius);
+        for (g, &sa) in glow.iter_mut().zip(src_alpha.iter()) {
+            *g = scale_u8_u8(*g, sa);
+        }
+        composite_effect_alpha(&glow, padded, ig.color, ig.blend, ig.opacity * layer_op, ctx, backdrop);
+    }
+
+    if fx.bevel_emboss.enabled && (fx.bevel_emboss.highlight_opacity > 0.0 || fx.bevel_emboss.shadow_opacity > 0.0) {
+        let bev = fx.bevel_emboss;
+        let height = blur_alpha_u8(src_alpha, pw, ph, bev.size.clamp(1.0, 32.0));
+        let az = bev.angle_deg.to_radians();
+        let el = bev.altitude_deg.clamp(5.0, 85.0).to_radians();
+        let lx = az.cos() * el.cos();
+        let ly = -az.sin() * el.cos();
+        let depth_scale = (bev.depth / 100.0).clamp(0.05, 5.0) * 2.5;
+        let mut hi_buf = vec![0u8; pw * ph];
+        let mut sh_buf = vec![0u8; pw * ph];
+        for y in 0..ph {
+            let ym = y.saturating_sub(1);
+            let yp = (y + 1).min(ph - 1);
+            for x in 0..pw {
+                let sa = src_alpha[y * pw + x];
+                if sa == 0 {
+                    continue;
+                }
+                let xm = x.saturating_sub(1);
+                let xp = (x + 1).min(pw - 1);
+                let gx = (f32::from(height[y * pw + xp]) - f32::from(height[y * pw + xm])) / 255.0;
+                let gy = (f32::from(height[yp * pw + x]) - f32::from(height[ym * pw + x])) / 255.0;
+                let dot = (gx * lx + gy * ly) * depth_scale;
+                if dot > 0.0 {
+                    hi_buf[y * pw + x] = scale_u8_u8((dot.min(1.0) * 255.0).round() as u8, sa);
+                } else if dot < 0.0 {
+                    sh_buf[y * pw + x] = scale_u8_u8(((-dot).min(1.0) * 255.0).round() as u8, sa);
+                }
+            }
+        }
+        if bev.highlight_opacity > 0.0 {
+            composite_effect_alpha(
+                &hi_buf,
+                padded,
+                bev.highlight_color,
+                BlendMode::Screen,
+                bev.highlight_opacity * layer_op,
+                ctx,
+                backdrop,
+            );
+        }
+        if bev.shadow_opacity > 0.0 {
+            composite_effect_alpha(
+                &sh_buf,
+                padded,
+                bev.shadow_color,
+                BlendMode::Multiply,
+                bev.shadow_opacity * layer_op,
+                ctx,
+                backdrop,
+            );
+        }
+    }
+}
+
+fn composite_local_rgba_blend_if(
+    local: &[u8],
+    padded: PixelRect,
+    mode_op: (BlendMode, f32),
+    blend_if: &BlendIfRamp,
+    ctx: RegionCtx<'_>,
+    backdrop: &mut [u8],
+) {
+    let (mode, opacity) = mode_op;
+    let pw = padded.width() as usize;
+    let bif_active = blend_if.is_active();
+    let ch_mask = blend_if.channel_mask;
     for wy in ctx.region.y0..ctx.region.y1 {
         let py = (wy - padded.y0) as usize;
         let dst_row = ctx.backdrop_row_base(wy);
@@ -632,7 +791,20 @@ fn composite_local_rgba(
             let src = [local[si], local[si + 1], local[si + 2], eff_a];
             let di = (dst_row + (wx - ctx.dst_x0) as usize) * 4;
             let dst = [backdrop[di], backdrop[di + 1], backdrop[di + 2], backdrop[di + 3]];
-            let blended = composite_u8(mode, dst, src, opacity, wx as u32, wy as u32);
+            let eff_op = if bif_active { opacity * blend_if.eval_factor(src, dst) } else { opacity };
+            if eff_op <= 1e-4 {
+                continue;
+            }
+            let mut blended = composite_u8(mode, dst, src, eff_op, wx as u32, wy as u32);
+            if !ch_mask[0] {
+                blended[0] = dst[0];
+            }
+            if !ch_mask[1] {
+                blended[1] = dst[1];
+            }
+            if !ch_mask[2] {
+                blended[2] = dst[2];
+            }
             backdrop[di..di + 4].copy_from_slice(&blended);
         }
     }

@@ -34,20 +34,11 @@
 - Upscaled non-axis-aligned Type Free Transform crisp hi-res glyph pre-rasterization (`#5901`).
 - Layers Panel row clipping (`#19637`), locked layer context menu disabled state parity (`#24209`), and Gradient Editor opaque alpha stop fallback (`#20678`).
 
-### Wave 5 — Core Filter Pack (`DONE`)
+### Wave 5 — Core Filter Pack (`DONE` — `417ddf0`)
 - Ported 10 core filters (`filters_pack/blur.rs`, `filters_pack/noise_morph.rs`): `Box Blur`, `Motion Blur`, `Radial Blur` (Spin/Zoom), `Surface Blur`, `Unsharp Mask` (with `Threshold`), `High Pass`, `Add Noise` (Uniform/Gaussian + Monochromatic), `Median`, `Minimum`/`Maximum` (`r + 0.5` disc), and `Offset` (wrap-around seamless tiling).
 - Added cached proxy LOD live preview dialogs (`filter_pack_handlers.rs`), `Last Filter` repeat (`Ctrl+F`), hierarchical `Filter` menu (`Blur`, `Sharpen`, `Noise`, `Other`), En/Vi i18n, and headless `L2` tests (`filters_pack_tests.rs`).
 
----
-
-## Upcoming Waves
-
-### Wave 6 — Layer Styles, Blending Options & Remaining Adjustments
-**Scope** (`Based-on: photocraft v0.24.6 (965b4970a0)`):
-1. **Layer Styles & Live Preview**:
-   - Wire `painter.effects.preview` / `cancel` Live Preview for `painter.layer_style` dialog (completing unfinished wiring from audit).
-   - Add **Fill Opacity** (`fill_opacity` independent of `opacity`) & **Blend If** (`This Layer` / `Underlying Layer` split ramps + R/G/B channel exclusions).
-   - Add remaining Layer Effects: `Inner Shadow`, `Inner Glow`, `Gradient Overlay`, `Bevel & Emboss`.
-2. **Remaining Tier 1 Adjustments**: `Black & White` (6-color weights + Tint), `Photo Filter`, `Gradient Map`, `Channel Mixer`, `Shadows/Highlights` (with zero-mutation GPU proxy preview + PSD blocks).
-
-**DoD**: Compositor & PSD round-trip tests + En/Vi i18n + UI verification; `cargo xtask ci` green; atomic commit.
+### Wave 6 — Layer Styles, Blending Options & Remaining Adjustments (`DONE`)
+- Wired `painter.effects.preview` & `painter.effects.cancel` Live Preview for `painter.layer_style` dialog.
+- Added `Fill Opacity` (`LayerNode.fill_opacity` independent of `opacity` and effects), `Blend If` (`This Layer` / `Underlying Layer` ramps + R/G/B channel exclusions), `Inner Shadow`, `Inner Glow`, `Gradient Overlay`, and `Bevel & Emboss` in `effects.rs`, `compose.rs`, and `effects_handlers.rs`.
+- Ported remaining 5 Tier 1 Adjustments (`adjustments_pack.rs`, `adjustment_layer.rs`, `psd.rs`, `sidebar_snapshot.rs`, `menus.rs`, `i18n.rs`): `Black & White` (6-color weights + Tint), `Photo Filter`, `Gradient Map`, `Channel Mixer`, and `Shadows / Highlights`.

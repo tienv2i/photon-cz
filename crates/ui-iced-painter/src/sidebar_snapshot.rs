@@ -824,6 +824,80 @@ fn build_properties_controls(doc: Option<&PainterDocument>, tr: &dyn Fn(&str) ->
                     "level",
                 ));
             }
+            AdjustmentData::BlackAndWhite { reds, greens, blues, .. } => {
+                controls.push(prop_slider(
+                    "prop.adj.bw_r",
+                    tr("painter.adj.bw.reds"),
+                    format!("{reds:.0}%"),
+                    *reds,
+                    (-200.0, 300.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "reds",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.bw_g",
+                    tr("painter.adj.bw.greens"),
+                    format!("{greens:.0}%"),
+                    *greens,
+                    (-200.0, 300.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "greens",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.bw_b",
+                    tr("painter.adj.bw.blues"),
+                    format!("{blues:.0}%"),
+                    *blues,
+                    (-200.0, 300.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "blues",
+                ));
+            }
+            AdjustmentData::PhotoFilter { density, .. } => {
+                controls.push(prop_slider(
+                    "prop.adj.pf_dens",
+                    tr("painter.adj.photo.density"),
+                    format!("{density:.0}%"),
+                    *density,
+                    (0.0, 100.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "density",
+                ));
+            }
+            AdjustmentData::GradientMap { .. } => {
+                controls.push(OptionControlSpec::Label { text: tr("painter.menu.image.adj.gradient_map") });
+            }
+            AdjustmentData::ChannelMixer { red, .. } => {
+                controls.push(prop_slider(
+                    "prop.adj.cm_rr",
+                    tr("painter.adj.cm.red_r"),
+                    format!("{:.0}%", red[0]),
+                    red[0],
+                    (-200.0, 200.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "red_r",
+                ));
+            }
+            AdjustmentData::ShadowsHighlights { shadows, highlights } => {
+                controls.push(prop_slider(
+                    "prop.adj.sh_s",
+                    tr("painter.adj.sh.shadows"),
+                    format!("{shadows:.0}%"),
+                    *shadows,
+                    (0.0, 100.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "shadows",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.sh_h",
+                    tr("painter.adj.sh.highlights"),
+                    format!("{highlights:.0}%"),
+                    *highlights,
+                    (0.0, 100.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "highlights",
+                ));
+            }
             AdjustmentData::Invert => {
                 controls.push(OptionControlSpec::Label { text: tr("painter.menu.image.adj_invert") });
             }

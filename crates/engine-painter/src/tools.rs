@@ -607,6 +607,11 @@ pub enum ActiveFilterOp {
     ColorBalance,
     Posterize,
     Threshold,
+    BlackAndWhite,
+    PhotoFilter,
+    GradientMap,
+    ChannelMixer,
+    ShadowsHighlights,
     GaussianBlur,
     BoxBlur,
     MotionBlur,
@@ -633,6 +638,11 @@ impl ActiveFilterOp {
             Self::ColorBalance => "color_balance",
             Self::Posterize => "posterize",
             Self::Threshold => "threshold",
+            Self::BlackAndWhite => "black_and_white",
+            Self::PhotoFilter => "photo_filter",
+            Self::GradientMap => "gradient_map",
+            Self::ChannelMixer => "channel_mixer",
+            Self::ShadowsHighlights => "shadows_highlights",
             Self::GaussianBlur => "gaussian_blur",
             Self::BoxBlur => "box_blur",
             Self::MotionBlur => "motion_blur",
@@ -659,6 +669,11 @@ impl ActiveFilterOp {
             "color_balance" => Some(Self::ColorBalance),
             "posterize" => Some(Self::Posterize),
             "threshold" => Some(Self::Threshold),
+            "black_and_white" => Some(Self::BlackAndWhite),
+            "photo_filter" => Some(Self::PhotoFilter),
+            "gradient_map" => Some(Self::GradientMap),
+            "channel_mixer" => Some(Self::ChannelMixer),
+            "shadows_highlights" => Some(Self::ShadowsHighlights),
             "gaussian_blur" => Some(Self::GaussianBlur),
             "box_blur" => Some(Self::BoxBlur),
             "motion_blur" => Some(Self::MotionBlur),
@@ -1292,6 +1307,9 @@ pub struct PainterState {
     /// Most recently applied repeatable filter + JSON params for `Filter > Last Filter` (`Ctrl+F`).
     #[serde(skip)]
     pub last_filter: Option<(ActiveFilterOp, serde_json::Value)>,
+    /// Pre-dialog `(doc_id, layer_id, fill_opacity, effects)` snapshot for `Layer Style` Live Preview / Cancel.
+    #[serde(skip)]
+    pub active_effects_preview: Option<(u64, u64, f32, crate::effects::LayerEffects)>,
     #[serde(skip)]
     pub active_remove_bg: Option<crate::remove_background::ActiveRemoveBgSession>,
     #[serde(skip)]
@@ -1543,6 +1561,7 @@ impl Default for PainterState {
             active_selection_move: None,
             active_filter: None,
             last_filter: None,
+            active_effects_preview: None,
             active_remove_bg: None,
             active_pen: None,
             active_transform: None,

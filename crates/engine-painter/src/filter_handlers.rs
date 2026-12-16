@@ -10,6 +10,10 @@ use serde_json::{Value, json};
 use crate::adjustments::{
     brightness_contrast, color_balance, desaturate, exposure, hue_saturation, invert, posterize, threshold, vibrance,
 };
+use crate::adjustments_pack::{
+    BlackWhiteParams, ChannelMixerParams, black_and_white, channel_mixer, gradient_map, photo_filter,
+    shadows_highlights,
+};
 use crate::channels::ChannelWriteMask;
 use crate::compose::flatten_document;
 use crate::doc::PainterDocumentSlot;
@@ -99,6 +103,72 @@ pub(crate) fn eval_filter_surface(
         ActiveFilterOp::Threshold => {
             let level = arg_f32(args, "level", 128.0, 1.0, 255.0).round() as u8;
             threshold(base, size, mask, level)
+        }
+        ActiveFilterOp::BlackAndWhite => {
+            let mut p = BlackWhiteParams {
+                reds: arg_f32(args, "reds", 40.0, -200.0, 300.0),
+                yellows: arg_f32(args, "yellows", 60.0, -200.0, 300.0),
+                greens: arg_f32(args, "greens", 40.0, -200.0, 300.0),
+                cyans: arg_f32(args, "cyans", 60.0, -200.0, 300.0),
+                blues: arg_f32(args, "blues", 20.0, -200.0, 300.0),
+                magentas: arg_f32(args, "magentas", 80.0, -200.0, 300.0),
+                tint_enabled: args.get("tint_enabled").and_then(Value::as_bool).unwrap_or(false),
+                tint_color: [225, 200, 160],
+            };
+            if let Some(c) = args.get("tint_color").and_then(crate::paint_handlers::parse_rgba) {
+                p.tint_color = [c.r, c.g, c.b];
+            }
+            black_and_white(base, size, mask, p)
+        }
+        ActiveFilterOp::PhotoFilter => {
+            let col = args
+                .get("color")
+                .and_then(crate::paint_handlers::parse_rgba)
+                .map_or([236, 138, 0], |c| [c.r, c.g, c.b]);
+            let density = arg_f32(args, "density", 25.0, 0.0, 100.0);
+            let preserve = args.get("preserve_luminosity").and_then(Value::as_bool).unwrap_or(true);
+            photo_filter(base, size, mask, col, density, preserve)
+        }
+        ActiveFilterOp::GradientMap => {
+            let shadow = args
+                .get("shadow_color")
+                .and_then(crate::paint_handlers::parse_rgba)
+                .map_or([0, 0, 0], |c| [c.r, c.g, c.b]);
+            let highlight = args
+                .get("highlight_color")
+                .and_then(crate::paint_handlers::parse_rgba)
+                .map_or([255, 255, 255], |c| [c.r, c.g, c.b]);
+            let reverse = args.get("reverse").and_then(Value::as_bool).unwrap_or(false);
+            gradient_map(base, size, mask, shadow, highlight, reverse)
+        }
+        ActiveFilterOp::ChannelMixer => {
+            let p = ChannelMixerParams {
+                red: [
+                    arg_f32(args, "red_r", 100.0, -200.0, 200.0),
+                    arg_f32(args, "red_g", 0.0, -200.0, 200.0),
+                    arg_f32(args, "red_b", 0.0, -200.0, 200.0),
+                    arg_f32(args, "red_c", 0.0, -200.0, 200.0),
+                ],
+                green: [
+                    arg_f32(args, "green_r", 0.0, -200.0, 200.0),
+                    arg_f32(args, "green_g", 100.0, -200.0, 200.0),
+                    arg_f32(args, "green_b", 0.0, -200.0, 200.0),
+                    arg_f32(args, "green_c", 0.0, -200.0, 200.0),
+                ],
+                blue: [
+                    arg_f32(args, "blue_r", 0.0, -200.0, 200.0),
+                    arg_f32(args, "blue_g", 0.0, -200.0, 200.0),
+                    arg_f32(args, "blue_b", 100.0, -200.0, 200.0),
+                    arg_f32(args, "blue_c", 0.0, -200.0, 200.0),
+                ],
+                monochrome: args.get("monochrome").and_then(Value::as_bool).unwrap_or(false),
+            };
+            channel_mixer(base, size, mask, p)
+        }
+        ActiveFilterOp::ShadowsHighlights => {
+            let sh = arg_f32(args, "shadows", 35.0, 0.0, 100.0);
+            let hi = arg_f32(args, "highlights", 0.0, 0.0, 100.0);
+            shadows_highlights(base, size, mask, sh, hi)
         }
         ActiveFilterOp::GaussianBlur => {
             let r = arg_f32(args, "radius", 3.0, 0.0, 64.0);
@@ -216,7 +286,12 @@ fn scale_filter_args_for_proxy(op: ActiveFilterOp, args: &Value, scale: u32) -> 
         | ActiveFilterOp::Exposure
         | ActiveFilterOp::ColorBalance
         | ActiveFilterOp::Posterize
-        | ActiveFilterOp::Threshold => {}
+        | ActiveFilterOp::Threshold
+        | ActiveFilterOp::BlackAndWhite
+        | ActiveFilterOp::PhotoFilter
+        | ActiveFilterOp::GradientMap
+        | ActiveFilterOp::ChannelMixer
+        | ActiveFilterOp::ShadowsHighlights => {}
     }
     Value::Object(obj)
 }
