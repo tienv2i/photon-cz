@@ -14,23 +14,23 @@ homepage: "https://github.com/tienv2i/photon-cz"
 license: "MIT OR Apache-2.0"
 
 contents:
-  - src: "${BIN_DIR}/photoncz-painter"
+  - src: "bin-stage/photoncz-painter"
     dst: /usr/bin/photoncz-painter
     file_info:
       mode: 0755
-  - src: "${BIN_DIR}/photoncz-viewer-launcher"
+  - src: "bin-stage/photoncz-viewer-launcher"
     dst: /usr/bin/photoncz-viewer-launcher
     file_info:
       mode: 0755
-  - src: "${BIN_DIR}/photoncz-viewer-egui-glow"
+  - src: "bin-stage/photoncz-viewer-egui-glow"
     dst: /usr/bin/photoncz-viewer-egui-glow
     file_info:
       mode: 0755
-  - src: "${BIN_DIR}/photoncz-viewer-iced-wgpu"
+  - src: "bin-stage/photoncz-viewer-iced-wgpu"
     dst: /usr/bin/photoncz-viewer-iced-wgpu
     file_info:
       mode: 0755
-  - src: "${BIN_DIR}/photon-cz-cli"
+  - src: "bin-stage/photon-cz-cli"
     dst: /usr/bin/photon-cz-cli
     file_info:
       mode: 0755
