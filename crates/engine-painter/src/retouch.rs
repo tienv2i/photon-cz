@@ -1664,9 +1664,14 @@ impl SplitMix64 {
 }
 
 fn spot_heal_region(w: usize, h: usize, img: &[f32], stroke_cov: &[f32], mode: HealMode, brush_size: f32) -> Vec<f32> {
-    let hole: Vec<bool> = stroke_cov.iter().map(|&c| c > 1e-4).collect();
+    // Use a soft threshold for synthesis hole detection so faint feathered-selection tails
+    // remain available as boundary context while `composite_healed_tile` blends smoothly by `stroke_cov`.
+    let mut hole: Vec<bool> = stroke_cov.iter().map(|&c| c > 0.05).collect();
     if !hole.iter().any(|&b| b) {
-        return img.to_vec();
+        hole = stroke_cov.iter().map(|&c| c > 1e-4).collect();
+        if !hole.iter().any(|&b| b) {
+            return img.to_vec();
+        }
     }
     let grid = ImageGrid { w, h, data: img };
     let domain = dilate_mask(w, h, &hole, 2);

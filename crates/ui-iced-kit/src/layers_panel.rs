@@ -404,7 +404,7 @@ fn layer_row_widget<'a>(
             .padding(0)
             .style(flat_row_style(tokens, content_focused))
             .on_press(StudioEvent::SelectLayer(lid));
-        with_tip(tokens, select_btn, &full_tip)
+        container(with_tip(tokens, select_btn, &full_tip)).width(Length::Fill).clip(true).into()
     };
     row_items = row_items.push(center_el);
 

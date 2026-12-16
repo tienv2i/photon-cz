@@ -121,6 +121,8 @@ pub mod vector_geom_ops;
 pub mod vector_handlers;
 pub mod vector_hybrid_ops;
 pub mod vector_ops;
+#[cfg(test)]
+mod wave4_tests;
 pub use vector_ops::{can_boolean_vectors, can_break_apart_vector, can_combine_vector_layers};
 
 use photon_cz_engine_core::registry::Install;

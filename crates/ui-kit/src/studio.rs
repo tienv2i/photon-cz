@@ -857,7 +857,7 @@ pub fn build_layer_row_context_menu(
             "",
             "painter.effectsDialog.open",
             serde_json::json!({ "id": id }),
-            true,
+            !row.locked,
         ),
         MenuNode::Separator,
         act(
@@ -876,7 +876,14 @@ pub fn build_layer_row_context_menu(
             serde_json::json!({ "id": id }),
             can_delete && !row.locked,
         ),
-        act("layer.ctx.rename", &labels.rename, "", "painter.layer.startRename", serde_json::json!({ "id": id }), true),
+        act(
+            "layer.ctx.rename",
+            &labels.rename,
+            "",
+            "painter.layer.startRename",
+            serde_json::json!({ "id": id }),
+            !row.locked,
+        ),
         act("layer.ctx.group", &labels.group, "Ctrl+G", "painter.layer.group", serde_json::json!({ "id": id }), true),
         act(
             "layer.ctx.ungroup",
@@ -923,7 +930,7 @@ pub fn build_layer_row_context_menu(
             "",
             "painter.mask.toggle",
             serde_json::json!({ "id": id, "enabled": !row.mask_enabled }),
-            true,
+            !row.locked,
         ));
         items.push(act(
             "layer.ctx.mask_apply",
@@ -939,7 +946,7 @@ pub fn build_layer_row_context_menu(
             "",
             "painter.mask.remove",
             serde_json::json!({ "id": id }),
-            true,
+            !row.locked,
         ));
     } else {
         items.push(act(
@@ -948,7 +955,7 @@ pub fn build_layer_row_context_menu(
             "",
             "painter.mask.add",
             serde_json::json!({ "id": id, "mode": "reveal_all" }),
-            true,
+            !row.locked,
         ));
     }
     items.push(act(
@@ -957,7 +964,7 @@ pub fn build_layer_row_context_menu(
         "Ctrl+Alt+G",
         "painter.layer.toggleClippingMask",
         serde_json::json!({ "id": id }),
-        true,
+        !row.locked,
     ));
     items.push(MenuNode::Separator);
     items.push(MenuBarModel::check(

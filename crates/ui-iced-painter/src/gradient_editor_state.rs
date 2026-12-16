@@ -89,7 +89,9 @@ impl GradientEditorDraft {
             true,
         );
         if is_alpha {
-            self.alpha_stops.push(AlphaStop::new(p, sample[3]));
+            // Preserve opaque default alpha (1.0) if no alpha stops exist (#20678).
+            let alpha = if self.alpha_stops.is_empty() { 1.0 } else { sample[3] };
+            self.alpha_stops.push(AlphaStop::new(p, alpha));
             self.alpha_stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
             let idx = self.alpha_stops.iter().position(|s| (s.pos - p).abs() < 1e-5).unwrap_or(0);
             self.select_stop(true, idx, ws.fg_color, ws.bg_color);

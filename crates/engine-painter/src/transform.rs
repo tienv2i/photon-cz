@@ -398,14 +398,61 @@ pub fn transform_text_data(
     if axis_aligned_uniform {
         next.rebuild_cache(doc_bounds, dpi, system_fonts_loaded);
     } else {
-        next.cache = transform_surface_warped(
-            &base.cache,
-            src_bounds,
-            matrix,
-            params.warp_mesh.as_ref(),
-            doc_bounds,
-            params.resample,
-        );
+        let hi_scale = params.scale_x.abs().max(params.scale_y.abs()).clamp(1.0, 4.0);
+        if hi_scale > 1.05 {
+            // Re-rasterize glyphs at scaled point size before resampling so upscaled rotated/skewed
+            // Type Free Transform stays crisp instead of magnifying a blurry 1x bitmap (#5901).
+            let mut hi_text = base.clone();
+            hi_text.size_pt = (f64::from(base.size_pt) * hi_scale).clamp(4.0, 600.0) as f32;
+            hi_text.origin = [base.origin[0] * hi_scale, base.origin[1] * hi_scale];
+            let hi_bounds = PixelRect {
+                x0: (f64::from(doc_bounds.x0) * hi_scale).floor() as i32,
+                y0: (f64::from(doc_bounds.y0) * hi_scale).floor() as i32,
+                x1: (f64::from(doc_bounds.x1) * hi_scale).ceil() as i32,
+                y1: (f64::from(doc_bounds.y1) * hi_scale).ceil() as i32,
+            };
+            hi_text.rebuild_cache(hi_bounds, dpi, system_fonts_loaded);
+            let inv = 1.0 / hi_scale;
+            let hi_matrix = match matrix {
+                TransformMatrix::Affine(a) => TransformMatrix::Affine(a * kurbo::Affine::scale(inv)),
+                TransformMatrix::Projective(h) => TransformMatrix::Projective(Homography {
+                    m: [
+                        h.m[0] * inv,
+                        h.m[1] * inv,
+                        h.m[2],
+                        h.m[3] * inv,
+                        h.m[4] * inv,
+                        h.m[5],
+                        h.m[6] * inv,
+                        h.m[7] * inv,
+                        h.m[8],
+                    ],
+                }),
+            };
+            let hi_src_bounds = [
+                src_bounds[0] * hi_scale,
+                src_bounds[1] * hi_scale,
+                src_bounds[2] * hi_scale,
+                src_bounds[3] * hi_scale,
+            ];
+            next.cache = transform_surface_warped(
+                &hi_text.cache,
+                hi_src_bounds,
+                hi_matrix,
+                params.warp_mesh.as_ref(),
+                doc_bounds,
+                params.resample,
+            );
+        } else {
+            next.cache = transform_surface_warped(
+                &base.cache,
+                src_bounds,
+                matrix,
+                params.warp_mesh.as_ref(),
+                doc_bounds,
+                params.resample,
+            );
+        }
     }
     next
 }

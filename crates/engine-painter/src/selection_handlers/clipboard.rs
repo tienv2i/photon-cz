@@ -121,17 +121,49 @@ fn convert_rgba_for_color_mode(rgba: &[u8], mode: ColorMode) -> Vec<u8> {
     out
 }
 
+fn tight_opaque_bounds(rgba: &[u8], w: u32, h: u32) -> Option<(i32, i32, i32, i32)> {
+    let mut x0 = i32::MAX;
+    let mut y0 = i32::MAX;
+    let mut x1 = i32::MIN;
+    let mut y1 = i32::MIN;
+    let wu = w as usize;
+    for y in 0..h as usize {
+        for x in 0..wu {
+            if rgba[(y * wu + x) * 4 + 3] > 0 {
+                x0 = x0.min(x as i32);
+                y0 = y0.min(y as i32);
+                x1 = x1.max(x as i32 + 1);
+                y1 = y1.max(y as i32 + 1);
+            }
+        }
+    }
+    (x0 < x1 && y0 < y1).then_some((x0, y0, x1, y1))
+}
+
+fn center_in_target_keeping_painted_visible(target: PixelRect, clip: &ClipboardBuffer) -> (i32, i32) {
+    let ox = target.x0 + (target.width() as i32 - clip.width as i32) / 2;
+    let oy = target.y0 + (target.height() as i32 - clip.height as i32) / 2;
+    let Some((px0, py0, px1, py1)) = tight_opaque_bounds(&clip.rgba, clip.width, clip.height) else {
+        return (ox, oy);
+    };
+    let placed = PixelRect { x0: ox + px0, y0: oy + py0, x1: ox + px1, y1: oy + py1 };
+    if placed.intersect(&target).is_empty() {
+        let cx = target.x0 + (target.width() as i32 - (px1 - px0)) / 2 - px0;
+        let cy = target.y0 + (target.height() as i32 - (py1 - py0)) / 2 - py0;
+        return (cx, cy);
+    }
+    (ox, oy)
+}
+
 fn compute_paste_offset(doc: &PainterDocument, clip: &ClipboardBuffer, in_place: bool) -> (i32, i32, bool) {
     if in_place && !clip.from_system {
         return (clip.offset_x, clip.offset_y, false);
     }
     if let Some(bounds) = doc.selection.as_ref().and_then(SelectionMask::bounds) {
-        let ox = bounds.x0 + (bounds.width() as i32 - clip.width as i32) / 2;
-        let oy = bounds.y0 + (bounds.height() as i32 - clip.height as i32) / 2;
+        let (ox, oy) = center_in_target_keeping_painted_visible(bounds, clip);
         return (ox, oy, true);
     }
-    let ox = (doc.size.width as i32 - clip.width as i32) / 2;
-    let oy = (doc.size.height as i32 - clip.height as i32) / 2;
+    let (ox, oy) = center_in_target_keeping_painted_visible(PixelRect::from_size(doc.size), clip);
     (ox, oy, false)
 }
 

@@ -20,27 +20,23 @@
 - Ported exact PhotoCraft math (`Based-on: photocraft v0.24.6 (965b4970a0)`) for **Exposure** (2.2 power + dark toe), **Color Balance** (`BalanceCurve` with Hermite knee + Preserve Luminosity, `Ctrl+B`), **Posterize**, and **Threshold** (`30R + 59G + 11B`).
 - Added non-destructive `AdjustmentData` variants (`Exposure`, `ColorBalance`, `Posterize`, `Threshold`, `Vibrance`), PSD tagged-block round-trip (`expA`, `blnc`, `post`, `thrs`, `vibA`), zero-mutation GPU proxy preview, menus, sidebar properties, and En/Vi i18n.
 
-### Wave 3 — Vector `Path` Overhaul: True Geometric Boolean, Curve-Safe `Inset`/`Outset` & `Blend Paths` (`DONE`)
+### Wave 3 — Vector `Path` Overhaul: True Geometric Boolean, Curve-Safe `Inset`/`Outset` & `Blend Paths` (`DONE` — `e086afc` + `944082d`)
 - Implemented exact 2D planar-arrangement geometric Boolean clipping (`vector_boolean.rs`) for `Union`, `Subtract`, `Intersect`, and `Exclude`, removing internal stroke seams and preserving Fill, Stroke, Direct Select, Offset, Simplify, and SVG parity.
 - Fixed recursive layer-tree targeting and removal inside `LayerKind::Group` for Boolean, Combine Layers, and Break Apart, plus accurate `MenuEnableFlags` (`can_boolean_vector`, `can_combine_vector`, `can_break_apart_vector`).
 - Fixed `handle_path_offset` to flatten Bézier curves before offsetting and clean inward self-intersections, added `painter.dialog.path.offset`, and grouped `Outset (+4 px)` / `Inset (-4 px)` / `Offset / Inset Path…` into a compact `Offset / Inset` submenu.
 - Added `Blend Paths` (`vector_blend.rs`: `painter.path.blend` + `painter.dialog.path.blend`) with uniform arc-length resampling, closed-loop alignment, and Fill/Stroke color & width interpolation into an editable `LayerKind::Group`.
+- Aligned `PathSelect` & `DirectSelect` with Photoshop/PhotoCraft `Select: All Layers | Active Layers`, cross-layer hit-testing, multi-layer `Shift+Click`/marquee selection, and fixed Shift+Marquee & empty-click deselect bugs.
+
+### Wave 4 — PhotoCraft `v0.24.6..965b4970a0` Bugfix Sync (`DONE`)
+- Spot Healing feathered-selection synthesis hole threshold + smooth coverage blending (`#8975`).
+- Marquee Copy transparent padding + Paste centering onto smaller canvases keeping painted pixels visible (`#12522`, `#24334`).
+- OpenRaster (`.ora`) lossy-export detection (`ora_export_is_lossy`) keeping `doc.dirty = true` with export warning (`#24675`).
+- Upscaled non-axis-aligned Type Free Transform crisp hi-res glyph pre-rasterization (`#5901`).
+- Layers Panel row clipping (`#19637`), locked layer context menu disabled state parity (`#24209`), and Gradient Editor opaque alpha stop fallback (`#20678`).
 
 ---
 
 ## Upcoming Waves
-
-### Wave 4 — PhotoCraft `v0.24.6..965b4970a0` Bugfix Sync
-**Scope** (`Based-on: photocraft v0.24.6 (965b4970a0)`):
-1. **Spot Healing soft-edge selection blending** (`#8975`): Blend healed pixels by selection coverage at feathered edges instead of binary cutoff.
-2. **Marquee Copy/Paste padding** (`#12522`, `#24334`): Preserve transparent padding on rectangular marquee Copy and keep painted pixels visible when pasting onto smaller canvases.
-3. **OpenRaster (`.ora`) lossy-save dirty flag** (`#24675`): Keep document marked unsaved when non-ORA features (effects/adjustments/vectors) are flattened on export.
-4. **Type Free Transform crisp preview** (`#5901`): Render upscaled Type layers sharply during live Free Transform preview.
-5. **Layers Panel & Gradient Editor parity** (`#19637`, `#24209`, `#20678`): Prevent long layer names from collapsing rows, match disabled state in Layers context menu, and preserve opaque default stop after gradient stop deletion.
-
-**DoD**: Regression tests per fix; `cargo xtask ci` green; atomic commit with PhotoCraft trailer.
-
----
 
 ### Wave 5 — Core Filter Pack (from `../photocraft`)
 **Scope** (`Based-on: photocraft v0.24.6 (965b4970a0)`):

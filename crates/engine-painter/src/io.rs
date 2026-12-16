@@ -380,9 +380,36 @@ fn open_ora_file(path: &Path, doc_id: u64) -> Result<ImportDocumentReport> {
     Ok(ImportDocumentReport { document: doc, format: "image/openraster".to_string(), layer_count, warnings })
 }
 
+fn layer_is_lossy_in_ora(layer: &LayerNode) -> bool {
+    if layer.mask.is_some() || layer.effects.has_any_enabled() || layer.clip_to_below {
+        return true;
+    }
+    match &layer.kind {
+        LayerKind::Raster(_) => false,
+        LayerKind::Group { children, .. } => children.iter().any(layer_is_lossy_in_ora),
+        LayerKind::Vector(_)
+        | LayerKind::Text(_)
+        | LayerKind::Adjustment(_)
+        | LayerKind::GradientFill(_)
+        | LayerKind::SolidFill { .. } => true,
+    }
+}
+
+/// Returns `true` if exporting `doc` to OpenRaster (`.ora`) flattens non-raster layers, masks,
+/// clipping masks, or layer effects (matching PhotoCraft `#24675`).
+pub fn ora_export_is_lossy(doc: &PainterDocument) -> bool {
+    doc.layers.iter().any(layer_is_lossy_in_ora)
+}
+
 fn write_ora_file(doc: &PainterDocument, path: &Path) -> Result<ExportDocumentReport> {
     let mut cursor = std::io::Cursor::new(Vec::<u8>::new());
     let mut warnings = Vec::new();
+    if ora_export_is_lossy(doc) {
+        warnings.push(
+            "OpenRaster (.ora) flattened non-raster layers, masks, or effects; document remains marked unsaved."
+                .to_string(),
+        );
+    }
     let layer_count;
     {
         let mut zip = ZipWriter::new(&mut cursor);

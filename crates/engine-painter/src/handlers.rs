@@ -139,7 +139,9 @@ pub fn handle_doc_export(session: &mut Session, args: &Value) -> Result<Value> {
                 doc.title = stem.to_string();
             }
         }
-        doc.dirty = false;
+        if !(report.format == "ora" && crate::io::ora_export_is_lossy(doc)) {
+            doc.dirty = false;
+        }
     }
     Ok(json!({
         "path": report.path,
@@ -1184,7 +1186,9 @@ pub fn handle_menu_save_stub(session: &mut Session, _args: &Value) -> Result<Val
         ));
     };
     let report = save_document_to_path(doc, Path::new(&existing_path), 92)?;
-    doc.dirty = false;
+    if !(report.format == "ora" && crate::io::ora_export_is_lossy(doc)) {
+        doc.dirty = false;
+    }
     docs.record_recent(Path::new(&report.path));
     Ok(json!({ "path": report.path, "bytes_written": report.bytes_written }))
 }
