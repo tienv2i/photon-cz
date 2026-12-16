@@ -1312,6 +1312,8 @@ pub struct PainterState {
     pub active_filter: Option<ActiveFilterSession>,
     #[serde(skip)]
     pub active_liquify: Option<crate::liquify_session::LiquifySession>,
+    #[serde(skip)]
+    pub active_camera_raw: Option<crate::camera_raw_session::CameraRawSession>,
     /// Most recently applied repeatable filter + JSON params for `Filter > Last Filter` (`Ctrl+F`).
     #[serde(skip)]
     pub last_filter: Option<(ActiveFilterOp, serde_json::Value)>,
@@ -1575,6 +1577,7 @@ impl Default for PainterState {
             active_selection_move: None,
             active_filter: None,
             active_liquify: None,
+            active_camera_raw: None,
             last_filter: None,
             active_effects_preview: None,
             active_blend_preview: None,

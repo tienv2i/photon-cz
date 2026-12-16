@@ -866,6 +866,7 @@ fn doc_modifier_shortcut(ch: &str, shift: bool, alt: bool) -> Option<(&'static s
         ("9", _, _) => ("painter.channels.target", serde_json::json!({ "target": "alpha", "index": 3 })),
         ("\\", _, _) => ("painter.channels.target", serde_json::json!({ "target": "mask" })),
         ("h", false, false) => ("painter.view.toggleSelectionEdges", serde_json::json!({})),
+        ("a", true, false) => ("painter.filter.cameraRaw.open", serde_json::json!({})),
         ("a", _, _) => ("painter.select.all", serde_json::json!({})),
         ("d", true, false) => ("painter.select.reselect", serde_json::json!({})),
         ("d", _, _) => ("painter.select.deselect", serde_json::json!({})),

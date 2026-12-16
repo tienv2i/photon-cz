@@ -51,6 +51,9 @@ pub enum PainterMsg {
     LiquifyDialog(photon_cz_ui_iced_kit::StudioDialogEvent),
     LiquifyGlobal(String),
     LiquifyStagePointer(StagePointerEvent),
+    CameraRawDialog(photon_cz_ui_iced_kit::StudioDialogEvent),
+    CameraRawPanel(crate::camera_raw_dialog::CameraRawPanelAction),
+    CameraRawStagePointer(StagePointerEvent),
 }
 
 /// Map `(lod, tx, ty) -> (content_w, content_h, gpu_handle)` for large tiled canvases.

@@ -1090,6 +1090,14 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                     ),
                     MenuNode::Separator,
                     act(
+                        "filter.camera_raw",
+                        "painter.menu.filter.camera_raw",
+                        "Shift+Ctrl+A",
+                        "painter.filter.cameraRaw.open",
+                        json!({}),
+                        has_doc,
+                    ),
+                    act(
                         "filter.liquify",
                         "painter.menu.filter.liquify",
                         "Shift+Ctrl+X",

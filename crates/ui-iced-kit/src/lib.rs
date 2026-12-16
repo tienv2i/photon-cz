@@ -26,6 +26,7 @@ pub mod pill;
 pub mod scrubber;
 pub mod sidebar_panels;
 pub mod studio;
+pub mod studio_histogram;
 pub mod theme;
 pub mod titlebar;
 pub mod tone_dialogs;
@@ -71,6 +72,7 @@ pub use studio::{
     themed_document_tab_bar, themed_document_tab_bar_with_tooltips, themed_menubar, themed_options_bar,
     themed_options_bar_with_tooltips, themed_right_sidebar, themed_right_sidebar_with_thumbs, themed_tool_rail,
 };
+pub use studio_histogram::{STUDIO_TONE_WGSL, StudioHistogramData, studio_histogram_widget};
 pub use theme::{ThemeTokens, to_iced_color};
 pub use titlebar::{
     WindowChromeEvent, handle_window_chrome_event, window_control_cluster, window_titlebar, wrap_with_window_chrome,

@@ -10,6 +10,9 @@ pub mod blend_spec;
 pub mod blend_tool;
 #[cfg(test)]
 mod brush_step4_tests;
+pub mod camera_raw;
+pub mod camera_raw_handlers;
+pub mod camera_raw_session;
 pub mod channels;
 pub mod color;
 pub mod color_mode_ops;

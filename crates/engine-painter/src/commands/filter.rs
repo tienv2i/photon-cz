@@ -1,7 +1,7 @@
 use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
 
 use super::{cmd, has_active_doc};
-use crate::{filter_handlers, filter_pack_handlers, liquify_handlers};
+use crate::{camera_raw_handlers, filter_handlers, filter_pack_handlers, liquify_handlers};
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
@@ -563,6 +563,110 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             "Discard active Liquify session without modifying the document",
             has_active_doc,
             liquify_handlers::handle_liquify_cancel,
+            false,
+        ),
+        cmd(
+            "painter.filter.cameraRaw.open",
+            "Camera Raw Filter…",
+            "Open interactive Camera Raw Studio dialog on active raster layer (Shift+Ctrl+A)",
+            has_active_doc,
+            camera_raw_handlers::handle_camera_raw_open,
+            false,
+        ),
+        cmd(
+            "painter.filter.cameraRaw.setParam",
+            "Camera Raw Set Param",
+            "Update global develop parameters in the active Camera Raw session",
+            has_active_doc,
+            camera_raw_handlers::handle_camera_raw_set_param,
+            false,
+        ),
+        cmd(
+            "painter.filter.cameraRaw.applyPreset",
+            "Camera Raw Apply Preset",
+            "Apply a built-in develop preset to the active Camera Raw session",
+            has_active_doc,
+            camera_raw_handlers::handle_camera_raw_apply_preset,
+            false,
+        ),
+        cmd(
+            "painter.filter.cameraRaw.maskAdd",
+            "Camera Raw Add Mask",
+            "Add a local Brush, Linear, or Radial adjustment mask",
+            has_active_doc,
+            camera_raw_handlers::handle_camera_raw_mask_add,
+            false,
+        ),
+        cmd(
+            "painter.filter.cameraRaw.maskToggle",
+            "Camera Raw Toggle Mask",
+            "Toggle visibility or inversion of a local adjustment mask",
+            has_active_doc,
+            camera_raw_handlers::handle_camera_raw_mask_toggle,
+            false,
+        ),
+        cmd(
+            "painter.filter.cameraRaw.maskRemove",
+            "Camera Raw Remove Mask",
+            "Remove a local adjustment mask",
+            has_active_doc,
+            camera_raw_handlers::handle_camera_raw_mask_remove,
+            false,
+        ),
+        cmd(
+            "painter.filter.cameraRaw.maskPaint",
+            "Camera Raw Paint Mask",
+            "Paint or erase a dab on the active local Brush mask",
+            has_active_doc,
+            camera_raw_handlers::handle_camera_raw_mask_paint,
+            false,
+        ),
+        cmd(
+            "painter.filter.cameraRaw.whiteBalancePick",
+            "Camera Raw White Balance Pick",
+            "Sample a neutral pixel to neutralize Temperature and Tint",
+            has_active_doc,
+            camera_raw_handlers::handle_camera_raw_wb_pick,
+            false,
+        ),
+        cmd(
+            "painter.filter.cameraRaw.undo",
+            "Camera Raw Undo",
+            "Step back one edit inside Camera Raw Studio",
+            has_active_doc,
+            camera_raw_handlers::handle_camera_raw_undo,
+            false,
+        ),
+        cmd(
+            "painter.filter.cameraRaw.redo",
+            "Camera Raw Redo",
+            "Step forward one edit inside Camera Raw Studio",
+            has_active_doc,
+            camera_raw_handlers::handle_camera_raw_redo,
+            false,
+        ),
+        cmd(
+            "painter.filter.cameraRaw.reset",
+            "Camera Raw Reset",
+            "Reset all Camera Raw develop parameters and local masks",
+            has_active_doc,
+            camera_raw_handlers::handle_camera_raw_reset,
+            false,
+        ),
+        cmd(
+            "painter.filter.cameraRaw.apply",
+            "Apply Camera Raw",
+            "Commit full-resolution tiled Camera Raw develop to the active layer",
+            has_active_doc,
+            camera_raw_handlers::handle_camera_raw_apply,
+            true,
+        ),
+        cmd(
+            "painter.filter.cameraRaw.cancel",
+            "Cancel Camera Raw",
+            "Discard active Camera Raw session without modifying the document",
+            has_active_doc,
+            camera_raw_handlers::handle_camera_raw_cancel,
             false,
         ),
         cmd(
