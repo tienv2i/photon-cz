@@ -1312,6 +1312,8 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.ai_studio.wm.algorithm", "Method", "Phương pháp"),
     ("painter.ai_studio.wm.alg_inpaint", "Patch Inpaint (Opaque)", "Vá nền (Watermark đặc)"),
     ("painter.ai_studio.wm.alg_deblend", "Alpha De-blend (Translucent)", "Khử mờ (Bán trong suốt)"),
+    ("painter.ai_studio.wm.alg_ai_inpaint", "AI Inpaint (MI-GAN / LaMa)", "Xóa bằng AI (MI-GAN / LaMa)"),
+    ("painter.ai_studio.output.layer_mask", "Layer Mask (Non-destructive)", "Mặt nạ Layer (Không phá hủy)"),
     ("painter.ai_studio.wm.dilate", "Mask Dilate", "Mở rộng mặt nạ"),
     ("painter.ai_studio.wm.feather", "Mask Feather", "Làm mềm viền"),
     ("painter.ai_studio.wm.patch_radius", "Patch Radius", "Bán kính vá"),

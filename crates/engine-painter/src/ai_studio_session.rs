@@ -18,7 +18,7 @@ use crate::gemini_dewatermark::{
 };
 use crate::geom::PixelRect;
 use crate::watermark_remover::{
-    WatermarkRemoveAlgorithm, WatermarkRemoveParams, apply_normal_watermark_remove_rgba8,
+    WatermarkRemoveAlgorithm, WatermarkRemoveParams, apply_ai_inpaint_crop_rgba8, apply_normal_watermark_remove_rgba8,
     find_repeating_watermark_matches, paint_mask_dab, paint_mask_segment,
 };
 
@@ -151,6 +151,7 @@ pub enum AiOutputMode {
     #[default]
     ReplaceLayer,
     NewLayer,
+    LayerMask,
 }
 
 impl AiOutputMode {
@@ -158,6 +159,7 @@ impl AiOutputMode {
         match self {
             Self::ReplaceLayer => "replace_layer",
             Self::NewLayer => "new_layer",
+            Self::LayerMask => "layer_mask",
         }
     }
 
@@ -165,6 +167,7 @@ impl AiOutputMode {
         match raw.trim().to_ascii_lowercase().as_str() {
             "replace_layer" | "replace" => Some(Self::ReplaceLayer),
             "new_layer" | "new" => Some(Self::NewLayer),
+            "layer_mask" | "mask" => Some(Self::LayerMask),
             _ => None,
         }
     }
@@ -191,6 +194,8 @@ pub struct AiStudioSession {
     pub selected_rembg_model: String,
     pub selected_inpaint_model: String,
     pub warmup_policy: photon_cz_ai_runtime::WarmupPolicy,
+    pub last_rembg_matte: Option<Vec<u8>>,
+    pub last_error: Option<String>,
     pub brush_size: f64,
     pub mask_opacity: f32,
     pub output_mode: AiOutputMode,
@@ -227,6 +232,8 @@ impl AiStudioSession {
             selected_rembg_model: "u2netp".to_string(),
             selected_inpaint_model: "migan-512".to_string(),
             warmup_policy: photon_cz_ai_runtime::WarmupPolicy::OnStudioOpen,
+            last_rembg_matte: None,
+            last_error: None,
             brush_size: 48.0,
             mask_opacity: 0.6,
             output_mode: AiOutputMode::ReplaceLayer,
@@ -367,6 +374,72 @@ impl AiStudioSession {
             AiStudioMode::RemoveBackground => Some(&self.selected_rembg_model),
             AiStudioMode::WatermarkRemover => Some(&self.selected_inpaint_model),
             AiStudioMode::GeminiDewatermark => None,
+        }
+    }
+
+    /// Runs the active AI Studio mode using `runtime` when ONNX inference is selected.
+    pub fn run_active_mode_with_runtime(
+        &mut self,
+        runtime: &photon_cz_ai_runtime::AiRuntimeManager,
+        record_undo: bool,
+    ) -> Result<PixelRect, String> {
+        self.last_error = None;
+        match self.active_mode {
+            AiStudioMode::GeminiDewatermark => Ok(self.run_gemini_preview(record_undo)),
+            AiStudioMode::WatermarkRemover => {
+                if self.watermark.algorithm == WatermarkRemoveAlgorithm::AiOnnxInpaint {
+                    if record_undo {
+                        self.push_undo_snapshot();
+                    }
+                    match apply_ai_inpaint_crop_rgba8(
+                        runtime,
+                        &self.selected_inpaint_model,
+                        &mut self.preview_rgba,
+                        self.doc_width,
+                        self.doc_height,
+                        &self.mask_alpha,
+                        self.watermark,
+                    ) {
+                        Ok(dirty) => {
+                            if !dirty.is_empty() {
+                                self.view_mode = StudioViewMode::Result;
+                                self.revision = self.revision.saturating_add(1);
+                            }
+                            Ok(dirty)
+                        }
+                        Err(e) => {
+                            self.last_error = Some(e.clone());
+                            Err(e)
+                        }
+                    }
+                } else {
+                    Ok(self.run_watermark_remove(record_undo))
+                }
+            }
+            AiStudioMode::RemoveBackground => {
+                let matte = photon_cz_ai_runtime::run_rembg_rgba8(
+                    runtime,
+                    &self.selected_rembg_model,
+                    &self.source_rgba,
+                    self.doc_width,
+                    self.doc_height,
+                )
+                .inspect_err(|e| {
+                    self.last_error = Some(e.clone());
+                })?;
+                if record_undo {
+                    self.push_undo_snapshot();
+                }
+                self.preview_rgba.copy_from_slice(&self.source_rgba);
+                for (px, &m) in self.preview_rgba.as_chunks_mut::<4>().0.iter_mut().zip(matte.iter()) {
+                    let a = ((u16::from(px[3]) * u16::from(m)) / 255) as u8;
+                    px[3] = a;
+                }
+                self.last_rembg_matte = Some(matte);
+                self.view_mode = StudioViewMode::Result;
+                self.revision = self.revision.saturating_add(1);
+                Ok(self.bounds())
+            }
         }
     }
 
@@ -566,6 +639,7 @@ impl AiStudioSession {
         st.active_tool_id = self.active_tool.id().to_string();
         st.can_undo = self.can_undo();
         st.can_redo = self.can_redo();
+        st.error = self.last_error.clone();
 
         st.tools = AiStudioTool::RAIL_TOOLS
             .iter()
@@ -635,6 +709,7 @@ impl AiStudioSession {
                         vec![
                             opt("inpaint_patch", "painter.ai_studio.wm.alg_inpaint"),
                             opt("semi_transparent_deblend", "painter.ai_studio.wm.alg_deblend"),
+                            opt("ai_onnx_inpaint", "painter.ai_studio.wm.alg_ai_inpaint"),
                         ],
                     ),
                     num_spec("brush_size", "painter.ai_studio.brush_size", 2.0, 1000.0, 1.0),
@@ -694,6 +769,7 @@ impl AiStudioSession {
                     vec![
                         opt("replace_layer", "painter.ai_studio.output.replace_layer"),
                         opt("new_layer", "painter.ai_studio.output.new_layer"),
+                        opt("layer_mask", "painter.ai_studio.output.layer_mask"),
                     ],
                 )],
             },

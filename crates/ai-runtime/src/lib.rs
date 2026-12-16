@@ -4,10 +4,12 @@
 //! warming up downloaded `rembg` and inpainting models asynchronously on demand or when AI Studio opens.
 
 pub mod downloader;
+pub mod inference;
 pub mod registry;
 pub mod warmup;
 
 pub use downloader::{DownloadManager, DownloadStatus, sha256_file_hex};
+pub use inference::{postprocess_matte_to_u8, preprocess_rgba_to_nchw, run_inpaint_crop_rgba8, run_rembg_rgba8};
 pub use registry::{
     AI_MODELS, AiModelCategory, AiModelSpec, default_models_dir, default_runtime_dir, delete_model, find_model,
     import_local_model, is_model_installed, model_path,
@@ -75,5 +77,23 @@ mod tests {
         for policy in [WarmupPolicy::OnStudioOpen, WarmupPolicy::IdleAfterStartup, WarmupPolicy::OnDemand] {
             assert_eq!(WarmupPolicy::from_id(policy.id()), Some(policy));
         }
+    }
+
+    #[test]
+    fn rembg_preprocess_and_postprocess_preserve_shape_and_range() {
+        let rgba = vec![128u8; 16 * 16 * 4];
+        let nchw = preprocess_rgba_to_nchw(&rgba, 16, 16, 8, 8, [0.5, 0.5, 0.5], [1.0, 1.0, 1.0]);
+        assert_eq!(nchw.len(), 3 * 8 * 8);
+        assert!(nchw.iter().all(|v| v.is_finite() && v.abs() < 0.05));
+
+        let mut matte = vec![0.0f32; 8 * 8];
+        for y in 3..5 {
+            for x in 3..5 {
+                matte[y * 8 + x] = 1.0;
+            }
+        }
+        let up = postprocess_matte_to_u8(&matte, 8, 8, 16, 16);
+        assert_eq!(up.len(), 16 * 16);
+        assert_eq!(*up.iter().max().unwrap_or(&0), 255);
     }
 }

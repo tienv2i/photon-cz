@@ -21,6 +21,8 @@ pub enum WatermarkRemoveAlgorithm {
     InpaintPatch,
     /// Reverse alpha de-blending (best for translucent / semi-transparent text & repeating marks).
     SemiTransparentDeblend,
+    /// ONNX neural inpainting (`MI-GAN 512` or `LaMa 512`) on a crop around the painted mask.
+    AiOnnxInpaint,
 }
 
 impl WatermarkRemoveAlgorithm {
@@ -28,6 +30,7 @@ impl WatermarkRemoveAlgorithm {
         match self {
             Self::InpaintPatch => "inpaint_patch",
             Self::SemiTransparentDeblend => "semi_transparent_deblend",
+            Self::AiOnnxInpaint => "ai_onnx_inpaint",
         }
     }
 
@@ -37,6 +40,7 @@ impl WatermarkRemoveAlgorithm {
             "semi_transparent_deblend" | "deblend" | "semi_transparent" | "translucent" => {
                 Some(Self::SemiTransparentDeblend)
             }
+            "ai_onnx_inpaint" | "ai_inpaint" | "lama" | "migan" => Some(Self::AiOnnxInpaint),
             _ => None,
         }
     }
@@ -296,7 +300,7 @@ pub fn apply_normal_watermark_remove_rgba8(
 
     let mut solved = roi_rgba.clone();
     match params.algorithm {
-        WatermarkRemoveAlgorithm::InpaintPatch => {
+        WatermarkRemoveAlgorithm::InpaintPatch | WatermarkRemoveAlgorithm::AiOnnxInpaint => {
             inpaint_roi_harmonic_and_patch(&mut solved, &dilated, rw, rh, params.patch_radius.clamp(2, 7) as usize);
         }
         WatermarkRemoveAlgorithm::SemiTransparentDeblend => {
@@ -328,6 +332,64 @@ pub fn apply_normal_watermark_remove_rgba8(
         }
     }
     roi
+}
+
+/// Runs ONNX neural inpainting (`MI-GAN 512` / `LaMa 512`) strictly inside a context-padded crop
+/// around `mask`, blending back into `rgba` using the dilated + feathered mask.
+pub fn apply_ai_inpaint_crop_rgba8(
+    runtime: &photon_cz_ai_runtime::AiRuntimeManager,
+    model_id: &str,
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    mask: &[u8],
+    params: WatermarkRemoveParams,
+) -> Result<PixelRect, String> {
+    let bbox = mask_bounds(mask, width, height);
+    if bbox.is_empty() {
+        return Ok(PixelRect::EMPTY);
+    }
+    let pad = (bbox.width().max(bbox.height()) as i32 / 2).clamp(32, 160);
+    let roi = PixelRect::new(
+        (bbox.x0 - pad).max(0),
+        (bbox.y0 - pad).max(0),
+        (bbox.x1 + pad).min(width as i32),
+        (bbox.y1 + pad).min(height as i32),
+    );
+    let (rw, rh) = (roi.width() as usize, roi.height() as usize);
+    let doc_w = width as usize;
+
+    let dilated = dilate_roi_mask(mask, doc_w, roi, params.dilate_px.min(24));
+    let weights = feather_roi_weights(&dilated, rw, rh, params.feather_px.min(24));
+
+    let mut roi_rgba = vec![0u8; rw * rh * 4];
+    for ry in 0..rh {
+        let sy = (roi.y0 as usize) + ry;
+        let src_start = (sy * doc_w + (roi.x0 as usize)) * 4;
+        let dst_start = ry * rw * 4;
+        roi_rgba[dst_start..dst_start + rw * 4].copy_from_slice(&rgba[src_start..src_start + rw * 4]);
+    }
+
+    let solved =
+        photon_cz_ai_runtime::run_inpaint_crop_rgba8(runtime, model_id, &roi_rgba, &dilated, rw as u32, rh as u32)?;
+
+    for ry in 0..rh {
+        let sy = (roi.y0 as usize) + ry;
+        for rx in 0..rw {
+            let w_blend = weights[ry * rw + rx];
+            if w_blend <= 0.001 {
+                continue;
+            }
+            let li = (ry * rw + rx) * 4;
+            let gi = (sy * doc_w + (roi.x0 as usize) + rx) * 4;
+            for c in 0..3 {
+                let orig = f32::from(roi_rgba[li + c]);
+                let rep = f32::from(solved[li + c]);
+                rgba[gi + c] = (orig + (rep - orig) * w_blend).clamp(0.0, 255.0).round() as u8;
+            }
+        }
+    }
+    Ok(roi)
 }
 
 /// Onion-peel harmonic initialization + SOR Poisson membrane + directional patch sampling.

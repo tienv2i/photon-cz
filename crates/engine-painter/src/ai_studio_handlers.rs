@@ -4,9 +4,11 @@ use photon_cz_engine_core::{EngineError, Result, Session};
 use photon_cz_engine_ui::{StudioDialogState, StudioViewMode, UiState};
 use serde_json::{Value, json};
 
+use crate::ai_runtime_slot::AiRuntimeSlot;
 use crate::ai_studio_session::{AiOutputMode, AiStudioMode, AiStudioSession, AiStudioTool};
 use crate::doc::{LayerKind, PainterDocumentSlot};
 use crate::gemini_dewatermark::{GeminiDewatermarkParams, GeminiWatermarkSize, apply_gemini_dewatermark_rgba8};
+use crate::mask::LayerMask;
 use crate::surface::TiledSurface;
 use crate::tools::PainterState;
 
@@ -91,11 +93,16 @@ pub fn handle_ai_studio_set_option(session: &mut Session, params: &Value) -> Res
 /// Runs an AI Studio action (`run`, `reset`, `clear_mask`).
 pub fn handle_ai_studio_action(session: &mut Session, params: &Value) -> Result<Value> {
     let action = params.get("action").and_then(Value::as_str).unwrap_or("run");
+    let runtime = session.slot::<AiRuntimeSlot>().ok().map(|s| std::sync::Arc::clone(&s.runtime));
     let ps = session.slot_mut::<PainterState>()?;
     let sess = ps.active_ai_studio.as_mut().ok_or_else(|| EngineError::Failed("AI Studio is not open".to_string()))?;
     match action {
         "run" => {
-            let _ = sess.run_active_mode(true);
+            if let Some(rt) = runtime {
+                let _ = sess.run_active_mode_with_runtime(&rt, true);
+            } else {
+                let _ = sess.run_active_mode(true);
+            }
         }
         "gemini_run" => {
             let _ = sess.run_gemini_preview(true);
@@ -170,6 +177,16 @@ pub fn handle_ai_studio_apply(session: &mut Session, _params: &Value) -> Result<
                         && let LayerKind::Raster(surf) = &mut layer.kind
                     {
                         *surf = new_surf;
+                    }
+                }
+                AiOutputMode::LayerMask => {
+                    let matte = sess
+                        .last_rembg_matte
+                        .clone()
+                        .unwrap_or_else(|| sess.preview_rgba.as_chunks::<4>().0.iter().map(|px| px[3]).collect());
+                    if let Some(layer) = doc.layer_mut(sess.layer_id) {
+                        layer.mask =
+                            Some(LayerMask::from_gray_offset(0, 0, sess.doc_width, sess.doc_height, &matte, 0));
                     }
                 }
             }
