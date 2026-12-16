@@ -1782,6 +1782,44 @@ pub(crate) fn sync_tone_lut_gpu_preview(
     true
 }
 
+/// Renders a zero-mutation per-pixel GPU proxy preview (e.g. Threshold) without mutating `doc.raster_surface`.
+pub(crate) fn sync_tone_pixel_gpu_preview(
+    session: &SharedSession,
+    gpu_cache: &mut Option<CachedGpuDocument>,
+    snap: &mut PainterSnapshot,
+    op: impl FnMut([u8; 4]) -> [u8; 4],
+) -> bool {
+    let Ok(guard) = session.lock() else {
+        return false;
+    };
+    let Ok(ws) = guard.slot::<PainterState>() else {
+        return false;
+    };
+    let Some(sess) = ws.active_filter.as_ref() else {
+        return false;
+    };
+    let Ok(docs) = guard.slot::<PainterDocumentSlot>() else {
+        return false;
+    };
+    let Some(doc) = docs.active_doc().filter(|d| d.id == sess.doc_id) else {
+        return false;
+    };
+    let c = gpu_cache.get_or_insert_with(|| build_cached_gpu_doc(doc, ws.quick_mask));
+    let needs_build = c.tone_proxy.as_ref().is_none_or(|tp| tp.doc_id != doc.id || tp.layer_id != sess.layer_id);
+    if needs_build {
+        c.tone_proxy = tone_preview::ToneProxyBackdrop::build(doc, sess.layer_id, &sess.base_surface);
+    }
+    let Some(proxy) = c.tone_proxy.as_ref() else {
+        return false;
+    };
+    let preview = proxy.render_pixel_preview(doc.view_mirror_h, op);
+    if let ActiveGpuPreview::ProxyLayer { ref backdrop, .. } = preview {
+        snap.overview_handle = Some(backdrop.below_overview.clone());
+    }
+    c.active_preview = Some(preview);
+    true
+}
+
 /// Renders Levels Alt-drag Clipping Preview as a top-most [`ActiveGpuPreview::OverlayMask`]
 /// without mutating `doc.raster_surface`.
 pub(crate) fn sync_levels_clipping_gpu_overlay(

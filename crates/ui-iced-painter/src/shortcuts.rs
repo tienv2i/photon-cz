@@ -832,6 +832,7 @@ fn doc_modifier_shortcut(ch: &str, shift: bool, alt: bool) -> Option<(&'static s
         ("i", _, true) => ("painter.dialog.imageSize", serde_json::json!({})),
         ("i", true, _) => ("painter.select.invert", serde_json::json!({})),
         ("i", _, _) => ("painter.adjust.invert", serde_json::json!({})),
+        ("b", false, false) => ("painter.dialog.colorBalance", serde_json::json!({})),
         ("l", _, _) => ("painter.dialog.levels", serde_json::json!({})),
         ("m", _, _) => ("painter.dialog.curves", serde_json::json!({})),
         ("u", true, _) => ("painter.adjust.desaturate", serde_json::json!({})),

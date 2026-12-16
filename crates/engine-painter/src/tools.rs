@@ -603,6 +603,10 @@ pub enum ActiveFilterOp {
     Curves,
     HueSaturation,
     Vibrance,
+    Exposure,
+    ColorBalance,
+    Posterize,
+    Threshold,
     GaussianBlur,
     Sharpen,
 }

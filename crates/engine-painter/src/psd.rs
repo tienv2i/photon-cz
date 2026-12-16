@@ -889,6 +889,29 @@ fn decode_psd_adjustment_block(key: &[u8], data: &[u8]) -> Option<AdjustmentData
             }
             Some(AdjustmentData::Curves { points, pencil: false, red: None, green: None, blue: None })
         }
+        b"expA" if data.len() >= 14 => {
+            let exposure = f32::from_be_bytes([data[2], data[3], data[4], data[5]]).clamp(-20.0, 20.0);
+            let offset = f32::from_be_bytes([data[6], data[7], data[8], data[9]]).clamp(-0.5, 0.5);
+            let gamma = f32::from_be_bytes([data[10], data[11], data[12], data[13]]).clamp(0.01, 9.99);
+            Some(AdjustmentData::Exposure { exposure, offset, gamma })
+        }
+        b"blnc" if data.len() >= 19 => {
+            let r16 = |o: usize| f32::from(i16::from_be_bytes([data[o], data[o + 1]])).clamp(-100.0, 100.0);
+            Some(AdjustmentData::ColorBalance {
+                shadows: [r16(0), r16(2), r16(4)],
+                midtones: [r16(6), r16(8), r16(10)],
+                highlights: [r16(12), r16(14), r16(16)],
+                preserve_luminosity: data[18] != 0,
+            })
+        }
+        b"post" if data.len() >= 2 => {
+            let levels = u32::from(u16::from_be_bytes([data[0], data[1]])).clamp(2, 255);
+            Some(AdjustmentData::Posterize { levels })
+        }
+        b"thrs" if data.len() >= 2 => {
+            let level = u16::from_be_bytes([data[0], data[1]]).clamp(1, 255) as u8;
+            Some(AdjustmentData::Threshold { level })
+        }
         b"nvrt" => Some(AdjustmentData::Invert),
         _ => None,
     }
@@ -946,6 +969,43 @@ fn encode_psd_adjustment_block(adj: &AdjustmentData) -> (&'static [u8; 4], Vec<u
                 push_u16(&mut d, (p[0].clamp(0.0, 1.0) * 255.0).round() as u16);
             }
             (b"curv", d)
+        }
+        AdjustmentData::Vibrance { vibrance, saturation, .. } => {
+            let mut d = Vec::with_capacity(8);
+            push_i16(&mut d, vibrance.round().clamp(-100.0, 100.0) as i16);
+            push_i16(&mut d, saturation.round().clamp(-100.0, 100.0) as i16);
+            (b"vibA", d)
+        }
+        AdjustmentData::Exposure { exposure, offset, gamma } => {
+            let mut d = Vec::with_capacity(14);
+            push_u16(&mut d, 1); // version
+            d.extend_from_slice(&exposure.clamp(-20.0, 20.0).to_be_bytes());
+            d.extend_from_slice(&offset.clamp(-0.5, 0.5).to_be_bytes());
+            d.extend_from_slice(&gamma.clamp(0.01, 9.99).to_be_bytes());
+            (b"expA", d)
+        }
+        AdjustmentData::ColorBalance { shadows, midtones, highlights, preserve_luminosity } => {
+            let mut d = Vec::with_capacity(20);
+            for triple in [shadows, midtones, highlights] {
+                for &v in triple {
+                    push_i16(&mut d, v.round().clamp(-100.0, 100.0) as i16);
+                }
+            }
+            d.push(u8::from(*preserve_luminosity));
+            d.push(0);
+            (b"blnc", d)
+        }
+        AdjustmentData::Posterize { levels } => {
+            let mut d = Vec::with_capacity(4);
+            push_u16(&mut d, (*levels).clamp(2, 255) as u16);
+            push_u16(&mut d, 0);
+            (b"post", d)
+        }
+        AdjustmentData::Threshold { level } => {
+            let mut d = Vec::with_capacity(4);
+            push_u16(&mut d, u16::from((*level).max(1)));
+            push_u16(&mut d, 0);
+            (b"thrs", d)
         }
         AdjustmentData::Invert => (b"nvrt", Vec::new()),
     }

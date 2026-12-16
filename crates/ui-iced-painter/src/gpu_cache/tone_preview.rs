@@ -102,7 +102,12 @@ impl ToneProxyBackdrop {
     }
 
     /// Evaluates `[R, G, B]` LUTs over the proxy buffer (`< 0.5 ms`) and returns a [`ActiveGpuPreview::ProxyLayer`].
-    pub(crate) fn render_lut_preview(&self, luts: &[[u8; 256]; 3], mirror_h: bool) -> ActiveGpuPreview {
+    /// Applies a per-pixel color mapping on the cached proxy buffer without mutating `doc.raster_surface`.
+    pub(crate) fn render_pixel_preview(
+        &self,
+        mirror_h: bool,
+        mut op: impl FnMut([u8; 4]) -> [u8; 4],
+    ) -> ActiveGpuPreview {
         let mut out = self.proxy_base_rgba.clone();
         let mask_slice = self.proxy_mask.as_deref();
         for (i, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
@@ -114,7 +119,7 @@ impl ToneProxyBackdrop {
                 continue;
             }
             let src = [px[0], px[1], px[2], px[3]];
-            let mapped = [luts[0][src[0] as usize], luts[1][src[1] as usize], luts[2][src[2] as usize], src[3]];
+            let mapped = op(src);
             let blended = if cov == 255 {
                 mapped
             } else {
@@ -136,6 +141,13 @@ impl ToneProxyBackdrop {
             backdrop: self.backdrop.clone(),
             quad: StageLayerQuad { handle, rect_uv, opacity: self.layer_opacity },
         }
+    }
+
+    /// Evaluates a 3x256 RGB LUT on the cached proxy buffer without mutating `doc.raster_surface`.
+    pub(crate) fn render_lut_preview(&self, luts: &[[u8; 256]; 3], mirror_h: bool) -> ActiveGpuPreview {
+        self.render_pixel_preview(mirror_h, |src| {
+            [luts[0][src[0] as usize], luts[1][src[1] as usize], luts[2][src[2] as usize], src[3]]
+        })
     }
 
     /// Renders an Alt-drag Levels Clipping mask directly as a top-most GPU overlay (`ActiveGpuPreview::OverlayMask`).

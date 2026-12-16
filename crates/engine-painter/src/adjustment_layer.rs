@@ -48,11 +48,41 @@ pub enum AdjustmentData {
         #[serde(default)]
         blue: Option<CurvesChannel>,
     },
+    Vibrance {
+        vibrance: f32,
+        saturation: f32,
+        #[serde(default)]
+        temperature: f32,
+        #[serde(default)]
+        tint: f32,
+    },
+    Exposure {
+        exposure: f32,
+        offset: f32,
+        gamma: f32,
+    },
+    ColorBalance {
+        shadows: [f32; 3],
+        midtones: [f32; 3],
+        highlights: [f32; 3],
+        #[serde(default = "default_true")]
+        preserve_luminosity: bool,
+    },
+    Posterize {
+        levels: u32,
+    },
+    Threshold {
+        level: u8,
+    },
     Invert,
 }
 
 fn default_white_out() -> f32 {
     255.0
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl AdjustmentData {
@@ -80,6 +110,16 @@ impl AdjustmentData {
                 green: None,
                 blue: None,
             }),
+            "vibrance" => Some(Self::Vibrance { vibrance: 0.0, saturation: 0.0, temperature: 0.0, tint: 0.0 }),
+            "exposure" => Some(Self::Exposure { exposure: 0.0, offset: 0.0, gamma: 1.0 }),
+            "color_balance" | "colorbalance" => Some(Self::ColorBalance {
+                shadows: [0.0; 3],
+                midtones: [0.0; 3],
+                highlights: [0.0; 3],
+                preserve_luminosity: true,
+            }),
+            "posterize" => Some(Self::Posterize { levels: 4 }),
+            "threshold" => Some(Self::Threshold { level: 128 }),
             "invert" => Some(Self::Invert),
             _ => None,
         }
@@ -91,6 +131,11 @@ impl AdjustmentData {
             Self::Levels { .. } => "levels",
             Self::HueSaturation { .. } => "hue_saturation",
             Self::Curves { .. } => "curves",
+            Self::Vibrance { .. } => "vibrance",
+            Self::Exposure { .. } => "exposure",
+            Self::ColorBalance { .. } => "color_balance",
+            Self::Posterize { .. } => "posterize",
+            Self::Threshold { .. } => "threshold",
             Self::Invert => "invert",
         }
     }
@@ -101,6 +146,11 @@ impl AdjustmentData {
             Self::Levels { .. } => "Levels",
             Self::HueSaturation { .. } => "Hue/Saturation",
             Self::Curves { .. } => "Curves",
+            Self::Vibrance { .. } => "Vibrance",
+            Self::Exposure { .. } => "Exposure",
+            Self::ColorBalance { .. } => "Color Balance",
+            Self::Posterize { .. } => "Posterize",
+            Self::Threshold { .. } => "Threshold",
             Self::Invert => "Invert",
         }
     }
@@ -132,6 +182,49 @@ impl AdjustmentData {
             }
             Self::Curves { points, pencil, red, green, blue } => {
                 patch_curves_from_json(args, points, pencil, red, green, blue);
+            }
+            Self::Vibrance { vibrance, saturation, temperature, tint } => {
+                if let Some(v) = args.get("vibrance").and_then(Value::as_f64) {
+                    *vibrance = (v as f32).clamp(-100.0, 100.0);
+                }
+                if let Some(v) = args.get("saturation").and_then(Value::as_f64) {
+                    *saturation = (v as f32).clamp(-100.0, 100.0);
+                }
+                if let Some(v) = args.get("temperature").and_then(Value::as_f64) {
+                    *temperature = (v as f32).clamp(-100.0, 100.0);
+                }
+                if let Some(v) = args.get("tint").and_then(Value::as_f64) {
+                    *tint = (v as f32).clamp(-100.0, 100.0);
+                }
+            }
+            Self::Exposure { exposure, offset, gamma } => {
+                if let Some(v) = args.get("exposure").and_then(Value::as_f64) {
+                    *exposure = (v as f32).clamp(-20.0, 20.0);
+                }
+                if let Some(v) = args.get("offset").and_then(Value::as_f64) {
+                    *offset = (v as f32).clamp(-0.5, 0.5);
+                }
+                if let Some(v) = args.get("gamma").and_then(Value::as_f64) {
+                    *gamma = (v as f32).clamp(0.01, 9.99);
+                }
+            }
+            Self::ColorBalance { shadows, midtones, highlights, preserve_luminosity } => {
+                patch_triple(args, "shadows_r", "shadows_g", "shadows_b", shadows);
+                patch_triple(args, "midtones_r", "midtones_g", "midtones_b", midtones);
+                patch_triple(args, "highlights_r", "highlights_g", "highlights_b", highlights);
+                if let Some(v) = args.get("preserve_luminosity").and_then(Value::as_bool) {
+                    *preserve_luminosity = v;
+                }
+            }
+            Self::Posterize { levels } => {
+                if let Some(v) = args.get("levels").and_then(Value::as_f64) {
+                    *levels = (v.round() as u32).clamp(2, 255);
+                }
+            }
+            Self::Threshold { level } => {
+                if let Some(v) = args.get("level").and_then(Value::as_f64) {
+                    *level = (v.round() as i32).clamp(1, 255) as u8;
+                }
             }
             Self::Invert => {}
         }
@@ -179,6 +272,25 @@ impl AdjustmentData {
                 };
                 CompiledAdjustment::LutRgb(Box::new(params.compile_rgb_luts()))
             }
+            Self::Vibrance { vibrance, saturation, temperature, tint } => CompiledAdjustment::Vibrance {
+                vibrance: *vibrance,
+                saturation: *saturation,
+                temperature: *temperature,
+                tint: *tint,
+            },
+            Self::Exposure { exposure, offset, gamma } => {
+                CompiledAdjustment::Lut(Box::new(crate::adjustments::exposure_lut(*exposure, *offset, *gamma)))
+            }
+            Self::ColorBalance { shadows, midtones, highlights, preserve_luminosity } => {
+                CompiledAdjustment::LutRgb(Box::new(crate::adjustments::color_balance_luts(
+                    *shadows,
+                    *midtones,
+                    *highlights,
+                    *preserve_luminosity,
+                )))
+            }
+            Self::Posterize { levels } => CompiledAdjustment::Lut(Box::new(crate::adjustments::posterize_lut(*levels))),
+            Self::Threshold { level } => CompiledAdjustment::Threshold { level: *level },
             Self::Invert => {
                 let mut lut = [0u8; 256];
                 for (i, slot) in lut.iter_mut().enumerate() {
@@ -196,6 +308,8 @@ pub enum CompiledAdjustment {
     Lut(Box<[u8; 256]>),
     LutRgb(Box<[[u8; 256]; 3]>),
     Hsl { h_shift: f32, s_delta: f32, l_delta: f32 },
+    Vibrance { vibrance: f32, saturation: f32, temperature: f32, tint: f32 },
+    Threshold { level: u8 },
 }
 
 impl CompiledAdjustment {
@@ -220,7 +334,23 @@ impl CompiledAdjustment {
                 let [r, g, b] = hsl_to_rgb(h, s, l);
                 [r, g, b, px[3]]
             }
+            Self::Vibrance { vibrance, saturation, temperature, tint } => {
+                crate::adjustments::vibrance_pixel(px, *vibrance, *saturation, *temperature, *tint)
+            }
+            Self::Threshold { level } => crate::adjustments::threshold_pixel(px, *level),
         }
+    }
+}
+
+fn patch_triple(args: &Value, kr: &str, kg: &str, kb: &str, out: &mut [f32; 3]) {
+    if let Some(v) = args.get(kr).and_then(Value::as_f64) {
+        out[0] = (v as f32).clamp(-100.0, 100.0);
+    }
+    if let Some(v) = args.get(kg).and_then(Value::as_f64) {
+        out[1] = (v as f32).clamp(-100.0, 100.0);
+    }
+    if let Some(v) = args.get(kb).and_then(Value::as_f64) {
+        out[2] = (v as f32).clamp(-100.0, 100.0);
     }
 }
 

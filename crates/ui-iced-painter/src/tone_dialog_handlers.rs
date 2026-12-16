@@ -13,6 +13,18 @@ use crate::tone_dialog_state::{
     CurvesDialogState, CustomCurvePreset, LevelsDialogState, auto_curves_from_surface, render_levels_clipping_preview,
 };
 
+/// Returns `true` for standard modal adjustment dialogs that render via zero-mutation GPU proxy preview.
+pub(crate) fn is_gpu_tone_modal_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "painter.adjust.bc"
+            | "painter.adjust.exposure"
+            | "painter.adjust.colorBalance"
+            | "painter.adjust.posterize"
+            | "painter.adjust.threshold"
+    )
+}
+
 impl PainterApp {
     pub(crate) fn tr_key(&self, key: &str) -> String {
         self.session
@@ -24,7 +36,7 @@ impl PainterApp {
 
     /// Synchronizes floating Levels & Curves dialog state with `UiState::dialog`.
     pub(crate) fn sync_tone_dialogs(&mut self) {
-        let (levels_id, curves_id, bc_live) = self
+        let (levels_id, curves_id, gpu_modal_live) = self
             .session
             .lock()
             .ok()
@@ -37,12 +49,14 @@ impl PainterApp {
                 (
                     (kind == "painter.adjust.levels").then_some(id),
                     (kind == "painter.adjust.curves").then_some(id),
-                    kind == "painter.adjust.bc" && live,
+                    is_gpu_tone_modal_kind(&kind) && live,
                 )
             });
 
-        if levels_id.is_none() && curves_id.is_none() && !bc_live {
+        if levels_id.is_none() && curves_id.is_none() && !gpu_modal_live {
             crate::gpu_cache::clear_tone_gpu_preview(&mut self.gpu_cache, &mut self.snapshot, true);
+        } else if gpu_modal_live {
+            let _ = self.sync_modal_tone_gpu_preview_if_active();
         }
 
         if let Some(id) = levels_id {
@@ -66,27 +80,79 @@ impl PainterApp {
         self.refresh_tone_dialog_specs();
     }
 
-    /// Re-syncs or clears the GPU LUT proxy for `painter.adjust.bc` after Live Preview toggle or Reset.
-    pub(crate) fn sync_bc_gpu_preview_if_active(&mut self) {
-        let bc_state = self.session.lock().ok().and_then(|g| {
+    /// Re-syncs or clears the GPU proxy preview for modal tone adjustments (`bc`, `exposure`, `colorBalance`,
+    /// `posterize`, `threshold`) without mutating CPU `doc.raster_surface`.
+    pub(crate) fn sync_modal_tone_gpu_preview_if_active(&mut self) -> bool {
+        let modal = self.session.lock().ok().and_then(|g| {
             let ui = g.slot::<UiState>().ok()?;
-            let dlg = ui.dialogs.last().filter(|d| d.kind == "painter.adjust.bc")?;
-            let b = dlg.fields.get("brightness").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-            let c = dlg.fields.get("contrast").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-            Some((dlg.live_preview, b, c))
+            let dlg = ui.dialogs.last().filter(|d| is_gpu_tone_modal_kind(&d.kind))?;
+            Some((dlg.kind.clone(), dlg.live_preview, dlg.fields.clone()))
         });
-        if let Some((live, b, c)) = bc_state {
-            if live {
-                let luts = crate::gpu_cache::tone_preview::brightness_contrast_luts(b, c);
-                let _ = crate::gpu_cache::sync_tone_lut_gpu_preview(
+        let Some((kind, live, fields)) = modal else {
+            return false;
+        };
+        if !live {
+            crate::gpu_cache::clear_tone_gpu_preview(&mut self.gpu_cache, &mut self.snapshot, false);
+            return true;
+        }
+        let f = |k: &str, def: f32| fields.get(k).and_then(Value::as_f64).map_or(def, |v| v as f32);
+        match kind.as_str() {
+            "painter.adjust.bc" => {
+                let luts =
+                    crate::gpu_cache::tone_preview::brightness_contrast_luts(f("brightness", 0.0), f("contrast", 0.0));
+                crate::gpu_cache::sync_tone_lut_gpu_preview(
                     &self.session,
                     &mut self.gpu_cache,
                     &mut self.snapshot,
                     &luts,
-                );
-            } else {
-                crate::gpu_cache::clear_tone_gpu_preview(&mut self.gpu_cache, &mut self.snapshot, false);
+                )
             }
+            "painter.adjust.exposure" => {
+                let lut = photon_cz_engine::painter::adjustments::exposure_lut(
+                    f("exposure", 0.0),
+                    f("offset", 0.0),
+                    f("gamma", 1.0),
+                );
+                crate::gpu_cache::sync_tone_lut_gpu_preview(
+                    &self.session,
+                    &mut self.gpu_cache,
+                    &mut self.snapshot,
+                    &[lut, lut, lut],
+                )
+            }
+            "painter.adjust.colorBalance" => {
+                let sh = [f("shadows_r", 0.0), f("shadows_g", 0.0), f("shadows_b", 0.0)];
+                let md = [f("midtones_r", 0.0), f("midtones_g", 0.0), f("midtones_b", 0.0)];
+                let hi = [f("highlights_r", 0.0), f("highlights_g", 0.0), f("highlights_b", 0.0)];
+                let preserve = fields.get("preserve_luminosity").and_then(Value::as_bool).unwrap_or(true);
+                let luts = photon_cz_engine::painter::adjustments::color_balance_luts(sh, md, hi, preserve);
+                crate::gpu_cache::sync_tone_lut_gpu_preview(
+                    &self.session,
+                    &mut self.gpu_cache,
+                    &mut self.snapshot,
+                    &luts,
+                )
+            }
+            "painter.adjust.posterize" => {
+                let levels = f("levels", 4.0).round().clamp(2.0, 255.0) as u32;
+                let lut = photon_cz_engine::painter::adjustments::posterize_lut(levels);
+                crate::gpu_cache::sync_tone_lut_gpu_preview(
+                    &self.session,
+                    &mut self.gpu_cache,
+                    &mut self.snapshot,
+                    &[lut, lut, lut],
+                )
+            }
+            "painter.adjust.threshold" => {
+                let level = f("level", 128.0).round().clamp(1.0, 255.0) as u8;
+                crate::gpu_cache::sync_tone_pixel_gpu_preview(
+                    &self.session,
+                    &mut self.gpu_cache,
+                    &mut self.snapshot,
+                    move |px| photon_cz_engine::painter::adjustments::threshold_pixel(px, level),
+                )
+            }
+            _ => false,
         }
     }
 

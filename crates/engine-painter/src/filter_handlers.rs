@@ -7,7 +7,9 @@ use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
 use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, UiState};
 use serde_json::{Value, json};
 
-use crate::adjustments::{brightness_contrast, desaturate, hue_saturation, invert, vibrance};
+use crate::adjustments::{
+    brightness_contrast, color_balance, desaturate, exposure, hue_saturation, invert, posterize, threshold, vibrance,
+};
 use crate::channels::ChannelWriteMask;
 use crate::compose::flatten_document;
 use crate::doc::PainterDocumentSlot;
@@ -61,6 +63,39 @@ fn eval_filter_surface(
             let ti = arg_f32(args, "tint", 0.0, -100.0, 100.0);
             vibrance(base, size, mask, v, s, t, ti)
         }
+        ActiveFilterOp::Exposure => {
+            let e = arg_f32(args, "exposure", 0.0, -20.0, 20.0);
+            let o = arg_f32(args, "offset", 0.0, -0.5, 0.5);
+            let g = arg_f32(args, "gamma", 1.0, 0.01, 9.99);
+            exposure(base, size, mask, e, o, g)
+        }
+        ActiveFilterOp::ColorBalance => {
+            let sh = [
+                arg_f32(args, "shadows_r", 0.0, -100.0, 100.0),
+                arg_f32(args, "shadows_g", 0.0, -100.0, 100.0),
+                arg_f32(args, "shadows_b", 0.0, -100.0, 100.0),
+            ];
+            let md = [
+                arg_f32(args, "midtones_r", 0.0, -100.0, 100.0),
+                arg_f32(args, "midtones_g", 0.0, -100.0, 100.0),
+                arg_f32(args, "midtones_b", 0.0, -100.0, 100.0),
+            ];
+            let hi = [
+                arg_f32(args, "highlights_r", 0.0, -100.0, 100.0),
+                arg_f32(args, "highlights_g", 0.0, -100.0, 100.0),
+                arg_f32(args, "highlights_b", 0.0, -100.0, 100.0),
+            ];
+            let preserve = args.get("preserve_luminosity").and_then(Value::as_bool).unwrap_or(true);
+            color_balance(base, size, mask, sh, md, hi, preserve)
+        }
+        ActiveFilterOp::Posterize => {
+            let levels = arg_f32(args, "levels", 4.0, 2.0, 255.0).round() as u32;
+            posterize(base, size, mask, levels)
+        }
+        ActiveFilterOp::Threshold => {
+            let level = arg_f32(args, "level", 128.0, 1.0, 255.0).round() as u8;
+            threshold(base, size, mask, level)
+        }
         ActiveFilterOp::GaussianBlur => {
             let r = arg_f32(args, "radius", 3.0, 0.0, 64.0);
             gaussian_blur_surface(base, size, mask, r)
@@ -98,7 +133,11 @@ fn scale_filter_args_for_proxy(op: ActiveFilterOp, args: &Value, scale: u32) -> 
         | ActiveFilterOp::Levels
         | ActiveFilterOp::Curves
         | ActiveFilterOp::HueSaturation
-        | ActiveFilterOp::Vibrance => {}
+        | ActiveFilterOp::Vibrance
+        | ActiveFilterOp::Exposure
+        | ActiveFilterOp::ColorBalance
+        | ActiveFilterOp::Posterize
+        | ActiveFilterOp::Threshold => {}
     }
     Value::Object(obj)
 }
@@ -308,7 +347,16 @@ fn open_filter_modal(
         }),
     ))?;
 
-    if !matches!(op, ActiveFilterOp::Levels | ActiveFilterOp::Curves | ActiveFilterOp::BrightnessContrast) {
+    if !matches!(
+        op,
+        ActiveFilterOp::Levels
+            | ActiveFilterOp::Curves
+            | ActiveFilterOp::BrightnessContrast
+            | ActiveFilterOp::Exposure
+            | ActiveFilterOp::ColorBalance
+            | ActiveFilterOp::Posterize
+            | ActiveFilterOp::Threshold
+    ) {
         let _ = handle_filter_preview(session, &fields);
     }
     Ok(json!({ "opened": kind }))
@@ -366,6 +414,10 @@ pub fn handle_filter_commit(session: &mut Session, args: &Value) -> Result<Value
         ActiveFilterOp::Curves => "curves",
         ActiveFilterOp::HueSaturation => "hue_saturation",
         ActiveFilterOp::Vibrance => "vibrance",
+        ActiveFilterOp::Exposure => "exposure",
+        ActiveFilterOp::ColorBalance => "color_balance",
+        ActiveFilterOp::Posterize => "posterize",
+        ActiveFilterOp::Threshold => "threshold",
         ActiveFilterOp::GaussianBlur => "gaussian_blur",
         ActiveFilterOp::Sharpen => "sharpen",
     };
@@ -383,6 +435,10 @@ pub fn handle_filter_apply_commit(session: &mut Session, args: &Value) -> Result
         "curves" => ActiveFilterOp::Curves,
         "hue_saturation" => ActiveFilterOp::HueSaturation,
         "vibrance" => ActiveFilterOp::Vibrance,
+        "exposure" => ActiveFilterOp::Exposure,
+        "color_balance" => ActiveFilterOp::ColorBalance,
+        "posterize" => ActiveFilterOp::Posterize,
+        "threshold" => ActiveFilterOp::Threshold,
         "gaussian_blur" => ActiveFilterOp::GaussianBlur,
         "sharpen" => ActiveFilterOp::Sharpen,
         other => return Err(EngineError::Failed(format!("unknown filter op `{other}`"))),
@@ -467,6 +523,76 @@ pub fn handle_dialog_vibrance(session: &mut Session, _args: &Value) -> Result<Va
     )
 }
 
+pub fn handle_dialog_exposure(session: &mut Session, _args: &Value) -> Result<Value> {
+    open_filter_modal(
+        session,
+        ActiveFilterOp::Exposure,
+        "painter.adjust.exposure",
+        "painter.menu.image.adj_exposure",
+        json!({ "exposure": 0.0, "offset": 0.0, "gamma": 1.0 }),
+        vec![
+            num_spec("exposure", "Exposure", "painter.adjust.exposure", -20.0, 20.0, 0.05),
+            num_spec("offset", "Offset", "painter.adjust.offset", -0.5, 0.5, 0.01),
+            num_spec("gamma", "Gamma Correction", "painter.adjust.gamma", 0.01, 9.99, 0.02),
+        ],
+    )
+}
+
+pub fn handle_dialog_color_balance(session: &mut Session, _args: &Value) -> Result<Value> {
+    open_filter_modal(
+        session,
+        ActiveFilterOp::ColorBalance,
+        "painter.adjust.colorBalance",
+        "painter.menu.image.adj_color_balance",
+        json!({
+            "shadows_r": 0, "shadows_g": 0, "shadows_b": 0,
+            "midtones_r": 0, "midtones_g": 0, "midtones_b": 0,
+            "highlights_r": 0, "highlights_g": 0, "highlights_b": 0,
+            "preserve_luminosity": true,
+        }),
+        vec![
+            num_spec("midtones_r", "Midtones Cyan-Red", "painter.adjust.cb_mid_r", -100.0, 100.0, 1.0),
+            num_spec("midtones_g", "Midtones Magenta-Green", "painter.adjust.cb_mid_g", -100.0, 100.0, 1.0),
+            num_spec("midtones_b", "Midtones Yellow-Blue", "painter.adjust.cb_mid_b", -100.0, 100.0, 1.0),
+            num_spec("shadows_r", "Shadows Cyan-Red", "painter.adjust.cb_sh_r", -100.0, 100.0, 1.0),
+            num_spec("shadows_g", "Shadows Magenta-Green", "painter.adjust.cb_sh_g", -100.0, 100.0, 1.0),
+            num_spec("shadows_b", "Shadows Yellow-Blue", "painter.adjust.cb_sh_b", -100.0, 100.0, 1.0),
+            num_spec("highlights_r", "Highlights Cyan-Red", "painter.adjust.cb_hi_r", -100.0, 100.0, 1.0),
+            num_spec("highlights_g", "Highlights Magenta-Green", "painter.adjust.cb_hi_g", -100.0, 100.0, 1.0),
+            num_spec("highlights_b", "Highlights Yellow-Blue", "painter.adjust.cb_hi_b", -100.0, 100.0, 1.0),
+            DialogFieldSpec {
+                key: "preserve_luminosity".to_string(),
+                label: "Preserve Luminosity".to_string(),
+                label_key: Some("painter.adjust.preserve_luma".to_string()),
+                kind: DialogFieldKind::Toggle,
+                disabled: false,
+            },
+        ],
+    )
+}
+
+pub fn handle_dialog_posterize(session: &mut Session, _args: &Value) -> Result<Value> {
+    open_filter_modal(
+        session,
+        ActiveFilterOp::Posterize,
+        "painter.adjust.posterize",
+        "painter.menu.image.adj_posterize",
+        json!({ "levels": 4 }),
+        vec![num_spec("levels", "Levels", "painter.adjust.posterize_levels", 2.0, 255.0, 1.0)],
+    )
+}
+
+pub fn handle_dialog_threshold(session: &mut Session, _args: &Value) -> Result<Value> {
+    open_filter_modal(
+        session,
+        ActiveFilterOp::Threshold,
+        "painter.adjust.threshold",
+        "painter.menu.image.adj_threshold",
+        json!({ "level": 128 }),
+        vec![num_spec("level", "Threshold Level", "painter.adjust.threshold_level", 1.0, 255.0, 1.0)],
+    )
+}
+
 pub fn handle_dialog_gaussian_blur(session: &mut Session, _args: &Value) -> Result<Value> {
     open_filter_modal(
         session,
@@ -545,6 +671,34 @@ pub fn handle_adjust_hue_saturation(session: &mut Session, args: &Value) -> Resu
 pub fn handle_adjust_vibrance(session: &mut Session, args: &Value) -> Result<Value> {
     let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
         eval_filter_surface(ActiveFilterOp::Vibrance, surf, size, mask, args)
+    })?;
+    Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
+}
+
+pub fn handle_adjust_exposure(session: &mut Session, args: &Value) -> Result<Value> {
+    let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
+        eval_filter_surface(ActiveFilterOp::Exposure, surf, size, mask, args)
+    })?;
+    Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
+}
+
+pub fn handle_adjust_color_balance(session: &mut Session, args: &Value) -> Result<Value> {
+    let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
+        eval_filter_surface(ActiveFilterOp::ColorBalance, surf, size, mask, args)
+    })?;
+    Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
+}
+
+pub fn handle_adjust_posterize(session: &mut Session, args: &Value) -> Result<Value> {
+    let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
+        eval_filter_surface(ActiveFilterOp::Posterize, surf, size, mask, args)
+    })?;
+    Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
+}
+
+pub fn handle_adjust_threshold(session: &mut Session, args: &Value) -> Result<Value> {
+    let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
+        eval_filter_surface(ActiveFilterOp::Threshold, surf, size, mask, args)
     })?;
     Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
 }

@@ -698,6 +698,132 @@ fn build_properties_controls(doc: Option<&PainterDocument>, tr: &dyn Fn(&str) ->
                     "highlights",
                 ));
             }
+            AdjustmentData::Vibrance { vibrance, saturation, temperature, tint } => {
+                controls.push(prop_slider(
+                    "prop.adj.vib",
+                    tr("painter.adjust.vibrance"),
+                    format!("{vibrance:+.0}"),
+                    *vibrance,
+                    (-100.0, 100.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "vibrance",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.sat",
+                    tr("painter.adjust.saturation"),
+                    format!("{saturation:+.0}"),
+                    *saturation,
+                    (-100.0, 100.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "saturation",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.temp",
+                    tr("painter.adjust.temperature"),
+                    format!("{temperature:+.0}"),
+                    *temperature,
+                    (-100.0, 100.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "temperature",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.tint",
+                    tr("painter.adjust.tint"),
+                    format!("{tint:+.0}"),
+                    *tint,
+                    (-100.0, 100.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "tint",
+                ));
+            }
+            AdjustmentData::Exposure { exposure, offset, gamma } => {
+                controls.push(prop_slider(
+                    "prop.adj.exp",
+                    tr("painter.adjust.exposure"),
+                    format!("{exposure:+.2}"),
+                    *exposure,
+                    (-20.0, 20.0, 0.05),
+                    "painter.layer.updateAdjustment",
+                    "exposure",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.off",
+                    tr("painter.adjust.offset"),
+                    format!("{offset:+.2}"),
+                    *offset,
+                    (-0.5, 0.5, 0.01),
+                    "painter.layer.updateAdjustment",
+                    "offset",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.gam",
+                    tr("painter.adjust.gamma"),
+                    format!("{gamma:.2}"),
+                    *gamma,
+                    (0.01, 9.99, 0.02),
+                    "painter.layer.updateAdjustment",
+                    "gamma",
+                ));
+            }
+            AdjustmentData::ColorBalance { midtones, preserve_luminosity, .. } => {
+                controls.push(prop_slider(
+                    "prop.adj.cb_r",
+                    tr("painter.adjust.cb_mid_r"),
+                    format!("{:+.0}", midtones[0]),
+                    midtones[0],
+                    (-100.0, 100.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "midtones_r",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.cb_g",
+                    tr("painter.adjust.cb_mid_g"),
+                    format!("{:+.0}", midtones[1]),
+                    midtones[1],
+                    (-100.0, 100.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "midtones_g",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.cb_b",
+                    tr("painter.adjust.cb_mid_b"),
+                    format!("{:+.0}", midtones[2]),
+                    midtones[2],
+                    (-100.0, 100.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "midtones_b",
+                ));
+                controls.push(OptionControlSpec::Toggle {
+                    id: "prop.adj.cb_luma".to_string(),
+                    label: tr("painter.adjust.preserve_luma"),
+                    command_id: "painter.layer.updateAdjustment".to_string(),
+                    params: json!({ "preserve_luminosity": !preserve_luminosity }),
+                    checked: *preserve_luminosity,
+                    enabled: true,
+                });
+            }
+            AdjustmentData::Posterize { levels } => {
+                controls.push(prop_slider(
+                    "prop.adj.post",
+                    tr("painter.adjust.posterize_levels"),
+                    format!("{levels}"),
+                    *levels as f32,
+                    (2.0, 255.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "levels",
+                ));
+            }
+            AdjustmentData::Threshold { level } => {
+                controls.push(prop_slider(
+                    "prop.adj.thrs",
+                    tr("painter.adjust.threshold_level"),
+                    format!("{level}"),
+                    f32::from(*level),
+                    (1.0, 255.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "level",
+                ));
+            }
             AdjustmentData::Invert => {
                 controls.push(OptionControlSpec::Label { text: tr("painter.menu.image.adj_invert") });
             }
