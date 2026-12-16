@@ -96,7 +96,7 @@ impl AiStudioTool {
     pub const fn icon(self) -> IconId {
         match self {
             Self::GeminiAuto => IconId::Wand,
-            Self::WatermarkBrush => IconId::Healing,
+            Self::WatermarkBrush => IconId::Brush,
             Self::WatermarkEraser => IconId::Eraser,
             Self::RemoveBgAuto => IconId::LayerMask,
             Self::Hand => IconId::Hand,

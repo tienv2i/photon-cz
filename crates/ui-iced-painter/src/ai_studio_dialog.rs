@@ -5,8 +5,8 @@
 
 use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Element, Length, Point, Size, Task, keyboard, mouse};
-use photon_cz_engine::painter::ai_runtime_slot::AiRuntimeSlot;
-use photon_cz_engine::painter::ai_studio_session::AiStudioTool;
+use photon_cz_engine::painter::ai_runtime_slot::{AiRuntimeSlot, warmup_state_i18n};
+use photon_cz_engine::painter::ai_studio_session::{AiStudioMode, AiStudioTool};
 use photon_cz_engine::painter::gemini_dewatermark::GeminiDetectionReport;
 use photon_cz_engine::painter::watermark_remover::render_ai_mask_tile_rgba8;
 use photon_cz_engine::{
@@ -26,7 +26,6 @@ use crate::studio_dialog_cache::StudioDialogGpuCache;
 #[derive(Clone, Debug)]
 pub(crate) struct AiStudioQuickLabels {
     pub run: String,
-    pub reset: String,
     pub clear_mask: String,
     pub find_repeating: String,
     pub download_model: String,
@@ -44,6 +43,7 @@ pub(crate) struct AiStudioUiState {
     pub labels: AiStudioQuickLabels,
     pub doc_id: u64,
     pub layer_id: u64,
+    pub active_mode: AiStudioMode,
     pub active_tool: AiStudioTool,
     pub brush_size: f64,
     pub mask_opacity: f32,
@@ -144,7 +144,7 @@ pub(crate) fn view_ai_studio_overlay<'a>(
     }
     .into();
 
-    let right_header = build_quick_actions(tokens, &ai.labels, ai.status_text());
+    let right_header = build_quick_actions(tokens, &ai.labels, ai.active_mode, ai.status_text());
 
     canvas_studio_dialog_overlay(
         tokens,
@@ -159,13 +159,16 @@ pub(crate) fn view_ai_studio_overlay<'a>(
 fn build_quick_actions<'a>(
     tokens: ThemeTokens,
     labels: &AiStudioQuickLabels,
+    mode: AiStudioMode,
     status: String,
 ) -> Element<'a, PainterMsg> {
     let quick_btn = |label: String, action: &'static str, variant: ButtonVariant| -> Element<'a, PainterMsg> {
         let pad = ButtonSize::Compact.padding();
         button(
             container(text(label).size(ButtonSize::Compact.font_size(&tokens.raw)).wrapping(text::Wrapping::None))
+                .width(Length::Fill)
                 .height(Length::Fill)
+                .align_x(Alignment::Center)
                 .align_y(Alignment::Center),
         )
         .width(Length::FillPortion(1))
@@ -176,26 +179,32 @@ fn build_quick_actions<'a>(
         .into()
     };
 
-    let mut col = column![
-        row![
-            quick_btn(labels.run.clone(), "run", ButtonVariant::Primary),
-            quick_btn(labels.reset.clone(), "reset", ButtonVariant::Secondary),
-        ]
-        .spacing(4),
-        row![
-            quick_btn(labels.find_repeating.clone(), "find_repeating", ButtonVariant::Secondary),
-            quick_btn(labels.clear_mask.clone(), "clear_mask", ButtonVariant::Secondary),
-        ]
-        .spacing(4),
-        row![
-            quick_btn(labels.download_model.clone(), "model_download", ButtonVariant::Secondary),
-            quick_btn(labels.warmup_model.clone(), "model_warmup", ButtonVariant::Secondary),
-            quick_btn(labels.unload_model.clone(), "model_unload", ButtonVariant::Secondary),
-        ]
-        .spacing(4),
-    ]
-    .spacing(4)
-    .width(Length::Fill);
+    let mut col = column![row![quick_btn(labels.run.clone(), "run", ButtonVariant::Primary)].spacing(4)]
+        .spacing(4)
+        .width(Length::Fill);
+
+    if mode == AiStudioMode::WatermarkRemover {
+        col = col.push(
+            row![
+                quick_btn(labels.find_repeating.clone(), "find_repeating", ButtonVariant::Secondary),
+                quick_btn(labels.clear_mask.clone(), "clear_mask", ButtonVariant::Secondary),
+            ]
+            .spacing(4),
+        );
+    }
+
+    if mode != AiStudioMode::GeminiDewatermark {
+        col = col.push(
+            row![quick_btn(labels.download_model.clone(), "model_download", ButtonVariant::Secondary)].spacing(4),
+        );
+        col = col.push(
+            row![
+                quick_btn(labels.warmup_model.clone(), "model_warmup", ButtonVariant::Secondary),
+                quick_btn(labels.unload_model.clone(), "model_unload", ButtonVariant::Secondary),
+            ]
+            .spacing(4),
+        );
+    }
 
     if !status.is_empty() {
         col = col.push(
@@ -226,7 +235,6 @@ impl PainterApp {
         let vm = StudioDialogViewModel::from_state(&state, &ui.i18n, ui.locale);
         let labels = AiStudioQuickLabels {
             run: tr("painter.ai_studio.run"),
-            reset: tr("painter.ai_studio.reset"),
             clear_mask: tr("painter.ai_studio.clear_mask"),
             find_repeating: tr("painter.ai_studio.find_repeating"),
             download_model: tr("painter.ai_studio.model.download"),
@@ -247,8 +255,13 @@ impl PainterApp {
                 {
                     return Some(format!("{mid}: {}%", dl.percent));
                 }
-                let st = rt.runtime.model_state(mid);
-                Some(format!("{mid}: {st:?}"))
+                let (key, detail) = warmup_state_i18n(&rt.runtime.model_state(mid));
+                let label = tr(key);
+                let st_text = match detail {
+                    Some(d) => format!("{label} ({d})"),
+                    None => label,
+                };
+                Some(format!("{mid}: {st_text}"))
             })
             .unwrap_or_default();
 
@@ -264,6 +277,7 @@ impl PainterApp {
             }
             existing.vm = vm;
             existing.labels = labels;
+            existing.active_mode = sess.active_mode;
             existing.active_tool = sess.active_tool;
             existing.brush_size = sess.brush_size;
             existing.mask_opacity = sess.mask_opacity;
@@ -288,6 +302,7 @@ impl PainterApp {
             labels,
             doc_id: sess.doc_id,
             layer_id: sess.layer_id,
+            active_mode: sess.active_mode,
             active_tool: sess.active_tool,
             brush_size: sess.brush_size,
             mask_opacity: sess.mask_opacity,

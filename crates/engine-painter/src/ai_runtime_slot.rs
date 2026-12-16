@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use photon_cz_ai_runtime::{
-    AI_MODELS, AiRuntimeManager, DownloadManager, WarmupPolicy, default_models_dir, delete_model, find_model,
-    import_local_model, is_model_installed,
+    AI_MODELS, AiRuntimeManager, AiWarmupState, DownloadManager, WarmupPolicy, default_models_dir, delete_model,
+    find_model, import_local_model, is_model_installed,
 };
 use photon_cz_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
@@ -22,6 +22,21 @@ impl Default for AiRuntimeSlot {
             runtime: Arc::new(AiRuntimeManager::new(default_models_dir())),
             downloads: Arc::new(DownloadManager::new()),
         }
+    }
+}
+
+/// Maps an [`AiWarmupState`] to its `(i18n_key, optional_detail)` for localized UI rendering.
+pub fn warmup_state_i18n(state: &AiWarmupState) -> (&'static str, Option<String>) {
+    match state {
+        AiWarmupState::NotInstalled => ("painter.ai_studio.state.not_installed", None),
+        AiWarmupState::Cold => ("painter.ai_studio.state.cold", None),
+        AiWarmupState::LoadingRuntime => ("painter.ai_studio.state.loading_runtime", None),
+        AiWarmupState::CompilingGraph => ("painter.ai_studio.state.compiling", None),
+        AiWarmupState::WarmingUp => ("painter.ai_studio.state.warming_up", None),
+        AiWarmupState::Ready { provider, warmup_ms, .. } => {
+            ("painter.ai_studio.state.ready", Some(format!("{provider} · {warmup_ms} ms")))
+        }
+        AiWarmupState::Failed { message } => ("painter.ai_studio.state.failed", Some(message.clone())),
     }
 }
 

@@ -1321,7 +1321,7 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.ai_studio.wm.deblend_brightness", "Watermark Brightness", "Độ sáng watermark"),
     ("painter.ai_studio.wm.repeat_threshold", "Repeat Sensitivity %", "Ngưỡng tìm lặp %"),
     ("painter.ai_studio.find_repeating", "Find Repeating", "Tìm dấu lặp"),
-    ("painter.ai_studio.section.rembg", "AI Models & Warm-up", "Mô hình AI & Khởi động nóng"),
+    ("painter.ai_studio.section.rembg", "AI Models & Warm-up", "Model AI & Warm-up"),
     ("painter.ai_studio.rembg.model", "rembg Model", "Model rembg"),
     ("painter.ai_studio.inpaint.model", "Inpaint Model", "Model xóa watermark AI"),
     ("painter.ai_studio.model.u2netp", "u2netp (4.6 MB · Fast)", "u2netp (4.6 MB · Nhanh)"),
@@ -1337,9 +1337,16 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.ai_studio.warmup.idle_after_startup", "After Startup Idle", "Sau khi mở app"),
     ("painter.ai_studio.warmup.on_demand", "On Demand Only", "Chỉ khi chạy"),
     ("painter.ai_studio.model.download", "Download Model", "Tải model"),
-    ("painter.ai_studio.model.warmup", "Warm Up", "Khởi động nóng"),
-    ("painter.ai_studio.model.unload", "Unload", "Giải phóng RAM"),
+    ("painter.ai_studio.model.warmup", "Warm Up", "Warm-up"),
+    ("painter.ai_studio.model.unload", "Unload RAM", "Xả RAM"),
     ("painter.ai_studio.model.delete", "Delete Model", "Xóa model"),
+    ("painter.ai_studio.state.not_installed", "Not installed", "Chưa tải"),
+    ("painter.ai_studio.state.cold", "Installed (Cold)", "Đã tải (Chưa nạp)"),
+    ("painter.ai_studio.state.loading_runtime", "Loading runtime…", "Đang nạp runtime…"),
+    ("painter.ai_studio.state.compiling", "Compiling model…", "Đang tối ưu model…"),
+    ("painter.ai_studio.state.warming_up", "Warming up…", "Đang warm-up…"),
+    ("painter.ai_studio.state.ready", "Ready", "Sẵn sàng"),
+    ("painter.ai_studio.state.failed", "Error", "Lỗi"),
 ];
 
 #[cfg(test)]
