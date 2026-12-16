@@ -634,6 +634,7 @@ impl PainterApp {
             PainterTool::Move => self.begin_move_gesture(ev),
             PainterTool::PathSelect => self.begin_whole_path_select_gesture(ev),
             PainterTool::DirectSelect => self.begin_path_select_gesture(ev),
+            PainterTool::Blend => self.on_blend_tool_press(ev),
             PainterTool::AddAnchor => self.on_add_anchor_press(ev),
             PainterTool::DeleteAnchor => self.on_delete_anchor_press(ev),
             PainterTool::ConvertPoint => self.on_convert_point_press(ev),
@@ -814,7 +815,7 @@ impl PainterApp {
             self.update_gradient_widget_drag(ev.doc_pos);
             return Task::none();
         }
-        if self.step_guide_drag(ev) {
+        if self.step_guide_drag(ev) || self.step_blend_widget_drag(ev) {
             return Task::none();
         }
         self.on_stage_move_inner(ev)
@@ -1108,6 +1109,83 @@ impl PainterApp {
     }
 
     /// Photoshop Add Anchor Point tool (`Pen` flyout): inserts a de Casteljau anchor on the clicked segment.
+    fn on_blend_tool_press(&mut self, ev: StagePointerEvent) {
+        if self.modifiers.alt() {
+            self.exec("blend.options", CommandInvocation::new("painter.dialog.path.blend", serde_json::json!({})));
+            return;
+        }
+        let zoom = f64::from(self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0)).max(0.1);
+        let hit_tol = 10.0 / zoom;
+        let widget_hit = self.session.lock().ok().and_then(|g| {
+            let docs = g.slot::<photon_cz_engine::PainterDocumentSlot>().ok()?;
+            let doc = docs.active_doc()?;
+            let geom = photon_cz_engine::painter::blend_widget_geometry(doc, zoom)?;
+            let d_sq = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2);
+            let tol2 = hit_tol * hit_tol;
+            if let Some(rh) = geom.ramp_handle
+                && d_sq(rh, ev.doc_pos) <= tol2
+            {
+                let v = photon_cz_engine::painter::project_widget_value(&geom, "ramp", ev.doc_pos);
+                return Some((geom, "ramp", v));
+            }
+            if d_sq(geom.color_handle, ev.doc_pos) <= tol2 {
+                let v = photon_cz_engine::painter::project_widget_value(&geom, "color_shift", ev.doc_pos);
+                return Some((geom, "color_shift", v));
+            }
+            None
+        });
+        if let Some((geom, ctrl, val)) = widget_hit {
+            self.blend_widget_drag = Some((geom, ctrl, val));
+            self.exec(
+                "blend.widget.preview",
+                CommandInvocation::new(
+                    "painter.path.blend.widgetPreview",
+                    serde_json::json!({ "control": ctrl, "value": val }),
+                ),
+            );
+            return;
+        }
+        self.exec(
+            "blend.click",
+            CommandInvocation::new(
+                "painter.path.blend.click",
+                serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1], "tolerance": hit_tol }),
+            ),
+        );
+    }
+
+    fn step_blend_widget_drag(&mut self, ev: StagePointerEvent) -> bool {
+        let Some((geom, ctrl, ref mut last_val)) = self.blend_widget_drag else {
+            return false;
+        };
+        let next_val = photon_cz_engine::painter::project_widget_value(&geom, ctrl, ev.doc_pos);
+        if (next_val - *last_val).abs() >= 1.0 {
+            *last_val = next_val;
+            self.exec(
+                "blend.widget.preview",
+                CommandInvocation::new(
+                    "painter.path.blend.widgetPreview",
+                    serde_json::json!({ "control": ctrl, "value": next_val }),
+                ),
+            );
+        }
+        true
+    }
+
+    fn finish_blend_widget_drag(&mut self) -> bool {
+        let Some((_, ctrl, val)) = self.blend_widget_drag.take() else {
+            return false;
+        };
+        self.exec(
+            "blend.widget.commit",
+            CommandInvocation::new(
+                "painter.path.blend.widgetCommit",
+                serde_json::json!({ "control": ctrl, "value": val }),
+            ),
+        );
+        true
+    }
+
     fn on_add_anchor_press(&mut self, ev: StagePointerEvent) {
         let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
         let tol = pen_anchor_grab_radius(zoom);
@@ -1628,6 +1706,9 @@ impl PainterApp {
         self.eyedropping = false;
         if let Some(br) = self.resizing_brush.take() {
             self.finish_brush_resize(br);
+            return Task::none();
+        }
+        if btn == mouse::Button::Left && self.finish_blend_widget_drag() {
             return Task::none();
         }
         if btn == mouse::Button::Left && self.transform_drag.take().is_some() {

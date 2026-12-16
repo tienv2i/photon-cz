@@ -1280,6 +1280,7 @@ pub(crate) fn project_vector_overlay(
         ws.active_tool,
         PainterTool::PathSelect
             | PainterTool::DirectSelect
+            | PainterTool::Blend
             | PainterTool::AddAnchor
             | PainterTool::DeleteAnchor
             | PainterTool::ConvertPoint
@@ -1340,6 +1341,20 @@ pub(crate) fn project_vector_overlay(
     } else {
         (Vec::new(), Vec::new())
     };
+    if ws.active_tool == PainterTool::Blend
+        && let Some(geom) =
+            photon_cz_engine::painter::blend_widget_geometry(doc, f64::from(doc.zoom_override.unwrap_or(1.0)))
+    {
+        if let Some((a, b)) = geom.ramp_track {
+            wires.push((a, b));
+        }
+        if let Some(h) = geom.ramp_handle {
+            knots.push(VectorOverlayKnot { anchor: h, in_ctrl: h, out_ctrl: h, selected: true, smooth: true });
+        }
+        wires.push(geom.color_track);
+        let ch = geom.color_handle;
+        knots.push(VectorOverlayKnot { anchor: ch, in_ctrl: ch, out_ctrl: ch, selected: true, smooth: false });
+    }
     if let Some(pen) = ws.active_pen.as_ref().filter(|p| p.doc_id == doc.id && !p.knots.is_empty()) {
         if pen.knots.len() >= 2 {
             let mut poly = Vec::with_capacity(pen.knots.len() * 8);

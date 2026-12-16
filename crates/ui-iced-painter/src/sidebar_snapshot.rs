@@ -204,12 +204,24 @@ fn build_tool_slot(
             let items = vec![
                 tool_item("path_select", None, IconId::PathSelect, tr("painter.tool.path_select"), "A"),
                 tool_item("direct_select", None, IconId::DirectSelect, tr("painter.tool.direct_select"), "Shift+A"),
+                tool_item("blend", None, IconId::Gradient, tr("painter.tool.blend"), "Shift+A"),
             ];
-            let is_direct = ws.active_tool == PainterTool::DirectSelect
-                || (ws.active_tool != PainterTool::PathSelect && ws.last_path_slot_tool == PainterTool::DirectSelect);
-            let idx = usize::from(is_direct);
+            let shown =
+                if matches!(ws.active_tool, PainterTool::PathSelect | PainterTool::DirectSelect | PainterTool::Blend) {
+                    ws.active_tool
+                } else {
+                    ws.last_path_slot_tool
+                };
+            let idx = match shown {
+                PainterTool::DirectSelect => 1,
+                PainterTool::Blend => 2,
+                _ => 0,
+            };
             ToolSlotSpec {
-                active: matches!(ws.active_tool, PainterTool::PathSelect | PainterTool::DirectSelect),
+                active: matches!(
+                    ws.active_tool,
+                    PainterTool::PathSelect | PainterTool::DirectSelect | PainterTool::Blend
+                ),
                 active_item: items[idx].clone(),
                 group_items: items,
             }

@@ -52,6 +52,7 @@ pub enum PainterTool {
     Type,
     PathSelect,
     DirectSelect,
+    Blend,
     Shape,
     Hand,
     RotateView,
@@ -85,6 +86,7 @@ impl PainterTool {
         Self::Type,
         Self::PathSelect,
         Self::DirectSelect,
+        Self::Blend,
         Self::Shape,
         Self::Hand,
         Self::RotateView,
@@ -118,6 +120,7 @@ impl PainterTool {
             Self::Type => "type",
             Self::PathSelect => "path_select",
             Self::DirectSelect => "direct_select",
+            Self::Blend => "blend",
             Self::Shape => "shape",
             Self::Hand => "hand",
             Self::RotateView => "rotate_view",
@@ -134,6 +137,7 @@ impl PainterTool {
             Self::Move => IconId::Move,
             Self::PathSelect => IconId::PathSelect,
             Self::DirectSelect => IconId::DirectSelect,
+            Self::Blend => IconId::Gradient,
             Self::MarqueeRect => IconId::Marquee,
             Self::Lasso => IconId::Lasso,
             Self::QuickSelect => IconId::Wand,
@@ -190,6 +194,7 @@ impl PainterTool {
             Self::Type => "T",
             Self::PathSelect => "A",
             Self::DirectSelect => "Shift+A",
+            Self::Blend => "Shift+A",
             Self::Shape => "U",
             Self::Hand => "H",
             Self::RotateView => "R",
@@ -224,6 +229,7 @@ impl PainterTool {
             Self::Type => "painter.tool.type",
             Self::PathSelect => "painter.tool.path_select",
             Self::DirectSelect => "painter.tool.direct_select",
+            Self::Blend => "painter.tool.blend",
             Self::Shape => "painter.tool.shape",
             Self::Hand => "painter.tool.hand",
             Self::RotateView => "painter.tool.rotate",
@@ -1311,7 +1317,11 @@ pub struct PainterState {
     #[serde(skip)]
     pub active_effects_preview: Option<(u64, u64, f32, crate::effects::LayerEffects)>,
     /// Pre-dialog `(doc_id, layer_id, name, spec)` snapshot for live `Blend Options` preview & cancel rollback.
+    #[serde(skip)]
     pub active_blend_preview: Option<(u64, u64, String, crate::blend_spec::BlendSpec)>,
+    /// First picked vector/blend object for `PainterTool::Blend` click-to-blend chaining.
+    #[serde(skip)]
+    pub blend_first_pick: Option<crate::blend_tool::BlendFirstPick>,
     #[serde(skip)]
     pub active_remove_bg: Option<crate::remove_background::ActiveRemoveBgSession>,
     #[serde(skip)]
@@ -1565,6 +1575,7 @@ impl Default for PainterState {
             last_filter: None,
             active_effects_preview: None,
             active_blend_preview: None,
+            blend_first_pick: None,
             active_remove_bg: None,
             active_pen: None,
             active_transform: None,

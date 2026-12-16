@@ -7,6 +7,7 @@ pub mod alpha_channel_handlers;
 pub mod alpha_channels;
 mod blend_eval;
 pub mod blend_spec;
+pub mod blend_tool;
 #[cfg(test)]
 mod brush_step4_tests;
 pub mod channels;
@@ -132,6 +133,7 @@ pub mod vector_ops;
 mod wave4_tests;
 #[cfg(test)]
 mod wave6_tests;
+pub use blend_tool::{BlendFirstPick, BlendWidgetGeometry, blend_widget_geometry, project_widget_value};
 pub use vector_blend::{can_replace_spine as can_replace_blend_spine, has_active_blend};
 pub use vector_ops::{can_boolean_vectors, can_break_apart_vector, can_combine_vector_layers};
 

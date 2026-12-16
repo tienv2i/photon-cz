@@ -214,6 +214,54 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             crate::vector_blend::handle_path_blend_cancel_preview,
         ),
         cmd_schema(
+            "painter.path.blend.click",
+            "Blend Tool Click",
+            "Pick first vector/blend object or click a second vector object/anchor to create or extend a live Blend",
+            json!({
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "tolerance": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            crate::blend_tool::handle_path_blend_click,
+            true,
+        ),
+        cmd_quiet_schema(
+            "painter.path.blend.widgetPreview",
+            "Preview Blend Spine Widget",
+            "Live preview dragging the on-canvas Easing Ramp or Color Shift widget handle",
+            json!({
+                "type": "object",
+                "required": ["control", "value"],
+                "properties": {
+                    "control": { "type": "string", "enum": ["ramp", "color_shift"] },
+                    "value": { "type": "number" }
+                }
+            }),
+            has_active_blend_layer,
+            crate::blend_tool::handle_path_blend_widget_preview,
+        ),
+        cmd_schema(
+            "painter.path.blend.widgetCommit",
+            "Commit Blend Spine Widget",
+            "Commit on-canvas Easing Ramp or Color Shift widget drag as one undoable step",
+            json!({
+                "type": "object",
+                "required": ["control", "value"],
+                "properties": {
+                    "control": { "type": "string", "enum": ["ramp", "color_shift"] },
+                    "value": { "type": "number" }
+                }
+            }),
+            has_active_blend_layer,
+            crate::blend_tool::handle_path_blend_widget_commit,
+            true,
+        ),
+        cmd_schema(
             "painter.path.blend.expand",
             "Expand Blend",
             "Convert the active live Blend layer into a group of editable vector step layers",

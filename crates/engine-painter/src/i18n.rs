@@ -370,6 +370,7 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.menu.path.outset", "Outset Path (+4 px)", "Mở rộng Đường dẫn (+4 px)"),
     ("painter.menu.path.inset", "Inset Path (-4 px)", "Thu nhỏ Đường dẫn (-4 px)"),
     ("painter.menu.path.offset_dialog", "Offset / Inset Path…", "Mở rộng / Thu nhỏ Đường dẫn…"),
+    ("painter.tool.blend", "Blend Tool", "Công cụ Pha trộn"),
     ("painter.menu.path.blend", "Blend", "Pha trộn (Blend)"),
     ("painter.menu.path.blend_make", "Make Blend", "Tạo Pha trộn"),
     ("painter.menu.path.blend_options", "Blend Options…", "Tùy chọn Pha trộn…"),

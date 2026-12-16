@@ -310,6 +310,43 @@ pub(crate) fn build_options_bar(
                 },
             ]
         }
+        PainterTool::Blend => {
+            vec![
+                OptionControlSpec::Action {
+                    id: "blend.options".to_string(),
+                    label: tr("painter.menu.path.blend_options"),
+                    command_id: "painter.dialog.path.blend".to_string(),
+                    params: json!({}),
+                    active: false,
+                    enabled: has_doc,
+                },
+                OptionControlSpec::Divider,
+                OptionControlSpec::Action {
+                    id: "blend.reverse_spine".to_string(),
+                    label: tr("painter.menu.path.blend_reverse_spine"),
+                    command_id: "painter.path.blend.reverseSpine".to_string(),
+                    params: json!({}),
+                    active: false,
+                    enabled: has_doc,
+                },
+                OptionControlSpec::Action {
+                    id: "blend.expand".to_string(),
+                    label: tr("painter.menu.path.blend_expand"),
+                    command_id: "painter.path.blend.expand".to_string(),
+                    params: json!({}),
+                    active: false,
+                    enabled: has_doc,
+                },
+                OptionControlSpec::Action {
+                    id: "blend.release".to_string(),
+                    label: tr("painter.menu.path.blend_release"),
+                    command_id: "painter.path.blend.release".to_string(),
+                    params: json!({}),
+                    active: false,
+                    enabled: has_doc,
+                },
+            ]
+        }
         PainterTool::DirectSelect => {
             let has_node = has_doc && has_vector && ws.selected_path_node.is_some();
             let vec_ready = has_doc && has_vector;

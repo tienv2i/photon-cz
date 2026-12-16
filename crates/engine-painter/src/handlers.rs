@@ -854,7 +854,7 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
                 | PainterTool::ConvertPoint
         ) {
             ws.last_pen_slot_tool = eff_tool;
-        } else if matches!(eff_tool, PainterTool::PathSelect | PainterTool::DirectSelect) {
+        } else if matches!(eff_tool, PainterTool::PathSelect | PainterTool::DirectSelect | PainterTool::Blend) {
             ws.last_path_slot_tool = eff_tool;
         }
         eff_tool

@@ -704,6 +704,8 @@ fn cursor_interaction(tool: PainterTool) -> mouse::Interaction {
         PainterTool::Type => mouse::Interaction::Text,
         PainterTool::Zoom => mouse::Interaction::Pointer,
         PainterTool::Move => mouse::Interaction::Move,
-        PainterTool::PathSelect | PainterTool::DirectSelect | PainterTool::RotateView => mouse::Interaction::Idle,
+        PainterTool::PathSelect | PainterTool::DirectSelect | PainterTool::Blend | PainterTool::RotateView => {
+            mouse::Interaction::Idle
+        }
     }
 }
