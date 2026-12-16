@@ -5,6 +5,7 @@
 
 use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Element, Length, Point, Size, Task, keyboard, mouse};
+use photon_cz_engine::painter::ai_runtime_slot::AiRuntimeSlot;
 use photon_cz_engine::painter::ai_studio_session::AiStudioTool;
 use photon_cz_engine::painter::gemini_dewatermark::GeminiDetectionReport;
 use photon_cz_engine::painter::watermark_remover::render_ai_mask_tile_rgba8;
@@ -28,6 +29,9 @@ pub(crate) struct AiStudioQuickLabels {
     pub reset: String,
     pub clear_mask: String,
     pub find_repeating: String,
+    pub download_model: String,
+    pub warmup_model: String,
+    pub unload_model: String,
     pub status_detected: String,
     pub status_not_detected: String,
     pub status_applied: String,
@@ -49,6 +53,8 @@ pub(crate) struct AiStudioUiState {
     pub peek_before: bool,
     pub session_rev: u64,
     pub last_gemini_report: Option<GeminiDetectionReport>,
+    pub active_model_id: Option<String>,
+    pub model_status_line: String,
     pub dragging_mask: bool,
     pub last_doc_pt: Option<[f64; 2]>,
     pub panning: bool,
@@ -81,6 +87,9 @@ impl AiStudioUiState {
     }
 
     fn status_text(&self) -> String {
+        if !self.model_status_line.is_empty() {
+            return self.model_status_line.clone();
+        }
         match self.last_gemini_report {
             Some(r) if r.applied => format!("{} ({} px)", self.labels.status_applied, r.resolved_size.metrics().0),
             Some(r) if r.detected => format!("{} ({:.0})", self.labels.status_detected, r.score),
@@ -178,6 +187,12 @@ fn build_quick_actions<'a>(
             quick_btn(labels.clear_mask.clone(), "clear_mask", ButtonVariant::Secondary),
         ]
         .spacing(4),
+        row![
+            quick_btn(labels.download_model.clone(), "model_download", ButtonVariant::Secondary),
+            quick_btn(labels.warmup_model.clone(), "model_warmup", ButtonVariant::Secondary),
+            quick_btn(labels.unload_model.clone(), "model_unload", ButtonVariant::Secondary),
+        ]
+        .spacing(4),
     ]
     .spacing(4)
     .width(Length::Fill);
@@ -214,10 +229,28 @@ impl PainterApp {
             reset: tr("painter.ai_studio.reset"),
             clear_mask: tr("painter.ai_studio.clear_mask"),
             find_repeating: tr("painter.ai_studio.find_repeating"),
+            download_model: tr("painter.ai_studio.model.download"),
+            warmup_model: tr("painter.ai_studio.model.warmup"),
+            unload_model: tr("painter.ai_studio.model.unload"),
             status_detected: tr("painter.ai_studio.status.detected"),
             status_not_detected: tr("painter.ai_studio.status.not_detected"),
             status_applied: tr("painter.ai_studio.status.applied"),
         };
+
+        let active_model_id = sess.active_model_id().map(str::to_string);
+        let model_status_line = active_model_id
+            .as_deref()
+            .and_then(|mid| {
+                let rt = guard.slot::<AiRuntimeSlot>().ok()?;
+                if let Some(dl) = rt.downloads.status(mid)
+                    && dl.active
+                {
+                    return Some(format!("{mid}: {}%", dl.percent));
+                }
+                let st = rt.runtime.model_state(mid);
+                Some(format!("{mid}: {st:?}"))
+            })
+            .unwrap_or_default();
 
         let same_session =
             self.ai_studio_ui.as_ref().is_some_and(|a| a.doc_id == sess.doc_id && a.layer_id == sess.layer_id);
@@ -238,6 +271,8 @@ impl PainterApp {
             existing.split_ratio = sess.split_ratio;
             existing.live_preview = sess.live_preview;
             existing.last_gemini_report = sess.last_gemini_report;
+            existing.active_model_id = active_model_id;
+            existing.model_status_line = model_status_line;
             return;
         }
 
@@ -262,6 +297,8 @@ impl PainterApp {
             peek_before: false,
             session_rev: sess.revision,
             last_gemini_report: sess.last_gemini_report,
+            active_model_id,
+            model_status_line,
             dragging_mask: false,
             last_doc_pt: None,
             panning: false,
@@ -317,19 +354,52 @@ impl PainterApp {
             StudioDialogEvent::SelectTool(tool_id) => {
                 if let Some(tool) = AiStudioTool::from_id(&tool_id)
                     && let Ok(mut guard) = self.session.lock()
-                    && let Ok(ps) = guard.slot_mut::<PainterState>()
-                    && let Some(sess) = ps.active_ai_studio.as_mut()
                 {
-                    sess.select_tool(tool);
+                    let prewarm = if let Ok(ps) = guard.slot_mut::<PainterState>()
+                        && let Some(sess) = ps.active_ai_studio.as_mut()
+                    {
+                        sess.select_tool(tool);
+                        sess.active_model_id().map(str::to_string)
+                    } else {
+                        None
+                    };
+                    if let Some(mid) = prewarm
+                        && let Ok(rt) = guard.slot::<AiRuntimeSlot>()
+                        && rt.runtime.policy().id() == "on_studio_open"
+                    {
+                        let _ = rt.runtime.warmup_async(&mid);
+                    }
                 }
                 self.sync_ai_studio_ui_from_session();
             }
             StudioDialogEvent::FieldChanged(key, value) => {
-                if let Ok(mut guard) = self.session.lock()
-                    && let Ok(ps) = guard.slot_mut::<PainterState>()
-                    && let Some(sess) = ps.active_ai_studio.as_mut()
-                {
-                    let _ = sess.apply_field_value(&key, &value);
+                if let Ok(mut guard) = self.session.lock() {
+                    let prewarm = if let Ok(ps) = guard.slot_mut::<PainterState>()
+                        && let Some(sess) = ps.active_ai_studio.as_mut()
+                    {
+                        let _ = sess.apply_field_value(&key, &value);
+                        if key == "rembg_model" || key == "inpaint_model" {
+                            sess.active_model_id().map(str::to_string)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if key == "warmup_policy"
+                        && let Some(raw) = value.as_str()
+                    {
+                        let _ = guard.execute(CommandInvocation::new(
+                            "painter.ai.setWarmupPolicy",
+                            serde_json::json!({ "policy": raw }),
+                        ));
+                    }
+                    if let Some(mid) = prewarm
+                        && let Ok(rt) = guard.slot::<AiRuntimeSlot>()
+                        && rt.runtime.policy().id() == "on_studio_open"
+                    {
+                        let _ = rt.runtime.warmup_async(&mid);
+                    }
                 }
                 self.sync_ai_studio_ui_from_session();
             }
@@ -403,11 +473,39 @@ impl PainterApp {
     }
 
     pub(crate) fn handle_ai_studio_action(&mut self, action: String) -> Task<PainterMsg> {
+        let active_mid = self.ai_studio_ui.as_ref().and_then(|a| a.active_model_id.clone());
         if let Ok(mut guard) = self.session.lock() {
-            let _ = guard.execute(CommandInvocation::new(
-                "painter.filter.aiStudio.action",
-                serde_json::json!({ "action": action }),
-            ));
+            match action.as_str() {
+                "model_download" => {
+                    if let Some(mid) = active_mid {
+                        let _ = guard.execute(CommandInvocation::new(
+                            "painter.ai.model.download",
+                            serde_json::json!({ "model_id": mid }),
+                        ));
+                    }
+                }
+                "model_warmup" => {
+                    if let Some(mid) = active_mid {
+                        let _ = guard.execute(CommandInvocation::new(
+                            "painter.ai.warmup",
+                            serde_json::json!({ "model_id": mid }),
+                        ));
+                    }
+                }
+                "model_unload" => {
+                    let params = match active_mid {
+                        Some(mid) => serde_json::json!({ "model_id": mid }),
+                        None => serde_json::json!({}),
+                    };
+                    let _ = guard.execute(CommandInvocation::new("painter.ai.unload", params));
+                }
+                _ => {
+                    let _ = guard.execute(CommandInvocation::new(
+                        "painter.filter.aiStudio.action",
+                        serde_json::json!({ "action": action }),
+                    ));
+                }
+            }
         }
         self.sync_ai_studio_ui_from_session();
         Task::none()

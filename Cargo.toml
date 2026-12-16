@@ -28,6 +28,7 @@ arboard = { version = "3", features = ["image-data", "wayland-data-control"] }
 rhai = { version = "1.27", default-features = false, features = ["std", "serde", "sync", "no_module", "no_custom_syntax"] }
 
 # Internal workspace crates
+photon-cz-ai-runtime = { path = "crates/ai-runtime" }
 photon-cz-codecs = { path = "crates/codecs" }
 photon-cz-engine-core = { path = "crates/engine-core" }
 photon-cz-engine-ui = { path = "crates/engine-ui" }

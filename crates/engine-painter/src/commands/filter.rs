@@ -1,7 +1,9 @@
 use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
 
 use super::{cmd, has_active_doc};
-use crate::{ai_studio_handlers, camera_raw_handlers, filter_handlers, filter_pack_handlers, liquify_handlers};
+use crate::{
+    ai_runtime_slot, ai_studio_handlers, camera_raw_handlers, filter_handlers, filter_pack_handlers, liquify_handlers,
+};
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
@@ -732,6 +734,70 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             has_active_doc,
             ai_studio_handlers::handle_gemini_dewatermark_direct,
             true,
+        ),
+        cmd(
+            "painter.ai.status",
+            "AI Runtime Status",
+            "Inspect installed AI models, download progress, warm-up state, and warm-up policy",
+            always_enabled,
+            ai_runtime_slot::handle_ai_status,
+            false,
+        ),
+        cmd(
+            "painter.ai.warmup",
+            "Warm Up AI Model",
+            "Asynchronously load and warm up an installed ONNX AI model",
+            always_enabled,
+            ai_runtime_slot::handle_ai_warmup,
+            false,
+        ),
+        cmd(
+            "painter.ai.unload",
+            "Unload AI Model",
+            "Unload one or all cached ONNX AI models from RAM/VRAM",
+            always_enabled,
+            ai_runtime_slot::handle_ai_unload,
+            false,
+        ),
+        cmd(
+            "painter.ai.setWarmupPolicy",
+            "Set AI Warm-up Policy",
+            "Configure when AI models warm up (on_studio_open, idle_after_startup, on_demand)",
+            always_enabled,
+            ai_runtime_slot::handle_ai_set_warmup_policy,
+            false,
+        ),
+        cmd(
+            "painter.ai.model.download",
+            "Download AI Model",
+            "Start resumable SHA-256 verified background download for an AI model",
+            always_enabled,
+            ai_runtime_slot::handle_ai_model_download,
+            false,
+        ),
+        cmd(
+            "painter.ai.model.cancelDownload",
+            "Cancel AI Model Download",
+            "Cancel an in-flight AI model download",
+            always_enabled,
+            ai_runtime_slot::handle_ai_model_cancel_download,
+            false,
+        ),
+        cmd(
+            "painter.ai.model.delete",
+            "Delete AI Model",
+            "Delete a downloaded AI model from disk and unload it from memory",
+            always_enabled,
+            ai_runtime_slot::handle_ai_model_delete,
+            false,
+        ),
+        cmd(
+            "painter.ai.model.import",
+            "Import Local AI Model",
+            "Import a local .onnx model file into managed AI storage for offline use",
+            always_enabled,
+            ai_runtime_slot::handle_ai_model_import,
+            false,
         ),
         cmd(
             "painter.panel.histogram",

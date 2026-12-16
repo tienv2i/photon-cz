@@ -20,4 +20,5 @@ zip = { version = "2.6", default-features = false, features = ["flate2", "deflat
 roxmltree = "0.21"
 photon-cz-engine-core = { workspace = true }
 photon-cz-engine-ui = { workspace = true }
+photon-cz-ai-runtime = { workspace = true }
 photon-cz-codecs = { workspace = true }

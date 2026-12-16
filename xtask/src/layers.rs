@@ -34,6 +34,7 @@ pub const UI_MIN_LAYER: u8 = 5;
 /// Workspace crate layer table (package names without `photon-cz-` prefix).
 pub const TABLE: &[(&str, Class)] = &[
     ("engine-core", Class::Layer(0)),
+    ("ai-runtime", Class::Layer(1)),
     ("codecs", Class::Layer(1)),
     ("engine-ui", Class::Layer(1)),
     ("engine-viewer", Class::Layer(2)),

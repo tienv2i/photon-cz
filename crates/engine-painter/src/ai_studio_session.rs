@@ -188,6 +188,9 @@ pub struct AiStudioSession {
     pub last_gemini_report: Option<GeminiDetectionReport>,
     pub watermark: WatermarkRemoveParams,
     pub last_repeat_matches: usize,
+    pub selected_rembg_model: String,
+    pub selected_inpaint_model: String,
+    pub warmup_policy: photon_cz_ai_runtime::WarmupPolicy,
     pub brush_size: f64,
     pub mask_opacity: f32,
     pub output_mode: AiOutputMode,
@@ -221,6 +224,9 @@ impl AiStudioSession {
             last_gemini_report: None,
             watermark: WatermarkRemoveParams::default(),
             last_repeat_matches: 0,
+            selected_rembg_model: "u2netp".to_string(),
+            selected_inpaint_model: "migan-512".to_string(),
+            warmup_policy: photon_cz_ai_runtime::WarmupPolicy::OnStudioOpen,
             brush_size: 48.0,
             mask_opacity: 0.6,
             output_mode: AiOutputMode::ReplaceLayer,
@@ -353,6 +359,15 @@ impl AiStudioSession {
             self.revision = self.revision.saturating_add(1);
         }
         (count, dirty)
+    }
+
+    /// Returns the currently selected ONNX model ID for the active AI Studio mode (if any).
+    pub fn active_model_id(&self) -> Option<&str> {
+        match self.active_mode {
+            AiStudioMode::RemoveBackground => Some(&self.selected_rembg_model),
+            AiStudioMode::WatermarkRemover => Some(&self.selected_inpaint_model),
+            AiStudioMode::GeminiDewatermark => None,
+        }
     }
 
     /// Runs the active AI Studio mode (`GeminiDewatermark` or `WatermarkRemover`).
@@ -496,6 +511,23 @@ impl AiStudioSession {
                     self.watermark.repeat_threshold = (v as f32 / 100.0).clamp(0.45, 0.98);
                 }
             }
+            "rembg_model" => {
+                if let Some(raw) = val.as_str() {
+                    self.selected_rembg_model = raw.to_string();
+                }
+            }
+            "inpaint_model" => {
+                if let Some(raw) = val.as_str() {
+                    self.selected_inpaint_model = raw.to_string();
+                }
+            }
+            "warmup_policy" => {
+                if let Some(raw) = val.as_str()
+                    && let Some(p) = photon_cz_ai_runtime::WarmupPolicy::from_id(raw)
+                {
+                    self.warmup_policy = p;
+                }
+            }
             "output_mode" => {
                 if let Some(raw) = val.as_str()
                     && let Some(m) = AiOutputMode::from_id(raw)
@@ -615,6 +647,43 @@ impl AiStudioSession {
                 ],
             },
             StudioSectionSpec {
+                id: "rembg".to_string(),
+                title: "Remove Background (rembg)".to_string(),
+                title_key: Some("painter.ai_studio.section.rembg".to_string()),
+                expanded: self.active_mode == AiStudioMode::RemoveBackground,
+                fields: vec![
+                    select_spec(
+                        "rembg_model",
+                        "painter.ai_studio.rembg.model",
+                        vec![
+                            opt("u2netp", "painter.ai_studio.model.u2netp"),
+                            opt("silueta", "painter.ai_studio.model.silueta"),
+                            opt("u2net", "painter.ai_studio.model.u2net"),
+                            opt("isnet-general-use", "painter.ai_studio.model.isnet_general"),
+                            opt("isnet-anime", "painter.ai_studio.model.isnet_anime"),
+                            opt("birefnet-general-lite", "painter.ai_studio.model.birefnet_lite"),
+                        ],
+                    ),
+                    select_spec(
+                        "inpaint_model",
+                        "painter.ai_studio.inpaint.model",
+                        vec![
+                            opt("migan-512", "painter.ai_studio.model.migan_512"),
+                            opt("lama-512", "painter.ai_studio.model.lama_512"),
+                        ],
+                    ),
+                    select_spec(
+                        "warmup_policy",
+                        "painter.ai_studio.warmup.policy",
+                        vec![
+                            opt("on_studio_open", "painter.ai_studio.warmup.on_studio_open"),
+                            opt("idle_after_startup", "painter.ai_studio.warmup.idle_after_startup"),
+                            opt("on_demand", "painter.ai_studio.warmup.on_demand"),
+                        ],
+                    ),
+                ],
+            },
+            StudioSectionSpec {
                 id: "output".to_string(),
                 title: "Output".to_string(),
                 title_key: Some("painter.ai_studio.section.output".to_string()),
@@ -646,6 +715,9 @@ impl AiStudioSession {
         fields.insert("wm_deblend_alpha".to_string(), json!((self.watermark.deblend_alpha * 100.0).round()));
         fields.insert("wm_deblend_brightness".to_string(), json!(f64::from(self.watermark.deblend_brightness)));
         fields.insert("wm_repeat_threshold".to_string(), json!((self.watermark.repeat_threshold * 100.0).round()));
+        fields.insert("rembg_model".to_string(), json!(self.selected_rembg_model));
+        fields.insert("inpaint_model".to_string(), json!(self.selected_inpaint_model));
+        fields.insert("warmup_policy".to_string(), json!(self.warmup_policy.id()));
         fields.insert("output_mode".to_string(), json!(self.output_mode.id()));
         st.fields = fields;
         st

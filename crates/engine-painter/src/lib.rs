@@ -3,6 +3,7 @@
 pub mod adjustment_layer;
 pub mod adjustments;
 pub mod adjustments_pack;
+pub mod ai_runtime_slot;
 pub mod ai_studio_handlers;
 pub mod ai_studio_session;
 pub mod alpha_channel_handlers;
@@ -252,6 +253,7 @@ pub fn register(install: &mut Install) {
     install.add_slot::<selection_color_range::PreviewWorker>();
     install.add_slot::<selection_matting::PreviewWorker>();
     install.add_slot::<remove_background::PreviewWorker>();
+    install.add_slot::<ai_runtime_slot::AiRuntimeSlot>();
     install.add_slot::<RetouchState>();
     install.add_slot::<TileSpillStore>();
     install.add_table(("painter", commands::build_painter_commands));

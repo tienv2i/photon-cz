@@ -34,6 +34,15 @@ pub fn handle_ai_studio_open(session: &mut Session, params: &Value) -> Result<Va
         };
     }
     let detected = ai_sess.last_gemini_report.is_some_and(|r| r.detected);
+    let prewarm_model = ai_sess.active_model_id().map(str::to_string);
+    if let Ok(rt_slot) = session.slot::<crate::ai_runtime_slot::AiRuntimeSlot>() {
+        ai_sess.warmup_policy = rt_slot.runtime.policy();
+        if ai_sess.warmup_policy == photon_cz_ai_runtime::WarmupPolicy::OnStudioOpen
+            && let Some(mid) = prewarm_model.as_deref()
+        {
+            let _ = rt_slot.runtime.warmup_async(mid);
+        }
+    }
     let ps = session.slot_mut::<PainterState>()?;
     ps.active_ai_studio = Some(ai_sess);
     if let Ok(ui) = session.slot_mut::<UiState>() {
