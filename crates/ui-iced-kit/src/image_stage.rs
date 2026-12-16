@@ -636,6 +636,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
         }
         let bounds = layout.bounds();
         if let Some(local) = cursor.position_in(bounds) {
+            if self.overlay.as_ref().is_some_and(|ov| ov.show_rulers)
+                && (local.x < RULER_THICKNESS_PX || local.y < RULER_THICKNESS_PX)
+            {
+                return mouse::Interaction::Idle;
+            }
             let sb = photon_cz_ui_kit::CanvasScrollbarsLayout::compute(
                 [bounds.width, bounds.height],
                 [self.stage.draw_w, self.stage.draw_h],
@@ -1069,10 +1074,13 @@ fn draw_stage_overlay<Renderer>(
         } else if let Some(tbox) = &overlay.transform_box {
             draw_transform_box(renderer, &m, tbox, border_col);
         }
-        let brush_center = overlay
-            .brush_resize_anchor_stage
-            .map(|[ax, ay]| Point::new(bounds.x + ax, bounds.y + ay))
-            .or_else(|| cursor.position_in(bounds).map(|p| Point::new(bounds.x + p.x, bounds.y + p.y)));
+        let brush_center =
+            overlay.brush_resize_anchor_stage.map(|[ax, ay]| Point::new(bounds.x + ax, bounds.y + ay)).or_else(|| {
+                cursor
+                    .position_in(bounds)
+                    .filter(|p| !overlay.show_rulers || (p.x >= RULER_THICKNESS_PX && p.y >= RULER_THICKNESS_PX))
+                    .map(|p| Point::new(bounds.x + p.x, bounds.y + p.y))
+            });
         if let (Some(brush_spec), Some(center)) = (overlay.brush_cursor, brush_center) {
             let px_per_doc = stage.draw_w / (overlay.doc_width.max(1) as f32);
             draw_brush_cursor(renderer, center, brush_spec, px_per_doc, stage, clip);

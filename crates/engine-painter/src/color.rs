@@ -355,7 +355,22 @@ fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
     out
 }
 
-/// Full RGB blend including W3C non-separable HSL and color-comparison modes.
+/// The 8-bit pixel nearest `c`.
+#[inline]
+fn nearest_bytes(c: [f32; 3]) -> [f32; 3] {
+    c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() / 255.0)
+}
+
+/// [`lum`] of `c` rounded to a whole 8-bit level `0..=255`; a half level rounds down
+/// (PhotoCraft #17533 / #24420).
+#[inline]
+fn level_lum(c: [f32; 3]) -> u32 {
+    let [r, g, b] = c.map(|v| f64::from(v.clamp(0.0, 1.0)) * 255.0);
+    let sixteenths = ((30.0 * r + 59.0 * g + 11.0 * b) * 16.0 + 0.5).floor() as u32;
+    (sixteenths + 50 * 16 - 1) / (100 * 16)
+}
+
+/// Full RGB blend including W3C non-separable HSL and 8-bit color-comparison modes.
 #[inline]
 pub fn blend_rgb(mode: BlendMode, cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
     match mode {
@@ -364,14 +379,14 @@ pub fn blend_rgb(mode: BlendMode, cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
         BlendMode::Color => set_lum(cs, lum(cb)),
         BlendMode::Luminosity => set_lum(cb, lum(cs)),
         BlendMode::DarkerColor => {
-            if lum(cs) < lum(cb) {
+            if level_lum(nearest_bytes(cs)) < level_lum(cb) {
                 cs
             } else {
                 cb
             }
         }
         BlendMode::LighterColor => {
-            if lum(cs) > lum(cb) {
+            if level_lum(nearest_bytes(cs)) > level_lum(cb) {
                 cs
             } else {
                 cb
@@ -465,6 +480,20 @@ mod tests {
         assert!(out[0] > out[1] && out[0] > out[2]);
         let lum = 0.3 * out[0] + 0.59 * out[1] + 0.11 * out[2];
         assert!((lum - 0.1).abs() < 1e-3);
+    }
+
+    #[test]
+    fn darker_and_lighter_color_keep_base_on_8bit_luminance_ties() {
+        // Two distinct colors with the same rounded 8-bit luminance level (128).
+        let cb = [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0];
+        let cs = [129.0 / 255.0, 127.0 / 255.0, 128.0 / 255.0]; // lum = 127.71 -> rounds to 128
+        assert_eq!(blend_rgb(BlendMode::DarkerColor, cb, cs), cb);
+        assert_eq!(blend_rgb(BlendMode::LighterColor, cb, cs), cb);
+
+        let darker = [100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0];
+        let lighter = [160.0 / 255.0, 160.0 / 255.0, 160.0 / 255.0];
+        assert_eq!(blend_rgb(BlendMode::DarkerColor, cb, darker), darker);
+        assert_eq!(blend_rgb(BlendMode::LighterColor, cb, lighter), lighter);
     }
 
     #[test]

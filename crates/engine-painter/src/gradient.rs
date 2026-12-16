@@ -538,6 +538,20 @@ pub fn apply_gradient_surface(
     }
 
     let op = params.opacity.clamp(0.0, 1.0);
+    // Dither only strictly inside the color ramp between first and last stop positions so flat
+    // clamped stop regions and exact black/white endpoints stay noise-free (PhotoCraft #20571).
+    let (ramp_start, ramp_end) = if params.stops.is_empty() {
+        (0.0f32, 1.0f32)
+    } else {
+        let mut lo = 1.0f32;
+        let mut hi = 0.0f32;
+        for stop in &params.stops {
+            let pos = stop.pos.clamp(0.0, 1.0);
+            lo = lo.min(pos);
+            hi = hi.max(pos);
+        }
+        (lo, hi)
+    };
 
     for py in domain.y0..domain.y1 {
         let fy = f64::from(py) + 0.5;
@@ -565,7 +579,11 @@ pub fn apply_gradient_surface(
             if params.lock_alpha && dst[3] == 0 {
                 continue;
             }
-            let dither = if params.dither { triangular_dither_offset(px, py) / 255.0 } else { 0.0 };
+            let dither = if params.dither && t > ramp_start && t < ramp_end {
+                triangular_dither_offset(px, py) / 255.0
+            } else {
+                0.0
+            };
             let src_f = [
                 (sample[0] + dither).clamp(0.0, 1.0),
                 (sample[1] + dither).clamp(0.0, 1.0),
@@ -695,5 +713,45 @@ mod tests {
         // Opaque left stays white; transparent right becomes red.
         assert_eq!(surf.read_pixel(1, 4), [255, 255, 255, 255]);
         assert_eq!(surf.read_pixel(6, 4), [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn gradient_dither_keeps_clamped_stop_regions_exact() {
+        let size = PixelSize { width: 64, height: 16 };
+        let mut surf = TiledSurface::empty();
+        let params = GradientParams {
+            x0: 16.0,
+            y0: 8.0,
+            x1: 48.0,
+            y1: 8.0,
+            kind: GradientKind::Linear,
+            stops: vec![
+                GradientStop { pos: 0.0, color: StopColor::Fixed(Rgba8::rgba(128, 128, 128, 255)), midpoint: 0.5 },
+                GradientStop { pos: 1.0, color: StopColor::Fixed(Rgba8::rgba(192, 192, 192, 255)), midpoint: 0.5 },
+            ],
+            alpha_stops: vec![
+                AlphaStop { pos: 0.0, alpha: 1.0, midpoint: 0.5 },
+                AlphaStop { pos: 1.0, alpha: 1.0, midpoint: 0.5 },
+            ],
+            fg: Rgba8::rgba(0, 0, 0, 255),
+            bg: Rgba8::rgba(255, 255, 255, 255),
+            reverse: false,
+            opacity: 1.0,
+            dither: true,
+            transparency: true,
+            method: GradientMethod::Classic,
+            blend_mode: BrushBlendMode::Normal,
+            lock_alpha: false,
+            channel_mask: ChannelWriteMask::ALL,
+        };
+        apply_gradient_surface(&mut surf, size, None, &params);
+        for y in 0..16 {
+            for x in 0..15 {
+                assert_eq!(surf.read_pixel(x, y), [128, 128, 128, 255], "flat start at ({x},{y})");
+            }
+            for x in 49..64 {
+                assert_eq!(surf.read_pixel(x, y), [192, 192, 192, 255], "flat end at ({x},{y})");
+            }
+        }
     }
 }

@@ -403,11 +403,26 @@ impl PainterApp {
         }
     }
 
+    fn try_press_ruler(&mut self, btn: mouse::Button, ev: StagePointerEvent) -> bool {
+        if !self.snapshot.show_rulers || (ev.stage_pos.y >= RULER_THICKNESS_PX && ev.stage_pos.x >= RULER_THICKNESS_PX)
+        {
+            return false;
+        }
+        if btn == mouse::Button::Left {
+            if ev.stage_pos.y < RULER_THICKNESS_PX && ev.stage_pos.x >= RULER_THICKNESS_PX {
+                self.dragging_guide = Some(true);
+            } else if ev.stage_pos.x < RULER_THICKNESS_PX && ev.stage_pos.y >= RULER_THICKNESS_PX {
+                self.dragging_guide = Some(false);
+            }
+        }
+        true
+    }
+
     pub(crate) fn on_stage_press(&mut self, btn: mouse::Button, ev: StagePointerEvent) -> Task<PainterMsg> {
         self.last_pointer = Some(ev.stage_pos);
         self.last_doc_pointer = Some(ev.doc_pos);
         let scheme = self.snapshot.canvas_control_scheme;
-        if self.try_begin_nav_gesture(btn, ev) {
+        if self.try_begin_nav_gesture(btn, ev) || self.try_press_ruler(btn, ev) {
             return Task::none();
         }
         if btn == mouse::Button::Left && self.snapshot.active_tool == PainterTool::Hand {
@@ -453,16 +468,6 @@ impl PainterApp {
         }
         if btn != mouse::Button::Left {
             return Task::none();
-        }
-        if self.snapshot.show_rulers {
-            if ev.stage_pos.y < RULER_THICKNESS_PX && ev.stage_pos.x >= RULER_THICKNESS_PX {
-                self.dragging_guide = Some(true);
-                return Task::none();
-            }
-            if ev.stage_pos.x < RULER_THICKNESS_PX && ev.stage_pos.y >= RULER_THICKNESS_PX {
-                self.dragging_guide = Some(false);
-                return Task::none();
-            }
         }
         if self.try_press_transform_overlay(&ev) {
             return Task::none();
@@ -1595,9 +1600,10 @@ impl PainterApp {
             let draft = std::mem::take(&mut self.quick_select_draft);
             self.finish_quick_select(draft);
         }
-        if let Some(horizontal) = self.dragging_guide.take()
+        if let Some(base_horizontal) = self.dragging_guide.take()
             && let Some([dx, dy]) = self.last_doc_pointer
         {
+            let horizontal = base_horizontal ^ self.modifiers.alt();
             let pos_px = if horizontal { dy } else { dx };
             self.exec(
                 "canvas.ruler.add_guide",

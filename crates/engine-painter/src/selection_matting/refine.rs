@@ -84,14 +84,38 @@ impl Default for RefineParams {
     }
 }
 
+/// Maximum Select & Mask / Refine Edge feather radius (px).
+const MAX_FEATHER: f32 = 250.0;
+
+/// Feather (px) -> Gaussian sigma (px), fitted so a straight 8-bit edge matches measured
+/// coverage at small feathers (PhotoCraft #16715 / #21065). Linearly interpolated between points.
+const FEATHER_SIGMAS: [(f32, f32); 5] = [(0.0, 0.0), (0.5, 0.7), (1.0, 1.07), (2.0, 1.79), (4.0, 4.07)];
+
+fn finite_clamp(v: f32, lo: f32, hi: f32) -> f32 {
+    if v.is_nan() { lo } else { v.clamp(lo, hi) }
+}
+
+fn feather_sigma(feather: f32) -> f32 {
+    let f = finite_clamp(feather, 0.0, MAX_FEATHER);
+    let (last_f, last_sigma) = FEATHER_SIGMAS[FEATHER_SIGMAS.len() - 1];
+    if f >= last_f {
+        return last_sigma + (f - last_f) * 0.5;
+    }
+    let idx = FEATHER_SIGMAS.partition_point(|&(x, _)| x <= f);
+    let ((f0, s0), (f1, s1)) = (FEATHER_SIGMAS[idx - 1], FEATHER_SIGMAS[idx]);
+    s0 + (s1 - s0) * (f - f0) / (f1 - f0)
+}
+
 impl RefineParams {
     fn sigma(&self) -> [f32; 2] {
-        [self.smooth.clamp(0.0, 100.0) * 0.04, self.feather.clamp(0.0, 250.0) * 0.5]
+        [finite_clamp(self.smooth, 0.0, 100.0) * 0.04, feather_sigma(self.feather)]
     }
 
     fn margin(&self) -> i32 {
         let [smooth, feather] = self.sigma();
-        self.radius.clamp(0.0, 64.0).ceil() as i32 + ((smooth + feather) * 3.0).ceil() as i32 + 2
+        let rad = finite_clamp(self.radius, 0.0, 64.0).ceil() as i32;
+        let blur = ((smooth + feather) * 3.0).ceil().clamp(0.0, 4096.0) as i32;
+        rad.saturating_add(blur).saturating_add(2)
     }
 
     pub fn scaled(&self, scale: f32) -> Self {
@@ -269,8 +293,8 @@ fn finish(mut mask: Vec<f32>, w: usize, h: usize, params: &RefineParams) -> Vec<
     if feather > 0.0 {
         mask = gaussian_blur(&mask, w, h, feather);
     }
-    let gain = 1.0 / (1.0 - 0.0099 * params.contrast.clamp(0.0, 100.0));
-    let odds = 49.0f32.powf(params.shift_edge.clamp(-100.0, 100.0) / 100.0);
+    let gain = 1.0 / (1.0 - 0.0099 * finite_clamp(params.contrast, 0.0, 100.0));
+    let odds = 49.0f32.powf(finite_clamp(params.shift_edge, -100.0, 100.0) / 100.0);
     for v in &mut mask {
         let alpha = ((*v - 0.5) * gain + 0.5).clamp(0.0, 1.0);
         *v = alpha * odds / (1.0 + alpha * (odds - 1.0));
@@ -281,4 +305,41 @@ fn finish(mut mask: Vec<f32>, w: usize, h: usize, params: &RefineParams) -> Vec<
 pub(super) fn values<T>(region: PixelRect, read: impl Fn(i32, i32) -> T) -> Vec<T> {
     let read = &read;
     (region.y0..region.y1).flat_map(|y| (region.x0..region.x1).map(move |x| read(x, y))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RefineParams, feather_sigma};
+
+    #[test]
+    fn feather_sigma_matches_measured_small_feathers_and_continues_linearly() {
+        assert_eq!(feather_sigma(0.0), 0.0);
+        assert!((feather_sigma(0.5) - 0.7).abs() < 1e-6);
+        assert!((feather_sigma(1.0) - 1.07).abs() < 1e-6);
+        assert!((feather_sigma(2.0) - 1.79).abs() < 1e-6);
+        assert!((feather_sigma(4.0) - 4.07).abs() < 1e-6);
+        // Midpoint between 1.0 and 2.0
+        assert!((feather_sigma(1.5) - 1.43).abs() < 1e-6);
+        // Past 4.0 px continues with half-feather slope
+        assert!((feather_sigma(10.0) - (4.07 + 3.0)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn extreme_and_nan_refine_params_clamp_without_overflow() {
+        let nan_params = RefineParams {
+            radius: f32::NAN,
+            smooth: f32::NAN,
+            feather: f32::NAN,
+            contrast: f32::NAN,
+            shift_edge: f32::NAN,
+            ..Default::default()
+        };
+        assert_eq!(nan_params.sigma(), [0.0, 0.0]);
+        assert_eq!(nan_params.margin(), 2);
+
+        let huge_params = RefineParams { radius: f32::MAX, smooth: f32::MAX, feather: f32::MAX, ..Default::default() };
+        let [smooth, feather] = huge_params.sigma();
+        assert!(smooth.is_finite() && feather.is_finite());
+        assert!(huge_params.margin() > 0 && huge_params.margin() < 2000);
+    }
 }

@@ -385,6 +385,34 @@ impl PainterApp {
         ])
     }
 
+    fn compute_cursor_override(&self) -> Option<mouse::Interaction> {
+        if self.panning {
+            Some(mouse::Interaction::Grabbing)
+        } else if let Some(horizontal) = self.dragging_guide {
+            let horiz = horizontal ^ self.modifiers.alt();
+            Some(if horiz { mouse::Interaction::ResizingVertically } else { mouse::Interaction::ResizingHorizontally })
+        } else if self.moving_layer || self.moving_selection_float {
+            Some(if self.modifiers.alt() { mouse::Interaction::Copy } else { mouse::Interaction::Move })
+        } else if self.drag_box.is_some_and(|b| b.tool == PainterTool::Move) {
+            Some(mouse::Interaction::Crosshair)
+        } else if self.resizing_brush.is_some() {
+            Some(mouse::Interaction::ResizingHorizontally)
+        } else if self.zooming_drag.is_some() {
+            Some(mouse::Interaction::ResizingVertically)
+        } else if self.rotating_view {
+            Some(mouse::Interaction::Pointer)
+        } else if self.eyedropping
+            || (self.snapshot.active_tool == PainterTool::DirectSelect
+                && self.snapshot.path_edit_mode != photon_cz_engine::painter::PathEditSubMode::Select)
+        {
+            Some(mouse::Interaction::Crosshair)
+        } else if self.space_held {
+            Some(mouse::Interaction::Grab)
+        } else {
+            None
+        }
+    }
+
     fn view(&self) -> Element<'_, PainterMsg> {
         let tokens = ThemeTokens::from_appearance(self.snapshot.theme, self.snapshot.appearance);
         let (doc_w, doc_h) = self
@@ -541,28 +569,7 @@ impl PainterApp {
             }
         }
 
-        let cursor_override = if self.panning {
-            Some(mouse::Interaction::Grabbing)
-        } else if self.moving_layer || self.moving_selection_float {
-            Some(if self.modifiers.alt() { mouse::Interaction::Copy } else { mouse::Interaction::Move })
-        } else if self.drag_box.is_some_and(|b| b.tool == PainterTool::Move) {
-            Some(mouse::Interaction::Crosshair)
-        } else if self.resizing_brush.is_some() {
-            Some(mouse::Interaction::ResizingHorizontally)
-        } else if self.zooming_drag.is_some() {
-            Some(mouse::Interaction::ResizingVertically)
-        } else if self.rotating_view {
-            Some(mouse::Interaction::Pointer)
-        } else if self.eyedropping
-            || (self.snapshot.active_tool == PainterTool::DirectSelect
-                && self.snapshot.path_edit_mode != photon_cz_engine::painter::PathEditSubMode::Select)
-        {
-            Some(mouse::Interaction::Crosshair)
-        } else if self.space_held {
-            Some(mouse::Interaction::Grab)
-        } else {
-            None
-        };
+        let cursor_override = self.compute_cursor_override();
 
         let (tile_handles, move_quads, above_quads, transform_quad) =
             match (self.gpu_cache.as_ref(), self.snapshot.active_doc.as_ref()) {
@@ -5118,5 +5125,49 @@ mod tests {
             assert!(!app.snapshot.menu_bar.menus.is_empty());
         }
         Ok(())
+    }
+
+    #[test]
+    fn rulers_corner_right_click_isolated_and_alt_flips_guide_drag() {
+        use iced::mouse;
+        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [800.0, 600.0]);
+        app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 200, "height": 200 })));
+        app.exec("t.tool", CommandInvocation::new("painter.tool.set", json!({ "tool": "brush" })));
+        app.snapshot.show_rulers = true;
+
+        let make_ev = |x: f32, y: f32, dx: f64, dy: f64| StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Right),
+            stage_pos: iced::Point::new(x, y),
+            stage_size: iced::Size::new(600.0, 500.0),
+            doc_pos: [dx, dy],
+        };
+
+        // Right-click in ruler corner or on top/left strips must NOT open Brush Picker.
+        let _ = app.on_stage_press(mouse::Button::Right, make_ev(6.0, 6.0, 0.0, 0.0));
+        assert!(app.brush_picker_anchor.is_none(), "corner right-click must not open brush picker");
+        let _ = app.on_stage_press(mouse::Button::Right, make_ev(120.0, 6.0, 50.0, 0.0));
+        assert!(app.brush_picker_anchor.is_none(), "top ruler right-click must not open brush picker");
+        let _ = app.on_stage_press(mouse::Button::Right, make_ev(6.0, 120.0, 0.0, 50.0));
+        assert!(app.brush_picker_anchor.is_none(), "left ruler right-click must not open brush picker");
+
+        // Left-drag from top ruler with Alt held flips horizontal -> vertical guide.
+        let press_top = StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            stage_pos: iced::Point::new(120.0, 6.0),
+            stage_size: iced::Size::new(600.0, 500.0),
+            doc_pos: [75.0, 40.0],
+        };
+        let _ = app.on_stage_press(mouse::Button::Left, press_top);
+        assert_eq!(app.dragging_guide, Some(true));
+        app.modifiers = keyboard::Modifiers::ALT;
+        app.last_doc_pointer = Some([75.0, 40.0]);
+        let _ = app.on_stage_release(mouse::Button::Left);
+        assert!(app.dragging_guide.is_none());
+        assert_eq!(app.snapshot.guides.len(), 1);
+        assert!(!app.snapshot.guides[0].horizontal, "Alt flips horizontal guide drag to vertical");
+        assert!((app.snapshot.guides[0].pos_px - 75.0).abs() < 1e-6);
     }
 }

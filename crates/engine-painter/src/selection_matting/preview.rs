@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use photon_cz_engine_core::Session;
 use serde::Deserialize;
@@ -73,28 +73,39 @@ pub(super) struct Request {
 #[derive(Default)]
 pub(crate) struct PreviewWorker {
     worker: Option<LatestWinsWorker<Request, RefinePreview>>,
-    last_source_key: Option<SourceKey>,
+    /// SourceKey already materialized in the worker thread's Tier-1 `SourceCache`.
+    /// Updated only after `SourceCache` finishes building so rapid back-to-back submits
+    /// coalesced in `LatestWinsWorker` can never drop the initial `doc` snapshot.
+    cached_source_key: Arc<Mutex<Option<SourceKey>>>,
 }
 
 impl PreviewWorker {
     pub(super) fn needs_doc_clone(&self, key: SourceKey) -> bool {
-        self.worker.is_none() || self.last_source_key != Some(key)
+        self.worker.is_none() || self.cached_source_key.lock().ok().and_then(|g| *g) != Some(key)
     }
 
     pub(super) fn submit(&mut self, request: Request) -> u64 {
-        self.last_source_key = Some(request.source_key);
+        let cached_key = Arc::clone(&self.cached_source_key);
         self.worker
             .get_or_insert_with(|| {
                 let mut cache = ThreeTierCache::default();
                 LatestWinsWorker::spawn("painter-refine-preview", move |request, cancel| {
-                    compute(&request, &mut cache, cancel)
+                    let out = compute(&request, &mut cache, cancel);
+                    if let Some(built_key) = cache.source.as_ref().map(|s| s.key)
+                        && let Ok(mut guard) = cached_key.lock()
+                    {
+                        *guard = Some(built_key);
+                    }
+                    out
                 })
             })
             .submit(request)
     }
 
     pub(super) fn cancel(&mut self) {
-        self.last_source_key = None;
+        if let Ok(mut guard) = self.cached_source_key.lock() {
+            *guard = None;
+        }
         if let Some(worker) = &self.worker {
             worker.cancel();
         }
