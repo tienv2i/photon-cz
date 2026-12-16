@@ -1,7 +1,7 @@
 //! Vector Path & Compound Object operations (`L2`, zero GUI).
 //!
-//! Covers fill rule, open/close path, multi-layer Boolean ops (`combine`/`subtract`/`intersect`/`exclude`),
-//! `breakApart`, and `combineLayers`.
+//! Covers fill rule, open/close path, true geometric Boolean ops (`combine`/`subtract`/`intersect`/`exclude`),
+//! `breakApart`, and `combineLayers` (supporting both root and grouped vector layers).
 
 use photon_cz_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
@@ -10,9 +10,108 @@ use crate::doc::{LayerKind, LayerNode, PainterDocument, PainterDocumentSlot};
 use crate::geom::PixelRect;
 use crate::shapes::{VectorLayerData, VectorPath};
 use crate::vector::{FillRule, PathOp};
+use crate::vector_boolean::{BOOLEAN_FLATTEN_TOL, fold_boolean_groups, subpaths_to_polygons};
 
 fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
     EngineError::InvalidParams { command: command.to_string(), message: msg.into() }
+}
+
+fn collect_doc_vector_order_rec(layers: &[LayerNode], out: &mut Vec<u64>) {
+    for layer in layers {
+        match &layer.kind {
+            LayerKind::Vector(_) => out.push(layer.id),
+            LayerKind::Group { children, .. } => collect_doc_vector_order_rec(children, out),
+            _ => {}
+        }
+    }
+}
+
+fn find_sibling_below_vector_rec(layers: &[LayerNode], target_id: u64) -> Option<u64> {
+    if let Some(pos) = layers.iter().position(|l| l.id == target_id) {
+        if pos > 0 && matches!(layers[pos - 1].kind, LayerKind::Vector(_)) {
+            return Some(layers[pos - 1].id);
+        }
+        return None;
+    }
+    for layer in layers {
+        if let LayerKind::Group { children, .. } = &layer.kind
+            && let Some(found) = find_sibling_below_vector_rec(children, target_id)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+pub(crate) fn remove_layers_by_ids_rec(layers: &mut Vec<LayerNode>, remove_ids: &[u64]) {
+    layers.retain(|l| !remove_ids.contains(&l.id));
+    for layer in layers.iter_mut() {
+        if let LayerKind::Group { children, .. } = &mut layer.kind {
+            remove_layers_by_ids_rec(children, remove_ids);
+        }
+    }
+}
+
+fn splice_layer_in_tree_rec(layers: &mut Vec<LayerNode>, target_id: u64, replacement: Vec<LayerNode>) -> bool {
+    if let Some(pos) = layers.iter().position(|l| l.id == target_id) {
+        layers.splice(pos..=pos, replacement);
+        return true;
+    }
+    for layer in layers.iter_mut() {
+        if let LayerKind::Group { children, .. } = &mut layer.kind
+            && splice_layer_in_tree_rec(children, target_id, replacement.clone())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Collects target vector layer IDs in bottom-to-top document order (works at root and inside groups).
+pub(crate) fn collect_target_vector_ids(doc: &PainterDocument) -> Vec<u64> {
+    let mut ids: Vec<u64> = doc
+        .move_layer_selection
+        .iter()
+        .copied()
+        .filter(|&id| doc.layer(id).is_some_and(|l| matches!(l.kind, LayerKind::Vector(_))))
+        .collect();
+    if let Some(active) = doc.active_layer_id
+        && doc.layer(active).is_some_and(|l| matches!(l.kind, LayerKind::Vector(_)))
+        && !ids.contains(&active)
+    {
+        ids.push(active);
+    }
+    if ids.len() == 1
+        && let Some(active) = ids.first().copied()
+        && let Some(below) = find_sibling_below_vector_rec(&doc.layers, active)
+    {
+        ids.insert(0, below);
+    }
+    let mut order = Vec::new();
+    collect_doc_vector_order_rec(&doc.layers, &mut order);
+    ids.sort_by_key(|id| order.iter().position(|x| x == id).unwrap_or(usize::MAX));
+    ids
+}
+
+/// Returns true if `painter.path.boolean` or `painter.path.blend` has >=2 target vector layers or subpaths.
+pub fn can_boolean_vectors(doc: &PainterDocument) -> bool {
+    let ids = collect_target_vector_ids(doc);
+    if ids.len() >= 2 {
+        return true;
+    }
+    ids.first()
+        .and_then(|&id| doc.layer(id))
+        .is_some_and(|l| matches!(&l.kind, LayerKind::Vector(v) if v.path.subpaths.len() >= 2))
+}
+
+/// Returns true if `painter.path.combineLayers` has >=2 target vector layers.
+pub fn can_combine_vector_layers(doc: &PainterDocument) -> bool {
+    collect_target_vector_ids(doc).len() >= 2
+}
+
+/// Returns true if `painter.path.breakApart` can split the active vector layer (>=2 subpaths).
+pub fn can_break_apart_vector(doc: &PainterDocument) -> bool {
+    doc.active_layer().is_some_and(|l| matches!(&l.kind, LayerKind::Vector(v) if v.path.subpaths.len() >= 2))
 }
 
 pub fn handle_path_set_fill_rule(session: &mut Session, args: &Value) -> Result<Value> {
@@ -65,38 +164,13 @@ pub fn handle_path_toggle_closed(session: &mut Session, _args: &Value) -> Result
     Ok(json!({ "layer_id": lid, "closed": next_closed }))
 }
 
-fn collect_target_vector_ids(doc: &PainterDocument) -> Vec<u64> {
-    let mut ids: Vec<u64> = doc
-        .move_layer_selection
-        .iter()
-        .copied()
-        .filter(|&id| doc.layer(id).is_some_and(|l| matches!(l.kind, LayerKind::Vector(_))))
-        .collect();
-    if let Some(active) = doc.active_layer_id
-        && doc.layer(active).is_some_and(|l| matches!(l.kind, LayerKind::Vector(_)))
-        && !ids.contains(&active)
-    {
-        ids.push(active);
-    }
-    if ids.len() == 1
-        && let Some(active) = ids.first().copied()
-        && let Some(pos) = doc.layers.iter().position(|l| l.id == active)
-        && pos > 0
-        && matches!(doc.layers[pos - 1].kind, LayerKind::Vector(_))
-    {
-        ids.insert(0, doc.layers[pos - 1].id);
-    }
-    // Preserve bottom-to-top document order.
-    ids.sort_by_key(|id| doc.layers.iter().position(|l| l.id == *id).unwrap_or(usize::MAX));
-    ids
-}
-
-fn merge_vector_layers_with_op(doc: &mut PainterDocument, op_override: Option<PathOp>) -> Result<(u64, usize)> {
+fn apply_geometric_boolean(doc: &mut PainterDocument, op: PathOp) -> Result<(u64, usize)> {
     let ids = collect_target_vector_ids(doc);
     if ids.is_empty() {
         return Err(EngineError::Failed("no vector layer selected".to_string()));
     }
     let bounds = PixelRect::from_size(doc.size);
+
     if ids.len() == 1 {
         let lid = ids[0];
         let layer = doc.layer_mut(lid).ok_or_else(|| EngineError::Failed("vector layer not found".to_string()))?;
@@ -106,46 +180,90 @@ fn merge_vector_layers_with_op(doc: &mut PainterDocument, op_override: Option<Pa
         if data.path.subpaths.len() < 2 {
             return Err(EngineError::Failed("need at least 2 vector layers or subpaths".to_string()));
         }
-        if let Some(op) = op_override {
-            for sub in data.path.subpaths.iter_mut().skip(1) {
-                sub.op = op;
-            }
-        }
+        let rule = data.path.fill_rule;
+        let groups: Vec<_> = data
+            .path
+            .subpaths
+            .iter()
+            .map(|sub| (subpaths_to_polygons(std::slice::from_ref(sub), BOOLEAN_FLATTEN_TOL), rule))
+            .collect();
+        let result_subs = fold_boolean_groups(&groups, op);
+        let count = result_subs.len();
+        data.path = VectorPath { subpaths: result_subs, fill_rule: FillRule::NonZero, inverted: false };
         data.live_shape = None;
         data.rebuild_cache(bounds);
-        let count = data.path.subpaths.len();
         doc.touch();
         return Ok((lid, count));
     }
 
     let base_id = ids[0];
+    let mut groups = Vec::with_capacity(ids.len());
+    let mut fill_color = None;
+    let mut stroke = None;
+    let mut brush_stroke = None;
+    for (idx, &id) in ids.iter().enumerate() {
+        if let Some(LayerKind::Vector(v)) = doc.layer(id).map(|l| &l.kind) {
+            if idx == 0 {
+                fill_color = v.fill_color;
+                stroke = v.stroke;
+                brush_stroke = v.brush_stroke;
+            }
+            groups.push((subpaths_to_polygons(&v.path.subpaths, BOOLEAN_FLATTEN_TOL), v.path.fill_rule));
+        }
+    }
+    let result_subs = fold_boolean_groups(&groups, op);
+    let sub_count = result_subs.len();
+    let remove_ids: Vec<u64> = ids[1..].to_vec();
+    remove_layers_by_ids_rec(&mut doc.layers, &remove_ids);
+    if let Some(base_layer) = doc.layer_mut(base_id) {
+        let path = VectorPath { subpaths: result_subs, fill_rule: FillRule::NonZero, inverted: false };
+        let mut data = VectorLayerData::new(path, fill_color, stroke, bounds);
+        data.brush_stroke = brush_stroke;
+        if brush_stroke.is_some() {
+            data.rebuild_cache(bounds);
+        }
+        base_layer.kind = LayerKind::Vector(data);
+    }
+    doc.active_layer_id = Some(base_id);
+    doc.move_layer_selection.clear();
+    doc.touch();
+    Ok((base_id, sub_count))
+}
+
+fn combine_vector_layers_compound(doc: &mut PainterDocument) -> Result<(u64, usize)> {
+    let ids = collect_target_vector_ids(doc);
+    if ids.len() < 2 {
+        return Err(EngineError::Failed("need at least 2 vector layers to combine".to_string()));
+    }
+    let bounds = PixelRect::from_size(doc.size);
+    let base_id = ids[0];
     let mut combined_subs = Vec::new();
     let mut fill_color = None;
     let mut stroke = None;
+    let mut brush_stroke = None;
     let mut fill_rule = FillRule::NonZero;
     for (idx, &id) in ids.iter().enumerate() {
         if let Some(LayerKind::Vector(v)) = doc.layer(id).map(|l| &l.kind) {
             if idx == 0 {
                 fill_color = v.fill_color;
                 stroke = v.stroke;
+                brush_stroke = v.brush_stroke;
                 fill_rule = v.path.fill_rule;
             }
-            for mut sub in v.path.subpaths.clone() {
-                if idx > 0
-                    && let Some(op) = op_override
-                {
-                    sub.op = op;
-                }
-                combined_subs.push(sub);
-            }
+            combined_subs.extend(v.path.subpaths.iter().cloned());
         }
     }
     let sub_count = combined_subs.len();
     let remove_ids: Vec<u64> = ids[1..].to_vec();
-    doc.layers.retain(|l| !remove_ids.contains(&l.id));
+    remove_layers_by_ids_rec(&mut doc.layers, &remove_ids);
     if let Some(base_layer) = doc.layer_mut(base_id) {
         let path = VectorPath { subpaths: combined_subs, fill_rule, inverted: false };
-        base_layer.kind = LayerKind::Vector(VectorLayerData::new(path, fill_color, stroke, bounds));
+        let mut data = VectorLayerData::new(path, fill_color, stroke, bounds);
+        data.brush_stroke = brush_stroke;
+        if brush_stroke.is_some() {
+            data.rebuild_cache(bounds);
+        }
+        base_layer.kind = LayerKind::Vector(data);
     }
     doc.active_layer_id = Some(base_id);
     doc.move_layer_selection.clear();
@@ -161,14 +279,14 @@ pub fn handle_path_boolean(session: &mut Session, args: &Value) -> Result<Value>
         PathOp::from_key(raw).ok_or_else(|| invalid("painter.path.boolean", format!("unknown boolean op `{raw}`")))?;
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let (layer_id, subpath_count) = merge_vector_layers_with_op(doc, Some(op))?;
+    let (layer_id, subpath_count) = apply_geometric_boolean(doc, op)?;
     Ok(json!({ "layer_id": layer_id, "op": raw, "subpaths": subpath_count }))
 }
 
 pub fn handle_path_combine_layers(session: &mut Session, _args: &Value) -> Result<Value> {
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let (layer_id, subpath_count) = merge_vector_layers_with_op(doc, None)?;
+    let (layer_id, subpath_count) = combine_vector_layers_compound(doc)?;
     Ok(json!({ "layer_id": layer_id, "subpaths": subpath_count }))
 }
 
@@ -176,34 +294,35 @@ pub fn handle_path_break_apart(session: &mut Session, _args: &Value) -> Result<V
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
-    let pos = doc
-        .layers
-        .iter()
-        .position(|l| l.id == lid)
-        .ok_or_else(|| EngineError::Failed("active layer not at root".to_string()))?;
     let bounds = PixelRect::from_size(doc.size);
-    let (base_name, fill_color, stroke, fill_rule, subpaths) = {
-        let layer = &doc.layers[pos];
+    let (base_name, fill_color, stroke, brush_stroke, fill_rule, subpaths) = {
+        let layer = doc.layer(lid).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
         let LayerKind::Vector(v) = &layer.kind else {
             return Err(EngineError::Failed(format!("layer `{}` is not a vector layer", layer.name)));
         };
         if v.path.subpaths.len() < 2 {
             return Err(EngineError::Failed("vector layer must have at least 2 subpaths to break apart".to_string()));
         }
-        (layer.name.clone(), v.fill_color, v.stroke, v.path.fill_rule, v.path.subpaths.clone())
+        (layer.name.clone(), v.fill_color, v.stroke, v.brush_stroke, v.path.fill_rule, v.path.subpaths.clone())
     };
     let created_count = subpaths.len();
     let mut new_layers = Vec::with_capacity(created_count);
     for (idx, mut sub) in subpaths.into_iter().enumerate() {
         sub.op = PathOp::Combine;
         let path = VectorPath { subpaths: vec![sub], fill_rule, inverted: false };
-        let data = VectorLayerData::new(path, fill_color, stroke, bounds);
+        let mut data = VectorLayerData::new(path, fill_color, stroke, bounds);
+        data.brush_stroke = brush_stroke;
+        if brush_stroke.is_some() {
+            data.rebuild_cache(bounds);
+        }
         let id = if idx == 0 { lid } else { doc.alloc_layer_id() };
         let name = if idx == 0 { base_name.clone() } else { format!("{base_name} ({})", idx + 1) };
         new_layers.push(LayerNode::new(id, name, LayerKind::Vector(data)));
     }
     let last_id = new_layers.last().map_or(lid, |l| l.id);
-    doc.layers.splice(pos..=pos, new_layers);
+    if !splice_layer_in_tree_rec(&mut doc.layers, lid, new_layers) {
+        return Err(EngineError::Failed("active layer not found in layer tree".to_string()));
+    }
     doc.active_layer_id = Some(last_id);
     doc.touch();
     Ok(json!({ "count": created_count, "active_layer_id": last_id }))

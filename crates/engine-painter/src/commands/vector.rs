@@ -148,6 +148,36 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             true,
         ),
         cmd_schema(
+            "painter.dialog.path.offset",
+            "Offset / Inset Path Dialog",
+            "Open numeric Offset / Inset Path dialog",
+            json!({ "type": "object", "properties": {} }),
+            has_active_vector_layer,
+            crate::vector_geom_ops::handle_dialog_path_offset,
+            false,
+        ),
+        cmd_schema(
+            "painter.path.blend",
+            "Blend Paths",
+            "Interpolate N intermediate vector layers between 2 selected vector layers or subpaths",
+            json!({
+                "type": "object",
+                "properties": { "steps": { "type": "integer", "minimum": 1, "maximum": 64, "default": 5 } }
+            }),
+            has_active_vector_layer,
+            crate::vector_blend::handle_path_blend,
+            true,
+        ),
+        cmd_schema(
+            "painter.dialog.path.blend",
+            "Blend Paths Dialog",
+            "Open numeric Blend Paths dialog",
+            json!({ "type": "object", "properties": {} }),
+            has_active_vector_layer,
+            crate::vector_blend::handle_dialog_path_blend,
+            false,
+        ),
+        cmd_schema(
             "painter.path.fromSelection",
             "Selection to Path",
             "Trace the active selection mask contour into a new editable vector layer",

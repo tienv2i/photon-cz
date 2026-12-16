@@ -112,11 +112,16 @@ pub mod transform_handlers;
 #[cfg(test)]
 mod transform_tests;
 pub mod vector;
+pub mod vector_blend;
+pub mod vector_boolean;
+#[cfg(test)]
+mod vector_boolean_tests;
 pub mod vector_brush;
 pub mod vector_geom_ops;
 pub mod vector_handlers;
 pub mod vector_hybrid_ops;
 pub mod vector_ops;
+pub use vector_ops::{can_boolean_vectors, can_break_apart_vector, can_combine_vector_layers};
 
 use photon_cz_engine_core::registry::Install;
 use photon_cz_engine_core::{Result, Session};

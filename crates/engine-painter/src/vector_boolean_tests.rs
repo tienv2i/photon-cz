@@ -1,0 +1,232 @@
+//! Headless `L2` regression tests for Wave 3: true geometric Boolean operations,
+//! curve-safe `Inset`/`Outset` + Offset dialog, and `Blend Paths`.
+
+use photon_cz_engine_core::registry::Install;
+use photon_cz_engine_core::{CommandInvocation, Result, Session};
+use serde_json::json;
+
+use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
+use crate::vector_boolean::{BOOLEAN_FLATTEN_TOL, signed_area, subpaths_to_polygons};
+use crate::vector_ops::{can_boolean_vectors, can_break_apart_vector, can_combine_vector_layers};
+
+fn boot_painter() -> Session {
+    let mut install = Install::new();
+    photon_cz_engine_ui::register(&mut install);
+    crate::register(&mut install);
+    Session::from_install(install)
+}
+
+fn active_vector_alpha(session: &Session, x: i32, y: i32) -> Result<u8> {
+    let slot = session.slot::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+    let layer =
+        doc.active_layer().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no active layer".into()))?;
+    let LayerKind::Vector(v) = &layer.kind else {
+        return Err(photon_cz_engine_core::EngineError::Failed("not vector".into()));
+    };
+    Ok(v.cache.read_pixel(x, y)[3])
+}
+
+#[test]
+fn geometric_boolean_union_removes_internal_stroke_seam() -> Result<()> {
+    let mut session = boot_painter();
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 80, "height": 64 })))?;
+    // Two overlapping stroke-only rectangles: [10,40]x[10,50] and [30,60]x[10,50].
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({
+            "kind": "rectangle", "x0": 10.0, "y0": 10.0, "x1": 40.0, "y1": 50.0,
+            "fill_enabled": false, "stroke_enabled": true, "stroke_width": 4.0,
+            "stroke_color": [220, 40, 40, 255], "new_layer": true
+        }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({
+            "kind": "rectangle", "x0": 30.0, "y0": 10.0, "x1": 60.0, "y1": 50.0,
+            "fill_enabled": false, "stroke_enabled": true, "stroke_width": 4.0,
+            "stroke_color": [40, 40, 220, 255], "new_layer": true
+        }),
+    ))?;
+
+    let res = session.execute(CommandInvocation::new("painter.path.boolean", json!({ "op": "combine" })))?;
+    assert_eq!(res.data.get("subpaths"), Some(&json!(1)));
+    // Outer border at x=10, y=30 and x=60, y=30 must be stroked; internal seams at x=30 and x=40 must be empty!
+    assert!(active_vector_alpha(&session, 10, 30)? > 180, "left outer stroke must exist");
+    assert!(active_vector_alpha(&session, 60, 30)? > 180, "right outer stroke must exist");
+    assert_eq!(active_vector_alpha(&session, 30, 30)?, 0, "internal left seam must be removed by geometric union");
+    assert_eq!(active_vector_alpha(&session, 40, 30)?, 0, "internal right seam must be removed by geometric union");
+    Ok(())
+}
+
+#[test]
+fn geometric_boolean_subtract_intersect_exclude_verify_pixels() -> Result<()> {
+    for (op, expect_left, expect_mid, expect_right) in
+        [("subtract", true, false, false), ("intersect", false, true, false), ("exclude", true, false, true)]
+    {
+        let mut session = boot_painter();
+        session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 80, "height": 64 })))?;
+        session.execute(CommandInvocation::new(
+            "painter.shape.create",
+            json!({
+                "kind": "rectangle", "x0": 10.0, "y0": 10.0, "x1": 40.0, "y1": 50.0,
+                "fill_color": [220, 40, 40, 255], "new_layer": true
+            }),
+        ))?;
+        session.execute(CommandInvocation::new(
+            "painter.shape.create",
+            json!({
+                "kind": "rectangle", "x0": 30.0, "y0": 10.0, "x1": 60.0, "y1": 50.0,
+                "fill_color": [40, 40, 220, 255], "new_layer": true
+            }),
+        ))?;
+        session.execute(CommandInvocation::new("painter.path.boolean", json!({ "op": op })))?;
+
+        assert_eq!(active_vector_alpha(&session, 20, 30)? > 128, expect_left, "op={op} left pixel");
+        assert_eq!(active_vector_alpha(&session, 35, 30)? > 128, expect_mid, "op={op} mid pixel");
+        assert_eq!(active_vector_alpha(&session, 50, 30)? > 128, expect_right, "op={op} right pixel");
+    }
+    Ok(())
+}
+
+#[test]
+fn geometric_boolean_works_inside_layer_group_without_leaking_layers() -> Result<()> {
+    let mut session = boot_painter();
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })))?;
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({ "kind": "rectangle", "x0": 8.0, "y0": 8.0, "x1": 40.0, "y1": 40.0, "fill_color": [200, 0, 0, 255], "new_layer": true }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({ "kind": "rectangle", "x0": 24.0, "y0": 8.0, "x1": 56.0, "y1": 40.0, "fill_color": [0, 0, 200, 255], "new_layer": true }),
+    ))?;
+    // Move both vector layers into a Group.
+    {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let v2 = doc.layers.pop().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no v2".into()))?;
+        let v1 = doc.layers.pop().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no v1".into()))?;
+        let active_id = v2.id;
+        let gid = doc.alloc_layer_id();
+        doc.layers.push(LayerNode::new(
+            gid,
+            "VecGroup",
+            LayerKind::Group { children: vec![v1, v2], pass_through: true },
+        ));
+        doc.active_layer_id = Some(active_id);
+        assert!(can_boolean_vectors(doc));
+        assert!(can_combine_vector_layers(doc));
+        assert!(!can_break_apart_vector(doc));
+    }
+
+    session.execute(CommandInvocation::new("painter.path.boolean", json!({ "op": "combine" })))?;
+    let group_children_len = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        match &doc.layers[1].kind {
+            LayerKind::Group { children, .. } => children.len(),
+            _ => 0,
+        }
+    };
+    assert_eq!(group_children_len, 1, "merged vector layer inside group must remove the second sibling");
+    Ok(())
+}
+
+#[test]
+fn curve_safe_inset_and_outset_preserve_ellipse_roundness() -> Result<()> {
+    let mut session = boot_painter();
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 120, "height": 120 })))?;
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({
+            "kind": "ellipse", "x0": 20.0, "y0": 20.0, "x1": 100.0, "y1": 100.0,
+            "fill_color": [40, 160, 220, 255], "new_layer": true
+        }),
+    ))?;
+
+    let measure_area = |s: &Session| -> Result<(usize, f64)> {
+        let slot = s.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let Some(LayerKind::Vector(v)) = doc.active_layer().map(|l| &l.kind) else {
+            return Err(photon_cz_engine_core::EngineError::Failed("not vector".into()));
+        };
+        let polys = subpaths_to_polygons(&v.path.subpaths, BOOLEAN_FLATTEN_TOL);
+        let area: f64 = polys.iter().map(|p| signed_area(p).abs()).sum();
+        let knots = v.path.subpaths.first().map_or(0, |sp| sp.knots.len());
+        Ok((knots, area))
+    };
+
+    let (_, orig_area) = measure_area(&session)?;
+    // Outset (+6 px): ellipse should remain smooth (>12 knots) and area must grow significantly.
+    session.execute(CommandInvocation::new("painter.path.offset", json!({ "distance": 6.0 })))?;
+    let (out_knots, out_area) = measure_area(&session)?;
+    assert!(out_knots > 12, "ellipse outset must preserve curve smoothness, got {out_knots} knots");
+    assert!(out_area > orig_area * 1.25, "outset area {out_area} must exceed original {orig_area}");
+
+    // Undo back to original, then Inset (-8 px): area must shrink and stay positive.
+    session.undo()?;
+    session.execute(CommandInvocation::new("painter.path.offset", json!({ "distance": -8.0 })))?;
+    let (in_knots, in_area) = measure_area(&session)?;
+    assert!(in_knots > 12, "ellipse inset must preserve curve smoothness, got {in_knots} knots");
+    assert!(in_area > 100.0 && in_area < orig_area * 0.75, "inset area {in_area} must shrink cleanly from {orig_area}");
+
+    // Extreme negative inset collapses and returns Err without mutating.
+    let collapsed = session.execute(CommandInvocation::new("painter.path.offset", json!({ "distance": -100.0 })));
+    assert!(collapsed.is_err(), "extreme inward inset must return an error instead of an inverted loop");
+
+    // Offset dialog opens cleanly.
+    let dlg = session.execute(CommandInvocation::new("painter.dialog.path.offset", json!({})))?;
+    assert_eq!(dlg.data.get("opened"), Some(&json!("painter.path.offset")));
+    Ok(())
+}
+
+#[test]
+fn path_blend_interpolates_geometry_and_color_with_undo() -> Result<()> {
+    let mut session = boot_painter();
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 64 })))?;
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({
+            "kind": "rectangle", "x0": 8.0, "y0": 16.0, "x1": 32.0, "y1": 48.0,
+            "fill_color": [240, 20, 20, 255], "new_layer": true
+        }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({
+            "kind": "ellipse", "x0": 96.0, "y0": 16.0, "x1": 120.0, "y1": 48.0,
+            "fill_color": [20, 20, 240, 255], "new_layer": true
+        }),
+    ))?;
+
+    // Blend dialog opens cleanly.
+    let dlg = session.execute(CommandInvocation::new("painter.dialog.path.blend", json!({})))?;
+    assert_eq!(dlg.data.get("opened"), Some(&json!("painter.path.blend")));
+
+    // Execute Blend with 3 intermediate steps -> Group with 5 vector children (Start + 3 Steps + End).
+    let res = session.execute(CommandInvocation::new("painter.path.blend", json!({ "steps": 3 })))?;
+    assert_eq!(res.data.get("steps"), Some(&json!(3)));
+    assert_eq!(res.data.get("layers"), Some(&json!(5)));
+
+    {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let Some(LayerKind::Group { children, .. }) = doc.active_layer().map(|l| &l.kind) else {
+            return Err(photon_cz_engine_core::EngineError::Failed("blend must produce a Group".into()));
+        };
+        assert_eq!(children.len(), 5);
+        // Middle step (index 2, t = 0.5) should have midpoint RGB ~(130, 20, 130).
+        let LayerKind::Vector(mid) = &children[2].kind else {
+            return Err(photon_cz_engine_core::EngineError::Failed("child must be vector".into()));
+        };
+        let fill = mid.fill_color.ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing fill".into()))?;
+        assert!((i16::from(fill.r) - 130).abs() <= 2 && (i16::from(fill.b) - 130).abs() <= 2);
+    }
+
+    // Single-step Undo restores the 2 original vector layers cleanly.
+    session.undo()?;
+    let layer_count = session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.layers.len());
+    assert_eq!(layer_count, Some(3), "undo must restore background + 2 original vector layers");
+    Ok(())
+}

@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_cz_engine_ui::{DialogFieldKind, DialogFieldSpec};
 use serde_json::{Value, json};
 
 use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
@@ -11,6 +12,7 @@ use crate::layer_ops::insert_layer_above_active;
 use crate::shapes::{DEFAULT_FLATTEN_TOL, VectorKnot, VectorLayerData, VectorPath, VectorSubpath};
 use crate::tools::PainterState;
 use crate::vector::{FillRule, PathOp, stroke_polylines};
+use crate::vector_boolean::{clean_closed_poly, clean_offset_polygon, signed_area};
 
 fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
     EngineError::InvalidParams { command: command.to_string(), message: msg.into() }
@@ -130,16 +132,6 @@ pub fn handle_path_simplify(session: &mut Session, args: &Value) -> Result<Value
     Ok(json!({ "layer_id": lid, "before_knots": before_knots, "after_knots": after_knots }))
 }
 
-fn signed_area(pts: &[(f64, f64)]) -> f64 {
-    let mut area = 0.0;
-    for i in 0..pts.len() {
-        let (x0, y0) = pts[i];
-        let (x1, y1) = pts[(i + 1) % pts.len()];
-        area += x0 * y1 - x1 * y0;
-    }
-    area * 0.5
-}
-
 fn offset_polygon(pts: &[(f64, f64)], dist: f64, closed: bool) -> Vec<(f64, f64)> {
     let n = pts.len();
     if n < 2 {
@@ -175,7 +167,8 @@ fn offset_polygon(pts: &[(f64, f64)], dist: f64, closed: bool) -> Vec<(f64, f64)
     out
 }
 
-/// Offsets all subpaths of the active vector layer outward (`distance > 0`) or inward (`distance < 0`).
+/// Offsets all subpaths of the active vector layer outward (`distance > 0`) or inward (`distance < 0`),
+/// flattening Bézier curves first and cleaning self-intersections on closed insets.
 pub fn handle_path_offset(session: &mut Session, args: &Value) -> Result<Value> {
     let dist = args.get("distance").and_then(Value::as_f64).unwrap_or(4.0);
     if !dist.is_finite() || dist.abs() > 500.0 {
@@ -189,15 +182,69 @@ pub fn handle_path_offset(session: &mut Session, args: &Value) -> Result<Value> 
     let LayerKind::Vector(ref mut data) = layer.kind else {
         return Err(EngineError::Failed(format!("layer `{}` is not a vector layer", layer.name)));
     };
-    for sub in &mut data.path.subpaths {
-        let pts: Vec<(f64, f64)> = sub.knots.iter().map(|k| (k.anchor[0], k.anchor[1])).collect();
-        let shifted = offset_polygon(&pts, dist, sub.closed);
-        sub.knots = shifted.into_iter().map(|(x, y)| VectorKnot::corner(x, y)).collect();
+    if dist.abs() < 1e-6 {
+        return Ok(json!({ "layer_id": lid, "distance": 0.0, "subpaths": data.path.subpaths.len() }));
     }
+    let mut next_subpaths = Vec::with_capacity(data.path.subpaths.len());
+    for sub in &data.path.subpaths {
+        let (raw_pts, closed) = sub.to_polyline(DEFAULT_FLATTEN_TOL * 4.0);
+        if closed {
+            let orig = clean_closed_poly(&raw_pts);
+            if orig.is_empty() {
+                continue;
+            }
+            let shifted = offset_polygon(&orig, dist, true);
+            let cleaned_rings = clean_offset_polygon(&shifted, &orig, dist < 0.0);
+            for mut ring in cleaned_rings {
+                if ring.len() > 64 {
+                    ring.push(ring[0]);
+                    let mut simp = rdp_simplify(&ring, 0.2);
+                    if simp.len() > 3 {
+                        simp.pop();
+                    }
+                    if simp.len() >= 3 {
+                        ring = simp;
+                    }
+                }
+                next_subpaths.push(poly_to_subpath(&ring, true, sub.op));
+            }
+        } else if raw_pts.len() >= 2 {
+            let shifted = offset_polygon(&raw_pts, dist, false);
+            next_subpaths.push(poly_to_subpath(&shifted, false, sub.op));
+        }
+    }
+    if next_subpaths.is_empty() {
+        return Err(EngineError::Failed("path collapsed completely under inward inset".to_string()));
+    }
+    let count = next_subpaths.len();
+    data.path.subpaths = next_subpaths;
     data.live_shape = None;
     data.rebuild_cache(bounds);
     doc.touch();
-    Ok(json!({ "layer_id": lid, "distance": dist }))
+    Ok(json!({ "layer_id": lid, "distance": dist, "subpaths": count }))
+}
+
+/// Opens the numeric `Offset / Inset Path…` dialog (`distance` in `-500..=500` px).
+pub fn handle_dialog_path_offset(session: &mut Session, _args: &Value) -> Result<Value> {
+    let field_specs = vec![DialogFieldSpec {
+        key: "distance".to_string(),
+        label: "Distance (px)".to_string(),
+        label_key: Some("painter.dialog.path.offset_distance".to_string()),
+        kind: DialogFieldKind::Number { min: -500.0, max: 500.0, step: 1.0 },
+        disabled: false,
+    }];
+    session.execute(CommandInvocation::new(
+        "ui.dialog.open",
+        json!({
+            "kind": "painter.path.offset",
+            "title": "Offset / Inset Path",
+            "title_key": "painter.menu.path.offset_dialog",
+            "confirm_command": "painter.path.offset",
+            "fields": { "distance": 4.0 },
+            "field_specs": field_specs,
+        }),
+    ))?;
+    Ok(json!({ "opened": "painter.path.offset" }))
 }
 
 /// Traces boundary contours of the active `doc.selection` into a new editable Vector layer (`Selection to Path`).

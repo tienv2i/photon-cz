@@ -472,9 +472,9 @@ fn vector_boolean_combine_break_apart_fill_rule_and_toggle_closed_work_headlessl
     ))?;
     assert_eq!(session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.layers.len()), Some(3));
 
-    // Boolean Subtract merges the 2 vector layers into 1 compound vector layer with 2 subpaths.
+    // Geometric Boolean Subtract merges the 2 overlapping rectangles into 1 clean rectangle [8,24]x[8,40].
     let res = session.execute(CommandInvocation::new("painter.path.boolean", json!({ "op": "subtract" })))?;
-    assert_eq!(res.data.get("subpaths"), Some(&json!(2)));
+    assert_eq!(res.data.get("subpaths"), Some(&json!(1)));
     assert_eq!(session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.layers.len()), Some(2));
 
     // Fill Rule & Toggle Closed work and undo cleanly.
@@ -483,15 +483,18 @@ fn vector_boolean_combine_break_apart_fill_rule_and_toggle_closed_work_headlessl
     assert_eq!(toggled.data.get("closed"), Some(&json!(false)));
     session.undo()?;
 
-    // Break Apart splits the 2 subpaths back into 2 separate vector layers.
-    let split = session.execute(CommandInvocation::new("painter.path.breakApart", json!({})))?;
-    assert_eq!(split.data.get("count"), Some(&json!(2)));
-    assert_eq!(session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.layers.len()), Some(3));
-
-    // Combine Layers merges them back into 1 compound vector layer.
+    // Add a second vector layer, Combine Layers into 1 compound layer (2 subpaths), then Break Apart back to 2 layers.
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({ "kind": "rectangle", "x0": 32.0, "y0": 8.0, "x1": 56.0, "y1": 40.0, "fill_color": [40, 40, 220, 255], "new_layer": true }),
+    ))?;
     let merged = session.execute(CommandInvocation::new("painter.path.combineLayers", json!({})))?;
     assert_eq!(merged.data.get("subpaths"), Some(&json!(2)));
     assert_eq!(session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.layers.len()), Some(2));
+
+    let split = session.execute(CommandInvocation::new("painter.path.breakApart", json!({})))?;
+    assert_eq!(split.data.get("count"), Some(&json!(2)));
+    assert_eq!(session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.layers.len()), Some(3));
     Ok(())
 }
 

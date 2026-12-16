@@ -25,6 +25,9 @@ pub struct MenuEnableFlags {
     pub has_clipboard: bool,
     pub has_recent: bool,
     pub has_vector_layer: bool,
+    pub can_boolean_vector: bool,
+    pub can_combine_vector: bool,
+    pub can_break_apart_vector: bool,
     pub has_path_node: bool,
     pub has_pen_path: bool,
     pub pen_rubber_band: bool,
@@ -1346,6 +1349,9 @@ fn build_path_menu(tr: &dyn Fn(&str) -> String, has_doc: bool, flags: &MenuEnabl
         MenuBarModel::action(id, tr(key), shortcut, cmd, params, enabled)
     };
     let has_vec = has_doc && flags.has_vector_layer;
+    let can_bool = has_doc && flags.can_boolean_vector;
+    let can_combine = has_doc && flags.can_combine_vector;
+    let can_break = has_doc && flags.can_break_apart_vector;
     TopMenuSpec {
         id: "path".to_string(),
         label: tr("painter.menu.path"),
@@ -1353,7 +1359,7 @@ fn build_path_menu(tr: &dyn Fn(&str) -> String, has_doc: bool, flags: &MenuEnabl
             MenuNode::Submenu {
                 id: "path.boolean".to_string(),
                 label: tr("painter.menu.path.boolean"),
-                enabled: has_vec,
+                enabled: can_bool,
                 children: vec![
                     act(
                         "path.bool.union",
@@ -1361,7 +1367,7 @@ fn build_path_menu(tr: &dyn Fn(&str) -> String, has_doc: bool, flags: &MenuEnabl
                         "",
                         "painter.path.boolean",
                         json!({ "op": "combine" }),
-                        has_vec,
+                        can_bool,
                     ),
                     act(
                         "path.bool.subtract",
@@ -1369,7 +1375,7 @@ fn build_path_menu(tr: &dyn Fn(&str) -> String, has_doc: bool, flags: &MenuEnabl
                         "",
                         "painter.path.boolean",
                         json!({ "op": "subtract" }),
-                        has_vec,
+                        can_bool,
                     ),
                     act(
                         "path.bool.intersect",
@@ -1377,7 +1383,7 @@ fn build_path_menu(tr: &dyn Fn(&str) -> String, has_doc: bool, flags: &MenuEnabl
                         "",
                         "painter.path.boolean",
                         json!({ "op": "intersect" }),
-                        has_vec,
+                        can_bool,
                     ),
                     act(
                         "path.bool.exclude",
@@ -1385,7 +1391,7 @@ fn build_path_menu(tr: &dyn Fn(&str) -> String, has_doc: bool, flags: &MenuEnabl
                         "",
                         "painter.path.boolean",
                         json!({ "op": "exclude" }),
-                        has_vec,
+                        can_bool,
                     ),
                 ],
             },
@@ -1395,9 +1401,17 @@ fn build_path_menu(tr: &dyn Fn(&str) -> String, has_doc: bool, flags: &MenuEnabl
                 "",
                 "painter.path.combineLayers",
                 json!({}),
-                has_vec,
+                can_combine,
             ),
-            act("path.break_apart", "painter.menu.path.break_apart", "", "painter.path.breakApart", json!({}), has_vec),
+            act(
+                "path.break_apart",
+                "painter.menu.path.break_apart",
+                "",
+                "painter.path.breakApart",
+                json!({}),
+                can_break,
+            ),
+            act("path.blend", "painter.menu.path.blend", "", "painter.dialog.path.blend", json!({}), can_bool),
             MenuNode::Separator,
             act(
                 "path.convert_to_path",
@@ -1423,14 +1437,38 @@ fn build_path_menu(tr: &dyn Fn(&str) -> String, has_doc: bool, flags: &MenuEnabl
                 json!({ "tolerance": 2.0 }),
                 has_vec,
             ),
-            act(
-                "path.offset",
-                "painter.menu.path.offset",
-                "",
-                "painter.path.offset",
-                json!({ "distance": 4.0 }),
-                has_vec,
-            ),
+            MenuNode::Submenu {
+                id: "path.offset_submenu".to_string(),
+                label: tr("painter.menu.path.offset_submenu"),
+                enabled: has_vec,
+                children: vec![
+                    act(
+                        "path.outset",
+                        "painter.menu.path.outset",
+                        "",
+                        "painter.path.offset",
+                        json!({ "distance": 4.0 }),
+                        has_vec,
+                    ),
+                    act(
+                        "path.inset",
+                        "painter.menu.path.inset",
+                        "",
+                        "painter.path.offset",
+                        json!({ "distance": -4.0 }),
+                        has_vec,
+                    ),
+                    MenuNode::Separator,
+                    act(
+                        "path.offset_dialog",
+                        "painter.menu.path.offset_dialog",
+                        "",
+                        "painter.dialog.path.offset",
+                        json!({}),
+                        has_vec,
+                    ),
+                ],
+            },
             act("path.reverse", "painter.menu.path.reverse", "", "painter.path.reverse", json!({}), has_vec),
             act(
                 "path.toggle_closed",
