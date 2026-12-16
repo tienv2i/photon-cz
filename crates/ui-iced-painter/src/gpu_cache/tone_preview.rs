@@ -14,9 +14,28 @@ use photon_cz_engine::painter::{
 use photon_cz_ui_iced_kit::{ActiveGpuPreview, SplitBackdrop, StageLayerQuad};
 use photon_cz_ui_kit::LevelsHandle;
 
-use super::build_below_above_preview;
+use super::{MAX_SYNC_HANDLE_BYTES, build_below_above_preview};
 
-const TONE_PROXY_MAX_EDGE: u32 = 1024;
+/// Computes the smallest integer downsample factor `>= 1` so the resulting RGBA8 proxy buffer fits
+/// strictly within `MAX_SYNC_HANDLE_BYTES` (`1.5 MB < 2 MB` `iced_wgpu::MAX_SYNC_SIZE`), ensuring
+/// synchronous GPU texture uploads with zero async transparent-background flicker on every drag tick.
+pub(crate) fn sync_proxy_scale(size: PixelSize) -> u32 {
+    let w = u64::from(size.width.max(1));
+    let h = u64::from(size.height.max(1));
+    let bytes = w.saturating_mul(h).saturating_mul(4);
+    if bytes <= MAX_SYNC_HANDLE_BYTES as u64 {
+        return 1;
+    }
+    let mut scale = ((bytes as f64) / (MAX_SYNC_HANDLE_BYTES as f64)).sqrt().ceil().max(1.0) as u32;
+    while u64::from(size.width.max(1).div_ceil(scale))
+        .saturating_mul(u64::from(size.height.max(1).div_ceil(scale)))
+        .saturating_mul(4)
+        > MAX_SYNC_HANDLE_BYTES as u64
+    {
+        scale = scale.saturating_add(1);
+    }
+    scale
+}
 
 /// Cached split backdrop + downsampled layer proxy for zero-mutation interactive tone previews.
 pub(crate) struct ToneProxyBackdrop {
@@ -47,8 +66,7 @@ impl ToneProxyBackdrop {
         let backdrop = SplitBackdrop { doc_id: doc.id, layer_id, below_overview, below_tiles, above_quads };
 
         let full_rect = PixelRect::from_size(doc.size);
-        let max_dim = doc.size.width.max(doc.size.height);
-        let scale = (max_dim / TONE_PROXY_MAX_EDGE).max(1);
+        let scale = sync_proxy_scale(doc.size);
         let (proxy_base_rgba, proxy_size) = if scale > 1 {
             let (small, sz) = downsample_region_box(base_surface, full_rect, scale);
             (small.copy_rect_rgba8(PixelRect::from_size(sz), None), sz)
@@ -176,4 +194,34 @@ pub(crate) fn brightness_contrast_luts(brightness: f32, contrast: f32) -> [[u8; 
         *slot = (factor * (idx as f32 + b - 128.0) + 128.0).round().clamp(0.0, 255.0) as u8;
     }
     [lut, lut, lut]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_proxy_scale_always_fits_iced_sync_upload_budget() {
+        let cases = [
+            PixelSize { width: 512, height: 512 },
+            PixelSize { width: 800, height: 600 },
+            PixelSize { width: 1024, height: 1024 },
+            PixelSize { width: 1920, height: 1080 },
+            PixelSize { width: 4096, height: 4096 },
+            PixelSize { width: 8192, height: 4320 },
+            PixelSize { width: 10000, height: 100 },
+        ];
+        for size in cases {
+            let s = sync_proxy_scale(size);
+            let pw = size.width.div_ceil(s);
+            let ph = size.height.div_ceil(s);
+            let bytes = (pw as usize) * (ph as usize) * 4;
+            assert!(
+                bytes <= MAX_SYNC_HANDLE_BYTES,
+                "size {size:?} with scale {s} -> {pw}x{ph} ({bytes} bytes) exceeded sync budget {MAX_SYNC_HANDLE_BYTES}"
+            );
+        }
+        assert_eq!(sync_proxy_scale(PixelSize { width: 512, height: 512 }), 1);
+        assert!(sync_proxy_scale(PixelSize { width: 1920, height: 1080 }) >= 3);
+    }
 }
