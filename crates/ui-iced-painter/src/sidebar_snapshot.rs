@@ -648,7 +648,7 @@ fn build_properties_controls(doc: Option<&PainterDocument>, tr: &dyn Fn(&str) ->
                     "lightness",
                 ));
             }
-            AdjustmentData::Curves { points } => {
+            AdjustmentData::Curves { points, .. } => {
                 let s = points.first().map_or(0.0, |p| p[1]);
                 let m = points.get(1).map_or(0.5, |p| p[1]);
                 let h = points.last().map_or(1.0, |p| p[1]);

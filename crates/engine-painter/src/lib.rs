@@ -58,6 +58,7 @@ pub mod preview_worker;
 pub mod psd;
 pub mod quick_mask;
 pub mod remove_background;
+pub mod tone;
 pub use remove_background::poll_remove_bg_preview;
 pub mod retouch;
 pub mod retouch_handlers;
@@ -187,6 +188,12 @@ pub use stroke_style::{ArrowheadKind, StrokeAlign, StrokeCap, StrokeDash, Stroke
 pub use surface::{TILE_BYTES, TILE_SIZE, TiledSurface};
 pub use symmetry::{SymmetryDab, SymmetryMode, symmetry_axis_segments_uv, transform_dab};
 pub use text::{TextAlign, TextLayerData};
+pub use tone::{
+    AutoLevelsKind, BuiltinCurvePreset, CurvesChannel, CurvesParams, LevelsChannel, LevelsParams, ToneEyedropper,
+    apply_curves_eyedropper, apply_levels_eyedropper, apply_rgb_luts_surface, auto_levels_analyze,
+    build_natural_curve_lut, build_pencil_curve_lut, builtin_curve_presets, levels_channel_lut, levels_gamma,
+    smooth_pencil_curve,
+};
 pub use tools::{
     BrushPreset, ClipboardBuffer, LassoMode, MarqueeMode, MoveAutoTarget, PainterState, PainterTool, PathEditSubMode,
     PathHandleKind, RightSidebarMode, ScreenMode, SelectedPathNode, SwatchColor, TOOL_SECTIONS, WorkspacePreset,

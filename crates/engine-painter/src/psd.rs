@@ -853,6 +853,9 @@ fn decode_psd_adjustment_block(key: &[u8], data: &[u8]) -> Option<AdjustmentData
                 white_in: in_white.clamp(2.0, 255.0),
                 black_out: out_black.clamp(0.0, 255.0),
                 white_out: out_white.clamp(0.0, 255.0),
+                red: None,
+                green: None,
+                blue: None,
             })
         }
         b"hue2" if data.len() >= 10 => {
@@ -884,7 +887,7 @@ fn decode_psd_adjustment_block(key: &[u8], data: &[u8]) -> Option<AdjustmentData
             if points.len() < 2 {
                 points = vec![[0.0, 0.0], [1.0, 1.0]];
             }
-            Some(AdjustmentData::Curves { points })
+            Some(AdjustmentData::Curves { points, pencil: false, red: None, green: None, blue: None })
         }
         b"nvrt" => Some(AdjustmentData::Invert),
         _ => None,
@@ -902,7 +905,7 @@ fn encode_psd_adjustment_block(adj: &AdjustmentData) -> (&'static [u8; 4], Vec<u
             d.push(0);
             (b"brit", d)
         }
-        AdjustmentData::Levels { black_in, gamma, white_in, black_out, white_out } => {
+        AdjustmentData::Levels { black_in, gamma, white_in, black_out, white_out, .. } => {
             let mut d = Vec::with_capacity(2 + 29 * 10);
             push_u16(&mut d, 2); // version
             push_u16(&mut d, black_in.round().clamp(0.0, 253.0) as u16);
@@ -932,7 +935,7 @@ fn encode_psd_adjustment_block(adj: &AdjustmentData) -> (&'static [u8; 4], Vec<u
             push_i16(&mut d, lightness.round().clamp(-100.0, 100.0) as i16);
             (b"hue2", d)
         }
-        AdjustmentData::Curves { points } => {
+        AdjustmentData::Curves { points, .. } => {
             let mut d = Vec::with_capacity(9 + points.len() * 4);
             d.push(0); // points mode
             push_u16(&mut d, 4); // version

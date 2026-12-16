@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::tone::{CurvesChannel, CurvesParams, LevelsChannel, LevelsParams};
+
 /// Non-destructive adjustment parameters attached to `LayerKind::Adjustment`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -22,6 +24,12 @@ pub enum AdjustmentData {
         black_out: f32,
         #[serde(default = "default_white_out")]
         white_out: f32,
+        #[serde(default)]
+        red: Option<LevelsChannel>,
+        #[serde(default)]
+        green: Option<LevelsChannel>,
+        #[serde(default)]
+        blue: Option<LevelsChannel>,
     },
     HueSaturation {
         hue: f32,
@@ -31,6 +39,14 @@ pub enum AdjustmentData {
     Curves {
         /// Control points `[input, output]` in `0.0..=1.0` sorted by input.
         points: Vec<[f32; 2]>,
+        #[serde(default)]
+        pencil: bool,
+        #[serde(default)]
+        red: Option<CurvesChannel>,
+        #[serde(default)]
+        green: Option<CurvesChannel>,
+        #[serde(default)]
+        blue: Option<CurvesChannel>,
     },
     Invert,
 }
@@ -46,11 +62,24 @@ impl AdjustmentData {
             "brightness_contrast" | "brightness" | "bc" => {
                 Some(Self::BrightnessContrast { brightness: 0.0, contrast: 0.0 })
             }
-            "levels" => {
-                Some(Self::Levels { black_in: 0.0, gamma: 1.0, white_in: 255.0, black_out: 0.0, white_out: 255.0 })
-            }
+            "levels" => Some(Self::Levels {
+                black_in: 0.0,
+                gamma: 1.0,
+                white_in: 255.0,
+                black_out: 0.0,
+                white_out: 255.0,
+                red: None,
+                green: None,
+                blue: None,
+            }),
             "hue_saturation" | "hsl" | "hue" => Some(Self::HueSaturation { hue: 0.0, saturation: 0.0, lightness: 0.0 }),
-            "curves" | "curve" => Some(Self::Curves { points: vec![[0.0, 0.0], [0.5, 0.5], [1.0, 1.0]] }),
+            "curves" | "curve" => Some(Self::Curves {
+                points: vec![[0.0, 0.0], [1.0, 1.0]],
+                pencil: false,
+                red: None,
+                green: None,
+                blue: None,
+            }),
             "invert" => Some(Self::Invert),
             _ => None,
         }
@@ -87,22 +116,8 @@ impl AdjustmentData {
                     *contrast = (v as f32).clamp(-100.0, 100.0);
                 }
             }
-            Self::Levels { black_in, gamma, white_in, black_out, white_out } => {
-                if let Some(v) = args.get("black_in").and_then(Value::as_f64) {
-                    *black_in = (v as f32).clamp(0.0, 253.0);
-                }
-                if let Some(v) = args.get("gamma").and_then(Value::as_f64) {
-                    *gamma = (v as f32).clamp(0.1, 5.0);
-                }
-                if let Some(v) = args.get("white_in").and_then(Value::as_f64) {
-                    *white_in = (v as f32).clamp((*black_in + 2.0).min(255.0), 255.0);
-                }
-                if let Some(v) = args.get("black_out").and_then(Value::as_f64) {
-                    *black_out = (v as f32).clamp(0.0, 255.0);
-                }
-                if let Some(v) = args.get("white_out").and_then(Value::as_f64) {
-                    *white_out = (v as f32).clamp(0.0, 255.0);
-                }
+            Self::Levels { black_in, gamma, white_in, black_out, white_out, red, green, blue } => {
+                patch_levels_from_json(args, black_in, gamma, white_in, black_out, white_out, red, green, blue);
             }
             Self::HueSaturation { hue, saturation, lightness } => {
                 if let Some(v) = args.get("hue").and_then(Value::as_f64) {
@@ -115,45 +130,8 @@ impl AdjustmentData {
                     *lightness = (v as f32).clamp(-100.0, 100.0);
                 }
             }
-            Self::Curves { points } => {
-                if let Some(arr) = args.get("points").and_then(Value::as_array) {
-                    let mut parsed: Vec<[f32; 2]> = arr
-                        .iter()
-                        .filter_map(|item| {
-                            let pair = item.as_array()?;
-                            let x = pair.first()?.as_f64()? as f32;
-                            let y = pair.get(1)?.as_f64()? as f32;
-                            if x.is_finite() && y.is_finite() {
-                                Some([x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)])
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-                    if parsed.len() >= 2 {
-                        parsed.sort_by(|a, b| a[0].total_cmp(&b[0]));
-                        *points = parsed;
-                    }
-                }
-                // Convenience sliders for 3-point curve editing from Properties panel
-                if let Some(v) = args.get("shadows").and_then(Value::as_f64) {
-                    ensure_three_point_curve(points);
-                    if let Some(p) = points.first_mut() {
-                        p[1] = (v as f32).clamp(0.0, 1.0);
-                    }
-                }
-                if let Some(v) = args.get("midtones").and_then(Value::as_f64) {
-                    ensure_three_point_curve(points);
-                    if let Some(p) = points.get_mut(1) {
-                        p[1] = (v as f32).clamp(0.0, 1.0);
-                    }
-                }
-                if let Some(v) = args.get("highlights").and_then(Value::as_f64) {
-                    ensure_three_point_curve(points);
-                    if let Some(p) = points.last_mut() {
-                        p[1] = (v as f32).clamp(0.0, 1.0);
-                    }
-                }
+            Self::Curves { points, pencil, red, green, blue } => {
+                patch_curves_from_json(args, points, pencil, red, green, blue);
             }
             Self::Invert => {}
         }
@@ -172,26 +150,35 @@ impl AdjustmentData {
                 }
                 CompiledAdjustment::Lut(Box::new(lut))
             }
-            Self::Levels { black_in, gamma, white_in, black_out, white_out } => {
-                let lo = black_in.clamp(0.0, 253.0);
-                let hi = white_in.clamp(lo + 2.0, 255.0);
-                let span = hi - lo;
-                let inv_gamma = 1.0 / gamma.clamp(0.1, 5.0);
-                let out_lo = black_out.clamp(0.0, 255.0);
-                let out_hi = white_out.clamp(0.0, 255.0);
-                let mut lut = [0u8; 256];
-                for (i, slot) in lut.iter_mut().enumerate() {
-                    let t = ((i as f32 - lo) / span).clamp(0.0, 1.0).powf(inv_gamma);
-                    *slot = clamp_u8(out_lo + t * (out_hi - out_lo));
-                }
-                CompiledAdjustment::Lut(Box::new(lut))
+            Self::Levels { black_in, gamma, white_in, black_out, white_out, red, green, blue } => {
+                let params = LevelsParams {
+                    master: LevelsChannel {
+                        in_black: *black_in,
+                        gamma: *gamma,
+                        in_white: *white_in,
+                        out_black: *black_out,
+                        out_white: *white_out,
+                    },
+                    red: red.unwrap_or_default(),
+                    green: green.unwrap_or_default(),
+                    blue: blue.unwrap_or_default(),
+                };
+                CompiledAdjustment::LutRgb(Box::new(params.compile_rgb_luts()))
             }
             Self::HueSaturation { hue, saturation, lightness } => CompiledAdjustment::Hsl {
                 h_shift: hue.clamp(-180.0, 180.0),
                 s_delta: saturation.clamp(-100.0, 100.0) / 100.0,
                 l_delta: lightness.clamp(-100.0, 100.0) / 100.0,
             },
-            Self::Curves { points } => CompiledAdjustment::Lut(Box::new(build_curve_lut(points))),
+            Self::Curves { points, pencil, red, green, blue } => {
+                let params = CurvesParams {
+                    master: CurvesChannel { points: points.clone(), pencil: *pencil },
+                    red: red.clone().unwrap_or_default(),
+                    green: green.clone().unwrap_or_default(),
+                    blue: blue.clone().unwrap_or_default(),
+                };
+                CompiledAdjustment::LutRgb(Box::new(params.compile_rgb_luts()))
+            }
             Self::Invert => {
                 let mut lut = [0u8; 256];
                 for (i, slot) in lut.iter_mut().enumerate() {
@@ -207,6 +194,7 @@ impl AdjustmentData {
 #[derive(Clone, Debug)]
 pub enum CompiledAdjustment {
     Lut(Box<[u8; 256]>),
+    LutRgb(Box<[[u8; 256]; 3]>),
     Hsl { h_shift: f32, s_delta: f32, l_delta: f32 },
 }
 
@@ -215,6 +203,7 @@ impl CompiledAdjustment {
     pub fn eval_pixel(&self, px: [u8; 4]) -> [u8; 4] {
         match self {
             Self::Lut(lut) => [lut[px[0] as usize], lut[px[1] as usize], lut[px[2] as usize], px[3]],
+            Self::LutRgb(luts) => [luts[0][px[0] as usize], luts[1][px[1] as usize], luts[2][px[2] as usize], px[3]],
             Self::Hsl { h_shift, s_delta, l_delta } => {
                 let (mut h, mut s, mut l) = rgb_to_hsl(px[0], px[1], px[2]);
                 h = (h + *h_shift).rem_euclid(360.0);
@@ -231,6 +220,100 @@ impl CompiledAdjustment {
                 let [r, g, b] = hsl_to_rgb(h, s, l);
                 [r, g, b, px[3]]
             }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn patch_levels_from_json(
+    args: &Value,
+    black_in: &mut f32,
+    gamma: &mut f32,
+    white_in: &mut f32,
+    black_out: &mut f32,
+    white_out: &mut f32,
+    red: &mut Option<LevelsChannel>,
+    green: &mut Option<LevelsChannel>,
+    blue: &mut Option<LevelsChannel>,
+) {
+    if let Some(m) = args.get("master") {
+        let c = LevelsChannel::from_json(m);
+        *black_in = c.in_black;
+        *gamma = c.gamma;
+        *white_in = c.in_white;
+        *black_out = c.out_black;
+        *white_out = c.out_white;
+    }
+    if let Some(v) = args.get("black_in").or_else(|| args.get("in_black")).and_then(Value::as_f64) {
+        *black_in = (v as f32).clamp(0.0, 253.0);
+    }
+    if let Some(v) = args.get("gamma").and_then(Value::as_f64) {
+        *gamma = (v as f32).clamp(0.1, 9.99);
+    }
+    if let Some(v) = args.get("white_in").or_else(|| args.get("in_white")).and_then(Value::as_f64) {
+        *white_in = (v as f32).clamp((*black_in + 2.0).min(255.0), 255.0);
+    }
+    if let Some(v) = args.get("black_out").or_else(|| args.get("out_black")).and_then(Value::as_f64) {
+        *black_out = (v as f32).clamp(0.0, 255.0);
+    }
+    if let Some(v) = args.get("white_out").or_else(|| args.get("out_white")).and_then(Value::as_f64) {
+        *white_out = (v as f32).clamp(0.0, 255.0);
+    }
+    if let Some(r) = args.get("red").or_else(|| args.get("r")) {
+        *red = Some(LevelsChannel::from_json(r));
+    }
+    if let Some(g) = args.get("green").or_else(|| args.get("g")) {
+        *green = Some(LevelsChannel::from_json(g));
+    }
+    if let Some(b) = args.get("blue").or_else(|| args.get("b")) {
+        *blue = Some(LevelsChannel::from_json(b));
+    }
+}
+
+fn patch_curves_from_json(
+    args: &Value,
+    points: &mut Vec<[f32; 2]>,
+    pencil: &mut bool,
+    red: &mut Option<CurvesChannel>,
+    green: &mut Option<CurvesChannel>,
+    blue: &mut Option<CurvesChannel>,
+) {
+    if let Some(m) = args.get("master") {
+        let ch = CurvesChannel::from_json(m);
+        *points = ch.points;
+        *pencil = ch.pencil;
+    }
+    if let Some(arr) = args.get("points").and_then(Value::as_array) {
+        *points = CurvesChannel::from_json(&Value::Array(arr.clone())).points;
+    }
+    if let Some(p) = args.get("pencil").and_then(Value::as_bool) {
+        *pencil = p;
+    }
+    if let Some(r) = args.get("red").or_else(|| args.get("r")) {
+        *red = Some(CurvesChannel::from_json(r));
+    }
+    if let Some(g) = args.get("green").or_else(|| args.get("g")) {
+        *green = Some(CurvesChannel::from_json(g));
+    }
+    if let Some(b) = args.get("blue").or_else(|| args.get("b")) {
+        *blue = Some(CurvesChannel::from_json(b));
+    }
+    if let Some(v) = args.get("shadows").and_then(Value::as_f64) {
+        ensure_three_point_curve(points);
+        if let Some(p) = points.first_mut() {
+            p[1] = (v as f32).clamp(0.0, 1.0);
+        }
+    }
+    if let Some(v) = args.get("midtones").and_then(Value::as_f64) {
+        ensure_three_point_curve(points);
+        if let Some(p) = points.get_mut(1) {
+            p[1] = (v as f32).clamp(0.0, 1.0);
+        }
+    }
+    if let Some(v) = args.get("highlights").and_then(Value::as_f64) {
+        ensure_three_point_curve(points);
+        if let Some(p) = points.last_mut() {
+            p[1] = (v as f32).clamp(0.0, 1.0);
         }
     }
 }

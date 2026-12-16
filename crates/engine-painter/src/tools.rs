@@ -600,6 +600,7 @@ pub struct ActivePenSession {
 pub enum ActiveFilterOp {
     BrightnessContrast,
     Levels,
+    Curves,
     HueSaturation,
     Vibrance,
     GaussianBlur,

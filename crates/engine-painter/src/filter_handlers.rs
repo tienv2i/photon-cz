@@ -7,7 +7,7 @@ use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
 use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, UiState};
 use serde_json::{Value, json};
 
-use crate::adjustments::{brightness_contrast, desaturate, hue_saturation, invert, levels, vibrance};
+use crate::adjustments::{brightness_contrast, desaturate, hue_saturation, invert, vibrance};
 use crate::channels::ChannelWriteMask;
 use crate::compose::flatten_document;
 use crate::doc::PainterDocumentSlot;
@@ -18,6 +18,7 @@ use crate::filters::{
 use crate::geom::{PixelRect, PixelSize};
 use crate::selection::SelectionMask;
 use crate::surface::TiledSurface;
+use crate::tone::{AutoLevelsKind, CurvesParams, LevelsParams, apply_rgb_luts_surface, auto_levels_analyze};
 use crate::tools::{ActiveFilterOp, ActiveFilterSession, CachedFilterProxy, PainterState};
 
 fn arg_f32(args: &Value, key: &str, default: f32, min: f32, max: f32) -> f32 {
@@ -40,10 +41,12 @@ fn eval_filter_surface(
             brightness_contrast(base, size, mask, b, c)
         }
         ActiveFilterOp::Levels => {
-            let blk = arg_f32(args, "black_in", 0.0, 0.0, 253.0);
-            let gam = arg_f32(args, "gamma", 1.0, 0.1, 5.0);
-            let wht = arg_f32(args, "white_in", 255.0, blk + 2.0, 255.0);
-            levels(base, size, mask, blk, gam, wht)
+            let luts = LevelsParams::from_json(args).compile_rgb_luts();
+            apply_rgb_luts_surface(base, size, mask, &luts)
+        }
+        ActiveFilterOp::Curves => {
+            let luts = CurvesParams::from_json(args).compile_rgb_luts();
+            apply_rgb_luts_surface(base, size, mask, &luts)
         }
         ActiveFilterOp::HueSaturation => {
             let h = arg_f32(args, "hue", 0.0, -180.0, 180.0);
@@ -93,6 +96,7 @@ fn scale_filter_args_for_proxy(op: ActiveFilterOp, args: &Value, scale: u32) -> 
         }
         ActiveFilterOp::BrightnessContrast
         | ActiveFilterOp::Levels
+        | ActiveFilterOp::Curves
         | ActiveFilterOp::HueSaturation
         | ActiveFilterOp::Vibrance => {}
     }
@@ -347,6 +351,7 @@ pub fn handle_filter_commit(session: &mut Session, args: &Value) -> Result<Value
     let op_key = match sess.op {
         ActiveFilterOp::BrightnessContrast => "brightness_contrast",
         ActiveFilterOp::Levels => "levels",
+        ActiveFilterOp::Curves => "curves",
         ActiveFilterOp::HueSaturation => "hue_saturation",
         ActiveFilterOp::Vibrance => "vibrance",
         ActiveFilterOp::GaussianBlur => "gaussian_blur",
@@ -363,6 +368,7 @@ pub fn handle_filter_apply_commit(session: &mut Session, args: &Value) -> Result
     let op = match args.get("op").and_then(Value::as_str).unwrap_or("") {
         "brightness_contrast" => ActiveFilterOp::BrightnessContrast,
         "levels" => ActiveFilterOp::Levels,
+        "curves" => ActiveFilterOp::Curves,
         "hue_saturation" => ActiveFilterOp::HueSaturation,
         "vibrance" => ActiveFilterOp::Vibrance,
         "gaussian_blur" => ActiveFilterOp::GaussianBlur,
@@ -394,12 +400,25 @@ pub fn handle_dialog_levels(session: &mut Session, _args: &Value) -> Result<Valu
         ActiveFilterOp::Levels,
         "painter.adjust.levels",
         "painter.menu.image.adj_levels",
-        json!({ "black_in": 0, "gamma": 1.0, "white_in": 255 }),
+        LevelsParams::default().to_json(),
         vec![
-            num_spec("black_in", "Black Point", "painter.adjust.black_in", 0.0, 250.0, 1.0),
-            num_spec("gamma", "Gamma", "painter.adjust.gamma", 0.1, 3.0, 0.05),
-            num_spec("white_in", "White Point", "painter.adjust.white_in", 5.0, 255.0, 1.0),
+            num_spec("black_in", "Black Point", "painter.adjust.black_in", 0.0, 253.0, 1.0),
+            num_spec("gamma", "Gamma", "painter.adjust.gamma", 0.1, 9.99, 0.05),
+            num_spec("white_in", "White Point", "painter.adjust.white_in", 2.0, 255.0, 1.0),
+            num_spec("black_out", "Output Black", "painter.adjust.black_out", 0.0, 255.0, 1.0),
+            num_spec("white_out", "Output White", "painter.adjust.white_out", 0.0, 255.0, 1.0),
         ],
+    )
+}
+
+pub fn handle_dialog_curves(session: &mut Session, _args: &Value) -> Result<Value> {
+    open_filter_modal(
+        session,
+        ActiveFilterOp::Curves,
+        "painter.adjust.curves",
+        "painter.menu.image.adj_curves",
+        CurvesParams::default().to_json(),
+        vec![],
     )
 }
 
@@ -471,6 +490,35 @@ pub fn handle_adjust_levels(session: &mut Session, args: &Value) -> Result<Value
         eval_filter_surface(ActiveFilterOp::Levels, surf, size, mask, args)
     })?;
     Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
+}
+
+pub fn handle_adjust_curves(session: &mut Session, args: &Value) -> Result<Value> {
+    let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
+        eval_filter_surface(ActiveFilterOp::Curves, surf, size, mask, args)
+    })?;
+    Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
+}
+
+fn run_auto_levels(session: &mut Session, kind: AutoLevelsKind) -> Result<Value> {
+    let mut computed = LevelsParams::default();
+    let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
+        computed = auto_levels_analyze(surf, size, mask, kind);
+        let luts = computed.compile_rgb_luts();
+        apply_rgb_luts_surface(surf, size, mask, &luts)
+    })?;
+    Ok(json!({ "doc_id": doc_id, "layer_id": lid, "levels": computed.to_json() }))
+}
+
+pub fn handle_adjust_auto_tone(session: &mut Session, _args: &Value) -> Result<Value> {
+    run_auto_levels(session, AutoLevelsKind::Tone)
+}
+
+pub fn handle_adjust_auto_contrast(session: &mut Session, _args: &Value) -> Result<Value> {
+    run_auto_levels(session, AutoLevelsKind::Contrast)
+}
+
+pub fn handle_adjust_auto_color(session: &mut Session, _args: &Value) -> Result<Value> {
+    run_auto_levels(session, AutoLevelsKind::Color)
 }
 
 pub fn handle_adjust_hue_saturation(session: &mut Session, args: &Value) -> Result<Value> {
@@ -707,6 +755,50 @@ mod tests {
         assert_eq!(active_surface_clone(&mut session)?, orig, "Undo must restore original surface");
         assert!(session.redo().is_ok());
         assert_eq!(active_surface_clone(&mut session)?, after_commit, "Redo must restore committed surface");
+        Ok(())
+    }
+
+    #[test]
+    fn wave1_curves_dialog_per_channel_levels_and_auto_commands_work_headlessly() -> Result<()> {
+        let mut session = boot_test_session();
+        session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 16 })))?;
+        // Seed a compressed RGB ramp via an undoable command so Session history records the baseline.
+        session.execute(CommandInvocation::new(
+            "painter.tool.gradient",
+            json!({
+                "x0": 0.0, "y0": 8.0, "x1": 32.0, "y1": 8.0,
+                "stops": [
+                    { "pos": 0.0, "color": [40, 50, 60, 255], "midpoint": 0.5 },
+                    { "pos": 1.0, "color": [190, 200, 210, 255], "midpoint": 0.5 }
+                ]
+            }),
+        ))?;
+        let orig = active_surface_clone(&mut session)?;
+
+        // Curves dialog open -> live preview -> cancel restores original -> reopen & commit -> undo.
+        session.execute(CommandInvocation::new("painter.dialog.curves", json!({})))?;
+        let curve_args = json!({
+            "master": { "points": [[0.0, 0.0], [0.5, 0.75], [1.0, 1.0]], "pencil": false },
+            "red": { "points": [[0.0, 0.1], [1.0, 0.9]], "pencil": false },
+        });
+        handle_filter_preview(&mut session, &curve_args)?;
+        assert_ne!(active_surface_clone(&mut session)?, orig);
+        session.execute(CommandInvocation::new("ui.dialog.cancel", json!({})))?;
+        assert_eq!(active_surface_clone(&mut session)?, orig);
+
+        session.execute(CommandInvocation::new("painter.dialog.curves", json!({})))?;
+        session.execute(CommandInvocation::new("painter.filter.commit", curve_args))?;
+        assert_ne!(active_surface_clone(&mut session)?, orig);
+        assert!(session.undo().is_ok());
+        assert_eq!(active_surface_clone(&mut session)?, orig);
+
+        // Auto Tone / Contrast / Color commands execute & undo cleanly.
+        for cmd_id in ["painter.adjust.autoTone", "painter.adjust.autoContrast", "painter.adjust.autoColor"] {
+            session.execute(CommandInvocation::new(cmd_id, json!({})))?;
+            assert_ne!(active_surface_clone(&mut session)?, orig, "{cmd_id} should stretch compressed range");
+            assert!(session.undo().is_ok());
+            assert_eq!(active_surface_clone(&mut session)?, orig);
+        }
         Ok(())
     }
 }
