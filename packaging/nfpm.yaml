@@ -1,0 +1,67 @@
+name: photon-cz
+arch: amd64
+platform: linux
+version: "${VERSION}"
+version_schema: semver
+release: "1"
+section: graphics
+priority: optional
+maintainer: "tienv2i <tienv2i@gmail.com>"
+description: |
+  PhotonCZ — GPU-accelerated image viewer, layered painting studio, and headless CLI.
+  Includes PhotonCZ Painter (iced+wgpu), PhotonCZ Viewer (egui+glow & iced+wgpu), and photon-cz-cli.
+homepage: "https://github.com/tienv2i/photon-cz"
+license: "MIT OR Apache-2.0"
+
+contents:
+  - src: "${BIN_DIR}/photoncz-painter"
+    dst: /usr/bin/photoncz-painter
+    file_info:
+      mode: 0755
+  - src: "${BIN_DIR}/photoncz-viewer-launcher"
+    dst: /usr/bin/photoncz-viewer-launcher
+    file_info:
+      mode: 0755
+  - src: "${BIN_DIR}/photoncz-viewer-egui-glow"
+    dst: /usr/bin/photoncz-viewer-egui-glow
+    file_info:
+      mode: 0755
+  - src: "${BIN_DIR}/photoncz-viewer-iced-wgpu"
+    dst: /usr/bin/photoncz-viewer-iced-wgpu
+    file_info:
+      mode: 0755
+  - src: "${BIN_DIR}/photon-cz-cli"
+    dst: /usr/bin/photon-cz-cli
+    file_info:
+      mode: 0755
+  - src: packaging/desktop/photoncz-painter.desktop
+    dst: /usr/share/applications/photoncz-painter.desktop
+  - src: packaging/desktop/photoncz-viewer-launcher.desktop
+    dst: /usr/share/applications/photoncz-viewer-launcher.desktop
+  - src: assets/icons/photoncz-painter.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/photoncz-painter.svg
+  - src: assets/icons/photoncz-viewer.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/photoncz-viewer-launcher.svg
+  - src: assets/icons/photoncz-painter.png
+    dst: /usr/share/icons/hicolor/128x128/apps/photoncz-painter.png
+  - src: assets/icons/photoncz-viewer.png
+    dst: /usr/share/icons/hicolor/128x128/apps/photoncz-viewer-launcher.png
+  - src: README.md
+    dst: /usr/share/doc/photon-cz/README.md
+
+overrides:
+  deb:
+    depends:
+      - "libdav1d7 | libdav1d6"
+      - "libxkbcommon0"
+      - "libwayland-client0"
+  rpm:
+    depends:
+      - "libdav1d"
+      - "libxkbcommon"
+      - "wayland-libs-client"
+  archlinux:
+    depends:
+      - "dav1d"
+      - "libxkbcommon"
+      - "wayland"

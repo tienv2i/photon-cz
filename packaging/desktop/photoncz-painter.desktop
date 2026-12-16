@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=PhotonCZ Painter
+Comment=Layered GPU-accelerated raster and vector painting studio
+Icon=photoncz-painter
+StartupWMClass=photoncz-painter
+Exec=photoncz-painter %f
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;Photography;
+MimeType=image/png;image/apng;image/jpeg;image/webp;image/gif;image/bmp;image/x-bmp;image/x-ms-bmp;image/tiff;image/avif;image/avif-sequence;image/heic;image/heic-sequence;image/heif;image/heif-sequence;image/icns;image/x-icns;image/vnd.microsoft.icon;image/x-icon;image/openraster;image/svg+xml;

@@ -58,6 +58,9 @@ jobs:
     name: Build Linux (x86_64)
     needs: verify
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -70,7 +73,9 @@ jobs:
           if [ -z "$TAG" ]; then
             TAG="${GITHUB_REF_NAME}"
           fi
+          VERSION="${TAG#v}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Install system dependencies
         run: |
@@ -105,41 +110,174 @@ jobs:
             -p photoncz-viewer-iced-wgpu \
             -p photon-cz-cli
 
-      - name: Package release archive
+      - name: Stage stripped binaries and tarball
         shell: bash
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
           STAGE="photon-cz-${TAG}-x86_64-unknown-linux-gnu"
-          mkdir -p "dist/${STAGE}/icons"
+          mkdir -p "bin-stage" "dist/${STAGE}/icons"
           for bin in \
             photoncz-painter \
             photoncz-viewer-launcher \
             photoncz-viewer-egui-glow \
             photoncz-viewer-iced-wgpu \
             photon-cz-cli; do
-            cp "target/release/${bin}" "dist/${STAGE}/${bin}"
-            strip "dist/${STAGE}/${bin}" || true
+            cp "target/release/${bin}" "bin-stage/${bin}"
+            strip "bin-stage/${bin}" || true
+            chmod 0755 "bin-stage/${bin}"
+            cp "bin-stage/${bin}" "dist/${STAGE}/${bin}"
           done
           cp assets/icons/photoncz-*.svg "dist/${STAGE}/icons/"
           cp README.md "dist/${STAGE}/"
           tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
           rm -rf "dist/${STAGE}"
 
-      - name: Upload Linux artifact
+      - name: Upload stripped binaries for packagers
         uses: actions/upload-artifact@v4
         with:
-          name: release-linux-x86_64
+          name: linux-binaries-x86_64
+          path: bin-stage/*
+
+      - name: Upload Linux tarball artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-tarball-x86_64
           path: dist/*.tar.gz
+
+  package-native:
+    name: Package deb, rpm & Arch zst (x86_64)
+    needs: build-linux
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download stripped binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-binaries-x86_64
+          path: bin-stage
+
+      - name: Install nfpm
+        shell: bash
+        run: |
+          chmod +x bin-stage/*
+          curl -sSfL "https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_x86_64.tar.gz" \
+            | tar -xz -C /tmp nfpm
+          sudo install -m 0755 /tmp/nfpm /usr/local/bin/nfpm
+          nfpm --version
+
+      - name: Build .deb, .rpm, and .pkg.tar.zst
+        shell: bash
+        env:
+          VERSION: ${{ needs.build-linux.outputs.version }}
+          BIN_DIR: bin-stage
+        run: |
+          mkdir -p dist
+          nfpm pkg --config packaging/nfpm.yaml --packager deb --target dist/
+          nfpm pkg --config packaging/nfpm.yaml --packager rpm --target dist/
+          nfpm pkg --config packaging/nfpm.yaml --packager archlinux --target dist/
+          ls -lh dist/
+
+      - name: Upload native Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-native-x86_64
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.pkg.tar.zst
+
+  package-appimage:
+    name: Package AppImage (x86_64)
+    needs: build-linux
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download stripped binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-binaries-x86_64
+          path: bin-stage
+
+      - name: Install libdav1d and appimagetool
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libdav1d-dev file
+          chmod +x bin-stage/* packaging/package-appimage.sh
+          curl -sSfL -o /tmp/appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x /tmp/appimagetool
+
+      - name: Build AppImage bundles
+        shell: bash
+        run: |
+          ./packaging/package-appimage.sh \
+            "${{ needs.build-linux.outputs.tag }}" \
+            bin-stage \
+            dist \
+            /tmp/appimagetool
+          ls -lh dist/
+
+      - name: Upload AppImage artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-appimage-x86_64
+          path: dist/*.AppImage
+
+  package-flatpak:
+    name: Package Flatpak (x86_64)
+    needs: build-linux
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download stripped binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-binaries-x86_64
+          path: bin-stage
+
+      - name: Install flatpak-builder and Freedesktop 24.08 runtime
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder libdav1d-dev
+          chmod +x bin-stage/* packaging/package-flatpak.sh
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub \
+            org.freedesktop.Platform//24.08 \
+            org.freedesktop.Sdk//24.08
+
+      - name: Build Flatpak bundles
+        shell: bash
+        run: |
+          ./packaging/package-flatpak.sh \
+            "${{ needs.build-linux.outputs.tag }}" \
+            bin-stage \
+            dist
+          ls -lh dist/
+
+      - name: Upload Flatpak artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-flatpak-x86_64
+          path: dist/*.flatpak
 
   publish:
     name: Publish GitHub Release
-    needs: build-linux
+    needs: [build-linux, package-native, package-appimage, package-flatpak]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: release-*
           path: dist
           merge-multiple: true
 
@@ -153,7 +291,7 @@ jobs:
           else
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
           fi
-          (cd dist && sha256sum *.tar.gz > SHA256SUMS.txt)
+          (cd dist && sha256sum * > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
       - name: Create GitHub Release
@@ -162,5 +300,4 @@ jobs:
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           generate_release_notes: true
           files: |
-            dist/*.tar.gz
-            dist/SHA256SUMS.txt
+            dist/*
