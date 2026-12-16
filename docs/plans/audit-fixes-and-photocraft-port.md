@@ -27,28 +27,20 @@
 - Added `Blend Paths` (`vector_blend.rs`: `painter.path.blend` + `painter.dialog.path.blend`) with uniform arc-length resampling, closed-loop alignment, and Fill/Stroke color & width interpolation into an editable `LayerKind::Group`.
 - Aligned `PathSelect` & `DirectSelect` with Photoshop/PhotoCraft `Select: All Layers | Active Layers`, cross-layer hit-testing, multi-layer `Shift+Click`/marquee selection, and fixed Shift+Marquee & empty-click deselect bugs.
 
-### Wave 4 — PhotoCraft `v0.24.6..965b4970a0` Bugfix Sync (`DONE`)
+### Wave 4 — PhotoCraft `v0.24.6..965b4970a0` Bugfix Sync (`DONE` — `4f5f6b2`)
 - Spot Healing feathered-selection synthesis hole threshold + smooth coverage blending (`#8975`).
 - Marquee Copy transparent padding + Paste centering onto smaller canvases keeping painted pixels visible (`#12522`, `#24334`).
 - OpenRaster (`.ora`) lossy-export detection (`ora_export_is_lossy`) keeping `doc.dirty = true` with export warning (`#24675`).
 - Upscaled non-axis-aligned Type Free Transform crisp hi-res glyph pre-rasterization (`#5901`).
 - Layers Panel row clipping (`#19637`), locked layer context menu disabled state parity (`#24209`), and Gradient Editor opaque alpha stop fallback (`#20678`).
 
+### Wave 5 — Core Filter Pack (`DONE`)
+- Ported 10 core filters (`filters_pack/blur.rs`, `filters_pack/noise_morph.rs`): `Box Blur`, `Motion Blur`, `Radial Blur` (Spin/Zoom), `Surface Blur`, `Unsharp Mask` (with `Threshold`), `High Pass`, `Add Noise` (Uniform/Gaussian + Monochromatic), `Median`, `Minimum`/`Maximum` (`r + 0.5` disc), and `Offset` (wrap-around seamless tiling).
+- Added cached proxy LOD live preview dialogs (`filter_pack_handlers.rs`), `Last Filter` repeat (`Ctrl+F`), hierarchical `Filter` menu (`Blur`, `Sharpen`, `Noise`, `Other`), En/Vi i18n, and headless `L2` tests (`filters_pack_tests.rs`).
+
 ---
 
 ## Upcoming Waves
-
-### Wave 5 — Core Filter Pack (from `../photocraft`)
-**Scope** (`Based-on: photocraft v0.24.6 (965b4970a0)`):
-1. **Blur**: `Box Blur` (integer radius), `Motion Blur` (angle + distance), `Radial Blur` (spin/zoom), `Surface Blur` (edge-preserving).
-2. **Sharpen / Detail**: `Unsharp Mask` (Amount / Radius / Threshold), `High Pass`.
-3. **Noise & Morphology**: `Add Noise` (Uniform/Gaussian + Monochromatic), `Median`, `Minimum` / `Maximum` (`r + 0.5` disc).
-4. **Other & Workflow**: `Offset` (wrap-around seamless tiling), `Last Filter` repeat (`Ctrl+F`).
-5. **Performance**: Viewport-clipped / proxy LOD live preview for all heavy $O(W \times H)$ filters; full-res on `OK`.
-
-**DoD**: Headless filter accuracy tests + proxy preview tests + En/Vi i18n + `Filter` menu wiring; `cargo xtask ci` green; atomic commit.
-
----
 
 ### Wave 6 — Layer Styles, Blending Options & Remaining Adjustments
 **Scope** (`Based-on: photocraft v0.24.6 (965b4970a0)`):

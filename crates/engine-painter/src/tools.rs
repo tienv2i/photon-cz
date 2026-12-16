@@ -608,7 +608,90 @@ pub enum ActiveFilterOp {
     Posterize,
     Threshold,
     GaussianBlur,
+    BoxBlur,
+    MotionBlur,
+    RadialBlur,
+    SurfaceBlur,
     Sharpen,
+    HighPass,
+    AddNoise,
+    Median,
+    Minimum,
+    Maximum,
+    Offset,
+}
+
+impl ActiveFilterOp {
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::BrightnessContrast => "brightness_contrast",
+            Self::Levels => "levels",
+            Self::Curves => "curves",
+            Self::HueSaturation => "hue_saturation",
+            Self::Vibrance => "vibrance",
+            Self::Exposure => "exposure",
+            Self::ColorBalance => "color_balance",
+            Self::Posterize => "posterize",
+            Self::Threshold => "threshold",
+            Self::GaussianBlur => "gaussian_blur",
+            Self::BoxBlur => "box_blur",
+            Self::MotionBlur => "motion_blur",
+            Self::RadialBlur => "radial_blur",
+            Self::SurfaceBlur => "surface_blur",
+            Self::Sharpen => "sharpen",
+            Self::HighPass => "high_pass",
+            Self::AddNoise => "add_noise",
+            Self::Median => "median",
+            Self::Minimum => "minimum",
+            Self::Maximum => "maximum",
+            Self::Offset => "offset",
+        }
+    }
+
+    pub fn from_key(raw: &str) -> Option<Self> {
+        match raw {
+            "brightness_contrast" => Some(Self::BrightnessContrast),
+            "levels" => Some(Self::Levels),
+            "curves" => Some(Self::Curves),
+            "hue_saturation" => Some(Self::HueSaturation),
+            "vibrance" => Some(Self::Vibrance),
+            "exposure" => Some(Self::Exposure),
+            "color_balance" => Some(Self::ColorBalance),
+            "posterize" => Some(Self::Posterize),
+            "threshold" => Some(Self::Threshold),
+            "gaussian_blur" => Some(Self::GaussianBlur),
+            "box_blur" => Some(Self::BoxBlur),
+            "motion_blur" => Some(Self::MotionBlur),
+            "radial_blur" => Some(Self::RadialBlur),
+            "surface_blur" => Some(Self::SurfaceBlur),
+            "sharpen" => Some(Self::Sharpen),
+            "high_pass" => Some(Self::HighPass),
+            "add_noise" => Some(Self::AddNoise),
+            "median" => Some(Self::Median),
+            "minimum" => Some(Self::Minimum),
+            "maximum" => Some(Self::Maximum),
+            "offset" => Some(Self::Offset),
+            _ => None,
+        }
+    }
+
+    pub const fn is_repeatable_filter(self) -> bool {
+        matches!(
+            self,
+            Self::GaussianBlur
+                | Self::BoxBlur
+                | Self::MotionBlur
+                | Self::RadialBlur
+                | Self::SurfaceBlur
+                | Self::Sharpen
+                | Self::HighPass
+                | Self::AddNoise
+                | Self::Median
+                | Self::Minimum
+                | Self::Maximum
+                | Self::Offset
+        )
+    }
 }
 
 /// Named brush preset stored in the `Brushes` panel (`L2`).
@@ -1206,6 +1289,9 @@ pub struct PainterState {
     pub active_selection_move: Option<ActiveSelectionMove>,
     #[serde(skip)]
     pub active_filter: Option<ActiveFilterSession>,
+    /// Most recently applied repeatable filter + JSON params for `Filter > Last Filter` (`Ctrl+F`).
+    #[serde(skip)]
+    pub last_filter: Option<(ActiveFilterOp, serde_json::Value)>,
     #[serde(skip)]
     pub active_remove_bg: Option<crate::remove_background::ActiveRemoveBgSession>,
     #[serde(skip)]
@@ -1456,6 +1542,7 @@ impl Default for PainterState {
             active_float: None,
             active_selection_move: None,
             active_filter: None,
+            last_filter: None,
             active_remove_bg: None,
             active_pen: None,
             active_transform: None,

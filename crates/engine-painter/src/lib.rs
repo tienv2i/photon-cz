@@ -18,7 +18,11 @@ pub mod doc;
 pub mod effects;
 pub mod effects_handlers;
 pub mod filter_handlers;
+pub mod filter_pack_handlers;
 pub mod filters;
+pub mod filters_pack;
+#[cfg(test)]
+mod filters_pack_tests;
 pub mod float_selection;
 pub mod geom;
 pub mod gradient;

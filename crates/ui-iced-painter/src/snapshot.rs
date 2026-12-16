@@ -647,6 +647,7 @@ impl PainterSnapshot {
                 view_mirror_h: doc_visible && active_doc.as_ref().is_some_and(|d| d.view_mirror_h),
                 guides_locked,
                 has_guides,
+                has_last_filter: ws.last_filter.is_some(),
                 symmetry_mode,
                 color_mode,
                 sidebar_floating: ws.right_sidebar_mode == photon_cz_engine::RightSidebarMode::Floating,

@@ -15,7 +15,11 @@ use crate::compose::flatten_document;
 use crate::doc::PainterDocumentSlot;
 use crate::filters::{
     RgbHistogram256, box_blur_3pass_surface, downsample_region_box, gaussian_blur_surface, preview_proxy_scale,
-    sharpen_surface, target_region, upsample_region_into_surface,
+    target_region, upsample_region_into_surface,
+};
+use crate::filters_pack::{
+    add_noise_surface, box_blur_surface, high_pass_surface, median_surface, min_max_surface, motion_blur_surface,
+    offset_surface, radial_blur_surface, surface_blur_surface, unsharp_mask_surface,
 };
 use crate::geom::{PixelRect, PixelSize};
 use crate::selection::SelectionMask;
@@ -29,7 +33,7 @@ fn arg_f32(args: &Value, key: &str, default: f32, min: f32, max: f32) -> f32 {
         .map_or(default, |v| (v as f32).clamp(min, max))
 }
 
-fn eval_filter_surface(
+pub(crate) fn eval_filter_surface(
     op: ActiveFilterOp,
     base: &TiledSurface,
     size: PixelSize,
@@ -100,10 +104,61 @@ fn eval_filter_surface(
             let r = arg_f32(args, "radius", 3.0, 0.0, 64.0);
             gaussian_blur_surface(base, size, mask, r)
         }
+        ActiveFilterOp::BoxBlur => {
+            let r = arg_f32(args, "radius", 3.0, 0.0, 100.0).round() as u32;
+            box_blur_surface(base, size, mask, r)
+        }
+        ActiveFilterOp::MotionBlur => {
+            let angle = arg_f32(args, "angle", 0.0, -180.0, 180.0);
+            let dist = arg_f32(args, "distance", 12.0, 0.0, 200.0);
+            motion_blur_surface(base, size, mask, angle, dist)
+        }
+        ActiveFilterOp::RadialBlur => {
+            let amt = arg_f32(args, "amount", 15.0, 0.0, 100.0);
+            let is_zoom = args.get("mode").and_then(Value::as_str).is_some_and(|m| m.eq_ignore_ascii_case("zoom"));
+            radial_blur_surface(base, size, mask, amt, is_zoom)
+        }
+        ActiveFilterOp::SurfaceBlur => {
+            let r = arg_f32(args, "radius", 5.0, 1.0, 32.0).round() as u32;
+            let thr = arg_f32(args, "threshold", 15.0, 1.0, 255.0).round() as u8;
+            surface_blur_surface(base, size, mask, r, thr)
+        }
         ActiveFilterOp::Sharpen => {
             let amt = arg_f32(args, "amount", 80.0, 0.0, 500.0);
-            let r = arg_f32(args, "radius", 1.2, 0.1, 16.0);
-            sharpen_surface(base, size, mask, amt, r)
+            let r = arg_f32(args, "radius", 1.2, 0.1, 64.0);
+            let thr = arg_f32(args, "threshold", 0.0, 0.0, 255.0).round() as u8;
+            unsharp_mask_surface(base, size, mask, amt, r, thr)
+        }
+        ActiveFilterOp::HighPass => {
+            let r = arg_f32(args, "radius", 3.0, 0.1, 64.0);
+            high_pass_surface(base, size, mask, r)
+        }
+        ActiveFilterOp::AddNoise => {
+            let amt = arg_f32(args, "amount", 12.0, 0.0, 400.0);
+            let gaussian =
+                args.get("distribution").and_then(Value::as_str).is_some_and(|d| d.eq_ignore_ascii_case("gaussian"))
+                    || args.get("gaussian").and_then(Value::as_bool).unwrap_or(false);
+            let mono = args.get("monochromatic").and_then(Value::as_bool).unwrap_or(false);
+            let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(1337);
+            add_noise_surface(base, size, mask, amt, gaussian, mono, seed)
+        }
+        ActiveFilterOp::Median => {
+            let r = arg_f32(args, "radius", 2.0, 1.0, 16.0).round() as u32;
+            median_surface(base, size, mask, r)
+        }
+        ActiveFilterOp::Minimum => {
+            let r = arg_f32(args, "radius", 2.0, 0.5, 32.0);
+            min_max_surface(base, size, mask, r, false)
+        }
+        ActiveFilterOp::Maximum => {
+            let r = arg_f32(args, "radius", 2.0, 0.5, 32.0);
+            min_max_surface(base, size, mask, r, true)
+        }
+        ActiveFilterOp::Offset => {
+            let dx = arg_f32(args, "dx", 0.0, -4096.0, 4096.0).round() as i32;
+            let dy = arg_f32(args, "dy", 0.0, -4096.0, 4096.0).round() as i32;
+            let wrap = args.get("wrap").and_then(Value::as_bool).unwrap_or(true);
+            offset_surface(base, size, mask, dx, dy, wrap)
         }
     }
 }
@@ -121,15 +176,39 @@ fn scale_filter_args_for_proxy(op: ActiveFilterOp, args: &Value, scale: u32) -> 
     let inv = 1.0 / scale as f32;
     let mut obj = args.as_object().cloned().unwrap_or_default();
     match op {
-        ActiveFilterOp::GaussianBlur => {
-            let r = arg_f32(args, "radius", 3.0, 0.0, 64.0) * inv;
+        ActiveFilterOp::GaussianBlur | ActiveFilterOp::HighPass => {
+            let r = (arg_f32(args, "radius", 3.0, 0.1, 64.0) * inv).max(0.1);
             obj.insert("radius".to_string(), json!(r));
+        }
+        ActiveFilterOp::BoxBlur => {
+            let r = (arg_f32(args, "radius", 3.0, 1.0, 100.0) * inv).round().max(1.0);
+            obj.insert("radius".to_string(), json!(r));
+        }
+        ActiveFilterOp::MotionBlur => {
+            let d = (arg_f32(args, "distance", 12.0, 1.0, 200.0) * inv).max(1.0);
+            obj.insert("distance".to_string(), json!(d));
+        }
+        ActiveFilterOp::SurfaceBlur | ActiveFilterOp::Median => {
+            let r = (arg_f32(args, "radius", 3.0, 1.0, 32.0) * inv).round().max(1.0);
+            obj.insert("radius".to_string(), json!(r));
+        }
+        ActiveFilterOp::Minimum | ActiveFilterOp::Maximum => {
+            let r = (arg_f32(args, "radius", 2.0, 0.5, 32.0) * inv).max(0.5);
+            obj.insert("radius".to_string(), json!(r));
+        }
+        ActiveFilterOp::Offset => {
+            let dx = (arg_f32(args, "dx", 0.0, -4096.0, 4096.0) * inv).round();
+            let dy = (arg_f32(args, "dy", 0.0, -4096.0, 4096.0) * inv).round();
+            obj.insert("dx".to_string(), json!(dx));
+            obj.insert("dy".to_string(), json!(dy));
         }
         ActiveFilterOp::Sharpen => {
-            let r = (arg_f32(args, "radius", 1.2, 0.1, 16.0) * inv).max(0.1);
+            let r = (arg_f32(args, "radius", 1.2, 0.1, 64.0) * inv).max(0.1);
             obj.insert("radius".to_string(), json!(r));
         }
-        ActiveFilterOp::BrightnessContrast
+        ActiveFilterOp::RadialBlur
+        | ActiveFilterOp::AddNoise
+        | ActiveFilterOp::BrightnessContrast
         | ActiveFilterOp::Levels
         | ActiveFilterOp::Curves
         | ActiveFilterOp::HueSaturation
@@ -185,7 +264,7 @@ fn eval_filter_preview_cached(
     (preview, scale)
 }
 
-fn apply_direct_raster(
+pub(crate) fn apply_direct_raster(
     session: &mut Session,
     op: impl FnOnce(&TiledSurface, PixelSize, Option<&SelectionMask>) -> TiledSurface,
 ) -> Result<(u64, u64)> {
@@ -253,7 +332,7 @@ fn restore_active_filter_surface(session: &mut Session, drop_session: bool) -> b
     false
 }
 
-fn num_spec(key: &str, label: &str, label_key: &str, min: f64, max: f64, step: f64) -> DialogFieldSpec {
+pub(crate) fn num_spec(key: &str, label: &str, label_key: &str, min: f64, max: f64, step: f64) -> DialogFieldSpec {
     DialogFieldSpec {
         key: key.to_string(),
         label: label.to_string(),
@@ -301,7 +380,7 @@ fn live_filter_buttons() -> Vec<DialogButton> {
     ]
 }
 
-fn open_filter_modal(
+pub(crate) fn open_filter_modal(
     session: &mut Session,
     op: ActiveFilterOp,
     kind: &str,
@@ -408,19 +487,7 @@ pub fn handle_filter_commit(session: &mut Session, args: &Value) -> Result<Value
         *surf = (*sess.base_surface).clone();
         doc.touch();
     }
-    let op_key = match sess.op {
-        ActiveFilterOp::BrightnessContrast => "brightness_contrast",
-        ActiveFilterOp::Levels => "levels",
-        ActiveFilterOp::Curves => "curves",
-        ActiveFilterOp::HueSaturation => "hue_saturation",
-        ActiveFilterOp::Vibrance => "vibrance",
-        ActiveFilterOp::Exposure => "exposure",
-        ActiveFilterOp::ColorBalance => "color_balance",
-        ActiveFilterOp::Posterize => "posterize",
-        ActiveFilterOp::Threshold => "threshold",
-        ActiveFilterOp::GaussianBlur => "gaussian_blur",
-        ActiveFilterOp::Sharpen => "sharpen",
-    };
+    let op_key = sess.op.key();
     let mut payload = args.as_object().cloned().unwrap_or_default();
     payload.insert("op".to_string(), json!(op_key));
     payload.insert("layer_id".to_string(), json!(sess.layer_id));
@@ -429,24 +496,16 @@ pub fn handle_filter_commit(session: &mut Session, args: &Value) -> Result<Value
 }
 
 pub fn handle_filter_apply_commit(session: &mut Session, args: &Value) -> Result<Value> {
-    let op = match args.get("op").and_then(Value::as_str).unwrap_or("") {
-        "brightness_contrast" => ActiveFilterOp::BrightnessContrast,
-        "levels" => ActiveFilterOp::Levels,
-        "curves" => ActiveFilterOp::Curves,
-        "hue_saturation" => ActiveFilterOp::HueSaturation,
-        "vibrance" => ActiveFilterOp::Vibrance,
-        "exposure" => ActiveFilterOp::Exposure,
-        "color_balance" => ActiveFilterOp::ColorBalance,
-        "posterize" => ActiveFilterOp::Posterize,
-        "threshold" => ActiveFilterOp::Threshold,
-        "gaussian_blur" => ActiveFilterOp::GaussianBlur,
-        "sharpen" => ActiveFilterOp::Sharpen,
-        other => return Err(EngineError::Failed(format!("unknown filter op `{other}`"))),
-    };
+    let raw_op = args.get("op").and_then(Value::as_str).unwrap_or("");
+    let op =
+        ActiveFilterOp::from_key(raw_op).ok_or_else(|| EngineError::Failed(format!("unknown filter op `{raw_op}`")))?;
     let layer_id_override = args.get("layer_id").and_then(Value::as_u64);
     let (doc_id, lid) = apply_direct_raster_layer(session, layer_id_override, |surf, size, mask| {
         eval_filter_surface(op, surf, size, mask, args)
     })?;
+    if op.is_repeatable_filter() {
+        session.slot_mut::<PainterState>()?.last_filter = Some((op, args.clone()));
+    }
     Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
 }
 
@@ -610,10 +669,11 @@ pub fn handle_dialog_sharpen(session: &mut Session, _args: &Value) -> Result<Val
         ActiveFilterOp::Sharpen,
         "painter.filter.sharpen",
         "painter.menu.filter.sharpen",
-        json!({ "amount": 80, "radius": 1.2 }),
+        json!({ "amount": 80, "radius": 1.2, "threshold": 0 }),
         vec![
-            num_spec("amount", "Amount (%)", "painter.filter.amount", 0.0, 300.0, 5.0),
-            num_spec("radius", "Radius (px)", "painter.filter.radius", 0.1, 16.0, 0.1),
+            num_spec("amount", "Amount (%)", "painter.filter.amount", 0.0, 500.0, 5.0),
+            num_spec("radius", "Radius (px)", "painter.filter.radius", 0.1, 64.0, 0.1),
+            num_spec("threshold", "Threshold", "painter.filter.threshold", 0.0, 255.0, 1.0),
         ],
     )
 }
@@ -727,6 +787,7 @@ pub fn handle_filter_gaussian_blur(session: &mut Session, args: &Value) -> Resul
     let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
         eval_filter_surface(ActiveFilterOp::GaussianBlur, surf, size, mask, args)
     })?;
+    session.slot_mut::<PainterState>()?.last_filter = Some((ActiveFilterOp::GaussianBlur, args.clone()));
     Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
 }
 
@@ -734,6 +795,7 @@ pub fn handle_filter_sharpen(session: &mut Session, args: &Value) -> Result<Valu
     let (doc_id, lid) = apply_direct_raster(session, |surf, size, mask| {
         eval_filter_surface(ActiveFilterOp::Sharpen, surf, size, mask, args)
     })?;
+    session.slot_mut::<PainterState>()?.last_filter = Some((ActiveFilterOp::Sharpen, args.clone()));
     Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
 }
 
