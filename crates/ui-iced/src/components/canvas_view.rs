@@ -120,6 +120,7 @@ fn render_image_stage<'a>(tokens: ThemeTokens, snap: &'a UiSnapshot, bounds: Siz
         tiles,
         move_quads: Vec::new(),
         above_quads: Vec::new(),
+        split_view: None,
     }
     .into();
 

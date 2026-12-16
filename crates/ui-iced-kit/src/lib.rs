@@ -9,6 +9,7 @@ pub mod brush_settings;
 mod brush_settings_controls;
 mod brush_settings_preview;
 pub mod canvas_gpu;
+pub mod canvas_studio_dialog;
 pub mod color_picker;
 pub mod floating_sidebar;
 pub mod gradient_editor;
@@ -50,14 +51,15 @@ pub use canvas_gpu::{
     ActiveGpuPreview, CanvasRenderFrame, GpuTile, GpuTileHandleMap, RectPx, SparseGpuTile, SparseTileOverlay,
     SplitBackdrop, TilePyramid, slice_tile_rgba8,
 };
+pub use canvas_studio_dialog::{StudioDialogEvent, StudioDialogSlots, canvas_studio_dialog_overlay};
 pub use floating_sidebar::{compute_floating_panel_size, right_sidebar_overlay};
 pub use gradient_editor::gradient_editor_dialog_card;
 pub use gradient_popover::{GRADIENT_POPOVER_WIDTH, gradient_popover_content, gradient_popover_list_height};
 pub use gradient_swatch::gradient_swatch_widget;
 pub use image_stage::{
     ImageStage, InteractiveImageStage, RULER_THICKNESS_PX, StageAnchorMarker, StageCoordSpace, StageGradientWidget,
-    StageGuide, StageLayerQuad, StageOverlay, StagePointerEvent, StagePointerKind, StageTransformQuad, StageWarpGrid,
-    TileQuad,
+    StageGuide, StageLayerQuad, StageOverlay, StagePointerEvent, StagePointerKind, StageSplitView, StageTransformQuad,
+    StageWarpGrid, TileQuad,
 };
 pub use inline_text::inline_text_editor_card;
 pub use layers_panel::LayerThumbMap;

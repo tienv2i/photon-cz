@@ -14,6 +14,7 @@ pub mod menu;
 pub mod menu_bar;
 pub mod shortcuts;
 pub mod studio;
+pub mod studio_dialog;
 pub mod tone_graph;
 pub mod toolbar;
 pub mod transform_overlay;
@@ -57,6 +58,10 @@ pub use studio::{
     TabContextLabels, ToolItemSpec, ToolRailSpec, ToolSectionSpec, ToolSlotSpec, build_layer_row_context_menu,
     build_tab_context_menu, compute_toolbar_popover_origin, format_hex_rgb, hsv_to_rgb, parse_hex_color, rgb_to_hsv,
     truncate_filename_preserving_ext, truncate_path_middle,
+};
+pub use studio_dialog::{
+    STUDIO_COMPACT_BREAKPOINT_W, STUDIO_MEDIUM_BREAKPOINT_W, STUDIO_MIN_CANVAS_W, StudioDialogChromeLabels,
+    StudioDialogLayout, StudioDialogMetrics, StudioDialogViewModel, StudioSectionModel, StudioToolModel,
 };
 pub use tone_graph::{
     CurvesGraphSpec, LevelsGraphSpec, LevelsHandle, ToneChannel, clamp_levels_input_drag, hit_test_curve_point,

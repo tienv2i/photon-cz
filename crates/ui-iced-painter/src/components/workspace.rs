@@ -640,6 +640,7 @@ fn render_pixel_stage<'a>(
         tiles,
         move_quads,
         above_quads,
+        split_view: None,
     };
     InteractiveImageStage {
         stage,

@@ -155,7 +155,7 @@ impl PainterApp {
             StagePointerKind::Scrolled(delta) => self.handle_canvas_scroll(delta, ev),
             // Dispatched before the refine/color-range gates above; kept here for exhaustiveness.
             StagePointerKind::TouchCancelStroke => self.cancel_touch_stroke(),
-            StagePointerKind::TouchTransform { .. } => Task::none(),
+            StagePointerKind::TouchTransform { .. } | StagePointerKind::SplitDividerDragged(_) => Task::none(),
         }
     }
 

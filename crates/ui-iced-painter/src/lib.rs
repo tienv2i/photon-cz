@@ -16,6 +16,7 @@ mod shortcuts;
 mod sidebar_snapshot;
 pub mod snapshot;
 mod splash_snapshot;
+pub mod studio_dialog_cache;
 mod studio_handlers;
 mod tone_dialog_handlers;
 mod tone_dialog_state;

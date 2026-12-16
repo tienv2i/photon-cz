@@ -8,6 +8,7 @@ pub mod appearance;
 mod handlers;
 pub mod i18n;
 pub mod settings;
+pub mod studio_dialog;
 pub mod tokens;
 
 use std::collections::BTreeMap;
@@ -21,6 +22,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub use settings::{
     AppSettings, SettingsScope, SettingsSlot, StartupWindowFit, ViewerBackend, attach_storage, set_settings_scope,
+};
+pub use studio_dialog::{
+    STUDIO_SPLIT_MAX, STUDIO_SPLIT_MIN, StudioDialogState, StudioLeftMode, StudioSectionSpec, StudioToolItemSpec,
+    StudioViewMode,
 };
 pub use tokens::{DesignTokens, Rgba8};
 

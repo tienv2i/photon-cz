@@ -1192,6 +1192,20 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.vector_eraser.intersection", "Up to Intersection", "Tới giao điểm"),
     ("painter.vector_eraser.segment", "Segment", "Theo đoạn"),
     ("painter.vector_eraser.whole_stroke", "Whole Stroke", "Cả nét vẽ"),
+    // Track A Phase 1 — Reusable 5-region Canvas Studio Dialog chrome
+    ("painter.studio.view_result", "Result", "Kết quả"),
+    ("painter.studio.view_before", "Before", "Ảnh gốc"),
+    ("painter.studio.view_split_h", "Split Side-by-Side", "Chia đôi ngang"),
+    ("painter.studio.view_split_v", "Split Top-Bottom", "Chia đôi dọc"),
+    ("painter.studio.view_mask", "Mask Overlay", "Phủ mặt nạ"),
+    ("painter.studio.reset", "Reset", "Đặt lại"),
+    ("painter.studio.preview", "Preview", "Xem trước"),
+    ("painter.studio.apply", "Apply", "Áp dụng"),
+    ("painter.studio.cancel", "Cancel", "Hủy"),
+    ("painter.studio.toggle_left", "Toggle Left Panel", "Ẩn/hiện bảng trái"),
+    ("painter.studio.toggle_right", "Toggle Right Panel", "Ẩn/hiện bảng phải"),
+    ("painter.studio.maximize", "Maximize Workspace", "Phóng to khung làm việc"),
+    ("painter.studio.zoom_fit", "Zoom to Fit", "Thu phóng vừa khung"),
 ];
 
 #[cfg(test)]
@@ -1298,6 +1312,32 @@ mod tests {
             let vi = cat.get(Locale::Vi, key).unwrap_or("");
             assert_eq!(en.trim(), en_expected, "unexpected En translation for {key}");
             assert_eq!(vi.trim(), vi_expected, "unexpected Vi translation for {key}");
+        }
+    }
+
+    #[test]
+    fn studio_dialog_chrome_keys_have_non_empty_en_and_vi_translations() {
+        let mut cat = I18nCatalog::default();
+        cat.insert_batch(PAINTER_TRANSLATIONS);
+        for key in [
+            "painter.studio.view_result",
+            "painter.studio.view_before",
+            "painter.studio.view_split_h",
+            "painter.studio.view_split_v",
+            "painter.studio.view_mask",
+            "painter.studio.reset",
+            "painter.studio.preview",
+            "painter.studio.apply",
+            "painter.studio.cancel",
+            "painter.studio.toggle_left",
+            "painter.studio.toggle_right",
+            "painter.studio.maximize",
+            "painter.studio.zoom_fit",
+        ] {
+            let en = cat.get(Locale::En, key).unwrap_or("");
+            let vi = cat.get(Locale::Vi, key).unwrap_or("");
+            assert!(!en.trim().is_empty(), "missing En translation for {key}");
+            assert!(!vi.trim().is_empty(), "missing Vi translation for {key}");
         }
     }
 }

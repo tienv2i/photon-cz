@@ -69,6 +69,8 @@ pub enum StagePointerKind {
         pivot: Point,
         rotate_rad: f32,
     },
+    /// User dragged the GPU Before/After split divider (`0.05..=0.95`).
+    SplitDividerDragged(f32),
 }
 
 /// Pointer event carrying both document-space and stage-local coordinates.
@@ -85,12 +87,51 @@ mod sparse_mask;
 use marching_ants::MarchingAntsProgram;
 pub use sparse_mask::SparseMaskOverlay;
 
+#[derive(Clone)]
 pub struct TileQuad {
     pub handle: Handle,
     pub rel_x: f32,
     pub rel_y: f32,
     pub width: f32,
     pub height: f32,
+}
+
+/// GPU Before/After split comparison state drawn natively inside [`ImageStage`].
+#[derive(Clone)]
+pub struct StageSplitView {
+    /// `true` = left/right split (vertical divider); `false` = top/bottom split (horizontal divider).
+    pub side_by_side: bool,
+    /// Normalized divider ratio inside stage bounds (`0.05..=0.95`).
+    pub ratio: f32,
+    /// Optional Before overview fallback handle.
+    pub before_overview: Option<Handle>,
+    /// Before tiles drawn strictly clipped to the Before side of the split.
+    pub before_tiles: Vec<TileQuad>,
+}
+
+impl StageSplitView {
+    pub fn clamped_ratio(&self) -> f32 {
+        if self.ratio.is_finite() { self.ratio.clamp(0.05, 0.95) } else { 0.5 }
+    }
+
+    /// Hit-tests whether a stage-local pointer `local` is within the split divider grab zone (`±8 px`).
+    pub fn hit_test_divider(&self, stage_size: Size, local: Point) -> bool {
+        let ratio = self.clamped_ratio();
+        if self.side_by_side {
+            let sx = stage_size.width * ratio;
+            (local.x - sx).abs() <= 8.0
+        } else {
+            let sy = stage_size.height * ratio;
+            (local.y - sy).abs() <= 8.0
+        }
+    }
+
+    /// Projects a stage-local pointer position to a clamped split ratio `[0.05..=0.95]`.
+    pub fn ratio_for_local(&self, stage_size: Size, local: Point) -> f32 {
+        let raw =
+            if self.side_by_side { local.x / stage_size.width.max(1.0) } else { local.y / stage_size.height.max(1.0) };
+        if raw.is_finite() { raw.clamp(0.05, 0.95) } else { 0.5 }
+    }
 }
 
 /// GPU-composited sub-rect quad in normalized document UV coordinates (`[u0, v0, u1, v1]`).
@@ -145,6 +186,134 @@ pub struct ImageStage {
     pub tiles: Vec<TileQuad>,
     pub move_quads: Vec<StageLayerQuad>,
     pub above_quads: Vec<StageLayerQuad>,
+    pub split_view: Option<StageSplitView>,
+}
+
+fn draw_tiles_and_overview<Renderer>(
+    renderer: &mut Renderer,
+    overview: &Handle,
+    tiles: &[TileQuad],
+    rad: f32,
+    bounds: Rectangle,
+    ov_bounds: Rectangle,
+    clip: Rectangle,
+) where
+    Renderer: ImageRenderer<Handle = Handle> + CoreRenderer,
+{
+    renderer.draw_image(
+        RenderImage {
+            handle: overview.clone(),
+            border_radius: Default::default(),
+            filter_method: image::FilterMethod::Linear,
+            rotation: Radians(rad),
+            opacity: 1.0,
+            snap: true,
+        },
+        ov_bounds,
+        clip,
+    );
+    for tile in tiles {
+        let tb = Rectangle::new(
+            Point::new(bounds.x + tile.rel_x, bounds.y + tile.rel_y),
+            Size::new(tile.width, tile.height),
+        );
+        if tb.x + tb.width < clip.x - 64.0
+            || tb.y + tb.height < clip.y - 64.0
+            || tb.x > clip.x + clip.width + 64.0
+            || tb.y > clip.y + clip.height + 64.0
+        {
+            continue;
+        }
+        renderer.draw_image(
+            RenderImage {
+                handle: tile.handle.clone(),
+                border_radius: Default::default(),
+                filter_method: image::FilterMethod::Linear,
+                rotation: Radians(rad),
+                opacity: 1.0,
+                snap: true,
+            },
+            tb,
+            clip,
+        );
+    }
+}
+
+fn draw_split_divider<Renderer>(
+    renderer: &mut Renderer,
+    split: &StageSplitView,
+    bounds: Rectangle,
+    clip: Rectangle,
+    highlighted: bool,
+) where
+    Renderer: CoreRenderer,
+{
+    let ratio = split.clamped_ratio();
+    let line_color = if highlighted { Color::from_rgb(0.35, 0.72, 1.0) } else { Color::from_rgba(1.0, 1.0, 1.0, 0.92) };
+    let shadow_color = Color::from_rgba(0.0, 0.0, 0.0, 0.55);
+    renderer.with_layer(clip, |renderer| {
+        if split.side_by_side {
+            let sx = (bounds.x + bounds.width * ratio).round();
+            renderer.fill_quad(
+                Quad {
+                    bounds: Rectangle::new(Point::new(sx - 2.0, bounds.y), Size::new(4.0, bounds.height)),
+                    border: Border::default(),
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                shadow_color,
+            );
+            renderer.fill_quad(
+                Quad {
+                    bounds: Rectangle::new(Point::new(sx - 1.0, bounds.y), Size::new(2.0, bounds.height)),
+                    border: Border::default(),
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                line_color,
+            );
+            let hy = bounds.y + bounds.height * 0.5 - 14.0;
+            renderer.fill_quad(
+                Quad {
+                    bounds: Rectangle::new(Point::new(sx - 5.0, hy), Size::new(10.0, 28.0)),
+                    border: Border { color: shadow_color, width: 1.0, radius: 5.0.into() },
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                line_color,
+            );
+        } else {
+            let sy = (bounds.y + bounds.height * ratio).round();
+            renderer.fill_quad(
+                Quad {
+                    bounds: Rectangle::new(Point::new(bounds.x, sy - 2.0), Size::new(bounds.width, 4.0)),
+                    border: Border::default(),
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                shadow_color,
+            );
+            renderer.fill_quad(
+                Quad {
+                    bounds: Rectangle::new(Point::new(bounds.x, sy - 1.0), Size::new(bounds.width, 2.0)),
+                    border: Border::default(),
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                line_color,
+            );
+            let hx = bounds.x + bounds.width * 0.5 - 14.0;
+            renderer.fill_quad(
+                Quad {
+                    bounds: Rectangle::new(Point::new(hx, sy - 5.0), Size::new(28.0, 10.0)),
+                    border: Border { color: shadow_color, width: 1.0, radius: 5.0.into() },
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                line_color,
+            );
+        }
+    });
 }
 
 fn draw_stage_base<Renderer>(
@@ -158,48 +327,57 @@ fn draw_stage_base<Renderer>(
 {
     let img_x = bounds.x + (bounds.width - stage.draw_w) * 0.5 + stage.pan[0];
     let img_y = bounds.y + (bounds.height - stage.draw_h) * 0.5 + stage.pan[1];
+    let ov_bounds = Rectangle::new(Point::new(img_x, img_y), Size::new(stage.draw_w, stage.draw_h));
+
+    if let Some(split) = &stage.split_view {
+        let ratio = split.clamped_ratio();
+        let (before_rect, after_rect) = if split.side_by_side {
+            let sx = bounds.x + bounds.width * ratio;
+            (
+                Rectangle::new(Point::new(bounds.x, bounds.y), Size::new((sx - bounds.x).max(0.0), bounds.height)),
+                Rectangle::new(
+                    Point::new(sx, bounds.y),
+                    Size::new((bounds.x + bounds.width - sx).max(0.0), bounds.height),
+                ),
+            )
+        } else {
+            let sy = bounds.y + bounds.height * ratio;
+            (
+                Rectangle::new(Point::new(bounds.x, bounds.y), Size::new(bounds.width, (sy - bounds.y).max(0.0))),
+                Rectangle::new(
+                    Point::new(bounds.x, sy),
+                    Size::new(bounds.width, (bounds.y + bounds.height - sy).max(0.0)),
+                ),
+            )
+        };
+        if let Some(b_clip) = clip.intersection(&before_rect) {
+            let before_ov = split.before_overview.as_ref().unwrap_or(&stage.overview);
+            renderer.with_layer(b_clip, |renderer| {
+                draw_tiles_and_overview(renderer, before_ov, &split.before_tiles, stage.rad, bounds, ov_bounds, b_clip);
+            });
+        }
+        if let Some(a_clip) = clip.intersection(&after_rect) {
+            renderer.with_layer(a_clip, |renderer| {
+                draw_tiles_and_overview(renderer, &stage.overview, &stage.tiles, stage.rad, bounds, ov_bounds, a_clip);
+                if !stage.move_quads.is_empty() {
+                    let mv_clip = if stage.rad.abs() <= 1e-6 { ov_bounds.intersection(&a_clip) } else { Some(a_clip) };
+                    if let Some(mv_clip) = mv_clip {
+                        let m = UvMap::new(stage, bounds);
+                        draw_layer_quads(renderer, stage, &m, &stage.move_quads, mv_clip);
+                    }
+                }
+                if include_above && !stage.above_quads.is_empty() {
+                    let m = UvMap::new(stage, bounds);
+                    draw_layer_quads(renderer, stage, &m, &stage.above_quads, a_clip);
+                }
+            });
+        }
+        draw_split_divider(renderer, split, bounds, clip, false);
+        return;
+    }
 
     renderer.with_layer(clip, |renderer| {
-        let ov_bounds = Rectangle::new(Point::new(img_x, img_y), Size::new(stage.draw_w, stage.draw_h));
-        renderer.draw_image(
-            RenderImage {
-                handle: stage.overview.clone(),
-                border_radius: Default::default(),
-                filter_method: image::FilterMethod::Linear,
-                rotation: Radians(stage.rad),
-                opacity: 1.0,
-                snap: true,
-            },
-            ov_bounds,
-            clip,
-        );
-
-        for tile in &stage.tiles {
-            let tb = Rectangle::new(
-                Point::new(bounds.x + tile.rel_x, bounds.y + tile.rel_y),
-                Size::new(tile.width, tile.height),
-            );
-            if tb.x + tb.width < clip.x - 64.0
-                || tb.y + tb.height < clip.y - 64.0
-                || tb.x > clip.x + clip.width + 64.0
-                || tb.y > clip.y + clip.height + 64.0
-            {
-                continue;
-            }
-            renderer.draw_image(
-                RenderImage {
-                    handle: tile.handle.clone(),
-                    border_radius: Default::default(),
-                    filter_method: image::FilterMethod::Linear,
-                    rotation: Radians(stage.rad),
-                    opacity: 1.0,
-                    snap: true,
-                },
-                tb,
-                clip,
-            );
-        }
-
+        draw_tiles_and_overview(renderer, &stage.overview, &stage.tiles, stage.rad, bounds, ov_bounds, clip);
         if !stage.move_quads.is_empty() {
             let mv_clip = if stage.rad.abs() <= 1e-6 { ov_bounds.intersection(&clip) } else { Some(clip) };
             if let Some(mv_clip) = mv_clip {
@@ -404,6 +582,8 @@ struct InteractiveState {
     was_brush_hovered: bool,
     dragging_scrollbar: Option<(bool, f32)>,
     hovered_scrollbar: Option<bool>,
+    dragging_split: bool,
+    hovered_split: bool,
     touch: TouchGestureTracker,
 }
 
@@ -501,6 +681,76 @@ impl<Message> InteractiveImageStage<'_, Message> {
                 stage_size,
             }));
         }
+    }
+
+    fn handle_split_mouse_event(
+        &self,
+        mouse_ev: &mouse::Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+        state: &mut InteractiveState,
+        shell: &mut Shell<'_, Message>,
+    ) -> bool {
+        let Some(split) = &self.stage.split_view else {
+            return false;
+        };
+        let stage_size = bounds.size();
+        match mouse_ev {
+            mouse::Event::ButtonPressed(mouse::Button::Left)
+                if state.pressed.is_none() && state.dragging_scrollbar.is_none() =>
+            {
+                if let Some(local) = cursor.position_in(bounds)
+                    && split.hit_test_divider(stage_size, local)
+                {
+                    state.dragging_split = true;
+                    state.hovered_split = true;
+                    let ratio = split.ratio_for_local(stage_size, local);
+                    shell.publish((self.on_pointer)(StagePointerEvent {
+                        kind: StagePointerKind::SplitDividerDragged(ratio),
+                        doc_pos: self.doc_pos(local, stage_size),
+                        stage_pos: local,
+                        stage_size,
+                    }));
+                    shell.capture_event();
+                    shell.request_redraw();
+                    return true;
+                }
+            }
+            mouse::Event::CursorMoved { .. } => {
+                if state.dragging_split {
+                    if let Some(pos) = cursor.position() {
+                        let local = Point::new(pos.x - bounds.x, pos.y - bounds.y);
+                        let ratio = split.ratio_for_local(stage_size, local);
+                        shell.publish((self.on_pointer)(StagePointerEvent {
+                            kind: StagePointerKind::SplitDividerDragged(ratio),
+                            doc_pos: self.doc_pos(local, stage_size),
+                            stage_pos: local,
+                            stage_size,
+                        }));
+                        shell.capture_event();
+                        shell.request_redraw();
+                    }
+                    return true;
+                }
+                let next_hover =
+                    cursor.position_in(bounds).is_some_and(|local| split.hit_test_divider(stage_size, local));
+                if next_hover != state.hovered_split {
+                    state.hovered_split = next_hover;
+                    shell.request_redraw();
+                }
+                if next_hover && state.pressed.is_none() {
+                    return true;
+                }
+            }
+            mouse::Event::ButtonReleased(mouse::Button::Left) if state.dragging_split => {
+                state.dragging_split = false;
+                shell.capture_event();
+                shell.request_redraw();
+                return true;
+            }
+            _ => {}
+        }
+        false
     }
 
     fn make_ants(&self) -> Option<Shader<Message, MarchingAntsProgram>> {
@@ -619,6 +869,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
             });
         }
         let state = tree.state.downcast_ref::<InteractiveState>();
+        if let Some(split) = &self.stage.split_view
+            && (state.dragging_split || state.hovered_split)
+        {
+            draw_split_divider(renderer, split, bounds, clip, true);
+        }
         draw_canvas_scrollbars(renderer, &self.stage, bounds, clip, state.hovered_scrollbar, state.dragging_scrollbar);
     }
 
@@ -631,6 +886,15 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
         _renderer: &iced::Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<InteractiveState>();
+        if let Some(split) = &self.stage.split_view
+            && (state.dragging_split || state.hovered_split)
+        {
+            return if split.side_by_side {
+                mouse::Interaction::ResizingHorizontally
+            } else {
+                mouse::Interaction::ResizingVertically
+            };
+        }
         if state.dragging_scrollbar.is_some() {
             return mouse::Interaction::Grabbing;
         }
@@ -679,6 +943,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
         // iced/winit may synthesize mouse events from a primary touch. Keep mouse handling
         // byte-for-byte identical while a touch gesture owns the stage.
         if state.touch.is_active() {
+            return;
+        }
+
+        if self.handle_split_mouse_event(mouse_ev, bounds, cursor, state, shell) {
             return;
         }
 
@@ -2572,6 +2840,7 @@ mod tests {
                     tiles: Vec::new(),
                     move_quads: Vec::new(),
                     above_quads: Vec::new(),
+                    split_view: None,
                 };
                 let m = UvMap::new(&stage, bounds);
                 let space = StageCoordSpace {
