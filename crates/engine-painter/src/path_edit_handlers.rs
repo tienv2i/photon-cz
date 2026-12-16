@@ -122,10 +122,22 @@ pub(crate) fn active_vector_layer(session: &Session) -> Result<(u64, u64, Vector
     if layer.locked {
         return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
     }
-    let LayerKind::Vector(ref data) = layer.kind else {
-        return Err(EngineError::Failed(format!("layer `{}` is not a vector layer", layer.name)));
-    };
-    Ok((doc.id, lid, data.clone()))
+    match &layer.kind {
+        LayerKind::Vector(data) => Ok((doc.id, lid, data.clone())),
+        LayerKind::Blend(blend) if !blend.spec.no_spine => Ok((
+            doc.id,
+            lid,
+            VectorLayerData {
+                path: blend.effective_spine(),
+                fill_color: None,
+                stroke: None,
+                brush_stroke: None,
+                live_shape: None,
+                cache: crate::surface::TiledSurface::empty(),
+            },
+        )),
+        _ => Err(EngineError::Failed(format!("layer `{}` is not a vector layer", layer.name))),
+    }
 }
 
 fn apply_node_delta(knot: &mut VectorKnot, handle: PathHandleKind, dx: f64, dy: f64, break_smooth: bool) {
@@ -427,11 +439,18 @@ pub fn handle_path_move_node_step(session: &mut Session, args: &Value) -> Result
             .filter(|d| d.id == doc_id)
             .ok_or_else(|| EngineError::Failed("path edit document closed".to_string()))?;
         let layer = doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
-        let LayerKind::Vector(ref mut vec_data) = layer.kind else {
-            return Err(EngineError::Failed("target layer is not a vector layer".to_string()));
+        let target_path = match &mut layer.kind {
+            LayerKind::Vector(vec_data) => &mut vec_data.path,
+            LayerKind::Blend(blend) if !blend.spec.no_spine => {
+                if blend.spec.spine.is_none() {
+                    blend.spec.spine = Some(blend.effective_spine());
+                }
+                blend.spec.spine.as_mut().ok_or_else(|| EngineError::Failed("blend spine missing".to_string()))?
+            }
+            _ => return Err(EngineError::Failed("target layer is not a vector layer".to_string())),
         };
         if let Some(orig_knot) = start_knot
-            && let Some(sub) = vec_data.path.subpaths.get_mut(si)
+            && let Some(sub) = target_path.subpaths.get_mut(si)
             && let Some(knot) = sub.knots.get_mut(ki)
         {
             *knot = orig_knot;
@@ -477,11 +496,24 @@ pub fn handle_path_move_node_step(session: &mut Session, args: &Value) -> Result
         });
         let new_bbox = vector_data_dirty_rect(&next_data, size);
         let dirty = union_opt_rects(old_bbox, new_bbox);
-        next_data.rebuild_cache(bounds);
         let layer = doc.layer_mut(sess.layer_id).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
-        layer.kind = LayerKind::Vector(next_data);
+        let mut full_dirty = dirty;
+        match &mut layer.kind {
+            LayerKind::Blend(blend) => {
+                blend.spec.spine = Some(next_data.path);
+                blend.rebuild_cache(bounds);
+                full_dirty = Some(bounds);
+            }
+            _ => {
+                next_data.rebuild_cache(bounds);
+                layer.kind = LayerKind::Vector(next_data);
+                if doc.rebuild_ancestor_blends(sess.layer_id) {
+                    full_dirty = Some(bounds);
+                }
+            }
+        }
         doc.touch();
-        (doc.id, doc.revision, dirty)
+        (doc.id, doc.revision, full_dirty)
     };
     session.slot_mut::<PainterState>()?.record_dirty(doc_id, rev, dirty);
     Ok(json!({ "dx": dx, "dy": dy }))
@@ -502,6 +534,7 @@ pub fn handle_path_move_node_end(session: &mut Session, args: &Value) -> Result<
         let cur_knot = docs.active_doc().filter(|d| d.id == sess.doc_id).and_then(|d| d.layer(sess.layer_id)).and_then(
             |l| match &l.kind {
                 LayerKind::Vector(v) => v.path.subpaths.get(sess.subpath_idx)?.knots.get(sess.knot_idx),
+                LayerKind::Blend(b) => b.spec.spine.as_ref()?.subpaths.get(sess.subpath_idx)?.knots.get(sess.knot_idx),
                 _ => None,
             },
         );
@@ -520,10 +553,21 @@ pub fn handle_path_move_node_end(session: &mut Session, args: &Value) -> Result<
     // Restore pristine start_data so `commitNodeEdit` records exact pre-drag Undo snapshot.
     if let Ok(docs) = session.slot_mut::<PainterDocumentSlot>()
         && let Some(doc) = docs.active_doc_mut().filter(|d| d.id == sess.doc_id)
-        && let Some(layer) = doc.layer_mut(sess.layer_id)
     {
-        layer.kind = LayerKind::Vector(sess.start_data);
-        doc.touch();
+        let bounds = PixelRect::from_size(doc.size);
+        if let Some(layer) = doc.layer_mut(sess.layer_id) {
+            match &mut layer.kind {
+                LayerKind::Blend(blend) => {
+                    blend.spec.spine = Some(sess.start_data.path);
+                    blend.rebuild_cache(bounds);
+                }
+                _ => {
+                    layer.kind = LayerKind::Vector(sess.start_data);
+                    doc.rebuild_ancestor_blends(sess.layer_id);
+                }
+            }
+            doc.touch();
+        }
     }
 
     let break_smooth = args.get("break_smooth").and_then(Value::as_bool).unwrap_or(sess.break_smooth);
@@ -583,21 +627,39 @@ pub fn handle_path_commit_node_edit(session: &mut Session, args: &Value) -> Resu
         let size = doc.size;
         let bounds = PixelRect::from_size(size);
         let layer = doc.layer_mut(lid).ok_or_else(|| EngineError::Failed("layer missing".to_string()))?;
-        let LayerKind::Vector(ref mut vec_data) = layer.kind else {
-            return Err(EngineError::Failed("target layer is not a vector layer".to_string()));
+        let dirty = match &mut layer.kind {
+            LayerKind::Vector(vec_data) => {
+                let old_bbox = vector_data_dirty_rect(vec_data, size);
+                let knot = vec_data
+                    .path
+                    .subpaths
+                    .get_mut(si)
+                    .and_then(|s| s.knots.get_mut(ki))
+                    .ok_or_else(|| invalid("painter.path.commitNodeEdit", "subpath/knot index out of range"))?;
+                apply_node_delta(knot, handle, dx, dy, break_smooth);
+                let new_bbox = vector_data_dirty_rect(vec_data, size);
+                let dirty = union_opt_rects(old_bbox, new_bbox);
+                vec_data.live_shape = None;
+                vec_data.rebuild_cache(bounds);
+                if doc.rebuild_ancestor_blends(lid) { Some(bounds) } else { dirty }
+            }
+            LayerKind::Blend(blend) if !blend.spec.no_spine => {
+                if blend.spec.spine.is_none() {
+                    blend.spec.spine = Some(blend.effective_spine());
+                }
+                let knot = blend
+                    .spec
+                    .spine
+                    .as_mut()
+                    .and_then(|p| p.subpaths.get_mut(si))
+                    .and_then(|s| s.knots.get_mut(ki))
+                    .ok_or_else(|| invalid("painter.path.commitNodeEdit", "subpath/knot index out of range"))?;
+                apply_node_delta(knot, handle, dx, dy, break_smooth);
+                blend.rebuild_cache(bounds);
+                Some(bounds)
+            }
+            _ => return Err(EngineError::Failed("target layer is not a vector layer".to_string())),
         };
-        let old_bbox = vector_data_dirty_rect(vec_data, size);
-        let knot = vec_data
-            .path
-            .subpaths
-            .get_mut(si)
-            .and_then(|s| s.knots.get_mut(ki))
-            .ok_or_else(|| invalid("painter.path.commitNodeEdit", "subpath/knot index out of range"))?;
-        apply_node_delta(knot, handle, dx, dy, break_smooth);
-        let new_bbox = vector_data_dirty_rect(vec_data, size);
-        let dirty = union_opt_rects(old_bbox, new_bbox);
-        vec_data.live_shape = None;
-        vec_data.rebuild_cache(bounds);
         doc.touch();
         (doc.id, lid, doc.revision, dirty)
     };
@@ -611,11 +673,22 @@ pub fn handle_path_move_node_cancel(session: &mut Session, _args: &Value) -> Res
     };
     if let Ok(docs) = session.slot_mut::<PainterDocumentSlot>()
         && let Some(doc) = docs.active_doc_mut().filter(|d| d.id == sess.doc_id)
-        && let Some(layer) = doc.layer_mut(sess.layer_id)
     {
-        layer.kind = LayerKind::Vector(sess.start_data);
-        doc.touch();
-        return Ok(json!({ "cancelled": true }));
+        let bounds = PixelRect::from_size(doc.size);
+        if let Some(layer) = doc.layer_mut(sess.layer_id) {
+            match &mut layer.kind {
+                LayerKind::Blend(blend) => {
+                    blend.spec.spine = Some(sess.start_data.path);
+                    blend.rebuild_cache(bounds);
+                }
+                _ => {
+                    layer.kind = LayerKind::Vector(sess.start_data);
+                    doc.rebuild_ancestor_blends(sess.layer_id);
+                }
+            }
+            doc.touch();
+            return Ok(json!({ "cancelled": true }));
+        }
     }
     Ok(json!({ "cancelled": false }))
 }
@@ -743,21 +816,23 @@ pub fn handle_path_toggle_smooth(session: &mut Session, _args: &Value) -> Result
     if layer.locked {
         return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
     }
-    let LayerKind::Vector(ref mut vec_data) = layer.kind else {
-        return Err(EngineError::Failed("selected node layer is not vector".to_string()));
+    let path_ref = match &mut layer.kind {
+        LayerKind::Vector(vec_data) => &mut vec_data.path,
+        LayerKind::Blend(blend) if !blend.spec.no_spine => {
+            if blend.spec.spine.is_none() {
+                blend.spec.spine = Some(blend.effective_spine());
+            }
+            blend.spec.spine.as_mut().ok_or_else(|| EngineError::Failed("blend spine missing".to_string()))?
+        }
+        _ => return Err(EngineError::Failed("selected node layer is not vector".to_string())),
     };
 
     let target_smooth = {
         let first = &nodes[0];
-        vec_data
-            .path
-            .subpaths
-            .get(first.subpath_idx)
-            .and_then(|s| s.knots.get(first.knot_idx))
-            .is_none_or(|k| !k.smooth)
+        path_ref.subpaths.get(first.subpath_idx).and_then(|s| s.knots.get(first.knot_idx)).is_none_or(|k| !k.smooth)
     };
     for node in &nodes {
-        let Some(sub) = vec_data.path.subpaths.get_mut(node.subpath_idx) else {
+        let Some(sub) = path_ref.subpaths.get_mut(node.subpath_idx) else {
             continue;
         };
         let n = sub.knots.len();
@@ -768,7 +843,14 @@ pub fn handle_path_toggle_smooth(session: &mut Session, _args: &Value) -> Result
         let next_anchor = sub.knots[(node.knot_idx + 1) % n].anchor;
         set_knot_smooth(&mut sub.knots[node.knot_idx], prev_anchor, next_anchor, target_smooth);
     }
-    vec_data.rebuild_cache(bounds);
+    match &mut layer.kind {
+        LayerKind::Vector(vec_data) => {
+            vec_data.rebuild_cache(bounds);
+            doc.rebuild_ancestor_blends(layer_id);
+        }
+        LayerKind::Blend(blend) => blend.rebuild_cache(bounds),
+        _ => {}
+    }
     doc.touch();
     Ok(json!({ "smooth": target_smooth, "count": nodes.len() }))
 }

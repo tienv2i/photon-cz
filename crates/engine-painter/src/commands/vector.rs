@@ -197,6 +197,22 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             crate::vector_blend::handle_path_blend_options,
             true,
         ),
+        cmd_quiet_schema(
+            "painter.path.blend.preview",
+            "Preview Blend Options",
+            "Non-undoable live preview of Blend Options on the active live Blend layer",
+            json!({ "type": "object", "properties": {} }),
+            has_active_blend_layer,
+            crate::vector_blend::handle_path_blend_preview,
+        ),
+        cmd_quiet_schema(
+            "painter.path.blend.cancelPreview",
+            "Cancel Blend Preview",
+            "Restore pre-dialog Blend Options when canceling the Blend Options dialog",
+            json!({ "type": "object", "properties": {} }),
+            always_enabled,
+            crate::vector_blend::handle_path_blend_cancel_preview,
+        ),
         cmd_schema(
             "painter.path.blend.expand",
             "Expand Blend",

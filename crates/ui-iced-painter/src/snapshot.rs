@@ -824,10 +824,17 @@ impl PainterSnapshot {
             doc_visible
                 && docs.active_doc().is_some_and(|d| {
                     d.active_layer_id == Some(sel.layer_id)
-                        && matches!(
-                            d.layer(sel.layer_id).map(|l| &l.kind),
-                            Some(LayerKind::Vector(v)) if v.path.subpaths.get(sel.subpath_idx).is_some_and(|s| sel.knot_idx < s.knots.len())
-                        )
+                        && match d.layer(sel.layer_id).map(|l| &l.kind) {
+                            Some(LayerKind::Vector(v)) => {
+                                v.path.subpaths.get(sel.subpath_idx).is_some_and(|s| sel.knot_idx < s.knots.len())
+                            }
+                            Some(LayerKind::Blend(b)) if !b.spec.no_spine => b
+                                .effective_spine()
+                                .subpaths
+                                .get(sel.subpath_idx)
+                                .is_some_and(|s| sel.knot_idx < s.knots.len()),
+                            _ => false,
+                        }
                 })
         });
         let (vector_knots, vector_wire_segments, hovered_vector_segments) =
@@ -1281,12 +1288,18 @@ pub(crate) fn project_vector_overlay(
     let (mut knots, mut wires) = if show_vector_overlay {
         doc.active_layer_id
             .and_then(|lid| {
-                let LayerKind::Vector(vec_data) = &doc.layer(lid)?.kind else {
-                    return None;
+                let spine_owned;
+                let path_ref = match &doc.layer(lid)?.kind {
+                    LayerKind::Vector(vec_data) => &vec_data.path,
+                    LayerKind::Blend(blend) if !blend.spec.no_spine => {
+                        spine_owned = blend.effective_spine();
+                        &spine_owned
+                    }
+                    _ => return None,
                 };
                 let mut knots = Vec::new();
                 let mut wires = Vec::new();
-                for (si, sub) in vec_data.path.subpaths.iter().enumerate() {
+                for (si, sub) in path_ref.subpaths.iter().enumerate() {
                     if ws
                         .active_pen
                         .as_ref()

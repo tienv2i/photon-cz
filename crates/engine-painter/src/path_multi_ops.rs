@@ -167,32 +167,51 @@ pub fn handle_path_hit_test(session: &mut Session, args: &Value) -> Result<Value
         .active_doc()
         .ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
 
-    // Priority 1: Bézier control handles on currently selected nodes of the active vector layer.
-    if let Some(active_id) = doc.active_layer_id
-        && let Some(LayerKind::Vector(data)) = doc.layer(active_id).map(|l| &l.kind)
-    {
-        let mut best_handle: Option<(f64, usize, usize, &'static str)> = None;
-        for sel in &selected_nodes {
-            if sel.layer_id != active_id {
-                continue;
-            }
-            let Some(knot) = data.path.subpaths.get(sel.subpath_idx).and_then(|s| s.knots.get(sel.knot_idx)) else {
-                continue;
-            };
-            for (ctrl, name) in [(knot.in_ctrl, "in"), (knot.out_ctrl, "out")] {
-                if (ctrl[0] - knot.anchor[0]).hypot(ctrl[1] - knot.anchor[1]) <= 1.5 {
+    // Priority 1: Bézier control handles on currently selected nodes of the active vector or blend spine layer.
+    if let Some(active_id) = doc.active_layer_id {
+        let spine_opt = match doc.layer(active_id).map(|l| &l.kind) {
+            Some(LayerKind::Vector(data)) => Some(data.path.clone()),
+            Some(LayerKind::Blend(blend)) if !blend.spec.no_spine => Some(blend.effective_spine()),
+            _ => None,
+        };
+        if let Some(active_path) = spine_opt {
+            let mut best_handle: Option<(f64, usize, usize, &'static str)> = None;
+            for sel in &selected_nodes {
+                if sel.layer_id != active_id {
                     continue;
                 }
-                let d = (x - ctrl[0]).hypot(y - ctrl[1]);
-                if d <= handle_tol && best_handle.is_none_or(|(bd, _, _, _)| d < bd) {
-                    best_handle = Some((d, sel.subpath_idx, sel.knot_idx, name));
+                let Some(knot) = active_path.subpaths.get(sel.subpath_idx).and_then(|s| s.knots.get(sel.knot_idx))
+                else {
+                    continue;
+                };
+                for (ctrl, name) in [(knot.in_ctrl, "in"), (knot.out_ctrl, "out")] {
+                    if (ctrl[0] - knot.anchor[0]).hypot(ctrl[1] - knot.anchor[1]) <= 1.5 {
+                        continue;
+                    }
+                    let d = (x - ctrl[0]).hypot(y - ctrl[1]);
+                    if d <= handle_tol && best_handle.is_none_or(|(bd, _, _, _)| d < bd) {
+                        best_handle = Some((d, sel.subpath_idx, sel.knot_idx, name));
+                    }
                 }
             }
-        }
-        if let Some((_, si, ki, handle)) = best_handle {
-            return Ok(json!({
-                "kind": "handle", "layer_id": active_id, "subpath_idx": si, "knot_idx": ki, "handle": handle,
-            }));
+            if let Some((_, si, ki, handle)) = best_handle {
+                return Ok(json!({
+                    "kind": "handle", "layer_id": active_id, "subpath_idx": si, "knot_idx": ki, "handle": handle,
+                }));
+            }
+            if matches!(doc.layer(active_id).map(|l| &l.kind), Some(LayerKind::Blend(_))) {
+                let spine_vec = crate::shapes::VectorLayerData {
+                    path: active_path,
+                    fill_color: None,
+                    stroke: None,
+                    brush_stroke: None,
+                    live_shape: None,
+                    cache: crate::surface::TiledSurface::empty(),
+                };
+                if let Some(hit) = hit_test_single_vector(active_id, &spine_vec, x, y, tol, false) {
+                    return Ok(hit);
+                }
+            }
         }
     }
 

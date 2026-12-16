@@ -1310,6 +1310,8 @@ pub struct PainterState {
     /// Pre-dialog `(doc_id, layer_id, fill_opacity, effects)` snapshot for `Layer Style` Live Preview / Cancel.
     #[serde(skip)]
     pub active_effects_preview: Option<(u64, u64, f32, crate::effects::LayerEffects)>,
+    /// Pre-dialog `(doc_id, layer_id, name, spec)` snapshot for live `Blend Options` preview & cancel rollback.
+    pub active_blend_preview: Option<(u64, u64, String, crate::blend_spec::BlendSpec)>,
     #[serde(skip)]
     pub active_remove_bg: Option<crate::remove_background::ActiveRemoveBgSession>,
     #[serde(skip)]
@@ -1562,6 +1564,7 @@ impl Default for PainterState {
             active_filter: None,
             last_filter: None,
             active_effects_preview: None,
+            active_blend_preview: None,
             active_remove_bg: None,
             active_pen: None,
             active_transform: None,

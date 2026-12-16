@@ -83,6 +83,7 @@ pub fn handle_shape_recolor(session: &mut Session, args: &Value) -> Result<Value
                         (Some(a), Some(b)) => Some(a.union(&b)),
                         (a, b) => a.or(b),
                     };
+                    let dirty = if doc.rebuild_ancestor_blends(lid) { Some(bounds) } else { dirty };
                     doc.touch();
                     Some((doc.id, doc.revision, dirty, lid))
                 } else {

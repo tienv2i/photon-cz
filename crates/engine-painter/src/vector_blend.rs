@@ -231,14 +231,23 @@ pub fn handle_path_blend(session: &mut Session, args: &Value) -> Result<Value> {
 
 /// Updates [`BlendSpec`] on the active Live Blend layer and rebuilds its cache.
 pub fn handle_path_blend_options(session: &mut Session, args: &Value) -> Result<Value> {
+    let preview_snap = session.slot_mut::<crate::tools::PainterState>()?.active_blend_preview.take();
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let doc_id = doc.id;
     let bounds = PixelRect::from_size(doc.size);
     let active_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
     let layer = doc.layer_mut(active_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
     let LayerKind::Blend(blend) = &mut layer.kind else {
         return Err(EngineError::Failed("active layer is not a Blend layer".to_string()));
     };
+    if let Some((snap_doc, snap_lid, orig_name, orig_spec)) = preview_snap
+        && snap_doc == doc_id
+        && snap_lid == active_id
+    {
+        layer.name = orig_name;
+        blend.spec = orig_spec;
+    }
     let next_spec = parse_spec_updates("painter.path.blend.options", args, &blend.spec)?;
     blend.spec = next_spec.clone();
     blend.rebuild_cache(bounds);
@@ -251,6 +260,67 @@ pub fn handle_path_blend_options(session: &mut Session, args: &Value) -> Result<
         "orientation": next_spec.orientation.id(),
         "layers": step_layers,
     }))
+}
+
+/// Non-undoable live preview of `Blend Options` from the saved pre-dialog snapshot.
+pub fn handle_path_blend_preview(session: &mut Session, args: &Value) -> Result<Value> {
+    let Some((doc_id, lid, _orig_name, orig_spec)) =
+        session.slot::<crate::tools::PainterState>()?.active_blend_preview.clone()
+    else {
+        return Ok(json!({ "previewed": false }));
+    };
+    let Ok(next_spec) = parse_spec_updates("painter.path.blend.preview", args, &orig_spec) else {
+        return Ok(json!({ "previewed": false }));
+    };
+    let dirty_info = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let Some(doc) = slot.active_doc_mut().filter(|d| d.id == doc_id) else {
+            return Ok(json!({ "previewed": false }));
+        };
+        let bounds = PixelRect::from_size(doc.size);
+        let Some(layer) = doc.layer_mut(lid) else {
+            return Ok(json!({ "previewed": false }));
+        };
+        let LayerKind::Blend(blend) = &mut layer.kind else {
+            return Ok(json!({ "previewed": false }));
+        };
+        blend.spec = next_spec;
+        blend.rebuild_cache(bounds);
+        layer.name = blend_label(&blend.spec);
+        doc.touch();
+        (doc.id, doc.revision, bounds)
+    };
+    session.slot_mut::<crate::tools::PainterState>()?.record_dirty(dirty_info.0, dirty_info.1, Some(dirty_info.2));
+    Ok(json!({ "previewed": true, "layer_id": lid }))
+}
+
+/// Restores pre-dialog [`BlendSpec`] when canceling the `Blend Options` dialog.
+pub fn handle_path_blend_cancel_preview(session: &mut Session, _args: &Value) -> Result<Value> {
+    let Some((doc_id, lid, orig_name, orig_spec)) =
+        session.slot_mut::<crate::tools::PainterState>()?.active_blend_preview.take()
+    else {
+        return Ok(json!({ "restored": false }));
+    };
+    let dirty_info = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let Some(doc) = slot.active_doc_mut().filter(|d| d.id == doc_id) else {
+            return Ok(json!({ "restored": false }));
+        };
+        let bounds = PixelRect::from_size(doc.size);
+        let Some(layer) = doc.layer_mut(lid) else {
+            return Ok(json!({ "restored": false }));
+        };
+        let LayerKind::Blend(blend) = &mut layer.kind else {
+            return Ok(json!({ "restored": false }));
+        };
+        blend.spec = orig_spec;
+        blend.rebuild_cache(bounds);
+        layer.name = orig_name;
+        doc.touch();
+        (doc.id, doc.revision, bounds)
+    };
+    session.slot_mut::<crate::tools::PainterState>()?.record_dirty(dirty_info.0, dirty_info.1, Some(dirty_info.2));
+    Ok(json!({ "restored": true, "layer_id": lid }))
 }
 
 /// Expands the active Live Blend into a `LayerKind::Group` of editable `LayerKind::Vector` layers.
@@ -382,16 +452,23 @@ pub fn handle_path_blend_reverse_stack(session: &mut Session, _args: &Value) -> 
 
 /// Opens the Blend Options dialog (updates active Live Blend or creates a new Live Blend).
 pub fn handle_dialog_path_blend(session: &mut Session, _args: &Value) -> Result<Value> {
-    let (is_edit, spec) = {
+    let (is_edit, spec, preview_snap) = {
         let slot = session.slot::<PainterDocumentSlot>()?;
-        match slot.active_doc().and_then(|d| d.active_layer()).map(|l| &l.kind) {
-            Some(LayerKind::Blend(b)) => (true, b.spec.clone()),
+        match slot.active_doc().and_then(|d| d.active_layer().map(|l| (d.id, l))) {
+            Some((doc_id, layer)) if matches!(layer.kind, LayerKind::Blend(_)) => {
+                let LayerKind::Blend(b) = &layer.kind else {
+                    return Err(EngineError::Failed("unreachable blend match".to_string()));
+                };
+                (true, b.spec.clone(), Some((doc_id, layer.id, layer.name.clone(), b.spec.clone())))
+            }
             _ => (
                 false,
                 BlendSpec { spacing: BlendSpacing::Steps(5), ease: BlendEase::default(), ..BlendSpec::default() },
+                None,
             ),
         }
     };
+    session.slot_mut::<crate::tools::PainterState>()?.active_blend_preview = preview_snap;
     let (steps_val, dist_val) = match spec.spacing {
         BlendSpacing::Steps(n) => (f64::from(n), 10.0),
         BlendSpacing::Distance(d) => (5.0, d),
@@ -468,24 +545,27 @@ pub fn handle_dialog_path_blend(session: &mut Session, _args: &Value) -> Result<
         },
     ];
     let confirm_cmd = if is_edit { "painter.path.blend.options" } else { "painter.path.blend" };
-    session.execute(CommandInvocation::new(
-        "ui.dialog.open",
-        json!({
-            "kind": "painter.path.blend",
-            "title": "Blend Options",
-            "title_key": "painter.menu.path.blend_options",
-            "confirm_command": confirm_cmd,
-            "fields": {
-                "spacing": spec.spacing.mode_id(),
-                "steps": steps_val,
-                "distance": dist_val,
-                "orientation": spec.orientation.id(),
-                "easing_type": spec.ease.kind.id(),
-                "ramp": (spec.ease.ramp * 100.0).round(),
-                "color_shift": spec.color_shift,
-            },
-            "field_specs": field_specs,
-        }),
-    ))?;
+    let mut open_args = json!({
+        "kind": "painter.path.blend",
+        "title": "Blend Options",
+        "title_key": "painter.menu.path.blend_options",
+        "confirm_command": confirm_cmd,
+        "fields": {
+            "spacing": spec.spacing.mode_id(),
+            "steps": steps_val,
+            "distance": dist_val,
+            "orientation": spec.orientation.id(),
+            "easing_type": spec.ease.kind.id(),
+            "ramp": (spec.ease.ramp * 100.0).round(),
+            "color_shift": spec.color_shift,
+        },
+        "field_specs": field_specs,
+    });
+    if is_edit {
+        open_args["preview_command"] = json!("painter.path.blend.preview");
+        open_args["cancel_command"] = json!("painter.path.blend.cancelPreview");
+        open_args["live_preview"] = json!(true);
+    }
+    session.execute(CommandInvocation::new("ui.dialog.open", open_args))?;
     Ok(json!({ "opened": "painter.path.blend", "target": if is_edit { "blend" } else { "make" } }))
 }

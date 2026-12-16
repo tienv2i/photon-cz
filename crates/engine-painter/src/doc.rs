@@ -698,6 +698,35 @@ impl PainterDocument {
         self.pan = [0.0, 0.0];
         self.touch();
     }
+
+    /// Rebuilds the cached surface of any ancestor [`LayerKind::Blend`] containing `child_id`.
+    pub fn rebuild_ancestor_blends(&mut self, child_id: u64) -> bool {
+        let bounds = PixelRect::from_size(self.size);
+        rebuild_ancestor_blends_rec(&mut self.layers, child_id, bounds)
+    }
+}
+
+fn rebuild_ancestor_blends_rec(layers: &mut [LayerNode], child_id: u64, bounds: PixelRect) -> bool {
+    let mut rebuilt = false;
+    for layer in layers.iter_mut() {
+        match &mut layer.kind {
+            LayerKind::Group { children, .. } => {
+                if rebuild_ancestor_blends_rec(children, child_id, bounds) {
+                    rebuilt = true;
+                }
+            }
+            LayerKind::Blend(blend) => {
+                let contains = find_layer(&blend.keys, child_id).is_some();
+                let nested = rebuild_ancestor_blends_rec(&mut blend.keys, child_id, bounds);
+                if contains || nested {
+                    blend.rebuild_cache(bounds);
+                    rebuilt = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    rebuilt
 }
 
 /// Anchor placement when expanding or cropping canvas bounds via `Canvas Size…`.

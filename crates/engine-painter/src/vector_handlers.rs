@@ -241,6 +241,7 @@ pub fn handle_shape_update_live(session: &mut Session, args: &Value) -> Result<V
             (a, b) => a.or(b),
         };
         let has_live = data.live_shape.is_some();
+        let dirty = if doc.rebuild_ancestor_blends(lid) { Some(bounds) } else { dirty };
         doc.touch();
         (doc.id, doc.revision, dirty, lid, has_live)
     };

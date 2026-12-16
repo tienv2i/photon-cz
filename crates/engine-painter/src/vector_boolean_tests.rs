@@ -288,3 +288,86 @@ fn path_blend_interpolates_geometry_and_color_with_undo() -> Result<()> {
     assert_eq!(rel.data.get("released"), Some(&json!(3)));
     Ok(())
 }
+
+#[test]
+fn live_blend_key_edit_spine_drag_and_dialog_live_preview_work() -> Result<()> {
+    let mut session = boot_painter();
+    session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 96 })))?;
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({
+            "kind": "rectangle", "x0": 8.0, "y0": 24.0, "x1": 28.0, "y1": 44.0,
+            "fill_color": [240, 20, 20, 255], "new_layer": true
+        }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({
+            "kind": "ellipse", "x0": 92.0, "y0": 24.0, "x1": 112.0, "y1": 44.0,
+            "fill_color": [20, 20, 240, 255], "new_layer": true
+        }),
+    ))?;
+    session.execute(CommandInvocation::new("painter.path.blend", json!({ "steps": 2 })))?;
+
+    let (blend_id, key0_id) = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let bid = doc.active_layer_id.ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no blend".into()))?;
+        let Some(LayerKind::Blend(b)) = doc.layer(bid).map(|l| &l.kind) else {
+            return Err(photon_cz_engine_core::EngineError::Failed("expected blend".into()));
+        };
+        (bid, b.keys[0].id)
+    };
+
+    // 1. Recoloring key0 inside the Blend automatically rebuilds the parent Blend's steps & cache.
+    session.execute(CommandInvocation::new(
+        "painter.shape.recolor",
+        json!({ "target": "fill", "color": [20, 240, 20, 255], "layer": key0_id }),
+    ))?;
+    {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let Some(LayerKind::Blend(b)) = doc.layer(blend_id).map(|l| &l.kind) else {
+            return Err(photon_cz_engine_core::EngineError::Failed("expected blend".into()));
+        };
+        let steps = b.evaluate_steps(crate::geom::PixelRect::from_size(doc.size));
+        let fill = steps[1].1.fill_color.ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no fill".into()))?;
+        assert!(fill.g > 150, "key0 green recolor must propagate live into Blend step: {fill:?}");
+    }
+
+    // 2. Direct Spine knot drag materializes `spec.spine` and updates Blend live.
+    let begin = session.execute(CommandInvocation::new(
+        "painter.path.moveNodeBegin",
+        json!({ "subpath_idx": 0, "knot_idx": 0, "x": 18.0, "y": 34.0 }),
+    ))?;
+    assert_eq!(begin.data.get("hit"), Some(&json!(true)));
+    session.execute(CommandInvocation::new("painter.path.moveNodeStep", json!({ "dx": 0.0, "dy": 20.0 })))?;
+    let end = session.execute(CommandInvocation::new("painter.path.moveNodeEnd", json!({})))?;
+    assert_eq!(end.data.get("moved"), Some(&json!(true)));
+    {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let Some(LayerKind::Blend(b)) = doc.layer(blend_id).map(|l| &l.kind) else {
+            return Err(photon_cz_engine_core::EngineError::Failed("expected blend".into()));
+        };
+        let spine =
+            b.spec.spine.as_ref().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("spine missing".into()))?;
+        assert!((spine.subpaths[0].knots[0].anchor[1] - 54.0).abs() < 1.0, "spine knot must move by +20px");
+    }
+
+    // 3. Blend Options dialog live preview & cancel rollback.
+    session.execute(CommandInvocation::new("painter.dialog.path.blend", json!({})))?;
+    session.execute(CommandInvocation::new("painter.path.blend.preview", json!({ "spacing": "steps", "steps": 7 })))?;
+    {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        assert_eq!(doc.layer(blend_id).map(|l| l.name.as_str()), Some("Blend (7)"));
+    }
+    session.execute(CommandInvocation::new("painter.path.blend.cancelPreview", json!({})))?;
+    {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        assert_eq!(doc.layer(blend_id).map(|l| l.name.as_str()), Some("Blend (2)"));
+    }
+    Ok(())
+}

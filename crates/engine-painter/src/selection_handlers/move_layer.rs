@@ -307,6 +307,7 @@ fn apply_move_translation(
             );
             pad = pad.max(effects_inflate_px(layer));
         }
+        doc.rebuild_ancestor_blends(base.id);
     }
     Ok(pad)
 }
