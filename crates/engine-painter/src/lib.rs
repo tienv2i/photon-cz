@@ -46,6 +46,9 @@ pub mod layer_ops;
 pub mod layer_ops_handlers;
 #[cfg(test)]
 mod layer_ops_tests;
+pub mod liquify;
+pub mod liquify_handlers;
+pub mod liquify_session;
 pub mod mask;
 pub mod mask_handlers;
 mod move_lifecycle;

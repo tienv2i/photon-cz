@@ -1,7 +1,7 @@
 use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
 
 use super::{cmd, has_active_doc};
-use crate::{filter_handlers, filter_pack_handlers};
+use crate::{filter_handlers, filter_pack_handlers, liquify_handlers};
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
@@ -500,6 +500,70 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             has_active_doc,
             filter_pack_handlers::handle_filter_repeat_last,
             true,
+        ),
+        cmd(
+            "painter.filter.liquify.open",
+            "Liquify…",
+            "Open interactive Liquify Studio dialog on active raster layer (Shift+Ctrl+X)",
+            has_active_doc,
+            liquify_handlers::handle_liquify_open,
+            false,
+        ),
+        cmd(
+            "painter.filter.liquify.stroke",
+            "Liquify Stroke",
+            "Apply a replayable Liquify brush stroke to the active Liquify session",
+            has_active_doc,
+            liquify_handlers::handle_liquify_stroke,
+            false,
+        ),
+        cmd(
+            "painter.filter.liquify.setOption",
+            "Liquify Option",
+            "Update tool, brush, mask, or view options in the active Liquify session",
+            has_active_doc,
+            liquify_handlers::handle_liquify_set_option,
+            false,
+        ),
+        cmd(
+            "painter.filter.liquify.global",
+            "Liquify Global Operation",
+            "Run Reconstruct All, Restore All, Freeze All, Thaw All, or Invert Mask",
+            has_active_doc,
+            liquify_handlers::handle_liquify_global,
+            false,
+        ),
+        cmd(
+            "painter.filter.liquify.undo",
+            "Liquify Undo",
+            "Step back one edit inside the active Liquify session",
+            has_active_doc,
+            liquify_handlers::handle_liquify_undo,
+            false,
+        ),
+        cmd(
+            "painter.filter.liquify.redo",
+            "Liquify Redo",
+            "Step forward one edit inside the active Liquify session",
+            has_active_doc,
+            liquify_handlers::handle_liquify_redo,
+            false,
+        ),
+        cmd(
+            "painter.filter.liquify.apply",
+            "Apply Liquify",
+            "Commit full-resolution tiled Liquify warp to the active layer",
+            has_active_doc,
+            liquify_handlers::handle_liquify_apply,
+            true,
+        ),
+        cmd(
+            "painter.filter.liquify.cancel",
+            "Cancel Liquify",
+            "Discard active Liquify session without modifying the document",
+            has_active_doc,
+            liquify_handlers::handle_liquify_cancel,
+            false,
         ),
         cmd(
             "painter.panel.histogram",

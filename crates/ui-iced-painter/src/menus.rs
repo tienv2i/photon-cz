@@ -1089,6 +1089,15 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         has_doc && flags.has_last_filter,
                     ),
                     MenuNode::Separator,
+                    act(
+                        "filter.liquify",
+                        "painter.menu.filter.liquify",
+                        "Shift+Ctrl+X",
+                        "painter.filter.liquify.open",
+                        json!({}),
+                        has_doc,
+                    ),
+                    MenuNode::Separator,
                     MenuNode::Submenu {
                         id: "filter.blur_group".to_string(),
                         label: tr("painter.menu.filter.blur_group"),

@@ -48,6 +48,9 @@ pub enum PainterMsg {
     DialogPreviewDebounceTick { dialog_id: u64, seq: u64 },
     LevelsDialog(photon_cz_ui_iced_kit::LevelsDialogEvent),
     CurvesDialog(photon_cz_ui_iced_kit::CurvesDialogEvent),
+    LiquifyDialog(photon_cz_ui_iced_kit::StudioDialogEvent),
+    LiquifyGlobal(String),
+    LiquifyStagePointer(StagePointerEvent),
 }
 
 /// Map `(lod, tx, ty) -> (content_w, content_h, gpu_handle)` for large tiled canvases.

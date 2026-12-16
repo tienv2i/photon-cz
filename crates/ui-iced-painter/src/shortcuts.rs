@@ -899,6 +899,7 @@ fn doc_modifier_shortcut(ch: &str, shift: bool, alt: bool) -> Option<(&'static s
         ("c", _, true) => ("painter.dialog.canvasSize", serde_json::json!({})),
         ("c", true, false) => ("painter.edit.copyMerged", serde_json::json!({})),
         ("c", _, _) => ("painter.edit.copy", serde_json::json!({})),
+        ("x", true, false) => ("painter.filter.liquify.open", serde_json::json!({})),
         ("x", _, _) => ("painter.edit.cut", serde_json::json!({})),
         ("v", true, false) => ("painter.edit.pasteInPlace", serde_json::json!({})),
         ("v", _, _) => ("painter.edit.paste", serde_json::json!({})),

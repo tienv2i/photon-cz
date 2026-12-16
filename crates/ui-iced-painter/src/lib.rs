@@ -10,6 +10,7 @@ mod gpu_cache;
 mod gradient_canvas_drag;
 mod gradient_editor_state;
 mod input;
+mod liquify_dialog;
 pub mod menus;
 mod options_snapshot;
 mod shortcuts;
@@ -132,6 +133,7 @@ struct PainterApp {
     gradient_editor: Option<gradient_editor_state::GradientEditorDraft>,
     levels_dialog: Option<tone_dialog_state::LevelsDialogState>,
     curves_dialog: Option<tone_dialog_state::CurvesDialogState>,
+    liquify_ui: Option<liquify_dialog::LiquifyUiState>,
     custom_curve_presets: Vec<tone_dialog_state::CustomCurvePreset>,
     gradient_stop_picker: Option<(usize, photon_cz_engine::painter::StopColor, photon_cz_engine::Rgba8)>,
     gradient_canvas_drag: Option<gradient_canvas_drag::GradientCanvasDrag>,
@@ -249,6 +251,7 @@ impl PainterApp {
             gradient_editor: None,
             levels_dialog: None,
             curves_dialog: None,
+            liquify_ui: None,
             custom_curve_presets: Vec::new(),
             gradient_stop_picker: None,
             gradient_canvas_drag: None,
@@ -639,6 +642,11 @@ impl PainterApp {
             chrome: &self.chrome,
         };
         let ui = workspace_view(tokens, &self.snapshot, gpu, self.window_size);
+        let ui = if let Some(liq) = self.liquify_ui.as_ref() {
+            liquify_dialog::view_liquify_overlay(tokens, liq, self.window_size, ui)
+        } else {
+            ui
+        };
         let body =
             widget::container(ui).width(Length::Fill).height(Length::Fill).style(move |_| tokens.shell_style()).into();
         wrap_with_window_frame(tokens, &self.chrome, false, body, PainterMsg::WindowChrome)
@@ -688,6 +696,9 @@ impl PainterApp {
             PainterMsg::KeyPressed { key, physical_key, modifiers } => {
                 self.modifiers = modifiers;
                 let key = shortcuts::resolve_shortcut_key(&key, physical_key, modifiers);
+                if self.try_liquify_key(&key, modifiers) {
+                    return Task::none();
+                }
                 if self.try_curves_dialog_key(&key, modifiers) {
                     return Task::none();
                 }
@@ -706,6 +717,7 @@ impl PainterApp {
             }
             PainterMsg::KeyReleased { key, physical_key, modifiers } => {
                 self.modifiers = modifiers;
+                let _ = self.try_liquify_key_release(&key);
                 if matches!(key, keyboard::Key::Named(keyboard::key::Named::Space))
                     || matches!(physical_key, keyboard::key::Physical::Code(keyboard::key::Code::Space))
                 {
@@ -881,6 +893,9 @@ impl PainterApp {
             }
             PainterMsg::LevelsDialog(ev) => self.handle_levels_dialog_event(ev),
             PainterMsg::CurvesDialog(ev) => self.handle_curves_dialog_event(ev),
+            PainterMsg::LiquifyDialog(ev) => self.handle_liquify_event(ev),
+            PainterMsg::LiquifyGlobal(action) => self.handle_liquify_global_action(action),
+            PainterMsg::LiquifyStagePointer(ev) => self.handle_liquify_stage_pointer(ev),
         }
     }
 
