@@ -429,11 +429,18 @@ fn run_warmup_pipeline(
 
 fn run_dummy_warmup_pass(session: &mut OrtSession, spec: &AiModelSpec) -> Result<(), String> {
     let (w, h) = spec.input_size;
-    let elems = (w as usize).saturating_mul(h as usize).saturating_mul(3);
-    let dummy = vec![0.0f32; elems];
-    let tensor = Tensor::from_array(([1usize, 3, h as usize, w as usize], dummy))
-        .map_err(|e| format!("dummy tensor failed: {e}"))?;
-    let input_name = session.inputs().first().map(|i| i.name().to_string()).unwrap_or_else(|| "input".to_string());
-    let _ = session.run(ort::inputs![input_name => tensor]);
+    let plane = (w as usize).saturating_mul(h as usize);
+    let dummy_img = vec![0.0f32; plane.saturating_mul(3)];
+    let img_tensor = Tensor::from_array(([1usize, 3, h as usize, w as usize], dummy_img))
+        .map_err(|e| format!("dummy image tensor failed: {e}"))?;
+    let in0 = session.inputs().first().map(|i| i.name().to_string()).unwrap_or_else(|| "input".to_string());
+    if spec.category == crate::registry::AiModelCategory::Inpaint && session.inputs().len() >= 2 {
+        let in1 = session.inputs().get(1).map(|i| i.name().to_string()).unwrap_or_else(|| "mask".to_string());
+        let mask_tensor = Tensor::from_array(([1usize, 1, h as usize, w as usize], vec![0.0f32; plane]))
+            .map_err(|e| format!("dummy mask tensor failed: {e}"))?;
+        let _ = session.run(ort::inputs![in0 => img_tensor, in1 => mask_tensor]);
+    } else {
+        let _ = session.run(ort::inputs![in0 => img_tensor]);
+    }
     Ok(())
 }

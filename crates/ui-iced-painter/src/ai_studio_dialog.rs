@@ -217,6 +217,31 @@ fn build_quick_actions<'a>(
 }
 
 impl PainterApp {
+    /// Lightweight per-tick poll updating live model download % and warm-up status in AI Studio.
+    pub(crate) fn poll_ai_studio_status(&mut self) {
+        let Some(ai) = self.ai_studio_ui.as_mut() else { return };
+        let Some(mid) = ai.active_model_id.as_deref() else { return };
+        let Ok(guard) = self.session.lock() else { return };
+        let Ok(rt) = guard.slot::<AiRuntimeSlot>() else { return };
+        let Ok(ui) = guard.slot::<UiState>() else { return };
+        let tr = |k: &str| ui.i18n.tr(ui.locale, k);
+        let next = if let Some(dl) = rt.downloads.status(mid)
+            && dl.active
+        {
+            format!("{mid}: {}%", dl.percent)
+        } else {
+            let (key, detail) = warmup_state_i18n(&rt.runtime.model_state(mid));
+            let label = tr(key);
+            match detail {
+                Some(d) => format!("{mid}: {label} ({d})"),
+                None => format!("{mid}: {label}"),
+            }
+        };
+        if ai.model_status_line != next {
+            ai.model_status_line = next;
+        }
+    }
+
     /// Synchronizes `self.ai_studio_ui` with `PainterState::active_ai_studio`.
     pub(crate) fn sync_ai_studio_ui_from_session(&mut self) {
         let Ok(guard) = self.session.lock() else { return };

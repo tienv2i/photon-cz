@@ -928,6 +928,7 @@ impl PainterApp {
             self.poll_refine_preview();
         }
         self.poll_remove_bg_preview();
+        self.poll_ai_studio_status();
         self.tick_object_finder();
     }
 

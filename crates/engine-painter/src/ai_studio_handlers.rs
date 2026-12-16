@@ -78,15 +78,24 @@ pub fn handle_ai_studio_set_option(session: &mut Session, params: &Value) -> Res
     if let Some(lp) = params.get("live_preview").and_then(Value::as_bool) {
         sess.live_preview = lp;
     }
-    if let Some(obj) = params.as_object() {
+    let new_policy = if let Some(obj) = params.as_object() {
         for (k, v) in obj {
             let _ = sess.apply_field_value(k, v);
         }
+        obj.get("warmup_policy").and_then(Value::as_str).and_then(photon_cz_ai_runtime::WarmupPolicy::from_id)
+    } else {
+        None
+    };
+    let (tool_id, mode_id, rev) = (sess.active_tool.id(), sess.active_mode.id(), sess.revision);
+    if let Some(p) = new_policy
+        && let Ok(rt) = session.slot::<AiRuntimeSlot>()
+    {
+        rt.runtime.set_policy(p);
     }
     Ok(json!({
-        "tool": sess.active_tool.id(),
-        "mode": sess.active_mode.id(),
-        "revision": sess.revision,
+        "tool": tool_id,
+        "mode": mode_id,
+        "revision": rev,
     }))
 }
 

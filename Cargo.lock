@@ -3477,7 +3477,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-ai-runtime"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "ort",
  "serde",
@@ -3487,7 +3487,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-automation"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "photon-cz-engine",
  "serde",
@@ -3497,7 +3497,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-cli"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "clap",
  "photon-cz-automation",
@@ -3508,7 +3508,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-codecs"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "image",
  "photon-cz-engine-core",
@@ -3518,7 +3518,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-egui-glow"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "clap",
  "eframe",
@@ -3527,7 +3527,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-egui-wgpu"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "clap",
  "eframe",
@@ -3536,7 +3536,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-engine"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "image",
  "photon-cz-codecs",
@@ -3550,7 +3550,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-engine-core"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3559,7 +3559,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-engine-painter"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "flate2",
  "fontdb",
@@ -3578,7 +3578,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-engine-ui"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "photon-cz-engine-core",
  "serde",
@@ -3587,7 +3587,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-engine-viewer"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "image",
  "photon-cz-codecs",
@@ -3599,7 +3599,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-gui"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "clap",
  "photon-cz-ui-iced",
@@ -3607,7 +3607,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-mcp"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "photon-cz-engine",
  "rhai",
@@ -3618,7 +3618,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-system-dialog"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "arboard",
  "futures-lite",
@@ -3628,7 +3628,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-ui-egui"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "eframe",
  "egui",
@@ -3642,7 +3642,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-ui-iced"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "iced",
  "photon-cz-automation",
@@ -3656,7 +3656,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-ui-iced-kit"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "iced",
  "photon-cz-codecs",
@@ -3667,7 +3667,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-ui-iced-painter"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "iced",
  "photon-cz-automation",
@@ -3680,7 +3680,7 @@ dependencies = [
 
 [[package]]
 name = "photon-cz-ui-kit"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "photon-cz-engine-core",
  "photon-cz-engine-ui",
@@ -3690,7 +3690,7 @@ dependencies = [
 
 [[package]]
 name = "photoncz-painter"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "clap",
  "photon-cz-ui-iced-painter",
@@ -3698,7 +3698,7 @@ dependencies = [
 
 [[package]]
 name = "photoncz-viewer-egui-glow"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "clap",
  "eframe",
@@ -3707,7 +3707,7 @@ dependencies = [
 
 [[package]]
 name = "photoncz-viewer-iced-wgpu"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "clap",
  "photon-cz-ui-iced",
@@ -3715,7 +3715,7 @@ dependencies = [
 
 [[package]]
 name = "photoncz-viewer-launcher"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "photon-cz-engine-ui",
 ]
@@ -6098,7 +6098,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "1.1.0-beta.2"
+version = "1.2.0-beta.1"
 dependencies = [
  "image",
  "serde_json",

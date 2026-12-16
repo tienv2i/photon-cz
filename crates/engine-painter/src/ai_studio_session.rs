@@ -409,6 +409,7 @@ impl AiStudioSession {
                         }
                         Err(e) => {
                             self.last_error = Some(e.clone());
+                            self.revision = self.revision.saturating_add(1);
                             Err(e)
                         }
                     }
@@ -426,6 +427,7 @@ impl AiStudioSession {
                 )
                 .inspect_err(|e| {
                     self.last_error = Some(e.clone());
+                    self.revision = self.revision.saturating_add(1);
                 })?;
                 if record_undo {
                     self.push_undo_snapshot();
@@ -459,6 +461,8 @@ impl AiStudioSession {
         self.mask_alpha.fill(0);
         self.gemini = GeminiDewatermarkParams::default();
         self.last_gemini_report = None;
+        self.last_rembg_matte = None;
+        self.last_error = None;
         self.revision = self.revision.saturating_add(1);
         self.bounds()
     }
