@@ -1,5 +1,6 @@
 //! Maximized `iced + wgpu` Painter Studio frontend shell (`L6`) consuming `ui-iced-kit` + `engine`.
 
+mod ai_studio_dialog;
 mod camera_raw_dialog;
 #[cfg(test)]
 mod color_picker_preview_tests;
@@ -136,6 +137,7 @@ struct PainterApp {
     curves_dialog: Option<tone_dialog_state::CurvesDialogState>,
     liquify_ui: Option<liquify_dialog::LiquifyUiState>,
     camera_raw_ui: Option<camera_raw_dialog::CameraRawUiState>,
+    ai_studio_ui: Option<ai_studio_dialog::AiStudioUiState>,
     custom_curve_presets: Vec<tone_dialog_state::CustomCurvePreset>,
     gradient_stop_picker: Option<(usize, photon_cz_engine::painter::StopColor, photon_cz_engine::Rgba8)>,
     gradient_canvas_drag: Option<gradient_canvas_drag::GradientCanvasDrag>,
@@ -255,6 +257,7 @@ impl PainterApp {
             curves_dialog: None,
             liquify_ui: None,
             camera_raw_ui: None,
+            ai_studio_ui: None,
             custom_curve_presets: Vec::new(),
             gradient_stop_picker: None,
             gradient_canvas_drag: None,
@@ -649,6 +652,8 @@ impl PainterApp {
             liquify_dialog::view_liquify_overlay(tokens, liq, self.window_size, ui)
         } else if let Some(raw) = self.camera_raw_ui.as_ref() {
             camera_raw_dialog::view_camera_raw_overlay(tokens, raw, self.window_size, ui)
+        } else if let Some(ai) = self.ai_studio_ui.as_ref() {
+            ai_studio_dialog::view_ai_studio_overlay(tokens, ai, self.window_size, ui)
         } else {
             ui
         };
@@ -701,7 +706,10 @@ impl PainterApp {
             PainterMsg::KeyPressed { key, physical_key, modifiers } => {
                 self.modifiers = modifiers;
                 let key = shortcuts::resolve_shortcut_key(&key, physical_key, modifiers);
-                if self.try_liquify_key(&key, modifiers) || self.try_camera_raw_key(&key, modifiers) {
+                if self.try_liquify_key(&key, modifiers)
+                    || self.try_camera_raw_key(&key, modifiers)
+                    || self.try_ai_studio_key(&key, modifiers)
+                {
                     return Task::none();
                 }
                 if self.try_curves_dialog_key(&key, modifiers) {
@@ -724,6 +732,7 @@ impl PainterApp {
                 self.modifiers = modifiers;
                 let _ = self.try_liquify_key_release(&key);
                 let _ = self.try_camera_raw_key_release(&key);
+                let _ = self.try_ai_studio_key_release(&key);
                 if matches!(key, keyboard::Key::Named(keyboard::key::Named::Space))
                     || matches!(physical_key, keyboard::key::Physical::Code(keyboard::key::Code::Space))
                 {
@@ -905,6 +914,9 @@ impl PainterApp {
             PainterMsg::CameraRawDialog(ev) => self.handle_camera_raw_event(ev),
             PainterMsg::CameraRawPanel(action) => self.handle_camera_raw_panel_action(action),
             PainterMsg::CameraRawStagePointer(ev) => self.handle_camera_raw_stage_pointer(ev),
+            PainterMsg::AiStudioDialog(ev) => self.handle_ai_studio_event(ev),
+            PainterMsg::AiStudioAction(action) => self.handle_ai_studio_action(action),
+            PainterMsg::AiStudioStagePointer(ev) => self.handle_ai_studio_stage_pointer(ev),
         }
     }
 

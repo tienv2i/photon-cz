@@ -1,7 +1,7 @@
 use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
 
 use super::{cmd, has_active_doc};
-use crate::{camera_raw_handlers, filter_handlers, filter_pack_handlers, liquify_handlers};
+use crate::{ai_studio_handlers, camera_raw_handlers, filter_handlers, filter_pack_handlers, liquify_handlers};
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
@@ -668,6 +668,70 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             has_active_doc,
             camera_raw_handlers::handle_camera_raw_cancel,
             false,
+        ),
+        cmd(
+            "painter.filter.aiStudio.open",
+            "Open AI Studio",
+            "Open interactive AI Studio workspace (Gemini Dewatermark, Watermark Remover, Remove Background)",
+            has_active_doc,
+            ai_studio_handlers::handle_ai_studio_open,
+            false,
+        ),
+        cmd(
+            "painter.filter.aiStudio.setOption",
+            "AI Studio Set Option",
+            "Update tool, mode, view, or parameter inside AI Studio",
+            has_active_doc,
+            ai_studio_handlers::handle_ai_studio_set_option,
+            false,
+        ),
+        cmd(
+            "painter.filter.aiStudio.action",
+            "AI Studio Action",
+            "Run an AI Studio action (run, reset, clear_mask)",
+            has_active_doc,
+            ai_studio_handlers::handle_ai_studio_action,
+            false,
+        ),
+        cmd(
+            "painter.filter.aiStudio.undo",
+            "AI Studio Undo",
+            "Step back one edit inside AI Studio",
+            has_active_doc,
+            ai_studio_handlers::handle_ai_studio_undo,
+            false,
+        ),
+        cmd(
+            "painter.filter.aiStudio.redo",
+            "AI Studio Redo",
+            "Step forward one edit inside AI Studio",
+            has_active_doc,
+            ai_studio_handlers::handle_ai_studio_redo,
+            false,
+        ),
+        cmd(
+            "painter.filter.aiStudio.apply",
+            "Apply AI Studio",
+            "Commit AI Studio preview to the active document as one undoable step",
+            has_active_doc,
+            ai_studio_handlers::handle_ai_studio_apply,
+            true,
+        ),
+        cmd(
+            "painter.filter.aiStudio.cancel",
+            "Cancel AI Studio",
+            "Discard active AI Studio session without modifying the document",
+            has_active_doc,
+            ai_studio_handlers::handle_ai_studio_cancel,
+            false,
+        ),
+        cmd(
+            "painter.ai.geminiDewatermark",
+            "Gemini Dewatermark",
+            "Losslessly remove Google Gemini / Imagen watermark via reverse alpha blending",
+            has_active_doc,
+            ai_studio_handlers::handle_gemini_dewatermark_direct,
+            true,
         ),
         cmd(
             "painter.panel.histogram",

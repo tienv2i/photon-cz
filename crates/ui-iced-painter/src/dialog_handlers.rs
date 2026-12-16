@@ -777,6 +777,7 @@ impl PainterApp {
         self.sync_toolbar_popover_state();
         self.sync_liquify_ui_from_session();
         self.sync_camera_raw_ui_from_session();
+        self.sync_ai_studio_ui_from_session();
         if let Some(draft) = self.gradient_editor.as_ref()
             && let Ok(guard) = self.session.lock()
             && let Ok(ws) = guard.slot::<photon_cz_engine::PainterState>()

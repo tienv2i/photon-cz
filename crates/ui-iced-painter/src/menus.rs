@@ -1105,6 +1105,14 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         json!({}),
                         has_doc,
                     ),
+                    act(
+                        "filter.ai_studio",
+                        "painter.menu.filter.ai_studio",
+                        "",
+                        "painter.filter.aiStudio.open",
+                        json!({}),
+                        has_doc,
+                    ),
                     MenuNode::Separator,
                     MenuNode::Submenu {
                         id: "filter.blur_group".to_string(),

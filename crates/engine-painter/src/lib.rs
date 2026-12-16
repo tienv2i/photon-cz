@@ -3,6 +3,8 @@
 pub mod adjustment_layer;
 pub mod adjustments;
 pub mod adjustments_pack;
+pub mod ai_studio_handlers;
+pub mod ai_studio_session;
 pub mod alpha_channel_handlers;
 pub mod alpha_channels;
 mod blend_eval;
@@ -31,6 +33,7 @@ pub mod filters_pack;
 #[cfg(test)]
 mod filters_pack_tests;
 pub mod float_selection;
+pub mod gemini_dewatermark;
 pub mod geom;
 pub mod gradient;
 pub mod gradient_handlers;

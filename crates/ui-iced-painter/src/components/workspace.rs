@@ -54,6 +54,9 @@ pub enum PainterMsg {
     CameraRawDialog(photon_cz_ui_iced_kit::StudioDialogEvent),
     CameraRawPanel(crate::camera_raw_dialog::CameraRawPanelAction),
     CameraRawStagePointer(StagePointerEvent),
+    AiStudioDialog(photon_cz_ui_iced_kit::StudioDialogEvent),
+    AiStudioAction(String),
+    AiStudioStagePointer(StagePointerEvent),
 }
 
 /// Map `(lod, tx, ty) -> (content_w, content_h, gpu_handle)` for large tiled canvases.
