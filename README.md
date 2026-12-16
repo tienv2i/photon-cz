@@ -1,4 +1,4 @@
-# photon-cz (`v1.0.0`)
+# photon-cz (`v1.1.0-beta.1`)
 
 Engine-first, command-driven Rust multi-app workspace with shared headless Engine Core (`L0`–`L3`), Shared Media Codecs (`L1`), Pure UI-Kit (`L4`), Shared `iced` UI-Kit (`L5`), interchangeable Viewer shells (`L6`), and a single embedded **Noto Sans** font (`assets/fonts/NotoSans-Regular.ttf`, no system `fontdb`).
 
