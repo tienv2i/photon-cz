@@ -266,13 +266,6 @@ impl EguiViewerApp {
 
     fn handle_messages(&mut self, ctx: &egui::Context, msgs: Vec<UiMessage>) {
         let locked = self.snapshot.is_ui_locked();
-        if !locked
-            && !ctx.egui_wants_keyboard_input()
-            && self.snapshot.viewer.image.is_some()
-            && ctx.input(|i| i.key_pressed(egui::Key::Delete))
-        {
-            self.dispatch("key.delete", CommandInvocation::new("viewer.trash", json!({})));
-        }
         for msg in msgs {
             match msg {
                 UiMessage::TriggerControl { control_id } => {

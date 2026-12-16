@@ -362,9 +362,10 @@ pub fn handle_transform_update(session: &mut Session, args: &Value) -> Result<Va
         candidate.deferred = true;
         touch_transform_doc(session, candidate.doc_id)
     } else {
+        let downgraded = interactive && candidate.params.resample == TransformResample::Bicubic;
         let r = apply_transform_to_doc(session, &mut candidate, interactive);
         if r.is_ok() {
-            candidate.deferred = false;
+            candidate.deferred = downgraded;
         }
         r
     };

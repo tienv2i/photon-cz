@@ -1402,7 +1402,7 @@ pub fn handle_dialog_about(session: &mut Session, _args: &Value) -> Result<Value
         info_spec("reference", "Parity", "painter.about.parity"),
     ];
     let buttons = vec![DialogButton {
-        id: "ok".to_string(),
+        id: "confirm".to_string(),
         label: "OK".to_string(),
         label_key: Some("ui.button.ok".to_string()),
         command_id: "ui.dialog.cancel".to_string(),

@@ -566,7 +566,8 @@ impl PainterApp {
                         CommandInvocation::new("painter.doc.open", serde_json::json!({ "path": path })),
                     );
                 } else {
-                    self.status_message = Some(format!("Missing recent file: {path}"));
+                    let prefix = self.tr_key("painter.status.missing_recent");
+                    self.status_message = Some(format!("{prefix}: {path}"));
                     self.refresh_snapshot();
                 }
                 Task::none()

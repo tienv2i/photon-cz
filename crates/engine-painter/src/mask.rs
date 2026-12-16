@@ -244,6 +244,88 @@ impl LayerMask {
         Self { tiles: out, ..*self }
     }
 
+    /// Translates all mask tiles by `(dx, dy)` and clips pixels outside `clip` back to `default_value`.
+    pub fn translated_clipped(&self, dx: i32, dy: i32, clip: Option<PixelRect>) -> Self {
+        let mut shifted = self.translated(dx, dy);
+        let Some(bounds) = clip else {
+            return shifted;
+        };
+        if shifted.tiles.is_empty() {
+            return shifted;
+        }
+        let side = TILE_SIZE as i32;
+        let def = shifted.default_value;
+        let mut kept = BTreeMap::new();
+        for ((tx, ty), tile) in std::mem::take(&mut shifted.tiles) {
+            let x0 = tx * side;
+            let y0 = ty * side;
+            let tile_rect = PixelRect::new(x0, y0, x0 + side, y0 + side);
+            if tile_rect.intersect(&bounds).is_empty() {
+                continue;
+            }
+            if x0 >= bounds.x0 && y0 >= bounds.y0 && x0 + side <= bounds.x1 && y0 + side <= bounds.y1 {
+                kept.insert((tx, ty), tile);
+                continue;
+            }
+            let mut buf = (*tile).clone();
+            for ly in 0..TILE_SIZE {
+                let wy = y0 + ly as i32;
+                let row = ly * TILE_SIZE;
+                if wy < bounds.y0 || wy >= bounds.y1 {
+                    buf[row..row + TILE_SIZE].fill(def);
+                } else {
+                    for lx in 0..TILE_SIZE {
+                        let wx = x0 + lx as i32;
+                        if wx < bounds.x0 || wx >= bounds.x1 {
+                            buf[row + lx] = def;
+                        }
+                    }
+                }
+            }
+            if buf.iter().any(|&b| b != def) {
+                kept.insert((tx, ty), Arc::new(buf));
+            }
+        }
+        shifted.tiles = kept;
+        shifted
+    }
+
+    /// Resamples the mask from `old_size` to `new_size` using bilinear interpolation.
+    pub fn resized_bilinear(&self, old_size: PixelSize, new_size: PixelSize) -> Self {
+        if self.tiles.is_empty() || old_size == new_size || old_size.width == 0 || old_size.height == 0 {
+            return self.clone();
+        }
+        let mut out = Self { tiles: BTreeMap::new(), ..*self };
+        let sx = f64::from(old_size.width) / f64::from(new_size.width.max(1));
+        let sy = f64::from(old_size.height) / f64::from(new_size.height.max(1));
+        let max_x = old_size.width.saturating_sub(1) as i32;
+        let max_y = old_size.height.saturating_sub(1) as i32;
+        let def = self.default_value;
+        for dy in 0..new_size.height {
+            let src_y = ((f64::from(dy) + 0.5) * sy - 0.5).clamp(0.0, f64::from(max_y));
+            let y0 = src_y.floor() as i32;
+            let y1 = (y0 + 1).min(max_y);
+            let fy = src_y - f64::from(y0);
+            for dx in 0..new_size.width {
+                let src_x = ((f64::from(dx) + 0.5) * sx - 0.5).clamp(0.0, f64::from(max_x));
+                let x0 = src_x.floor() as i32;
+                let x1 = (x0 + 1).min(max_x);
+                let fx = src_x - f64::from(x0);
+                let c00 = f64::from(self.raw_byte_at(x0, y0));
+                let c10 = f64::from(self.raw_byte_at(x1, y0));
+                let c01 = f64::from(self.raw_byte_at(x0, y1));
+                let c11 = f64::from(self.raw_byte_at(x1, y1));
+                let top = c00 + (c10 - c00) * fx;
+                let bot = c01 + (c11 - c01) * fx;
+                let v = (top + (bot - top) * fy).round().clamp(0.0, 255.0) as u8;
+                if v != def {
+                    out.write_raw_byte(dx as i32, dy as i32, v);
+                }
+            }
+        }
+        out
+    }
+
     /// Destructively inverts all stored mask pixels (`255 - v`) and `default_value`.
     pub fn invert_pixels(&mut self) {
         self.default_value = 255 - self.default_value;

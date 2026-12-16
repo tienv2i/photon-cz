@@ -275,6 +275,7 @@ pub fn handle_retouch_move(session: &mut Session, args: &Value) -> Result<Value>
     match result {
         Ok((dirty, doc_id, revision)) => {
             let dabs = active.dab_count;
+            active.dirty |= !dirty.is_empty();
             let ws = session.slot_mut::<PainterState>()?;
             record_dirty(ws, doc_id, revision, dirty);
             session.slot_mut::<RetouchState>()?.active = Some(active);

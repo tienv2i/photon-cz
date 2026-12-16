@@ -1893,14 +1893,9 @@ impl PainterApp {
                     (dx, dy)
                 }
             }
-            photon_cz_engine::CanvasControlScheme::Krita => {
-                if self.modifiers.command() {
-                    (0.0, dy)
-                } else {
-                    (dy, 0.0)
-                }
+            photon_cz_engine::CanvasControlScheme::Krita | photon_cz_engine::CanvasControlScheme::Hybrid => {
+                if self.modifiers.command() { (0.0, dy) } else { (dy, 0.0) }
             }
-            photon_cz_engine::CanvasControlScheme::Hybrid => (dy, 0.0),
         };
         if pan_x.abs() > 0.1 || pan_y.abs() > 0.1 {
             self.exec_view_only(

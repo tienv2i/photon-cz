@@ -1,6 +1,21 @@
 //! Static zero-IO EN/VI translations for `photoncz-painter` chrome, menus, tools & sidebar (`L2`).
 
 pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
+    ("painter.props.canvas", "Canvas", "Khung vẽ"),
+    ("painter.props.resolution", "Resolution", "Độ phân giải"),
+    ("painter.props.color", "Color", "Hệ màu"),
+    ("painter.props.layers", "Layers", "Lớp"),
+    (
+        "painter.props.empty",
+        "Open or create a canvas to inspect properties.",
+        "Mở hoặc tạo khung vẽ để xem thuộc tính.",
+    ),
+    ("painter.hist.samples", "Samples", "Mẫu"),
+    ("painter.hist.mean_luma", "Mean Luma", "Độ sáng TB"),
+    ("painter.hist.clip_sh", "Clip S/H", "Cháy Tối/Sáng"),
+    ("painter.hist.empty", "Open a document to sample its luminance histogram.", "Mở tài liệu để xem biểu đồ độ sáng."),
+    ("painter.status.missing_recent", "Missing recent file", "Không tìm thấy tệp gần đây"),
+    ("painter.curves.custom_preset", "Custom Curve", "Đường cong tùy chỉnh"),
     ("painter.menu.select.refine_edge", "Select and Mask…", "Chọn và tạo mặt nạ…"),
     ("painter.refine.layer_name", "Refined Selection", "Vùng chọn đã tinh chỉnh"),
     ("painter.refine.tool", "Tool", "Công cụ"),

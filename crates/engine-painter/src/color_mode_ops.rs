@@ -85,6 +85,10 @@ pub fn constrain_rgba_slice_in_place(rgba: &mut [u8], mode: ColorMode) {
 }
 
 fn convert_layer_rec(layer: &mut LayerNode, mode: ColorMode) {
+    layer.effects.drop_shadow.color = constrain_rgba_for_mode(layer.effects.drop_shadow.color, mode);
+    layer.effects.stroke.color = constrain_rgba_for_mode(layer.effects.stroke.color, mode);
+    layer.effects.color_overlay.color = constrain_rgba_for_mode(layer.effects.color_overlay.color, mode);
+    layer.effects.outer_glow.color = constrain_rgba_for_mode(layer.effects.outer_glow.color, mode);
     match &mut layer.kind {
         LayerKind::Raster(surf) => {
             surf.map_tiles_in_place(|tile| constrain_rgba_slice_in_place(tile, mode));
@@ -126,6 +130,11 @@ fn convert_layer_rec(layer: &mut LayerNode, mode: ColorMode) {
 pub fn convert_document_to_color_mode(doc: &mut PainterDocument, target: ColorMode) {
     doc.color_mode = target;
     if matches!(target, ColorMode::Grayscale8 | ColorMode::Cmyk8) {
+        let bg = constrain_rgba_for_mode(
+            Rgba8::rgba(doc.background_rgba[0], doc.background_rgba[1], doc.background_rgba[2], doc.background_rgba[3]),
+            target,
+        );
+        doc.background_rgba = [bg.r, bg.g, bg.b, bg.a];
         for layer in &mut doc.layers {
             convert_layer_rec(layer, target);
         }

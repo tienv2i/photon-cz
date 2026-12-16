@@ -451,8 +451,11 @@ pub fn poll_remove_bg_preview(session: &mut Session) -> (bool, bool) {
 }
 
 /// Cancels an open Remove Background dialog, aborts any in-flight worker job, and restores the mask.
+/// When invoked while the dialog is still open (e.g. toggling Live Preview OFF), preserves `active_remove_bg`.
 pub fn handle_cancel(session: &mut Session, _args: &Value) -> Result<Value> {
-    restore_active_session(session, true);
+    let dialog_still_open =
+        session.slot::<UiState>().ok().is_some_and(|ui| ui.dialogs.iter().any(|d| d.kind == DIALOG_KIND));
+    restore_active_session(session, !dialog_still_open);
     Ok(json!({ "cancelled": true }))
 }
 

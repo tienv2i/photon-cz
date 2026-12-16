@@ -14,22 +14,34 @@ use crate::tone_dialog_state::{
 };
 
 impl PainterApp {
+    pub(crate) fn tr_key(&self, key: &str) -> String {
+        self.session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<UiState>().ok().map(|ui| ui.i18n.tr(ui.locale, key)))
+            .unwrap_or_else(|| key.to_string())
+    }
+
     /// Synchronizes floating Levels & Curves dialog state with `UiState::dialog`.
     pub(crate) fn sync_tone_dialogs(&mut self) {
-        let (levels_id, curves_id, bc_open) = self
+        let (levels_id, curves_id, bc_live) = self
             .session
             .lock()
             .ok()
-            .and_then(|g| g.slot::<UiState>().ok().and_then(|ui| ui.dialogs.last().map(|d| (d.kind.clone(), d.id))))
-            .map_or((None, None, false), |(kind, id)| {
+            .and_then(|g| {
+                g.slot::<UiState>()
+                    .ok()
+                    .and_then(|ui| ui.dialogs.last().map(|d| (d.kind.clone(), d.id, d.live_preview)))
+            })
+            .map_or((None, None, false), |(kind, id, live)| {
                 (
                     (kind == "painter.adjust.levels").then_some(id),
                     (kind == "painter.adjust.curves").then_some(id),
-                    kind == "painter.adjust.bc",
+                    kind == "painter.adjust.bc" && live,
                 )
             });
 
-        if levels_id.is_none() && curves_id.is_none() && !bc_open {
+        if levels_id.is_none() && curves_id.is_none() && !bc_live {
             crate::gpu_cache::clear_tone_gpu_preview(&mut self.gpu_cache, &mut self.snapshot, true);
         }
 
@@ -52,6 +64,30 @@ impl PainterApp {
         }
 
         self.refresh_tone_dialog_specs();
+    }
+
+    /// Re-syncs or clears the GPU LUT proxy for `painter.adjust.bc` after Live Preview toggle or Reset.
+    pub(crate) fn sync_bc_gpu_preview_if_active(&mut self) {
+        let bc_state = self.session.lock().ok().and_then(|g| {
+            let ui = g.slot::<UiState>().ok()?;
+            let dlg = ui.dialogs.last().filter(|d| d.kind == "painter.adjust.bc")?;
+            let b = dlg.fields.get("brightness").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let c = dlg.fields.get("contrast").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            Some((dlg.live_preview, b, c))
+        });
+        if let Some((live, b, c)) = bc_state {
+            if live {
+                let luts = crate::gpu_cache::tone_preview::brightness_contrast_luts(b, c);
+                let _ = crate::gpu_cache::sync_tone_lut_gpu_preview(
+                    &self.session,
+                    &mut self.gpu_cache,
+                    &mut self.snapshot,
+                    &luts,
+                );
+            } else {
+                crate::gpu_cache::clear_tone_gpu_preview(&mut self.gpu_cache, &mut self.snapshot, false);
+            }
+        }
     }
 
     pub(crate) fn refresh_tone_dialog_specs(&mut self) {
@@ -183,10 +219,11 @@ impl PainterApp {
                 Task::none()
             }
             CurvesDialogEvent::SavePreset => {
+                let prefix = self.tr_key("painter.curves.custom_preset");
                 if let Some(st) = self.curves_dialog.as_mut() {
                     let n = self.custom_curve_presets.len() + 1;
                     let id = format!("custom_{n}");
-                    let name = format!("Custom Curve {n}");
+                    let name = format!("{prefix} {n}");
                     self.custom_curve_presets.push(CustomCurvePreset {
                         id: id.clone(),
                         name,

@@ -160,7 +160,7 @@ pub fn merge_visible(doc: &mut PainterDocument) -> Result<u64, String> {
         return Err("no visible layers to merge".to_string());
     };
     let hidden_below = doc.layers[..top_vis_idx].iter().filter(|l| !l.visible).count();
-    let rgba = flatten_document(doc);
+    let rgba = flatten_slice(doc.size, &doc.layers);
     let surface = TiledSurface::from_rgba8(doc.size.width, doc.size.height, &rgba);
     let new_id = doc.alloc_layer_id();
     let merged = LayerNode::new(new_id, "Merged", LayerKind::Raster(surface));
@@ -642,4 +642,60 @@ fn children_vec_mut(layers: &mut Vec<LayerNode>, parent_id: Option<u64>) -> Opti
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::doc::PainterDocument;
+    use crate::geom::PixelSize;
+    use crate::mask::LayerMask;
+    use photon_cz_engine_ui::Rgba8;
+
+    #[test]
+    fn merge_visible_preserves_transparency_without_baking_doc_background() {
+        let mut doc = PainterDocument::new(1, "Test", PixelSize { width: 8, height: 8 }, 72, Rgba8::rgb(255, 255, 255));
+        let mut surf = TiledSurface::empty();
+        surf.write_pixel(0, 0, [200, 10, 20, 255]);
+        let lid = doc.alloc_layer_id();
+        doc.layers = vec![LayerNode::new(lid, "Paint", LayerKind::Raster(surf))];
+        let merged_id = merge_visible(&mut doc).unwrap_or(0);
+        assert_ne!(merged_id, 0);
+        let merged = doc.layer(merged_id);
+        assert!(merged.is_some());
+        if let Some(LayerNode { kind: LayerKind::Raster(merged_surf), .. }) = merged {
+            assert_eq!(merged_surf.read_pixel(0, 0), [200, 10, 20, 255]);
+            assert_eq!(merged_surf.read_pixel(4, 4), [0, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn crop_and_resize_preserve_layer_masks_and_guides() {
+        let mut doc =
+            PainterDocument::new(1, "CropMask", PixelSize { width: 16, height: 16 }, 72, Rgba8::rgba(0, 0, 0, 0));
+        let lid = doc.active_layer_id.unwrap_or(0);
+        let mut mask = LayerMask::hide_all();
+        mask.write_raw_byte(6, 6, 255);
+        if let Some(layer) = doc.layer_mut(lid) {
+            layer.mask = Some(mask);
+        }
+        doc.guides.push(crate::sidebar_ops::Guide { id: 1, horizontal: false, pos_px: 8.0 });
+        doc.guides.push(crate::sidebar_ops::Guide { id: 2, horizontal: true, pos_px: 10.0 });
+
+        assert!(doc.crop_to(crate::geom::PixelRect::new(4, 4, 12, 12)));
+        assert_eq!(doc.size, PixelSize { width: 8, height: 8 });
+        let m = doc.layer(lid).and_then(|l| l.mask.as_ref());
+        assert_eq!(m.map(|v| v.raw_byte_at(2, 2)), Some(255));
+        assert_eq!(m.map(|v| v.raw_byte_at(6, 6)), Some(0));
+        assert_eq!(doc.guides.len(), 2);
+        assert!((doc.guides[0].pos_px - 4.0).abs() < 1e-3);
+        assert!((doc.guides[1].pos_px - 6.0).abs() < 1e-3);
+
+        doc.resize_image(16, 16, 144);
+        assert_eq!(doc.dpi, 144);
+        let m2 = doc.layer(lid).and_then(|l| l.mask.as_ref());
+        assert!(m2.is_some_and(|v| v.raw_byte_at(4, 4) > 100));
+        assert!((doc.guides[0].pos_px - 8.0).abs() < 1e-3);
+        assert!((doc.guides[1].pos_px - 12.0).abs() < 1e-3);
+    }
 }

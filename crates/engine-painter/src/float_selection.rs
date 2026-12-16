@@ -380,9 +380,15 @@ pub fn should_float_selected_pixels(doc: &PainterDocument, layer: &LayerNode) ->
 }
 
 /// Drops any active floating piece cleanly onto its layer (clearing `active_float`).
+/// If the active float was deferred (GPU-only preview), materializes it first so pixels are never lost.
 pub fn drop_active_float_quietly(session: &mut Session) {
-    if let Ok(ws) = session.slot_mut::<PainterState>() {
-        ws.active_float = None;
+    let taken = session.slot_mut::<PainterState>().ok().and_then(|ws| ws.active_float.take());
+    if let Some(fl) = taken
+        && fl.deferred
+        && let Ok(slot) = session.slot_mut::<PainterDocumentSlot>()
+        && let Some(doc) = slot.active_doc_mut().filter(|d| d.id == fl.doc_id)
+    {
+        let _ = fl.materialize(doc);
     }
 }
 
@@ -413,7 +419,13 @@ pub fn handle_select_float(session: &mut Session, args: &Value) -> Result<Value>
 
         let mut fl = match existing_float {
             Some(cur) if cur.doc_id == doc.id && cur.layer_id == layer_id && !copy => cur,
-            _ => FloatingSelection::begin_from_doc(doc, layer_id, copy)?,
+            Some(cur) => {
+                if cur.deferred && cur.doc_id == doc.id {
+                    let _ = cur.materialize(doc);
+                }
+                FloatingSelection::begin_from_doc(doc, layer_id, copy)?
+            }
+            None => FloatingSelection::begin_from_doc(doc, layer_id, copy)?,
         };
         // Mask floats render through the CPU mask path, so only raster pieces can defer.
         fl.deferred = preview && !fl.mask_only;

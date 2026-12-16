@@ -241,7 +241,7 @@ impl PainterApp {
         field: &str,
         value: &serde_json::Value,
         skip_preview: bool,
-    ) -> Option<bool> {
+    ) -> Option<(bool, bool)> {
         let is_live_dlg = |d: &photon_cz_engine::DialogState| {
             d.preview_command.as_deref() == Some("painter.filter.preview")
                 || d.preview_command.as_deref() == Some("painter.effects.preview")
@@ -268,7 +268,7 @@ impl PainterApp {
             (syncs, same, bc_live)
         };
         if unchanged {
-            return Some(false);
+            return Some((false, true));
         }
         let cmd = CommandInvocation::new(
             "ui.dialog.setField",
@@ -300,13 +300,13 @@ impl PainterApp {
                 &mut self.snapshot,
                 &luts,
             ) {
-                return Some(true);
+                return Some((false, true));
             }
         }
         if !skip_preview && syncs_canvas {
             crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
         }
-        Some(syncs_canvas)
+        Some((syncs_canvas, false))
     }
 
     /// Flushes a debounced slider live preview when its sequence number is still the latest.
@@ -337,8 +337,10 @@ impl PainterApp {
             KitEvent::DialogFieldChanged { dialog_id, field, value, .. } => {
                 // Debounce continuous numeric slider drags (~135 ms) so heavy previews never stutter mid-drag.
                 let debounce = value.is_number();
-                if let Some(syncs_canvas) = self.exec_dialog_field_hot_inner(dialog_id, &field, &value, debounce) {
-                    if debounce {
+                if let Some((syncs_canvas, gpu_handled)) =
+                    self.exec_dialog_field_hot_inner(dialog_id, &field, &value, debounce)
+                {
+                    if debounce && !gpu_handled {
                         self.dialog_preview_debounce_seq = self.dialog_preview_debounce_seq.saturating_add(1);
                         let seq = self.dialog_preview_debounce_seq;
                         self.pending_dialog_preview = Some((dialog_id, seq, syncs_canvas));
@@ -365,6 +367,7 @@ impl PainterApp {
                         serde_json::json!({ "dialog_id": dialog_id, "enabled": enabled }),
                     ),
                 );
+                self.sync_bc_gpu_preview_if_active();
             }
             KitEvent::DialogButtonPressed { dialog_id, button_id, .. } => {
                 self.pending_dialog_preview = None;
@@ -375,6 +378,7 @@ impl PainterApp {
                         serde_json::json!({ "dialog_id": dialog_id, "button_id": button_id }),
                     ),
                 );
+                self.sync_bc_gpu_preview_if_active();
                 return self.follow_up_unsaved_close();
             }
             KitEvent::DialogDragStart => {

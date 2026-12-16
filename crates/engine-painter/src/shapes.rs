@@ -367,6 +367,20 @@ impl LiveShapeSpec {
         self.bounds[2] += dx;
         self.bounds[3] += dy;
     }
+
+    pub fn scale(&mut self, sx: f64, sy: f64) {
+        self.bounds[0] *= sx;
+        self.bounds[1] *= sy;
+        self.bounds[2] *= sx;
+        self.bounds[3] *= sy;
+        let s_avg = (sx * sy).abs().sqrt();
+        self.corner_radius *= s_avg;
+        if let Some(radii) = self.corner_radii.as_mut() {
+            for r in radii.iter_mut() {
+                *r *= s_avg;
+            }
+        }
+    }
 }
 
 /// Live non-destructive brush stroke style attached to a [`VectorLayerData`].

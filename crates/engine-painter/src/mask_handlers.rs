@@ -104,6 +104,16 @@ pub fn handle_mask_apply(session: &mut Session, args: &Value) -> Result<Value> {
                 mask.apply_to_surface(&mut surf, size);
                 layer.kind = LayerKind::Raster(surf);
             }
+            LayerKind::GradientFill(g) => {
+                let mut surf = g.cache.clone();
+                mask.apply_to_surface(&mut surf, size);
+                layer.kind = LayerKind::Raster(surf);
+            }
+            LayerKind::SolidFill { color } => {
+                let mut surf = crate::surface::TiledSurface::solid_rect(PixelRect::from_size(size), *color);
+                mask.apply_to_surface(&mut surf, size);
+                layer.kind = LayerKind::Raster(surf);
+            }
             other => {
                 layer.mask = Some(mask);
                 return Err(EngineError::Failed(format!(

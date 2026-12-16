@@ -13,8 +13,11 @@ impl PainterApp {
             self.exec("key.fill", CommandInvocation::new("painter.dialog.edit.fill", serde_json::json!({})));
         } else {
             self.exec(
-                "key.f5.brushes",
-                CommandInvocation::new("painter.view.toggleSidebarFlyout", serde_json::json!({ "id": "brushes" })),
+                "key.f5.brush_settings",
+                CommandInvocation::new(
+                    "painter.view.toggleSidebarFlyout",
+                    serde_json::json!({ "id": "brush_settings" }),
+                ),
             );
         }
         Task::none()
@@ -32,6 +35,20 @@ impl PainterApp {
                 self.exec(
                     "ui_dialog.esc",
                     CommandInvocation::new("ui.dialog.cancel", serde_json::json!({ "dialog_id": id })),
+                );
+                return Some(self.follow_up_unsaved_close());
+            }
+            if matches!(key, keyboard::Key::Named(keyboard::key::Named::Enter))
+                && !modifiers.shift()
+                && !modifiers.alt()
+                && !modifiers.command()
+                && dlg.right_buttons.iter().any(|b| b.id == "confirm")
+            {
+                self.pending_dialog_preview = None;
+                let id = dlg.id;
+                self.exec(
+                    "ui_dialog.enter",
+                    CommandInvocation::new("ui.dialog.confirm", serde_json::json!({ "dialog_id": id })),
                 );
                 return Some(self.follow_up_unsaved_close());
             }

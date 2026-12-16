@@ -1282,7 +1282,7 @@ mod tests {
         let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [800.0, 600.0]);
         app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })));
-        app.exec("t.open", CommandInvocation::new("painter.dialog.brightnessContrast", json!({})));
+        app.exec("t.open", CommandInvocation::new("painter.dialog.gaussianBlur", json!({})));
         let dlg_id = app
             .snapshot
             .ui_dialog
@@ -1294,19 +1294,19 @@ mod tests {
             .ok()
             .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_doc().map(|d| d.revision)));
 
-        // Rapid slider drags update the field immediately without firing preview yet.
+        // Rapid slider drags update the field immediately without firing CPU preview yet.
         let _ = app.handle_kit_event(photon_cz_ui_iced_kit::KitEvent::DialogFieldChanged {
             window_id: 1,
             dialog_id: dlg_id,
-            field: "brightness".to_string(),
-            value: json!(20.0),
+            field: "radius".to_string(),
+            value: json!(2.0),
         });
         let seq1 = app.dialog_preview_debounce_seq;
         let _ = app.handle_kit_event(photon_cz_ui_iced_kit::KitEvent::DialogFieldChanged {
             window_id: 1,
             dialog_id: dlg_id,
-            field: "brightness".to_string(),
-            value: json!(60.0),
+            field: "radius".to_string(),
+            value: json!(6.0),
         });
         let seq2 = app.dialog_preview_debounce_seq;
         let rev_mid = session
@@ -1323,6 +1323,52 @@ mod tests {
             .ok()
             .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_doc().map(|d| d.revision)));
         assert_ne!(rev_before, rev_after, "latest debounce tick must apply live preview");
+        Ok(())
+    }
+
+    #[test]
+    fn brightness_contrast_uses_zero_mutation_gpu_preview_without_cpu_debounce() -> photon_cz_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [800.0, 600.0]);
+        app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })));
+        app.exec("t.open", CommandInvocation::new("painter.dialog.brightnessContrast", json!({})));
+        let dlg_id = app
+            .snapshot
+            .ui_dialog
+            .as_ref()
+            .map(|d| d.id)
+            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected dialog open".into()))?;
+        let rev_before = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_doc().map(|d| d.revision)));
+
+        let _ = app.handle_kit_event(photon_cz_ui_iced_kit::KitEvent::DialogFieldChanged {
+            window_id: 1,
+            dialog_id: dlg_id,
+            field: "brightness".to_string(),
+            value: json!(40.0),
+        });
+        assert!(app.pending_dialog_preview.is_none(), "GPU LUT proxy must not schedule CPU debounce");
+        assert!(
+            app.gpu_cache.as_ref().and_then(|c| c.active_preview.as_ref()).is_some(),
+            "GPU LUT proxy preview should be active"
+        );
+        let rev_after = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_doc().map(|d| d.revision)));
+        assert_eq!(rev_before, rev_after, "GPU LUT proxy must not mutate document revision");
+
+        let _ = app.handle_kit_event(photon_cz_ui_iced_kit::KitEvent::DialogLivePreviewToggled {
+            window_id: 1,
+            dialog_id: dlg_id,
+            enabled: false,
+        });
+        assert!(
+            app.gpu_cache.as_ref().and_then(|c| c.active_preview.as_ref()).is_none(),
+            "disabling live preview must clear GPU LUT proxy"
+        );
         Ok(())
     }
 

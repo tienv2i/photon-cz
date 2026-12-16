@@ -433,7 +433,7 @@ pub fn handle_effects_dialog_open(session: &mut Session, args: &Value) -> Result
             slot: DialogButtonSlot::Right,
         },
         DialogButton {
-            id: "ok".to_string(),
+            id: "confirm".to_string(),
             label: "Apply".to_string(),
             label_key: Some("ui.button.apply".to_string()),
             command_id: "painter.layer.setEffects".to_string(),

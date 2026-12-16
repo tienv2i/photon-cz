@@ -801,12 +801,12 @@ pub(crate) fn build_right_sidebar(
     let doc = docs.active_doc();
     let props_lines = match doc {
         Some(d) => vec![
-            format!("Canvas: {} × {} px", d.size.width, d.size.height),
-            format!("Resolution: {} DPI", d.dpi),
-            format!("Color: {}", d.color_mode.label()),
-            format!("Layers: {}", d.layers.len()),
+            format!("{}: {} × {} px", tr("painter.props.canvas"), d.size.width, d.size.height),
+            format!("{}: {} DPI", tr("painter.props.resolution"), d.dpi),
+            format!("{}: {}", tr("painter.props.color"), d.color_mode.label()),
+            format!("{}: {}", tr("painter.props.layers"), d.layers.len()),
         ],
-        None => vec!["Open or create a canvas to inspect properties.".to_string()],
+        None => vec![tr("painter.props.empty")],
     };
 
     let layers_tab = SidebarPanelTab {
@@ -919,19 +919,19 @@ pub(crate) fn build_right_sidebar(
                 tr("painter.sidebar.histogram"),
                 IconId::Histogram,
                 vec![
-                    format!("Samples: {} px", hist.sample_count),
-                    format!("Mean Luma: {:.1}", hist.mean_luma),
-                    format!("Clip S/H: {:.1}% / {:.1}%", hist.shadow_clip_pct, hist.highlight_clip_pct),
+                    format!("{}: {} px", tr("painter.hist.samples"), hist.sample_count),
+                    format!("{}: {:.1}", tr("painter.hist.mean_luma"), hist.mean_luma),
+                    format!(
+                        "{}: {:.1}% / {:.1}%",
+                        tr("painter.hist.clip_sh"),
+                        hist.shadow_clip_pct,
+                        hist.highlight_clip_pct
+                    ),
                 ],
             )
         }
     } else {
-        summary_tab(
-            "histogram",
-            tr("painter.sidebar.histogram"),
-            IconId::Histogram,
-            vec!["Open a document to sample its luminance histogram.".to_string()],
-        )
+        summary_tab("histogram", tr("painter.sidebar.histogram"), IconId::Histogram, vec![tr("painter.hist.empty")])
     };
 
     let expanded_groups = vec![

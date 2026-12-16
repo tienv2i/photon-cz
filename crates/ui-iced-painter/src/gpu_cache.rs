@@ -1814,7 +1814,7 @@ pub(crate) fn sync_levels_clipping_gpu_overlay(
     let Some(proxy) = c.tone_proxy.as_ref() else {
         return false;
     };
-    c.active_preview = Some(proxy.render_clipping_overlay(params, handle));
+    c.active_preview = Some(proxy.render_clipping_overlay(params, handle, doc.view_mirror_h));
     snap.overview_handle = Some(c.overview.clone());
     true
 }

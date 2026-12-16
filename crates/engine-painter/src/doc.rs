@@ -621,7 +621,16 @@ impl PainterDocument {
         let new_bounds = PixelRect::from_size(new_size);
         let dx = -clipped.x0;
         let dy = -clipped.y0;
-        translate_layers_rec(&mut self.layers, dx, dy, Some(new_bounds));
+        let dpi = self.dpi;
+        translate_layers_rec(&mut self.layers, dx, dy, Some(new_bounds), dpi);
+        for ch in &mut self.alpha_channels {
+            ch.surface = ch.surface.translated_clipped(dx, dy, Some(new_bounds));
+        }
+        self.guides.retain_mut(|g| {
+            g.pos_px += if g.horizontal { dy as f32 } else { dx as f32 };
+            let limit = if g.horizontal { new_size.height as f32 } else { new_size.width as f32 };
+            g.pos_px >= 0.0 && g.pos_px <= limit
+        });
         self.size = new_size;
         self.selection = None;
         self.last_selection = None;
@@ -636,14 +645,23 @@ impl PainterDocument {
         let clamped_h = new_h.clamp(1, 32_768);
         let old_size = self.size;
         let new_size = PixelSize { width: clamped_w, height: clamped_h };
+        let clamped_dpi = new_dpi.clamp(1, 2400);
         if old_size != new_size {
-            resize_layers_rec(&mut self.layers, old_size, new_size);
+            let sx_f = new_size.width as f32 / old_size.width.max(1) as f32;
+            let sy_f = new_size.height as f32 / old_size.height.max(1) as f32;
+            resize_layers_rec(&mut self.layers, old_size, new_size, clamped_dpi);
+            for ch in &mut self.alpha_channels {
+                ch.surface = ch.surface.resized_bilinear(old_size, new_size);
+            }
+            for g in &mut self.guides {
+                g.pos_px *= if g.horizontal { sy_f } else { sx_f };
+            }
             self.selection = None;
             self.last_selection = None;
             self.pan = [0.0, 0.0];
         }
         self.size = new_size;
-        self.dpi = new_dpi.clamp(1, 2400);
+        self.dpi = clamped_dpi;
         self.touch();
     }
 
@@ -654,7 +672,16 @@ impl PainterDocument {
         let new_size = PixelSize { width: clamped_w, height: clamped_h };
         let new_bounds = PixelRect::from_size(new_size);
         let (dx, dy) = anchor.offset(self.size, new_size);
-        translate_layers_rec(&mut self.layers, dx, dy, Some(new_bounds));
+        let dpi = self.dpi;
+        translate_layers_rec(&mut self.layers, dx, dy, Some(new_bounds), dpi);
+        for ch in &mut self.alpha_channels {
+            ch.surface = ch.surface.translated_clipped(dx, dy, Some(new_bounds));
+        }
+        self.guides.retain_mut(|g| {
+            g.pos_px += if g.horizontal { dy as f32 } else { dx as f32 };
+            let limit = if g.horizontal { new_size.height as f32 } else { new_size.width as f32 };
+            g.pos_px >= 0.0 && g.pos_px <= limit
+        });
         self.size = new_size;
         self.selection = None;
         self.last_selection = None;
@@ -692,11 +719,15 @@ impl CanvasAnchor {
     }
 }
 
-fn resize_layers_rec(layers: &mut [LayerNode], old_size: PixelSize, new_size: PixelSize) {
+fn resize_layers_rec(layers: &mut [LayerNode], old_size: PixelSize, new_size: PixelSize, dpi: u16) {
     let sx = f64::from(new_size.width) / f64::from(old_size.width.max(1));
     let sy = f64::from(new_size.height) / f64::from(old_size.height.max(1));
+    let s_avg = (sx * sy).abs().sqrt();
     let clip = PixelRect::from_size(new_size);
     for l in layers {
+        if let Some(mask) = l.mask.as_mut() {
+            *mask = mask.resized_bilinear(old_size, new_size);
+        }
         match &mut l.kind {
             LayerKind::Raster(surf) => *surf = surf.resized_bilinear(old_size, new_size),
             LayerKind::Vector(vec_data) => {
@@ -710,28 +741,40 @@ fn resize_layers_rec(layers: &mut [LayerNode], old_size: PixelSize, new_size: Pi
                         k.out_ctrl[1] *= sy;
                     }
                 }
+                if let Some(live) = vec_data.live_shape.as_mut() {
+                    live.scale(sx, sy);
+                }
+                if let Some(stroke) = vec_data.stroke.as_mut() {
+                    stroke.width = (stroke.width * s_avg as f32).max(0.1);
+                }
+                if let Some(bs) = vec_data.brush_stroke.as_mut() {
+                    bs.params.size = (bs.params.size * s_avg as f32).clamp(1.0, 512.0);
+                }
                 vec_data.rebuild_cache(clip);
             }
             LayerKind::Text(text_data) => {
                 text_data.origin[0] *= sx;
                 text_data.origin[1] *= sy;
                 text_data.size_pt = (text_data.size_pt as f64 * sy.max(0.01)).clamp(4.0, 600.0) as f32;
-                text_data.rebuild_cache(clip, 72, true);
+                text_data.rebuild_cache(clip, dpi, true);
             }
-            LayerKind::Group { children, .. } => resize_layers_rec(children, old_size, new_size),
+            LayerKind::Group { children, .. } => resize_layers_rec(children, old_size, new_size, dpi),
             LayerKind::GradientFill(grad) => grad.scale_axes(sx, sy, new_size),
             LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) => {}
         }
     }
 }
 
-fn translate_layers_rec(layers: &mut [LayerNode], dx: i32, dy: i32, clip: Option<PixelRect>) {
+fn translate_layers_rec(layers: &mut [LayerNode], dx: i32, dy: i32, clip: Option<PixelRect>, dpi: u16) {
     for l in layers {
+        if let Some(mask) = l.mask.as_mut() {
+            *mask = mask.translated_clipped(dx, dy, clip);
+        }
         match &mut l.kind {
             LayerKind::Raster(surf) => *surf = surf.translated(dx, dy, clip),
             LayerKind::Vector(vec_data) => vec_data.translate(f64::from(dx), f64::from(dy), clip),
-            LayerKind::Text(text_data) => text_data.translate(f64::from(dx), f64::from(dy), clip, 72, true),
-            LayerKind::Group { children, .. } => translate_layers_rec(children, dx, dy, clip),
+            LayerKind::Text(text_data) => text_data.translate(f64::from(dx), f64::from(dy), clip, dpi, true),
+            LayerKind::Group { children, .. } => translate_layers_rec(children, dx, dy, clip, dpi),
             LayerKind::GradientFill(grad) => {
                 let sz = clip
                     .map_or(PixelSize { width: 0, height: 0 }, |c| PixelSize { width: c.width(), height: c.height() });

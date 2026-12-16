@@ -139,7 +139,12 @@ impl ToneProxyBackdrop {
     }
 
     /// Renders an Alt-drag Levels Clipping mask directly as a top-most GPU overlay (`ActiveGpuPreview::OverlayMask`).
-    pub(crate) fn render_clipping_overlay(&self, params: LevelsParams, handle: LevelsHandle) -> ActiveGpuPreview {
+    pub(crate) fn render_clipping_overlay(
+        &self,
+        params: LevelsParams,
+        handle: LevelsHandle,
+        mirror_h: bool,
+    ) -> ActiveGpuPreview {
         let show_black = handle == LevelsHandle::InputBlack;
         let m_lo = params.master.in_black.round() as u8;
         let m_hi = params.master.in_white.round() as u8;
@@ -152,12 +157,12 @@ impl ToneProxyBackdrop {
 
         let mut out = vec![0u8; self.proxy_base_rgba.len()];
         let mask_slice = self.proxy_mask.as_deref();
+        let empty_bg = if show_black { 255u8 } else { 0u8 };
         for (i, (src, dst)) in
             self.proxy_base_rgba.as_chunks::<4>().0.iter().zip(out.as_chunks_mut::<4>().0.iter_mut()).enumerate()
         {
             if src[3] == 0 || mask_slice.is_some_and(|m| m[i] < 128) {
-                dst.copy_from_slice(&[if show_black { 255 } else { 0 }; 3].map(|c| c));
-                dst[3] = 255;
+                dst.copy_from_slice(&[empty_bg, empty_bg, empty_bg, 255]);
                 continue;
             }
             if show_black {
@@ -176,6 +181,14 @@ impl ToneProxyBackdrop {
                 dst[1] = if cg { 255 } else { 0 };
                 dst[2] = if cb { 255 } else { 0 };
                 dst[3] = 255;
+            }
+        }
+        if mirror_h {
+            let row_bytes = self.proxy_size.width as usize * 4;
+            if row_bytes > 0 {
+                for row in out.chunks_exact_mut(row_bytes) {
+                    row.as_chunks_mut::<4>().0.reverse();
+                }
             }
         }
         let h = Handle::from_rgba(self.proxy_size.width, self.proxy_size.height, out);
@@ -223,5 +236,30 @@ mod tests {
         }
         assert_eq!(sync_proxy_scale(PixelSize { width: 512, height: 512 }), 1);
         assert!(sync_proxy_scale(PixelSize { width: 1920, height: 1080 }) >= 3);
+    }
+
+    #[test]
+    fn render_clipping_overlay_handles_transparent_and_mirrored_pixels() {
+        let proxy = ToneProxyBackdrop {
+            doc_id: 1,
+            layer_id: 1,
+            layer_opacity: 1.0,
+            ch_mask: ChannelWriteMask::ALL,
+            proxy_size: PixelSize { width: 2, height: 1 },
+            proxy_base_rgba: vec![0, 0, 0, 0, 250, 10, 10, 255],
+            proxy_mask: None,
+            backdrop: SplitBackdrop {
+                doc_id: 1,
+                layer_id: 1,
+                below_overview: Handle::from_rgba(1, 1, vec![0, 0, 0, 0]),
+                below_tiles: Default::default(),
+                above_quads: Vec::new(),
+            },
+        };
+        let params = LevelsParams::default();
+        let black = proxy.render_clipping_overlay(params, LevelsHandle::InputBlack, false);
+        assert!(matches!(black, ActiveGpuPreview::OverlayMask { full_proxy: Some(_), .. }));
+        let white_mirrored = proxy.render_clipping_overlay(params, LevelsHandle::InputWhite, true);
+        assert!(matches!(white_mirrored, ActiveGpuPreview::OverlayMask { full_proxy: Some(_), .. }));
     }
 }

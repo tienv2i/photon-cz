@@ -150,10 +150,20 @@ fn apply_direct_raster(
     session: &mut Session,
     op: impl FnOnce(&TiledSurface, PixelSize, Option<&SelectionMask>) -> TiledSurface,
 ) -> Result<(u64, u64)> {
+    apply_direct_raster_layer(session, None, op)
+}
+
+fn apply_direct_raster_layer(
+    session: &mut Session,
+    layer_id_override: Option<u64>,
+    op: impl FnOnce(&TiledSurface, PixelSize, Option<&SelectionMask>) -> TiledSurface,
+) -> Result<(u64, u64)> {
     let (doc_id, lid, rev, dirty) = {
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
         let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-        let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer selected".to_string()))?;
+        let lid = layer_id_override
+            .or(doc.active_layer_id)
+            .ok_or_else(|| EngineError::Failed("no active layer selected".to_string()))?;
         let size = doc.size;
         let mask = doc.selection.clone();
         let dirty = selection_dirty_rect(size, mask.as_ref());
@@ -377,8 +387,10 @@ pub fn handle_filter_apply_commit(session: &mut Session, args: &Value) -> Result
         "sharpen" => ActiveFilterOp::Sharpen,
         other => return Err(EngineError::Failed(format!("unknown filter op `{other}`"))),
     };
-    let (doc_id, lid) =
-        apply_direct_raster(session, |surf, size, mask| eval_filter_surface(op, surf, size, mask, args))?;
+    let layer_id_override = args.get("layer_id").and_then(Value::as_u64);
+    let (doc_id, lid) = apply_direct_raster_layer(session, layer_id_override, |surf, size, mask| {
+        eval_filter_surface(op, surf, size, mask, args)
+    })?;
     Ok(json!({ "doc_id": doc_id, "layer_id": lid }))
 }
 
