@@ -122,6 +122,12 @@ fn convert_layer_rec(layer: &mut LayerNode, mode: ColorMode) {
                 convert_layer_rec(child, mode);
             }
         }
+        LayerKind::Blend(blend) => {
+            for child in &mut blend.keys {
+                convert_layer_rec(child, mode);
+            }
+            blend.cache.map_tiles_in_place(|tile| constrain_rgba_slice_in_place(tile, mode));
+        }
         LayerKind::Adjustment(_) => {}
     }
 }

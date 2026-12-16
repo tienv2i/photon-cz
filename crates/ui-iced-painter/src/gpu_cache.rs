@@ -958,6 +958,9 @@ fn collect_layer_thumbs(layers: &[LayerNode], doc_w: u32, doc_h: u32, out: &mut 
             LayerKind::Group { children, .. } => {
                 collect_layer_thumbs(children, doc_w, doc_h, out);
             }
+            LayerKind::Blend(blend) => {
+                collect_layer_thumbs(&blend.keys, doc_w, doc_h, out);
+            }
             _ => {}
         }
     }

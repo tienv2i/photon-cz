@@ -1206,6 +1206,7 @@ fn extract_tight_layer_rgba(kind: &LayerKind, canvas: PixelSize) -> (PixelRect, 
     let full = match kind {
         LayerKind::Raster(s) => s.to_rgba8(canvas.width, canvas.height),
         LayerKind::Vector(v) => v.cache.to_rgba8(canvas.width, canvas.height),
+        LayerKind::Blend(b) => b.cache.to_rgba8(canvas.width, canvas.height),
         LayerKind::Text(t) => t.cache.to_rgba8(canvas.width, canvas.height),
         LayerKind::GradientFill(g) => g.cache.to_rgba8(canvas.width, canvas.height),
         LayerKind::SolidFill { color } => {

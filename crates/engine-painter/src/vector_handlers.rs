@@ -1189,6 +1189,7 @@ pub fn handle_layer_rasterize(session: &mut Session, args: &Value) -> Result<Val
     }
     let rasterized = match &layer.kind {
         LayerKind::Vector(v) => v.cache.clone(),
+        LayerKind::Blend(b) => b.cache.clone(),
         LayerKind::Text(t) => t.cache.clone(),
         LayerKind::GradientFill(g) => g.cache.clone(),
         other => {

@@ -579,6 +579,8 @@ impl PainterSnapshot {
             .zip(active_id_opt)
             .is_some_and(|(d, id)| photon_cz_engine::painter::can_move_into_group(d, id));
         let can_boolean_vector = active_doc_ref.is_some_and(photon_cz_engine::painter::can_boolean_vectors);
+        let has_blend_layer = active_doc_ref.is_some_and(photon_cz_engine::painter::has_active_blend);
+        let can_replace_blend_spine = active_doc_ref.is_some_and(photon_cz_engine::painter::can_replace_blend_spine);
         let can_combine_vector = active_doc_ref.is_some_and(photon_cz_engine::painter::can_combine_vector_layers);
         let can_break_apart_vector = active_doc_ref.is_some_and(photon_cz_engine::painter::can_break_apart_vector);
         let guides_locked = doc_visible && docs.active_doc().is_some_and(|d| d.guides_locked);
@@ -607,6 +609,8 @@ impl PainterSnapshot {
                 has_recent: !docs.recent_files.is_empty(),
                 has_vector_layer,
                 can_boolean_vector,
+                has_blend_layer,
+                can_replace_blend_spine,
                 can_combine_vector,
                 can_break_apart_vector,
                 has_path_node: ws.selected_path_node.is_some(),

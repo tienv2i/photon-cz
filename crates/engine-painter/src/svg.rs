@@ -74,6 +74,22 @@ fn write_svg_layer(layer: &LayerNode, canvas: PixelSize, dpi: u16, out: &mut Str
             }
             out.push_str(&format!("{pad}</g>\n"));
         }
+        LayerKind::Blend(blend_data) => {
+            out.push_str(&format!(
+                "{pad}<g id=\"layer-{}\" data-name=\"{name_esc}\"{op_attr}{lock_attr}{style}>\n",
+                layer.id
+            ));
+            let bounds = crate::geom::PixelRect::from_size(canvas);
+            for (i, (step_name, step_vec)) in blend_data.evaluate_steps(bounds).into_iter().enumerate() {
+                let step_node = LayerNode::new(
+                    layer.id.saturating_mul(1000).saturating_add(i as u64 + 1),
+                    step_name,
+                    LayerKind::Vector(step_vec),
+                );
+                write_svg_layer(&step_node, canvas, dpi, out, indent + 2)?;
+            }
+            out.push_str(&format!("{pad}</g>\n"));
+        }
         LayerKind::Vector(vec_data) => {
             let d = encode_vector_path_d(&vec_data.path);
             let fill_attr = match vec_data.fill_color {

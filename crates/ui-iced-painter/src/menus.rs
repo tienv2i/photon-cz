@@ -26,6 +26,8 @@ pub struct MenuEnableFlags {
     pub has_recent: bool,
     pub has_vector_layer: bool,
     pub can_boolean_vector: bool,
+    pub has_blend_layer: bool,
+    pub can_replace_blend_spine: bool,
     pub can_combine_vector: bool,
     pub can_break_apart_vector: bool,
     pub has_path_node: bool,
@@ -1549,6 +1551,8 @@ fn build_path_menu(tr: &dyn Fn(&str) -> String, has_doc: bool, flags: &MenuEnabl
     };
     let has_vec = has_doc && flags.has_vector_layer;
     let can_bool = has_doc && flags.can_boolean_vector;
+    let has_blend = has_doc && flags.has_blend_layer;
+    let can_replace_spine = has_doc && flags.can_replace_blend_spine;
     let can_combine = has_doc && flags.can_combine_vector;
     let can_break = has_doc && flags.can_break_apart_vector;
     TopMenuSpec {
@@ -1610,7 +1614,71 @@ fn build_path_menu(tr: &dyn Fn(&str) -> String, has_doc: bool, flags: &MenuEnabl
                 json!({}),
                 can_break,
             ),
-            act("path.blend", "painter.menu.path.blend", "", "painter.dialog.path.blend", json!({}), can_bool),
+            MenuNode::Submenu {
+                id: "path.blend".to_string(),
+                label: tr("painter.menu.path.blend"),
+                enabled: can_bool || has_blend || can_replace_spine,
+                children: vec![
+                    act(
+                        "path.blend.make",
+                        "painter.menu.path.blend_make",
+                        "",
+                        "painter.path.blend",
+                        json!({}),
+                        can_bool,
+                    ),
+                    act(
+                        "path.blend.options",
+                        "painter.menu.path.blend_options",
+                        "",
+                        "painter.dialog.path.blend",
+                        json!({}),
+                        can_bool || has_blend,
+                    ),
+                    MenuNode::Separator,
+                    act(
+                        "path.blend.expand",
+                        "painter.menu.path.blend_expand",
+                        "",
+                        "painter.path.blend.expand",
+                        json!({}),
+                        has_blend,
+                    ),
+                    act(
+                        "path.blend.release",
+                        "painter.menu.path.blend_release",
+                        "",
+                        "painter.path.blend.release",
+                        json!({}),
+                        has_blend,
+                    ),
+                    MenuNode::Separator,
+                    act(
+                        "path.blend.replace_spine",
+                        "painter.menu.path.blend_replace_spine",
+                        "",
+                        "painter.path.blend.replaceSpine",
+                        json!({}),
+                        can_replace_spine,
+                    ),
+                    act(
+                        "path.blend.reverse_spine",
+                        "painter.menu.path.blend_reverse_spine",
+                        "",
+                        "painter.path.blend.reverseSpine",
+                        json!({}),
+                        has_blend,
+                    ),
+                    act(
+                        "path.blend.reverse_stack",
+                        "painter.menu.path.blend_reverse_stack",
+                        "",
+                        "painter.path.blend.reverseFrontToBack",
+                        json!({}),
+                        has_blend,
+                    ),
+                ],
+            },
             MenuNode::Separator,
             act(
                 "path.convert_to_path",

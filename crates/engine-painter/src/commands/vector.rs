@@ -158,22 +158,96 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         ),
         cmd_schema(
             "painter.path.blend",
-            "Blend Paths",
-            "Interpolate N intermediate vector layers between 2 selected vector layers or subpaths",
+            "Make Live Blend",
+            "Create a live vector Blend layer interpolating between 2+ selected vector layers or subpaths",
             json!({
                 "type": "object",
-                "properties": { "steps": { "type": "integer", "minimum": 1, "maximum": 64, "default": 5 } }
+                "properties": {
+                    "spacing": { "type": "string", "enum": ["smooth", "steps", "distance"] },
+                    "steps": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 5 },
+                    "distance": { "type": "number", "minimum": 0.5, "maximum": 1000.0, "default": 10.0 },
+                    "orientation": { "type": "string", "enum": ["page", "path"] },
+                    "easing_type": { "type": "string", "enum": ["easeIn", "easeOut", "easeInOut", "easeOutIn"] },
+                    "ramp": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+                    "color_shift": { "type": "number", "minimum": -100.0, "maximum": 100.0 },
+                    "no_spine": { "type": "boolean" }
+                }
             }),
             has_active_vector_layer,
             crate::vector_blend::handle_path_blend,
             true,
         ),
         cmd_schema(
-            "painter.dialog.path.blend",
-            "Blend Paths Dialog",
-            "Open numeric Blend Paths dialog",
+            "painter.path.blend.options",
+            "Blend Options",
+            "Update spacing, orientation, easing, or color shift on the active live Blend layer",
+            json!({
+                "type": "object",
+                "properties": {
+                    "spacing": { "type": "string", "enum": ["smooth", "steps", "distance"] },
+                    "steps": { "type": "integer", "minimum": 1, "maximum": 1000 },
+                    "distance": { "type": "number", "minimum": 0.5, "maximum": 1000.0 },
+                    "orientation": { "type": "string", "enum": ["page", "path"] },
+                    "easing_type": { "type": "string", "enum": ["easeIn", "easeOut", "easeInOut", "easeOutIn"] },
+                    "ramp": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+                    "color_shift": { "type": "number", "minimum": -100.0, "maximum": 100.0 }
+                }
+            }),
+            has_active_blend_layer,
+            crate::vector_blend::handle_path_blend_options,
+            true,
+        ),
+        cmd_schema(
+            "painter.path.blend.expand",
+            "Expand Blend",
+            "Convert the active live Blend layer into a group of editable vector step layers",
             json!({ "type": "object", "properties": {} }),
-            has_active_vector_layer,
+            has_active_blend_layer,
+            crate::vector_blend::handle_path_blend_expand,
+            true,
+        ),
+        cmd_schema(
+            "painter.path.blend.release",
+            "Release Blend",
+            "Dissolve the active live Blend layer back into its original key vector layers",
+            json!({ "type": "object", "properties": {} }),
+            has_active_blend_layer,
+            crate::vector_blend::handle_path_blend_release,
+            true,
+        ),
+        cmd_schema(
+            "painter.path.blend.replaceSpine",
+            "Replace Blend Spine",
+            "Replace the active live Blend spine with another selected vector path layer",
+            json!({ "type": "object", "properties": {} }),
+            can_replace_blend_spine,
+            crate::vector_blend::handle_path_blend_replace_spine,
+            true,
+        ),
+        cmd_schema(
+            "painter.path.blend.reverseSpine",
+            "Reverse Blend Spine",
+            "Reverse key order and spine direction on the active live Blend layer",
+            json!({ "type": "object", "properties": {} }),
+            has_active_blend_layer,
+            crate::vector_blend::handle_path_blend_reverse_spine,
+            true,
+        ),
+        cmd_schema(
+            "painter.path.blend.reverseFrontToBack",
+            "Reverse Blend Front to Back",
+            "Reverse Z-order stacking of generated steps on the active live Blend layer",
+            json!({ "type": "object", "properties": {} }),
+            has_active_blend_layer,
+            crate::vector_blend::handle_path_blend_reverse_stack,
+            true,
+        ),
+        cmd_schema(
+            "painter.dialog.path.blend",
+            "Blend Options Dialog",
+            "Open Blend Options dialog to configure or create a live Blend layer",
+            json!({ "type": "object", "properties": {} }),
+            has_active_vector_or_blend_layer,
             crate::vector_blend::handle_dialog_path_blend,
             false,
         ),
@@ -1065,5 +1139,29 @@ fn has_active_vector_layer(s: &photon_cz_engine_core::Session) -> std::result::R
         Ok(())
     } else {
         Err("active layer is not a Vector layer".to_string())
+    }
+}
+
+fn has_active_blend_layer(s: &photon_cz_engine_core::Session) -> std::result::Result<(), String> {
+    let docs = s.slot::<crate::PainterDocumentSlot>().map_err(|e| e.to_string())?;
+    let doc = docs.active_doc().ok_or_else(|| "no active document".to_string())?;
+    if crate::vector_blend::has_active_blend(doc) {
+        Ok(())
+    } else {
+        Err("active layer is not a Blend layer".to_string())
+    }
+}
+
+fn has_active_vector_or_blend_layer(s: &photon_cz_engine_core::Session) -> std::result::Result<(), String> {
+    has_active_blend_layer(s).or_else(|_| has_active_vector_layer(s))
+}
+
+fn can_replace_blend_spine(s: &photon_cz_engine_core::Session) -> std::result::Result<(), String> {
+    let docs = s.slot::<crate::PainterDocumentSlot>().map_err(|e| e.to_string())?;
+    let doc = docs.active_doc().ok_or_else(|| "no active document".to_string())?;
+    if crate::vector_blend::can_replace_spine(doc) {
+        Ok(())
+    } else {
+        Err("select one Blend layer and one Vector path layer".to_string())
     }
 }

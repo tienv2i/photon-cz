@@ -388,6 +388,7 @@ fn layer_is_lossy_in_ora(layer: &LayerNode) -> bool {
         LayerKind::Raster(_) => false,
         LayerKind::Group { children, .. } => children.iter().any(layer_is_lossy_in_ora),
         LayerKind::Vector(_)
+        | LayerKind::Blend(_)
         | LayerKind::Text(_)
         | LayerKind::Adjustment(_)
         | LayerKind::GradientFill(_)
@@ -528,6 +529,7 @@ fn write_stack_nodes(
                 let rgba = match other {
                     LayerKind::Raster(surface) => surface.to_rgba8(canvas.width, canvas.height),
                     LayerKind::Vector(vec_data) => vec_data.cache.to_rgba8(canvas.width, canvas.height),
+                    LayerKind::Blend(blend_data) => blend_data.cache.to_rgba8(canvas.width, canvas.height),
                     LayerKind::Text(text_data) => text_data.cache.to_rgba8(canvas.width, canvas.height),
                     LayerKind::GradientFill(grad) => grad.cache.to_rgba8(canvas.width, canvas.height),
                     LayerKind::SolidFill { color } => TiledSurface::solid_rect(

@@ -29,6 +29,7 @@ impl SampleBuffer {
                         let px = match &layer.kind {
                             LayerKind::Raster(s) => s.read_pixel(x, y),
                             LayerKind::Vector(v) => v.cache.read_pixel(x, y),
+                            LayerKind::Blend(b) => b.cache.read_pixel(x, y),
                             LayerKind::Text(t) => t.cache.read_pixel(x, y),
                             LayerKind::GradientFill(g) => g.cache.read_pixel(x, y),
                             LayerKind::SolidFill { color } => [color.r, color.g, color.b, color.a],

@@ -216,6 +216,7 @@ fn sample_layer_pixel(layer: &LayerNode, x: i32, y: i32, clip_a: u8, dst: &mut [
             let raw = match &layer.kind {
                 LayerKind::Raster(s) => s.read_pixel(x, y),
                 LayerKind::Vector(v) => v.cache.read_pixel(x, y),
+                LayerKind::Blend(b) => b.cache.read_pixel(x, y),
                 LayerKind::Text(t) => t.cache.read_pixel(x, y),
                 LayerKind::GradientFill(g) => g.cache.read_pixel(x, y),
                 LayerKind::SolidFill { color } => [color.r, color.g, color.b, color.a],
@@ -325,6 +326,7 @@ fn compute_layer_region_alpha(layer: &LayerNode, ctx: RegionCtx<'_>) -> Vec<u8> 
             let raw_a = match &layer.kind {
                 LayerKind::Raster(s) => s.read_pixel(wx, wy)[3],
                 LayerKind::Vector(v) => v.cache.read_pixel(wx, wy)[3],
+                LayerKind::Blend(b) => b.cache.read_pixel(wx, wy)[3],
                 LayerKind::Text(t) => t.cache.read_pixel(wx, wy)[3],
                 LayerKind::GradientFill(g) => g.cache.read_pixel(wx, wy)[3],
                 LayerKind::SolidFill { color } => color.a,
@@ -359,6 +361,9 @@ fn composite_single_layer(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop: &mut 
         }
         LayerKind::Vector(vec_data) => {
             composite_surface_region(&vec_data.cache, layer.blend, opacity, mask, ctx, backdrop);
+        }
+        LayerKind::Blend(blend_data) => {
+            composite_surface_region(&blend_data.cache, layer.blend, opacity, mask, ctx, backdrop);
         }
         LayerKind::Text(text_data) => {
             composite_surface_region(&text_data.cache, layer.blend, opacity, mask, ctx, backdrop);
@@ -576,6 +581,7 @@ fn rasterize_layer_to_local(
             let raw = match &layer.kind {
                 LayerKind::Raster(s) => s.read_pixel(wx, wy),
                 LayerKind::Vector(v) => v.cache.read_pixel(wx, wy),
+                LayerKind::Blend(b) => b.cache.read_pixel(wx, wy),
                 LayerKind::Text(t) => t.cache.read_pixel(wx, wy),
                 LayerKind::GradientFill(g) => g.cache.read_pixel(wx, wy),
                 LayerKind::SolidFill { color } => [color.r, color.g, color.b, color.a],

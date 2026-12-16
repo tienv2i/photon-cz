@@ -461,10 +461,11 @@ pub(crate) fn collect_layer_rows(
         let above = layers.get(orig_idx + 1);
         let is_clipping_base = !l.clip_to_below && above.is_some_and(|a| a.clip_to_below);
         let is_active = Some(l.id) == active_id;
-        let is_group = matches!(l.kind, LayerKind::Group { .. });
+        let is_group = matches!(l.kind, LayerKind::Group { .. } | LayerKind::Blend(_));
         let kind_icon = match &l.kind {
             LayerKind::Raster(_) => IconId::Layers,
             LayerKind::Vector(_) => IconId::Shape,
+            LayerKind::Blend(_) => IconId::Shape,
             LayerKind::Text(_) => IconId::Text,
             LayerKind::Group { .. } => {
                 if l.expanded {
@@ -503,13 +504,17 @@ pub(crate) fn collect_layer_rows(
             label_color: l.label_color.rgba(),
             fill_swatch,
             kind_icon,
-            can_rasterize: matches!(l.kind, LayerKind::Vector(_) | LayerKind::Text(_)),
+            can_rasterize: matches!(l.kind, LayerKind::Vector(_) | LayerKind::Blend(_) | LayerKind::Text(_)),
             can_merge_down: photon_cz_engine::painter::can_merge_down(doc, l.id),
         });
-        if let LayerKind::Group { children, .. } = &l.kind
-            && l.expanded
-        {
-            collect_layer_rows(doc, children, active_id, editing_mask, depth + 1, out);
+        match &l.kind {
+            LayerKind::Group { children, .. } if l.expanded => {
+                collect_layer_rows(doc, children, active_id, editing_mask, depth + 1, out);
+            }
+            LayerKind::Blend(blend) if l.expanded => {
+                collect_layer_rows(doc, &blend.keys, active_id, editing_mask, depth + 1, out);
+            }
+            _ => {}
         }
     }
 }

@@ -1,152 +1,88 @@
-//! Vector Path Blend (`painter.path.blend` & `painter.dialog.path.blend`, `L2`, zero GUI).
+//! Live Vector Blend command handlers (`L2`, zero GUI).
 //!
-//! Smoothly interpolates `N` intermediate editable vector layers (geometry, fill RGBA, stroke RGBA
-//! and width) between two selected vector layers or two subpaths of the active vector layer,
-//! grouped into a `LayerKind::Group` in one undoable step.
+//! Commands:
+//! - `painter.path.blend` (Make Live `LayerKind::Blend` from `>= 2` vector layers or subpaths)
+//! - `painter.path.blend.options` (Update `BlendSpec` on active Live Blend)
+//! - `painter.path.blend.expand` (Expand Live Blend into editable `LayerKind::Group` of vectors)
+//! - `painter.path.blend.release` (Release key vector layers and optional custom spine)
+//! - `painter.path.blend.replaceSpine` (Replace Blend spine with another selected vector path)
+//! - `painter.path.blend.reverseSpine` (Reverse key order and spine direction)
+//! - `painter.path.blend.reverseFrontToBack` (Reverse stacking Z-order of blend steps)
+//! - `painter.dialog.path.blend` (Open Blend Options / Make dialog)
 
 use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{DialogFieldKind, DialogFieldSpec, Rgba8};
+use photon_cz_engine_ui::{DialogChoice, DialogFieldKind, DialogFieldSpec};
 use serde_json::{Value, json};
 
-use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
+use crate::blend_eval::reverse_vector_path;
+use crate::blend_spec::{BlendEase, BlendEaseType, BlendLayerData, BlendOrientation, BlendSpacing, BlendSpec};
+use crate::doc::{LayerKind, LayerNode, PainterDocument, PainterDocumentSlot};
 use crate::geom::PixelRect;
-use crate::shapes::{ShapeStroke, VectorKnot, VectorLayerData, VectorPath, VectorSubpath};
-use crate::vector::{FillRule, PathOp};
-use crate::vector_boolean::BOOLEAN_FLATTEN_TOL;
+use crate::shapes::{VectorLayerData, VectorPath};
 use crate::vector_ops::{collect_target_vector_ids, remove_layers_by_ids_rec};
-
-type Pt = (f64, f64);
 
 fn invalid(command: &str, msg: impl Into<String>) -> EngineError {
     EngineError::InvalidParams { command: command.to_string(), message: msg.into() }
 }
 
-fn resample_polyline(raw: &[Pt], closed: bool, count: usize) -> Vec<Pt> {
-    if raw.is_empty() || count == 0 {
-        return Vec::new();
-    }
-    if raw.len() == 1 || count == 1 {
-        return vec![raw[0]; count];
-    }
-    let mut pts = raw.to_vec();
-    if closed
-        && let (Some(&first), Some(&last)) = (pts.first(), pts.last())
-        && (first.0 - last.0).hypot(first.1 - last.1) > 1e-6
-    {
-        pts.push(first);
-    }
-    let mut cum = Vec::with_capacity(pts.len());
-    cum.push(0.0_f64);
-    for w in pts.windows(2) {
-        let seg_len = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
-        let prev = cum.last().copied().unwrap_or(0.0);
-        cum.push(prev + seg_len);
-    }
-    let total = cum.last().copied().unwrap_or(0.0);
-    if total <= 1e-9 {
-        return vec![pts[0]; count];
-    }
-
-    let denom = if closed { count as f64 } else { (count - 1).max(1) as f64 };
-    let mut out = Vec::with_capacity(count);
-    let mut seg_idx = 0usize;
-    for i in 0..count {
-        let target = total * (i as f64 / denom);
-        while seg_idx + 1 < cum.len() && cum[seg_idx + 1] < target {
-            seg_idx += 1;
-        }
-        let s0 = cum[seg_idx];
-        let s1 = cum.get(seg_idx + 1).copied().unwrap_or(total);
-        let p0 = pts[seg_idx];
-        let p1 = pts.get(seg_idx + 1).copied().unwrap_or(p0);
-        let frac = if (s1 - s0) > 1e-9 { ((target - s0) / (s1 - s0)).clamp(0.0, 1.0) } else { 0.0 };
-        out.push((p0.0 + (p1.0 - p0.0) * frac, p0.1 + (p1.1 - p0.1) * frac));
-    }
-    out
+fn parse_u32_param(args: &Value, key: &str) -> Option<u32> {
+    args.get(key).and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.round().max(0.0) as u64))).map(|v| v as u32)
 }
 
-fn align_closed_correspondence(a: &[Pt], b: &[Pt]) -> Vec<Pt> {
-    let n = a.len();
-    if n == 0 || b.len() != n {
-        return b.to_vec();
-    }
-    let mut best_cost = f64::INFINITY;
-    let mut best_shift = 0usize;
-    let mut best_rev = false;
+fn parse_f64_param(args: &Value, key: &str) -> Option<f64> {
+    args.get(key).and_then(Value::as_f64).filter(|v| v.is_finite())
+}
 
-    for rev in [false, true] {
-        for shift in 0..n {
-            let mut cost = 0.0_f64;
-            for (i, &(ax, ay)) in a.iter().enumerate() {
-                let bi = if rev { (n + shift - i) % n } else { (shift + i) % n };
-                let dx = ax - b[bi].0;
-                let dy = ay - b[bi].1;
-                cost += dx * dx + dy * dy;
+fn parse_spec_updates(command: &str, args: &Value, base: &BlendSpec) -> Result<BlendSpec> {
+    let mut spec = base.clone();
+    if let Some(mode) = args.get("spacing").and_then(Value::as_str) {
+        spec.spacing = match mode {
+            "smooth" | "smoothColor" => BlendSpacing::SmoothColor,
+            "distance" => {
+                let d = parse_f64_param(args, "distance").unwrap_or(10.0);
+                if d <= 0.0 {
+                    return Err(invalid(command, "`distance` must be > 0"));
+                }
+                BlendSpacing::Distance(d)
             }
-            if cost < best_cost {
-                best_cost = cost;
-                best_shift = shift;
-                best_rev = rev;
+            "steps" => {
+                let n = parse_u32_param(args, "steps").unwrap_or(5);
+                if !(1..=1000).contains(&n) {
+                    return Err(invalid(command, "`steps` must be in 1..=1000"));
+                }
+                BlendSpacing::Steps(n)
             }
+            other => return Err(invalid(command, format!("unknown spacing mode `{other}`"))),
+        };
+    } else if let Some(n) = parse_u32_param(args, "steps") {
+        if !(1..=1000).contains(&n) {
+            return Err(invalid(command, "`steps` must be in 1..=1000"));
         }
+        spec.spacing = BlendSpacing::Steps(n);
+    } else if let Some(d) = parse_f64_param(args, "distance") {
+        if d <= 0.0 {
+            return Err(invalid(command, "`distance` must be > 0"));
+        }
+        spec.spacing = BlendSpacing::Distance(d);
     }
 
-    let mut aligned = Vec::with_capacity(n);
-    for i in 0..n {
-        let bi = if best_rev { (n + best_shift - i) % n } else { (best_shift + i) % n };
-        aligned.push(b[bi]);
+    if let Some(orient) = args.get("orientation").and_then(Value::as_str) {
+        spec.orientation = BlendOrientation::from_id(orient);
     }
-    aligned
-}
-
-fn lerp_u8(a: u8, b: u8, t: f64) -> u8 {
-    (f64::from(a) + (f64::from(b) - f64::from(a)) * t).round().clamp(0.0, 255.0) as u8
-}
-
-fn lerp_rgba(a: Rgba8, b: Rgba8, t: f64) -> Rgba8 {
-    Rgba8::rgba(lerp_u8(a.r, b.r, t), lerp_u8(a.g, b.g, t), lerp_u8(a.b, b.b, t), lerp_u8(a.a, b.a, t))
-}
-
-fn lerp_fill(a: Option<Rgba8>, b: Option<Rgba8>, t: f64) -> Option<Rgba8> {
-    match (a, b) {
-        (Some(ca), Some(cb)) => Some(lerp_rgba(ca, cb, t)),
-        (Some(ca), None) => Some(lerp_rgba(ca, Rgba8::rgba(ca.r, ca.g, ca.b, 0), t)),
-        (None, Some(cb)) => Some(lerp_rgba(Rgba8::rgba(cb.r, cb.g, cb.b, 0), cb, t)),
-        (None, None) => None,
+    if let Some(et) = args.get("easing_type").or_else(|| args.get("easingType")).and_then(Value::as_str) {
+        spec.ease.kind = BlendEaseType::from_id(et);
     }
-}
-
-fn lerp_stroke(a: Option<ShapeStroke>, b: Option<ShapeStroke>, t: f64) -> Option<ShapeStroke> {
-    let a_on = a.filter(|s| s.enabled && s.width > 0.0);
-    let b_on = b.filter(|s| s.enabled && s.width > 0.0);
-    match (a_on, b_on) {
-        (Some(sa), Some(sb)) => Some(ShapeStroke {
-            enabled: true,
-            width: (f64::from(sa.width) + (f64::from(sb.width) - f64::from(sa.width)) * t) as f32,
-            color: lerp_rgba(sa.color, sb.color, t),
-            ..sa
-        }),
-        (Some(sa), None) => Some(ShapeStroke {
-            enabled: true,
-            width: (f64::from(sa.width) * (1.0 - t)).max(0.25) as f32,
-            color: lerp_rgba(sa.color, Rgba8::rgba(sa.color.r, sa.color.g, sa.color.b, 0), t),
-            ..sa
-        }),
-        (None, Some(sb)) => Some(ShapeStroke {
-            enabled: true,
-            width: (f64::from(sb.width) * t).max(0.25) as f32,
-            color: lerp_rgba(Rgba8::rgba(sb.color.r, sb.color.g, sb.color.b, 0), sb.color, t),
-            ..sb
-        }),
-        (None, None) => None,
+    if let Some(r) = parse_f64_param(args, "ramp") {
+        // Accept both 0..=1 and 0..=100 percentage input.
+        spec.ease.ramp = if r > 1.0 { (r / 100.0).clamp(0.0, 1.0) } else { r.clamp(0.0, 1.0) };
     }
-}
-
-struct BlendEndpoint {
-    subpath: VectorSubpath,
-    fill: Option<Rgba8>,
-    stroke: Option<ShapeStroke>,
-    fill_rule: FillRule,
+    if let Some(cs) = parse_f64_param(args, "color_shift").or_else(|| parse_f64_param(args, "colorShift")) {
+        spec.color_shift = cs.clamp(-100.0, 100.0);
+    }
+    if let Some(ns) = args.get("no_spine").or_else(|| args.get("noSpine")).and_then(Value::as_bool) {
+        spec.no_spine = ns;
+    }
+    Ok(spec)
 }
 
 fn replace_layer_in_tree_rec(layers: &mut [LayerNode], target_id: u64, node: LayerNode) -> bool {
@@ -164,17 +100,66 @@ fn replace_layer_in_tree_rec(layers: &mut [LayerNode], target_id: u64, node: Lay
     false
 }
 
-/// Generates `steps` (`1..=64`) smoothly interpolated vector layers between 2 selected vector layers
-/// (or 2 subpaths of the active vector layer) and wraps the result in a `LayerKind::Group`.
-pub fn handle_path_blend(session: &mut Session, args: &Value) -> Result<Value> {
-    let steps = args
-        .get("steps")
-        .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.round().max(0.0) as u64)))
-        .unwrap_or(5);
-    if !(1..=64).contains(&steps) {
-        return Err(invalid("painter.path.blend", "`steps` must be an integer in 1..=64"));
+fn replace_layer_with_many_rec(layers: &mut Vec<LayerNode>, target_id: u64, replacement: Vec<LayerNode>) -> bool {
+    if let Some(pos) = layers.iter().position(|l| l.id == target_id) {
+        layers.splice(pos..=pos, replacement);
+        return true;
     }
-    let steps = steps as usize;
+    for layer in layers.iter_mut() {
+        if let LayerKind::Group { children, .. } = &mut layer.kind
+            && replace_layer_with_many_rec(children, target_id, replacement.clone())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn blend_label(spec: &BlendSpec) -> String {
+    match spec.spacing {
+        BlendSpacing::SmoothColor => "Blend (Smooth)".to_string(),
+        BlendSpacing::Steps(n) => format!("Blend ({n})"),
+        BlendSpacing::Distance(d) => format!("Blend ({d:.0}px)"),
+    }
+}
+
+/// Returns true if the active document's active layer is a Live [`LayerKind::Blend`].
+pub fn has_active_blend(doc: &PainterDocument) -> bool {
+    doc.active_layer().is_some_and(|l| matches!(l.kind, LayerKind::Blend(_)))
+}
+
+/// Returns true if `Replace Spine` can run (1 Blend + 1 Vector layer selected).
+pub fn can_replace_spine(doc: &PainterDocument) -> bool {
+    find_blend_and_spine_ids(doc).is_some()
+}
+
+fn find_blend_and_spine_ids(doc: &PainterDocument) -> Option<(u64, u64)> {
+    let mut ids = Vec::new();
+    if let Some(aid) = doc.active_layer_id {
+        ids.push(aid);
+    }
+    for &id in &doc.move_layer_selection {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    let mut blend_id = None;
+    let mut vector_id = None;
+    for id in ids {
+        let Some(layer) = doc.layer(id) else { continue };
+        match &layer.kind {
+            LayerKind::Blend(_) if blend_id.is_none() => blend_id = Some(id),
+            LayerKind::Vector(v) if vector_id.is_none() && !v.path.subpaths.is_empty() => vector_id = Some(id),
+            _ => {}
+        }
+    }
+    Some((blend_id?, vector_id?))
+}
+
+/// Creates a Live [`LayerKind::Blend`] from `>= 2` selected vector layers (or `>= 2` subpaths).
+pub fn handle_path_blend(session: &mut Session, args: &Value) -> Result<Value> {
+    let default_spec = BlendSpec { spacing: BlendSpacing::Steps(5), ..BlendSpec::default() };
+    let spec = parse_spec_updates("painter.path.blend", args, &default_spec)?;
 
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
@@ -184,37 +169,16 @@ pub fn handle_path_blend(session: &mut Session, args: &Value) -> Result<Value> {
         return Err(EngineError::Failed("no vector layer selected".to_string()));
     }
 
-    let (anchor_id, remove_extra, start, end) = if ids.len() >= 2 {
-        let start_id = ids[0];
-        let end_id = ids[ids.len() - 1];
-        let LayerKind::Vector(va) =
-            &doc.layer(start_id).ok_or_else(|| EngineError::Failed("start vector layer not found".to_string()))?.kind
-        else {
-            return Err(EngineError::Failed("start layer is not a vector layer".to_string()));
-        };
-        let LayerKind::Vector(vb) =
-            &doc.layer(end_id).ok_or_else(|| EngineError::Failed("end vector layer not found".to_string()))?.kind
-        else {
-            return Err(EngineError::Failed("end layer is not a vector layer".to_string()));
-        };
-        let sub_a = va
-            .path
-            .subpaths
-            .first()
-            .cloned()
-            .ok_or_else(|| EngineError::Failed("start vector layer has no subpaths".to_string()))?;
-        let sub_b = vb
-            .path
-            .subpaths
-            .first()
-            .cloned()
-            .ok_or_else(|| EngineError::Failed("end vector layer has no subpaths".to_string()))?;
-        (
-            start_id,
-            vec![end_id],
-            BlendEndpoint { subpath: sub_a, fill: va.fill_color, stroke: va.stroke, fill_rule: va.path.fill_rule },
-            BlendEndpoint { subpath: sub_b, fill: vb.fill_color, stroke: vb.stroke, fill_rule: vb.path.fill_rule },
-        )
+    let (anchor_id, remove_extra, keys): (u64, Vec<u64>, Vec<LayerNode>) = if ids.len() >= 2 {
+        let mut key_nodes = Vec::with_capacity(ids.len());
+        for &id in &ids {
+            let layer = doc.layer(id).ok_or_else(|| EngineError::Failed("vector layer not found".to_string()))?;
+            if !matches!(layer.kind, LayerKind::Vector(_)) {
+                return Err(EngineError::Failed("blend inputs must be vector layers".to_string()));
+            }
+            key_nodes.push(layer.clone());
+        }
+        (ids[0], ids[1..].to_vec(), key_nodes)
     } else {
         let lid = ids[0];
         let LayerKind::Vector(v) =
@@ -225,104 +189,303 @@ pub fn handle_path_blend(session: &mut Session, args: &Value) -> Result<Value> {
         if v.path.subpaths.len() < 2 {
             return Err(EngineError::Failed("need at least 2 vector layers or subpaths to blend".to_string()));
         }
-        let sub_a = v.path.subpaths[0].clone();
-        let sub_b = v.path.subpaths[v.path.subpaths.len() - 1].clone();
-        (
-            lid,
-            Vec::new(),
-            BlendEndpoint { subpath: sub_a, fill: v.fill_color, stroke: v.stroke, fill_rule: v.path.fill_rule },
-            BlendEndpoint { subpath: sub_b, fill: v.fill_color, stroke: v.stroke, fill_rule: v.path.fill_rule },
-        )
+        let subpaths = v.path.subpaths.clone();
+        let fill = v.fill_color;
+        let stroke = v.stroke;
+        let fill_rule = v.path.fill_rule;
+        let mut key_nodes = Vec::with_capacity(subpaths.len());
+        for (i, sub) in subpaths.into_iter().enumerate() {
+            let kid = doc.alloc_layer_id();
+            let data = VectorLayerData::new(
+                VectorPath { subpaths: vec![sub], fill_rule, inverted: false },
+                fill,
+                stroke,
+                bounds,
+            );
+            key_nodes.push(LayerNode::new(kid, format!("Blend Key {}", i + 1), LayerKind::Vector(data)));
+        }
+        (lid, Vec::new(), key_nodes)
     };
 
-    let (raw_a, closed_a) = start.subpath.to_polyline(BOOLEAN_FLATTEN_TOL);
-    let (raw_b, closed_b) = end.subpath.to_polyline(BOOLEAN_FLATTEN_TOL);
-    if raw_a.len() < 2 || raw_b.len() < 2 {
-        return Err(EngineError::Failed("blend endpoints must have at least 2 points".to_string()));
-    }
-    let closed = closed_a && closed_b;
-    let sample_count = raw_a.len().max(raw_b.len()).clamp(16, 128);
-    let pts_a = resample_polyline(&raw_a, closed, sample_count);
-    let pts_b_raw = resample_polyline(&raw_b, closed, sample_count);
-    let pts_b = if closed { align_closed_correspondence(&pts_a, &pts_b_raw) } else { pts_b_raw };
-
-    let mut children = Vec::with_capacity(steps + 2);
-    // Start layer.
-    let start_layer_id = doc.alloc_layer_id();
-    let start_data = VectorLayerData::new(
-        VectorPath { subpaths: vec![start.subpath], fill_rule: start.fill_rule, inverted: false },
-        start.fill,
-        start.stroke,
-        bounds,
-    );
-    children.push(LayerNode::new(start_layer_id, "Blend Start".to_string(), LayerKind::Vector(start_data)));
-
-    // Intermediate interpolated steps.
-    for i in 1..=steps {
-        let t = i as f64 / (steps + 1) as f64;
-        let knots: Vec<VectorKnot> = pts_a
-            .iter()
-            .zip(pts_b.iter())
-            .map(|(&(ax, ay), &(bx, by))| VectorKnot::corner(ax + (bx - ax) * t, ay + (by - ay) * t))
-            .collect();
-        let sub = VectorSubpath { knots, closed, op: PathOp::Combine };
-        let path = VectorPath { subpaths: vec![sub], fill_rule: start.fill_rule, inverted: false };
-        let data = VectorLayerData::new(
-            path,
-            lerp_fill(start.fill, end.fill, t),
-            lerp_stroke(start.stroke, end.stroke, t),
-            bounds,
-        );
-        let id = doc.alloc_layer_id();
-        children.push(LayerNode::new(id, format!("Blend Step {i}"), LayerKind::Vector(data)));
-    }
-
-    // End layer.
-    let end_layer_id = doc.alloc_layer_id();
-    let end_data = VectorLayerData::new(
-        VectorPath { subpaths: vec![end.subpath], fill_rule: end.fill_rule, inverted: false },
-        end.fill,
-        end.stroke,
-        bounds,
-    );
-    children.push(LayerNode::new(end_layer_id, "Blend End".to_string(), LayerKind::Vector(end_data)));
-
-    let total_children = children.len();
-    let group_id = doc.alloc_layer_id();
-    let group_node =
-        LayerNode::new(group_id, format!("Blend ({steps})"), LayerKind::Group { children, pass_through: true });
+    let blend_data = BlendLayerData::new(keys, spec.clone(), bounds);
+    let step_layers = blend_data.evaluate_steps(bounds).len();
+    let blend_id = doc.alloc_layer_id();
+    let blend_node = LayerNode::new(blend_id, blend_label(&spec), LayerKind::Blend(Box::new(blend_data)));
 
     if !remove_extra.is_empty() {
         remove_layers_by_ids_rec(&mut doc.layers, &remove_extra);
     }
-    if !replace_layer_in_tree_rec(&mut doc.layers, anchor_id, group_node) {
-        return Err(EngineError::Failed("failed to place blend group in layer tree".to_string()));
+    if !replace_layer_in_tree_rec(&mut doc.layers, anchor_id, blend_node) {
+        return Err(EngineError::Failed("failed to place blend layer in tree".to_string()));
     }
-    doc.active_layer_id = Some(group_id);
+    doc.active_layer_id = Some(blend_id);
     doc.move_layer_selection.clear();
     doc.touch();
-    Ok(json!({ "group_id": group_id, "steps": steps, "layers": total_children }))
+    Ok(json!({
+        "blend_id": blend_id,
+        "group_id": blend_id,
+        "spacing": spec.spacing.mode_id(),
+        "layers": step_layers,
+    }))
 }
 
-/// Opens the numeric `Blend Paths…` dialog (`steps` in `1..=64`).
+/// Updates [`BlendSpec`] on the active Live Blend layer and rebuilds its cache.
+pub fn handle_path_blend_options(session: &mut Session, args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let bounds = PixelRect::from_size(doc.size);
+    let active_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+    let layer = doc.layer_mut(active_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
+    let LayerKind::Blend(blend) = &mut layer.kind else {
+        return Err(EngineError::Failed("active layer is not a Blend layer".to_string()));
+    };
+    let next_spec = parse_spec_updates("painter.path.blend.options", args, &blend.spec)?;
+    blend.spec = next_spec.clone();
+    blend.rebuild_cache(bounds);
+    layer.name = blend_label(&blend.spec);
+    let step_layers = blend.evaluate_steps(bounds).len();
+    doc.touch();
+    Ok(json!({
+        "blend_id": active_id,
+        "spacing": next_spec.spacing.mode_id(),
+        "orientation": next_spec.orientation.id(),
+        "layers": step_layers,
+    }))
+}
+
+/// Expands the active Live Blend into a `LayerKind::Group` of editable `LayerKind::Vector` layers.
+pub fn handle_path_blend_expand(session: &mut Session, _args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let bounds = PixelRect::from_size(doc.size);
+    let active_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+    let (name, steps) = {
+        let layer = doc.layer(active_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
+        let LayerKind::Blend(blend) = &layer.kind else {
+            return Err(EngineError::Failed("active layer is not a Blend layer".to_string()));
+        };
+        (layer.name.clone(), blend.evaluate_steps(bounds))
+    };
+    let mut children = Vec::with_capacity(steps.len());
+    for (step_name, data) in steps {
+        let id = doc.alloc_layer_id();
+        children.push(LayerNode::new(id, step_name, LayerKind::Vector(data)));
+    }
+    let count = children.len();
+    let group_id = doc.alloc_layer_id();
+    let group = LayerNode::new(group_id, name, LayerKind::Group { children, pass_through: true });
+    if !replace_layer_in_tree_rec(&mut doc.layers, active_id, group) {
+        return Err(EngineError::Failed("failed to replace blend with expanded group".to_string()));
+    }
+    doc.active_layer_id = Some(group_id);
+    doc.touch();
+    Ok(json!({ "group_id": group_id, "layers": count }))
+}
+
+/// Releases the active Live Blend back into its original key vector layers (plus custom spine if any).
+pub fn handle_path_blend_release(session: &mut Session, _args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let bounds = PixelRect::from_size(doc.size);
+    let active_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+    let (mut released, custom_spine) = {
+        let layer = doc.layer(active_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
+        let LayerKind::Blend(blend) = &layer.kind else {
+            return Err(EngineError::Failed("active layer is not a Blend layer".to_string()));
+        };
+        (blend.keys.clone(), blend.spec.spine.clone())
+    };
+    if let Some(spine_path) = custom_spine {
+        let sid = doc.alloc_layer_id();
+        let data = VectorLayerData::new(spine_path, None, None, bounds);
+        released.push(LayerNode::new(sid, "Blend Spine".to_string(), LayerKind::Vector(data)));
+    }
+    let first_id = released.first().map(|l| l.id);
+    let count = released.len();
+    if !replace_layer_with_many_rec(&mut doc.layers, active_id, released) {
+        return Err(EngineError::Failed("failed to release blend layers".to_string()));
+    }
+    doc.active_layer_id = first_id;
+    doc.move_layer_selection.clear();
+    doc.touch();
+    Ok(json!({ "released": count, "active_layer_id": first_id }))
+}
+
+/// Replaces the spine of a selected Live Blend with another selected Vector layer's path.
+pub fn handle_path_blend_replace_spine(session: &mut Session, _args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let bounds = PixelRect::from_size(doc.size);
+    let (blend_id, spine_layer_id) = find_blend_and_spine_ids(doc)
+        .ok_or_else(|| EngineError::Failed("select one Blend layer and one Vector path layer".to_string()))?;
+    let spine_path = match &doc
+        .layer(spine_layer_id)
+        .ok_or_else(|| EngineError::Failed("spine layer not found".to_string()))?
+        .kind
+    {
+        LayerKind::Vector(v) => v.path.clone(),
+        _ => return Err(EngineError::Failed("spine source is not a Vector layer".to_string())),
+    };
+    remove_layers_by_ids_rec(&mut doc.layers, &[spine_layer_id]);
+    let layer = doc.layer_mut(blend_id).ok_or_else(|| EngineError::Failed("blend layer not found".to_string()))?;
+    let LayerKind::Blend(blend) = &mut layer.kind else {
+        return Err(EngineError::Failed("target is not a Blend layer".to_string()));
+    };
+    blend.spec.spine = Some(spine_path);
+    blend.spec.no_spine = false;
+    blend.rebuild_cache(bounds);
+    doc.active_layer_id = Some(blend_id);
+    doc.move_layer_selection.clear();
+    doc.touch();
+    Ok(json!({ "blend_id": blend_id, "replaced_spine": true }))
+}
+
+/// Reverses key order and custom spine direction on the active Live Blend.
+pub fn handle_path_blend_reverse_spine(session: &mut Session, _args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let bounds = PixelRect::from_size(doc.size);
+    let active_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+    let layer = doc.layer_mut(active_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
+    let LayerKind::Blend(blend) = &mut layer.kind else {
+        return Err(EngineError::Failed("active layer is not a Blend layer".to_string()));
+    };
+    if blend.spec.no_spine {
+        return Err(EngineError::Failed("blend has no spine to reverse".to_string()));
+    }
+    blend.keys.reverse();
+    blend.spec.starts.reverse();
+    if let Some(spine) = &mut blend.spec.spine {
+        reverse_vector_path(spine);
+    }
+    blend.rebuild_cache(bounds);
+    doc.touch();
+    Ok(json!({ "blend_id": active_id, "reversed_spine": true }))
+}
+
+/// Reverses front-to-back stacking order of the active Live Blend's generated steps.
+pub fn handle_path_blend_reverse_stack(session: &mut Session, _args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let bounds = PixelRect::from_size(doc.size);
+    let active_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+    let layer = doc.layer_mut(active_id).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
+    let LayerKind::Blend(blend) = &mut layer.kind else {
+        return Err(EngineError::Failed("active layer is not a Blend layer".to_string()));
+    };
+    blend.spec.reverse_stack = !blend.spec.reverse_stack;
+    let reversed = blend.spec.reverse_stack;
+    blend.rebuild_cache(bounds);
+    doc.touch();
+    Ok(json!({ "blend_id": active_id, "reverse_stack": reversed }))
+}
+
+/// Opens the Blend Options dialog (updates active Live Blend or creates a new Live Blend).
 pub fn handle_dialog_path_blend(session: &mut Session, _args: &Value) -> Result<Value> {
-    let field_specs = vec![DialogFieldSpec {
-        key: "steps".to_string(),
-        label: "Steps".to_string(),
-        label_key: Some("painter.dialog.path.blend_steps".to_string()),
-        kind: DialogFieldKind::Number { min: 1.0, max: 64.0, step: 1.0 },
-        disabled: false,
-    }];
+    let (is_edit, spec) = {
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        match slot.active_doc().and_then(|d| d.active_layer()).map(|l| &l.kind) {
+            Some(LayerKind::Blend(b)) => (true, b.spec.clone()),
+            _ => (
+                false,
+                BlendSpec { spacing: BlendSpacing::Steps(5), ease: BlendEase::default(), ..BlendSpec::default() },
+            ),
+        }
+    };
+    let (steps_val, dist_val) = match spec.spacing {
+        BlendSpacing::Steps(n) => (f64::from(n), 10.0),
+        BlendSpacing::Distance(d) => (5.0, d),
+        BlendSpacing::SmoothColor => (5.0, 10.0),
+    };
+    let opt = |val: &str, key: &str| DialogChoice { value: val.to_string(), label: key.to_string() };
+    let field_specs = vec![
+        DialogFieldSpec {
+            key: "spacing".to_string(),
+            label: "Spacing".to_string(),
+            label_key: Some("painter.dialog.path.blend_spacing".to_string()),
+            kind: DialogFieldKind::LocalizedSelect {
+                options: vec![
+                    opt("smooth", "painter.dialog.path.blend_spacing_smooth"),
+                    opt("steps", "painter.dialog.path.blend_spacing_steps"),
+                    opt("distance", "painter.dialog.path.blend_spacing_distance"),
+                ],
+            },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "steps".to_string(),
+            label: "Steps".to_string(),
+            label_key: Some("painter.dialog.path.blend_steps".to_string()),
+            kind: DialogFieldKind::Number { min: 1.0, max: 1000.0, step: 1.0 },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "distance".to_string(),
+            label: "Distance (px)".to_string(),
+            label_key: Some("painter.dialog.path.blend_distance".to_string()),
+            kind: DialogFieldKind::Number { min: 1.0, max: 500.0, step: 1.0 },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "orientation".to_string(),
+            label: "Orientation".to_string(),
+            label_key: Some("painter.dialog.path.blend_orientation".to_string()),
+            kind: DialogFieldKind::LocalizedSelect {
+                options: vec![
+                    opt("page", "painter.dialog.path.blend_orient_page"),
+                    opt("path", "painter.dialog.path.blend_orient_path"),
+                ],
+            },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "easing_type".to_string(),
+            label: "Easing".to_string(),
+            label_key: Some("painter.dialog.path.blend_easing".to_string()),
+            kind: DialogFieldKind::LocalizedSelect {
+                options: vec![
+                    opt("easeIn", "painter.dialog.path.blend_ease_in"),
+                    opt("easeOut", "painter.dialog.path.blend_ease_out"),
+                    opt("easeInOut", "painter.dialog.path.blend_ease_in_out"),
+                    opt("easeOutIn", "painter.dialog.path.blend_ease_out_in"),
+                ],
+            },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "ramp".to_string(),
+            label: "Ramp (%)".to_string(),
+            label_key: Some("painter.dialog.path.blend_ramp".to_string()),
+            kind: DialogFieldKind::Number { min: 0.0, max: 100.0, step: 5.0 },
+            disabled: false,
+        },
+        DialogFieldSpec {
+            key: "color_shift".to_string(),
+            label: "Color Shift".to_string(),
+            label_key: Some("painter.dialog.path.blend_color_shift".to_string()),
+            kind: DialogFieldKind::Number { min: -100.0, max: 100.0, step: 5.0 },
+            disabled: false,
+        },
+    ];
+    let confirm_cmd = if is_edit { "painter.path.blend.options" } else { "painter.path.blend" };
     session.execute(CommandInvocation::new(
         "ui.dialog.open",
         json!({
             "kind": "painter.path.blend",
-            "title": "Blend Paths",
-            "title_key": "painter.menu.path.blend",
-            "confirm_command": "painter.path.blend",
-            "fields": { "steps": 5.0 },
+            "title": "Blend Options",
+            "title_key": "painter.menu.path.blend_options",
+            "confirm_command": confirm_cmd,
+            "fields": {
+                "spacing": spec.spacing.mode_id(),
+                "steps": steps_val,
+                "distance": dist_val,
+                "orientation": spec.orientation.id(),
+                "easing_type": spec.ease.kind.id(),
+                "ramp": (spec.ease.ramp * 100.0).round(),
+                "color_shift": spec.color_shift,
+            },
             "field_specs": field_specs,
         }),
     ))?;
-    Ok(json!({ "opened": "painter.path.blend" }))
+    Ok(json!({ "opened": "painter.path.blend", "target": if is_edit { "blend" } else { "make" } }))
 }

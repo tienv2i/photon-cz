@@ -26,6 +26,7 @@ pub fn layer_content_bounds(layer: &LayerNode, mask_only: bool) -> Option<PixelR
     let body = match &layer.kind {
         LayerKind::Raster(surf) => surf.content_bounds(),
         LayerKind::Vector(vec_data) => vec_data.cache.content_bounds(),
+        LayerKind::Blend(blend_data) => blend_data.cache.content_bounds(),
         LayerKind::Text(text_data) => text_data.cache.content_bounds(),
         LayerKind::GradientFill(grad) => grad.cache.content_bounds(),
         LayerKind::Group { children, .. } => {
@@ -64,6 +65,26 @@ fn translate_kind_from_base(
             let mut next = vec_data.clone();
             next.translate(dx, dy, Some(bounds));
             LayerKind::Vector(next)
+        }
+        LayerKind::Blend(blend_data) => {
+            let mut next = blend_data.as_ref().clone();
+            for key in &mut next.keys {
+                key.kind = translate_kind_from_base(&key.kind, dx, dy, bounds, dpi, fonts_loaded);
+            }
+            if let Some(spine) = &mut next.spec.spine {
+                for sub in &mut spine.subpaths {
+                    for k in &mut sub.knots {
+                        k.anchor[0] += dx;
+                        k.anchor[1] += dy;
+                        k.in_ctrl[0] += dx;
+                        k.in_ctrl[1] += dy;
+                        k.out_ctrl[0] += dx;
+                        k.out_ctrl[1] += dy;
+                    }
+                }
+            }
+            next.rebuild_cache(bounds);
+            LayerKind::Blend(Box::new(next))
         }
         LayerKind::Text(text_data) => {
             let mut next = text_data.clone();

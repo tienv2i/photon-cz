@@ -200,33 +200,91 @@ fn path_blend_interpolates_geometry_and_color_with_undo() -> Result<()> {
         }),
     ))?;
 
-    // Blend dialog opens cleanly.
+    // Blend dialog opens cleanly (target = make).
     let dlg = session.execute(CommandInvocation::new("painter.dialog.path.blend", json!({})))?;
     assert_eq!(dlg.data.get("opened"), Some(&json!("painter.path.blend")));
+    assert_eq!(dlg.data.get("target"), Some(&json!("make")));
 
-    // Execute Blend with 3 intermediate steps -> Group with 5 vector children (Start + 3 Steps + End).
+    // Execute Blend with 3 intermediate steps -> Live LayerKind::Blend with 2 keys & 5 evaluated steps.
     let res = session.execute(CommandInvocation::new("painter.path.blend", json!({ "steps": 3 })))?;
-    assert_eq!(res.data.get("steps"), Some(&json!(3)));
+    assert_eq!(res.data.get("spacing"), Some(&json!("steps")));
     assert_eq!(res.data.get("layers"), Some(&json!(5)));
 
     {
         let slot = session.slot::<PainterDocumentSlot>()?;
         let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
-        let Some(LayerKind::Group { children, .. }) = doc.active_layer().map(|l| &l.kind) else {
-            return Err(photon_cz_engine_core::EngineError::Failed("blend must produce a Group".into()));
+        let Some(LayerKind::Blend(blend)) = doc.active_layer().map(|l| &l.kind) else {
+            return Err(photon_cz_engine_core::EngineError::Failed("blend must produce a Live Blend layer".into()));
         };
-        assert_eq!(children.len(), 5);
-        // Middle step (index 2, t = 0.5) should have midpoint RGB ~(130, 20, 130).
-        let LayerKind::Vector(mid) = &children[2].kind else {
-            return Err(photon_cz_engine_core::EngineError::Failed("child must be vector".into()));
-        };
+        assert_eq!(blend.keys.len(), 2);
+        let bounds = crate::geom::PixelRect::from_size(doc.size);
+        let steps = blend.evaluate_steps(bounds);
+        assert_eq!(steps.len(), 5);
+        // Middle step (index 2, t = 0.5) should have midpoint RGB ~(130, 20, 130) and preserve smooth Bezier knots.
+        let mid = &steps[2].1;
         let fill = mid.fill_color.ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing fill".into()))?;
         assert!((i16::from(fill.r) - 130).abs() <= 2 && (i16::from(fill.b) - 130).abs() <= 2);
+        assert!(mid.path.subpaths[0].knots.iter().any(|k| k.smooth), "Bezier smoothness must be preserved");
+        assert!(blend.cache.tile_count() > 0, "Live Blend cache must be rasterized");
     }
 
-    // Single-step Undo restores the 2 original vector layers cleanly.
+    // Blend dialog opened on active Live Blend targets `blend` (edit mode).
+    let dlg_edit = session.execute(CommandInvocation::new("painter.dialog.path.blend", json!({})))?;
+    assert_eq!(dlg_edit.data.get("target"), Some(&json!("blend")));
+
+    // Update Blend Options: Smooth Color, Align to Path, Ease In Out + Ramp 50%, Color Shift +50.
+    let opt_res = session.execute(CommandInvocation::new(
+        "painter.path.blend.options",
+        json!({
+            "spacing": "distance",
+            "distance": 20.0,
+            "orientation": "path",
+            "easing_type": "easeInOut",
+            "ramp": 50.0,
+            "color_shift": 50.0
+        }),
+    ))?;
+    assert_eq!(opt_res.data.get("spacing"), Some(&json!("distance")));
+    assert_eq!(opt_res.data.get("orientation"), Some(&json!("path")));
+
+    // Reverse Front to Back & Reverse Spine work cleanly.
+    let rev_stack = session.execute(CommandInvocation::new("painter.path.blend.reverseFrontToBack", json!({})))?;
+    assert_eq!(rev_stack.data.get("reverse_stack"), Some(&json!(true)));
+    let rev_spine = session.execute(CommandInvocation::new("painter.path.blend.reverseSpine", json!({})))?;
+    assert_eq!(rev_spine.data.get("reversed_spine"), Some(&json!(true)));
+
+    // Replace Spine with a new vector path layer, then Release returns 2 keys + 1 standalone spine layer.
+    let blend_id = session.slot::<PainterDocumentSlot>()?.active_doc().and_then(|d| d.active_layer_id).unwrap_or(0);
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({ "kind": "ellipse", "x0": 20.0, "y0": 10.0, "x1": 110.0, "y1": 70.0, "new_layer": true }),
+    ))?;
+    let spine_id = session.slot::<PainterDocumentSlot>()?.active_doc().and_then(|d| d.active_layer_id).unwrap_or(0);
+    {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        if let Some(doc) = slot.active_doc_mut() {
+            doc.active_layer_id = Some(blend_id);
+            doc.move_layer_selection = vec![blend_id, spine_id];
+        }
+    }
+    let rep = session.execute(CommandInvocation::new("painter.path.blend.replaceSpine", json!({})))?;
+    assert_eq!(rep.data.get("replaced_spine"), Some(&json!(true)));
+
+    // Expand converts Live Blend into a Group of editable Vector layers, then Undo restores Live Blend.
+    let exp = session.execute(CommandInvocation::new("painter.path.blend.expand", json!({})))?;
+    assert!(exp.data.get("layers").and_then(|v| v.as_u64()).unwrap_or(0) >= 3);
+    assert!(matches!(
+        session.slot::<PainterDocumentSlot>()?.active_doc().and_then(|d| d.active_layer()).map(|l| &l.kind),
+        Some(LayerKind::Group { .. })
+    ));
     session.undo()?;
-    let layer_count = session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.layers.len());
-    assert_eq!(layer_count, Some(3), "undo must restore background + 2 original vector layers");
+    assert!(matches!(
+        session.slot::<PainterDocumentSlot>()?.active_doc().and_then(|d| d.active_layer()).map(|l| &l.kind),
+        Some(LayerKind::Blend(_))
+    ));
+
+    // Release dissolves Live Blend back into 2 original keys + 1 custom spine layer.
+    let rel = session.execute(CommandInvocation::new("painter.path.blend.release", json!({})))?;
+    assert_eq!(rel.data.get("released"), Some(&json!(3)));
     Ok(())
 }

@@ -272,6 +272,7 @@ fn count_layers_tiles(layers: &[LayerNode]) -> (usize, usize) {
             LayerKind::SolidFill { .. }
             | LayerKind::GradientFill(_)
             | LayerKind::Vector(_)
+            | LayerKind::Blend(_)
             | LayerKind::Text(_)
             | LayerKind::Adjustment(_) => {}
         }
