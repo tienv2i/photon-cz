@@ -17,6 +17,10 @@ use crate::gemini_dewatermark::{
     GeminiDetectionReport, GeminiDewatermarkParams, GeminiWatermarkSize, apply_gemini_dewatermark_rgba8,
 };
 use crate::geom::PixelRect;
+use crate::watermark_remover::{
+    WatermarkRemoveAlgorithm, WatermarkRemoveParams, apply_normal_watermark_remove_rgba8,
+    find_repeating_watermark_matches, paint_mask_dab, paint_mask_segment,
+};
 
 const MAX_LOCAL_UNDO: usize = 32;
 
@@ -182,6 +186,8 @@ pub struct AiStudioSession {
     pub active_tool: AiStudioTool,
     pub gemini: GeminiDewatermarkParams,
     pub last_gemini_report: Option<GeminiDetectionReport>,
+    pub watermark: WatermarkRemoveParams,
+    pub last_repeat_matches: usize,
     pub brush_size: f64,
     pub mask_opacity: f32,
     pub output_mode: AiOutputMode,
@@ -213,6 +219,8 @@ impl AiStudioSession {
             active_tool: AiStudioTool::GeminiAuto,
             gemini: GeminiDewatermarkParams::default(),
             last_gemini_report: None,
+            watermark: WatermarkRemoveParams::default(),
+            last_repeat_matches: 0,
             brush_size: 48.0,
             mask_opacity: 0.6,
             output_mode: AiOutputMode::ReplaceLayer,
@@ -264,6 +272,96 @@ impl AiStudioSession {
         self.last_gemini_report = Some(report);
         self.revision = self.revision.saturating_add(1);
         if dirty.is_empty() { self.bounds() } else { dirty }
+    }
+
+    /// Paints a mask dab at `(x, y)` for Watermark Remover, returning dirty rect.
+    pub fn paint_mask_begin(&mut self, x: f64, y: f64) -> PixelRect {
+        if !self.active_tool.is_mask_brush() {
+            return PixelRect::EMPTY;
+        }
+        let erase = self.active_tool == AiStudioTool::WatermarkEraser;
+        let dirty = paint_mask_dab(
+            &mut self.mask_alpha,
+            self.doc_width,
+            self.doc_height,
+            x,
+            y,
+            (self.brush_size * 0.5).max(1.0),
+            erase,
+        );
+        if !dirty.is_empty() {
+            if self.view_mode == StudioViewMode::Result {
+                self.view_mode = StudioViewMode::MaskOverlay;
+            }
+            self.revision = self.revision.saturating_add(1);
+        }
+        dirty
+    }
+
+    /// Continues a mask stroke from `a` to `b`, returning dirty rect.
+    pub fn paint_mask_continue(&mut self, a: [f64; 2], b: [f64; 2]) -> PixelRect {
+        if !self.active_tool.is_mask_brush() {
+            return PixelRect::EMPTY;
+        }
+        let erase = self.active_tool == AiStudioTool::WatermarkEraser;
+        let dirty = paint_mask_segment(
+            &mut self.mask_alpha,
+            self.doc_width,
+            self.doc_height,
+            a,
+            b,
+            (self.brush_size * 0.5).max(1.0),
+            erase,
+        );
+        if !dirty.is_empty() {
+            self.revision = self.revision.saturating_add(1);
+        }
+        dirty
+    }
+
+    /// Runs built-in CPU Normal Watermark removal on the painted mask.
+    pub fn run_watermark_remove(&mut self, record_undo: bool) -> PixelRect {
+        if record_undo {
+            self.push_undo_snapshot();
+        }
+        let dirty = apply_normal_watermark_remove_rgba8(
+            &mut self.preview_rgba,
+            self.doc_width,
+            self.doc_height,
+            &self.mask_alpha,
+            self.watermark,
+        );
+        if !dirty.is_empty() {
+            self.view_mode = StudioViewMode::Result;
+            self.revision = self.revision.saturating_add(1);
+        }
+        dirty
+    }
+
+    /// Scans for repeating watermarks matching the currently painted mask template.
+    pub fn find_repeating_watermarks(&mut self) -> (usize, PixelRect) {
+        let (count, dirty) = find_repeating_watermark_matches(
+            &self.preview_rgba,
+            self.doc_width,
+            self.doc_height,
+            &mut self.mask_alpha,
+            self.watermark.repeat_threshold,
+        );
+        self.last_repeat_matches = count;
+        if !dirty.is_empty() {
+            self.view_mode = StudioViewMode::MaskOverlay;
+            self.revision = self.revision.saturating_add(1);
+        }
+        (count, dirty)
+    }
+
+    /// Runs the active AI Studio mode (`GeminiDewatermark` or `WatermarkRemover`).
+    pub fn run_active_mode(&mut self, record_undo: bool) -> PixelRect {
+        match self.active_mode {
+            AiStudioMode::GeminiDewatermark => self.run_gemini_preview(record_undo),
+            AiStudioMode::WatermarkRemover => self.run_watermark_remove(record_undo),
+            AiStudioMode::RemoveBackground => PixelRect::EMPTY,
+        }
     }
 
     /// Resets `preview_rgba` and mask back to `source_rgba`.
@@ -359,6 +457,43 @@ impl AiStudioSession {
             "brush_size" => {
                 if let Some(v) = val.as_f64() {
                     self.brush_size = v.clamp(2.0, 1000.0);
+                }
+            }
+            "wm_algorithm" => {
+                if let Some(raw) = val.as_str()
+                    && let Some(alg) = WatermarkRemoveAlgorithm::from_id(raw)
+                {
+                    self.watermark.algorithm = alg;
+                }
+            }
+            "wm_dilate" => {
+                if let Some(v) = val.as_f64() {
+                    self.watermark.dilate_px = (v.round() as i32).clamp(0, 24) as u32;
+                }
+            }
+            "wm_feather" => {
+                if let Some(v) = val.as_f64() {
+                    self.watermark.feather_px = (v.round() as i32).clamp(0, 24) as u32;
+                }
+            }
+            "wm_patch_radius" => {
+                if let Some(v) = val.as_f64() {
+                    self.watermark.patch_radius = (v.round() as i32).clamp(2, 7) as u32;
+                }
+            }
+            "wm_deblend_alpha" => {
+                if let Some(v) = val.as_f64() {
+                    self.watermark.deblend_alpha = (v as f32 / 100.0).clamp(0.05, 0.85);
+                }
+            }
+            "wm_deblend_brightness" => {
+                if let Some(v) = val.as_f64() {
+                    self.watermark.deblend_brightness = (v as f32).clamp(0.0, 255.0);
+                }
+            }
+            "wm_repeat_threshold" => {
+                if let Some(v) = val.as_f64() {
+                    self.watermark.repeat_threshold = (v as f32 / 100.0).clamp(0.45, 0.98);
                 }
             }
             "output_mode" => {
@@ -457,6 +592,29 @@ impl AiStudioSession {
                 ],
             },
             StudioSectionSpec {
+                id: "watermark".to_string(),
+                title: "Normal Watermark Remover".to_string(),
+                title_key: Some("painter.ai_studio.section.watermark".to_string()),
+                expanded: self.active_mode == AiStudioMode::WatermarkRemover,
+                fields: vec![
+                    select_spec(
+                        "wm_algorithm",
+                        "painter.ai_studio.wm.algorithm",
+                        vec![
+                            opt("inpaint_patch", "painter.ai_studio.wm.alg_inpaint"),
+                            opt("semi_transparent_deblend", "painter.ai_studio.wm.alg_deblend"),
+                        ],
+                    ),
+                    num_spec("brush_size", "painter.ai_studio.brush_size", 2.0, 1000.0, 1.0),
+                    num_spec("wm_dilate", "painter.ai_studio.wm.dilate", 0.0, 24.0, 1.0),
+                    num_spec("wm_feather", "painter.ai_studio.wm.feather", 0.0, 24.0, 1.0),
+                    num_spec("wm_patch_radius", "painter.ai_studio.wm.patch_radius", 2.0, 7.0, 1.0),
+                    num_spec("wm_deblend_alpha", "painter.ai_studio.wm.deblend_alpha", 5.0, 85.0, 1.0),
+                    num_spec("wm_deblend_brightness", "painter.ai_studio.wm.deblend_brightness", 0.0, 255.0, 1.0),
+                    num_spec("wm_repeat_threshold", "painter.ai_studio.wm.repeat_threshold", 45.0, 98.0, 1.0),
+                ],
+            },
+            StudioSectionSpec {
                 id: "output".to_string(),
                 title: "Output".to_string(),
                 title_key: Some("painter.ai_studio.section.output".to_string()),
@@ -481,6 +639,13 @@ impl AiStudioSession {
         fields.insert("gemini_offset_y".to_string(), json!(self.gemini.offset_y as f64));
         fields.insert("gemini_passes".to_string(), json!(self.gemini.passes as f64));
         fields.insert("brush_size".to_string(), json!(self.brush_size));
+        fields.insert("wm_algorithm".to_string(), json!(self.watermark.algorithm.id()));
+        fields.insert("wm_dilate".to_string(), json!(self.watermark.dilate_px as f64));
+        fields.insert("wm_feather".to_string(), json!(self.watermark.feather_px as f64));
+        fields.insert("wm_patch_radius".to_string(), json!(self.watermark.patch_radius as f64));
+        fields.insert("wm_deblend_alpha".to_string(), json!((self.watermark.deblend_alpha * 100.0).round()));
+        fields.insert("wm_deblend_brightness".to_string(), json!(f64::from(self.watermark.deblend_brightness)));
+        fields.insert("wm_repeat_threshold".to_string(), json!((self.watermark.repeat_threshold * 100.0).round()));
         fields.insert("output_mode".to_string(), json!(self.output_mode.id()));
         st.fields = fields;
         st

@@ -138,6 +138,7 @@ pub mod vector_geom_ops;
 pub mod vector_handlers;
 pub mod vector_hybrid_ops;
 pub mod vector_ops;
+pub mod watermark_remover;
 #[cfg(test)]
 mod wave4_tests;
 #[cfg(test)]

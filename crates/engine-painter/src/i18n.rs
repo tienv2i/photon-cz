@@ -1308,6 +1308,17 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.ai_studio.status.detected", "Watermark detected", "Đã phát hiện watermark"),
     ("painter.ai_studio.status.not_detected", "No watermark detected", "Không thấy watermark"),
     ("painter.ai_studio.status.applied", "Watermark removed", "Đã xóa watermark"),
+    ("painter.ai_studio.section.watermark", "Normal Watermark", "Xóa watermark thường"),
+    ("painter.ai_studio.wm.algorithm", "Method", "Phương pháp"),
+    ("painter.ai_studio.wm.alg_inpaint", "Patch Inpaint (Opaque)", "Vá nền (Watermark đặc)"),
+    ("painter.ai_studio.wm.alg_deblend", "Alpha De-blend (Translucent)", "Khử mờ (Bán trong suốt)"),
+    ("painter.ai_studio.wm.dilate", "Mask Dilate", "Mở rộng mặt nạ"),
+    ("painter.ai_studio.wm.feather", "Mask Feather", "Làm mềm viền"),
+    ("painter.ai_studio.wm.patch_radius", "Patch Radius", "Bán kính vá"),
+    ("painter.ai_studio.wm.deblend_alpha", "Watermark Opacity %", "Độ mờ watermark %"),
+    ("painter.ai_studio.wm.deblend_brightness", "Watermark Brightness", "Độ sáng watermark"),
+    ("painter.ai_studio.wm.repeat_threshold", "Repeat Sensitivity %", "Ngưỡng tìm lặp %"),
+    ("painter.ai_studio.find_repeating", "Find Repeating", "Tìm dấu lặp"),
 ];
 
 #[cfg(test)]

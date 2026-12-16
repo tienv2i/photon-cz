@@ -85,8 +85,17 @@ pub fn handle_ai_studio_action(session: &mut Session, params: &Value) -> Result<
     let ps = session.slot_mut::<PainterState>()?;
     let sess = ps.active_ai_studio.as_mut().ok_or_else(|| EngineError::Failed("AI Studio is not open".to_string()))?;
     match action {
-        "run" | "gemini_run" => {
+        "run" => {
+            let _ = sess.run_active_mode(true);
+        }
+        "gemini_run" => {
             let _ = sess.run_gemini_preview(true);
+        }
+        "watermark_run" => {
+            let _ = sess.run_watermark_remove(true);
+        }
+        "find_repeating" => {
+            let _ = sess.find_repeating_watermarks();
         }
         "reset" | "restore_all" => {
             let _ = sess.reset_all();
@@ -105,6 +114,7 @@ pub fn handle_ai_studio_action(session: &mut Session, params: &Value) -> Result<
         "action": action,
         "revision": sess.revision,
         "gemini_report": sess.last_gemini_report,
+        "repeat_matches": sess.last_repeat_matches,
     }))
 }
 

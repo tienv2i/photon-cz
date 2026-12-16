@@ -7,7 +7,10 @@ use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Element, Length, Point, Size, Task, keyboard, mouse};
 use photon_cz_engine::painter::ai_studio_session::AiStudioTool;
 use photon_cz_engine::painter::gemini_dewatermark::GeminiDetectionReport;
-use photon_cz_engine::{ButtonVariant, CommandInvocation, PainterState, StudioViewMode, UiState};
+use photon_cz_engine::painter::watermark_remover::render_ai_mask_tile_rgba8;
+use photon_cz_engine::{
+    ButtonVariant, CommandInvocation, DIRTY_TILE_SIZE, PainterState, PixelRect, StudioViewMode, UiState,
+};
 use photon_cz_ui_iced_kit::{
     InteractiveImageStage, RectPx, StageOverlay, StagePointerEvent, StagePointerKind, StudioDialogEvent,
     StudioDialogSlots, ThemeTokens, canvas_studio_dialog_overlay,
@@ -24,6 +27,7 @@ pub(crate) struct AiStudioQuickLabels {
     pub run: String,
     pub reset: String,
     pub clear_mask: String,
+    pub find_repeating: String,
     pub status_detected: String,
     pub status_not_detected: String,
     pub status_applied: String,
@@ -45,12 +49,33 @@ pub(crate) struct AiStudioUiState {
     pub peek_before: bool,
     pub session_rev: u64,
     pub last_gemini_report: Option<GeminiDetectionReport>,
+    pub dragging_mask: bool,
+    pub last_doc_pt: Option<[f64; 2]>,
     pub panning: bool,
     pub last_stage_pt: Option<Point>,
     pub last_stage_size: Size,
 }
 
 impl AiStudioUiState {
+    fn sync_mask_tiles(&mut self, mask: &[u8], doc_w: u32, doc_h: u32, dirty: PixelRect) {
+        let bounds = PixelRect::new(0, 0, doc_w as i32, doc_h as i32);
+        let clipped = dirty.intersect(&bounds);
+        if clipped.is_empty() {
+            return;
+        }
+        let ts = DIRTY_TILE_SIZE as i32;
+        let (tx0, ty0) = (clipped.x0 / ts, clipped.y0 / ts);
+        let (tx1, ty1) = ((clipped.x1 - 1) / ts, (clipped.y1 - 1) / ts);
+        for ty in ty0..=ty1 {
+            for tx in tx0..=tx1 {
+                match render_ai_mask_tile_rgba8(mask, doc_w, doc_h, tx, ty, DIRTY_TILE_SIZE) {
+                    Some((tw, th, rgba)) => self.gpu_cache.patch_mask_tile(tx, ty, tw, th, rgba),
+                    None => self.gpu_cache.remove_mask_tile(tx, ty),
+                }
+            }
+        }
+    }
+
     fn effective_view_mode(&self) -> StudioViewMode {
         if self.peek_before || !self.live_preview { StudioViewMode::Before } else { self.view_mode }
     }
@@ -148,7 +173,11 @@ fn build_quick_actions<'a>(
             quick_btn(labels.reset.clone(), "reset", ButtonVariant::Secondary),
         ]
         .spacing(4),
-        row![quick_btn(labels.clear_mask.clone(), "clear_mask", ButtonVariant::Secondary)].spacing(4),
+        row![
+            quick_btn(labels.find_repeating.clone(), "find_repeating", ButtonVariant::Secondary),
+            quick_btn(labels.clear_mask.clone(), "clear_mask", ButtonVariant::Secondary),
+        ]
+        .spacing(4),
     ]
     .spacing(4)
     .width(Length::Fill);
@@ -184,6 +213,7 @@ impl PainterApp {
             run: tr("painter.ai_studio.run"),
             reset: tr("painter.ai_studio.reset"),
             clear_mask: tr("painter.ai_studio.clear_mask"),
+            find_repeating: tr("painter.ai_studio.find_repeating"),
             status_detected: tr("painter.ai_studio.status.detected"),
             status_not_detected: tr("painter.ai_studio.status.not_detected"),
             status_applied: tr("painter.ai_studio.status.applied"),
@@ -196,6 +226,7 @@ impl PainterApp {
         if let Some(existing) = self.ai_studio_ui.as_mut().filter(|_| same_session) {
             if existing.session_rev != sess.revision {
                 existing.gpu_cache.patch_after_dirty_rect(&sess.preview_rgba, full_rect);
+                existing.sync_mask_tiles(&sess.mask_alpha, sess.doc_width, sess.doc_height, sess.bounds());
                 existing.session_rev = sess.revision;
             }
             existing.vm = vm;
@@ -231,6 +262,8 @@ impl PainterApp {
             peek_before: false,
             session_rev: sess.revision,
             last_gemini_report: sess.last_gemini_report,
+            dragging_mask: false,
+            last_doc_pt: None,
             panning: false,
             last_stage_pt: None,
             last_stage_size: fit_stage,
@@ -406,6 +439,19 @@ impl PainterApp {
                     let factor = if self.modifiers.alt() { 0.8 } else { 1.25 };
                     ai.gpu_cache.zoom = (ai.gpu_cache.zoom * factor).clamp(0.05, 32.0);
                     ai.vm.zoom_pct = (ai.gpu_cache.zoom * 100.0).clamp(5.0, 3200.0).round();
+                } else if btn == mouse::Button::Left && ai.active_tool.is_mask_brush() {
+                    ai.dragging_mask = true;
+                    ai.last_doc_pt = Some(ev.doc_pos);
+                    if let Ok(mut guard) = self.session.lock()
+                        && let Ok(ps) = guard.slot_mut::<PainterState>()
+                        && let Some(sess) = ps.active_ai_studio.as_mut()
+                    {
+                        let dirty = sess.paint_mask_begin(ev.doc_pos[0], ev.doc_pos[1]);
+                        ai.sync_mask_tiles(&sess.mask_alpha, sess.doc_width, sess.doc_height, dirty);
+                        ai.view_mode = sess.view_mode;
+                        ai.vm.view_mode = sess.view_mode;
+                        ai.session_rev = sess.revision;
+                    }
                 }
             }
             StagePointerKind::Moved => {
@@ -415,11 +461,24 @@ impl PainterApp {
                     ai.gpu_cache.pan[0] += ev.stage_pos.x - prev.x;
                     ai.gpu_cache.pan[1] += ev.stage_pos.y - prev.y;
                     ai.last_stage_pt = Some(ev.stage_pos);
+                } else if ai.dragging_mask {
+                    let prev = ai.last_doc_pt.unwrap_or(ev.doc_pos);
+                    ai.last_doc_pt = Some(ev.doc_pos);
+                    if let Ok(mut guard) = self.session.lock()
+                        && let Ok(ps) = guard.slot_mut::<PainterState>()
+                        && let Some(sess) = ps.active_ai_studio.as_mut()
+                    {
+                        let dirty = sess.paint_mask_continue(prev, ev.doc_pos);
+                        ai.sync_mask_tiles(&sess.mask_alpha, sess.doc_width, sess.doc_height, dirty);
+                        ai.session_rev = sess.revision;
+                    }
                 }
             }
             StagePointerKind::Released(_) => {
                 ai.panning = false;
+                ai.dragging_mask = false;
                 ai.last_stage_pt = None;
+                ai.last_doc_pt = None;
             }
             StagePointerKind::Scrolled(delta) => {
                 let dy = match delta {
