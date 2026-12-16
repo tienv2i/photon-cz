@@ -16,14 +16,22 @@ use crate::tone_dialog_state::{
 impl PainterApp {
     /// Synchronizes floating Levels & Curves dialog state with `UiState::dialog`.
     pub(crate) fn sync_tone_dialogs(&mut self) {
-        let (levels_id, curves_id) = self
+        let (levels_id, curves_id, bc_open) = self
             .session
             .lock()
             .ok()
             .and_then(|g| g.slot::<UiState>().ok().and_then(|ui| ui.dialogs.last().map(|d| (d.kind.clone(), d.id))))
-            .map_or((None, None), |(kind, id)| {
-                ((kind == "painter.adjust.levels").then_some(id), (kind == "painter.adjust.curves").then_some(id))
+            .map_or((None, None, false), |(kind, id)| {
+                (
+                    (kind == "painter.adjust.levels").then_some(id),
+                    (kind == "painter.adjust.curves").then_some(id),
+                    kind == "painter.adjust.bc",
+                )
             });
+
+        if levels_id.is_none() && curves_id.is_none() && !bc_open {
+            crate::gpu_cache::clear_tone_gpu_preview(&mut self.gpu_cache, &mut self.snapshot, true);
+        }
 
         if let Some(id) = levels_id {
             if self.levels_dialog.as_ref().is_none_or(|s| s.dialog_id != id) {

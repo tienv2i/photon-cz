@@ -164,3 +164,16 @@ impl ToneProxyBackdrop {
         ActiveGpuPreview::OverlayMask { tiles: None, full_proxy: Some(h), opacity: 1.0 }
     }
 }
+
+/// Builds a 256-entry RGB LUT for Brightness (`-100..=100`) & Contrast (`-100..=100`) matching
+/// `engine_painter::adjustments::brightness_contrast` for zero-mutation GPU proxy preview.
+pub(crate) fn brightness_contrast_luts(brightness: f32, contrast: f32) -> [[u8; 256]; 3] {
+    let b = (brightness.clamp(-100.0, 100.0) / 100.0) * 128.0;
+    let c_val = contrast.clamp(-100.0, 100.0) * 2.55;
+    let factor = (259.0 * (c_val + 255.0)) / (255.0 * (259.0 - c_val)).max(0.001);
+    let mut lut = [0u8; 256];
+    for (idx, slot) in lut.iter_mut().enumerate() {
+        *slot = (factor * (idx as f32 + b - 128.0) + 128.0).round().clamp(0.0, 255.0) as u8;
+    }
+    [lut, lut, lut]
+}

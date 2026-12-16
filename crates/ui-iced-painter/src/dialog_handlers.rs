@@ -249,7 +249,7 @@ impl PainterApp {
                 || d.kind == "painter.select.colorRange"
                 || d.kind == "painter.layer.removeBackground"
         };
-        let (syncs_canvas, unchanged) = {
+        let (syncs_canvas, unchanged, is_bc_live) = {
             let Ok(guard) = self.session.lock() else {
                 return None;
             };
@@ -264,7 +264,8 @@ impl PainterApp {
             let syncs = dlg.preview_command.as_deref() == Some("painter.filter.preview")
                 || dlg.preview_command.as_deref() == Some("painter.effects.preview")
                 || dlg.kind == "painter.layer.removeBackground";
-            (syncs, same)
+            let bc_live = dlg.kind == "painter.adjust.bc" && dlg.live_preview;
+            (syncs, same, bc_live)
         };
         if unchanged {
             return Some(false);
@@ -275,14 +276,31 @@ impl PainterApp {
                 "dialog_id": dialog_id,
                 "field": field,
                 "value": value,
-                "skip_preview": skip_preview,
+                "skip_preview": skip_preview || is_bc_live,
             }),
         );
+        let mut bc_fields = None;
         if let Ok(mut guard) = self.session.lock() {
             let _ = guard.execute(cmd);
             if let Ok(ui) = guard.slot::<photon_cz_engine::UiState>() {
+                if is_bc_live && let Some(dlg) = ui.dialogs.last().filter(|d| d.id == dialog_id) {
+                    let b = dlg.fields.get("brightness").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                    let c = dlg.fields.get("contrast").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                    bc_fields = Some((b, c));
+                }
                 self.snapshot.ui_dialog = photon_cz_ui_kit::DialogViewModel::from_active(ui);
                 self.snapshot.refine_controls = crate::snapshot::project_refine_controls(ui);
+            }
+        }
+        if let Some((b, c)) = bc_fields {
+            let luts = crate::gpu_cache::tone_preview::brightness_contrast_luts(b, c);
+            if crate::gpu_cache::sync_tone_lut_gpu_preview(
+                &self.session,
+                &mut self.gpu_cache,
+                &mut self.snapshot,
+                &luts,
+            ) {
+                return Some(true);
             }
         }
         if !skip_preview && syncs_canvas {
