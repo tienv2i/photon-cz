@@ -14,6 +14,7 @@ pub mod menu;
 pub mod menu_bar;
 pub mod shortcuts;
 pub mod studio;
+pub mod tone_graph;
 pub mod toolbar;
 pub mod transform_overlay;
 
@@ -56,6 +57,12 @@ pub use studio::{
     TabContextLabels, ToolItemSpec, ToolRailSpec, ToolSectionSpec, ToolSlotSpec, build_layer_row_context_menu,
     build_tab_context_menu, compute_toolbar_popover_origin, format_hex_rgb, hsv_to_rgb, parse_hex_color, rgb_to_hsv,
     truncate_filename_preserving_ext, truncate_path_middle,
+};
+pub use tone_graph::{
+    CurvesGraphSpec, LevelsGraphSpec, LevelsHandle, ToneChannel, clamp_levels_input_drag, hit_test_curve_point,
+    hit_test_levels_input_handle, hit_test_levels_output_handle, insert_or_select_curve_point,
+    levels_gamma_from_pos_norm, levels_gamma_pos_norm, move_curve_point, nudge_curve_point, paint_pencil_curve,
+    remove_curve_point,
 };
 pub use toolbar::{PillActionItem, PillBarLayout, PillBarMetrics, PillBarSpec, ToolbarMetrics, ViewerPillMetrics};
 pub use transform_overlay::{TransformHandle, TransformOverlaySpec, hit_test_transform_handle};

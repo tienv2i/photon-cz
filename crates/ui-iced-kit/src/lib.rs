@@ -26,6 +26,7 @@ pub mod sidebar_panels;
 pub mod studio;
 pub mod theme;
 pub mod titlebar;
+pub mod tone_graph;
 pub(crate) mod tool_flyout;
 pub mod toolbar_popover;
 pub mod touch_gesture;
@@ -67,6 +68,7 @@ pub use titlebar::{
     WindowChromeEvent, handle_window_chrome_event, window_control_cluster, window_titlebar, wrap_with_window_chrome,
     wrap_with_window_frame,
 };
+pub use tone_graph::{CurvesGraphEvent, LevelsGraphEvent, curves_graph_widget, levels_graph_widget};
 pub use tool_flyout::tool_flyout_overlay;
 pub use toolbar_popover::{
     PopoverTriggerWidget, brush_popover_list_height, toolbar_popover_max_height, toolbar_popover_overlay,
