@@ -5211,6 +5211,7 @@ mod tests {
         );
 
         // 1. Levels (Ctrl+L) opens Pattern C floating dialog with resolved En + Vi labels.
+        let rev_before_levels = app.snapshot.active_doc.as_ref().map(|d| d.revision).unwrap_or(0);
         let _ = app.handle_key_shortcut(keyboard::Key::Character("l".into()), keyboard::Modifiers::CTRL);
         assert!(app.snapshot.levels_dialog.is_some(), "Ctrl+L must open LevelsDialogSpec");
         if let Some(lv) = app.snapshot.levels_dialog.as_ref() {
@@ -5219,9 +5220,17 @@ mod tests {
             }
             assert!(lv.graph.histogram.iter().any(|&b| b > 0), "Levels histogram must be populated");
         }
-        // Switch channel, trigger Auto, Alt-clipping drag, and Eyedropper canvas click.
+        // Switch channel, trigger Auto, Alt-clipping drag, and Eyedropper canvas click — all via GPU proxy
+        // with ZERO CPU document mutation until Confirm!
         let _ = app.handle_levels_dialog_event(LevelsDialogEvent::SelectChannel(ToneChannel::Red));
         let _ = app.handle_levels_dialog_event(LevelsDialogEvent::Auto);
+        assert!(
+            matches!(
+                app.gpu_cache.as_ref().and_then(|c| c.active_preview.as_ref()),
+                Some(photon_cz_ui_iced_kit::ActiveGpuPreview::ProxyLayer { .. })
+            ),
+            "Levels live preview must use GPU ProxyLayer"
+        );
         let _ = app.handle_levels_dialog_event(LevelsDialogEvent::Graph(LevelsGraphEvent::InputChanged {
             in_black: 50.0,
             gamma: 1.2,
@@ -5229,6 +5238,19 @@ mod tests {
             clipping: Some(LevelsHandle::InputBlack),
             dragging: true,
         }));
+        assert!(
+            matches!(
+                app.gpu_cache.as_ref().and_then(|c| c.active_preview.as_ref()),
+                Some(photon_cz_ui_iced_kit::ActiveGpuPreview::OverlayMask { .. })
+            ),
+            "Alt-drag Levels clipping must use top-most GPU OverlayMask"
+        );
+        let rev_during_levels = session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<photon_cz_engine::PainterDocumentSlot>().ok()?.active_doc().map(|d| d.revision))
+            .unwrap_or(0);
+        assert_eq!(rev_during_levels, rev_before_levels, "GPU Levels preview & Alt-clipping must not mutate doc");
         let _ = app.handle_levels_dialog_event(LevelsDialogEvent::ToggleEyedropper(ToneEyedropperSlot::Black));
         let ev = StagePointerEvent {
             kind: StagePointerKind::Pressed(mouse::Button::Left),

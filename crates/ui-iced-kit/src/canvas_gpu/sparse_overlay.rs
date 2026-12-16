@@ -72,7 +72,12 @@ impl SparseTileOverlay {
             .values()
             .map(|t| StageLayerQuad {
                 handle: t.handle.clone(),
-                rect_uv: [t.x as f32 / dw, t.y as f32 / dh, t.width as f32 / dw, t.height as f32 / dh],
+                rect_uv: [
+                    t.x as f32 / dw,
+                    t.y as f32 / dh,
+                    (t.x + t.width as i32) as f32 / dw,
+                    (t.y + t.height as i32) as f32 / dh,
+                ],
                 opacity: opacity.clamp(0.0, 1.0),
             })
             .collect()
@@ -93,7 +98,7 @@ mod tests {
         let quads = ov.to_stage_quads(512, 256, 0.5);
         assert_eq!(quads.len(), 1);
         assert!((quads[0].rect_uv[0] - 0.5).abs() < 1e-5);
-        assert!((quads[0].rect_uv[2] - 0.5).abs() < 1e-5);
+        assert!((quads[0].rect_uv[2] - 1.0).abs() < 1e-5);
         assert!((quads[0].opacity - 0.5).abs() < 1e-5);
 
         ov.remove_tile(1, 0);

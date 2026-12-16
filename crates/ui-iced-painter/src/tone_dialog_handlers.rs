@@ -75,6 +75,7 @@ impl PainterApp {
                 let dialog_id = self.levels_dialog.as_ref().map(|s| s.dialog_id);
                 self.levels_dialog = None;
                 self.snapshot.levels_dialog = None;
+                crate::gpu_cache::clear_tone_gpu_preview(&mut self.gpu_cache, &mut self.snapshot, true);
                 self.exec("levels.commit", CommandInvocation::new("painter.filter.commit", payload));
                 if let Some(id) = dialog_id {
                     self.exec("levels.close", CommandInvocation::new("ui.dialog.cancel", json!({ "dialog_id": id })));
@@ -85,6 +86,7 @@ impl PainterApp {
                 let dialog_id = self.levels_dialog.as_ref().map(|s| s.dialog_id);
                 self.levels_dialog = None;
                 self.snapshot.levels_dialog = None;
+                crate::gpu_cache::clear_tone_gpu_preview(&mut self.gpu_cache, &mut self.snapshot, true);
                 if let Some(id) = dialog_id {
                     self.exec("levels.cancel", CommandInvocation::new("ui.dialog.cancel", json!({ "dialog_id": id })));
                 }
@@ -97,9 +99,10 @@ impl PainterApp {
                     st.params = computed;
                     st.clipping = None;
                     let live = st.live_preview;
+                    let luts = st.params.compile_rgb_luts();
                     let payload = st.params.to_json();
                     self.refresh_tone_dialog_specs();
-                    self.dispatch_tone_preview_now(live, payload);
+                    self.dispatch_tone_lut_preview(live, luts, payload);
                 }
                 Task::none()
             }
@@ -116,7 +119,7 @@ impl PainterApp {
                     if let Some(handle) = clipping {
                         self.apply_levels_clipping_overlay(params, handle);
                     } else {
-                        self.dispatch_tone_preview_now(live, params.to_json());
+                        self.dispatch_tone_lut_preview(live, params.compile_rgb_luts(), params.to_json());
                     }
                 }
                 Task::none()
@@ -139,6 +142,7 @@ impl PainterApp {
                 let dialog_id = self.curves_dialog.as_ref().map(|s| s.dialog_id);
                 self.curves_dialog = None;
                 self.snapshot.curves_dialog = None;
+                crate::gpu_cache::clear_tone_gpu_preview(&mut self.gpu_cache, &mut self.snapshot, true);
                 self.exec("curves.commit", CommandInvocation::new("painter.filter.commit", payload));
                 if let Some(id) = dialog_id {
                     self.exec("curves.close", CommandInvocation::new("ui.dialog.cancel", json!({ "dialog_id": id })));
@@ -149,6 +153,7 @@ impl PainterApp {
                 let dialog_id = self.curves_dialog.as_ref().map(|s| s.dialog_id);
                 self.curves_dialog = None;
                 self.snapshot.curves_dialog = None;
+                crate::gpu_cache::clear_tone_gpu_preview(&mut self.gpu_cache, &mut self.snapshot, true);
                 if let Some(id) = dialog_id {
                     self.exec("curves.cancel", CommandInvocation::new("ui.dialog.cancel", json!({ "dialog_id": id })));
                 }
@@ -162,9 +167,10 @@ impl PainterApp {
                     st.selected_idx = None;
                     st.active_preset_id = "custom".to_string();
                     let live = st.live_preview;
+                    let luts = st.params.compile_rgb_luts();
                     let payload = st.params.to_json();
                     self.refresh_tone_dialog_specs();
-                    self.dispatch_tone_preview_now(live, payload);
+                    self.dispatch_tone_lut_preview(live, luts, payload);
                 }
                 Task::none()
             }
@@ -198,10 +204,11 @@ impl PainterApp {
                 };
                 let (needs_preview, _immediate) = st.apply_event(other, &self.custom_curve_presets);
                 let live = st.live_preview;
+                let luts = st.params.compile_rgb_luts();
                 let payload = st.params.to_json();
                 self.refresh_tone_dialog_specs();
                 if needs_preview {
-                    self.dispatch_tone_preview_now(live, payload);
+                    self.dispatch_tone_lut_preview(live, luts, payload);
                 }
                 Task::none()
             }
@@ -220,24 +227,27 @@ impl PainterApp {
             && st.apply_eyedropper_sample(rgb)
         {
             let live = st.live_preview;
+            let luts = st.params.compile_rgb_luts();
             let payload = st.params.to_json();
             self.refresh_tone_dialog_specs();
-            self.dispatch_tone_preview_now(live, payload);
+            self.dispatch_tone_lut_preview(live, luts, payload);
             return true;
         }
         if let Some(st) = self.curves_dialog.as_mut() {
             if st.apply_eyedropper_sample(rgb) {
                 let live = st.live_preview;
+                let luts = st.params.compile_rgb_luts();
                 let payload = st.params.to_json();
                 self.refresh_tone_dialog_specs();
-                self.dispatch_tone_preview_now(live, payload);
+                self.dispatch_tone_lut_preview(live, luts, payload);
                 return true;
             }
             if st.tat_active && st.begin_tat_drag(rgb, ev.stage_pos.y) {
                 let live = st.live_preview;
+                let luts = st.params.compile_rgb_luts();
                 let payload = st.params.to_json();
                 self.refresh_tone_dialog_specs();
-                self.dispatch_tone_preview_now(live, payload);
+                self.dispatch_tone_lut_preview(live, luts, payload);
                 return true;
             }
         }
@@ -253,9 +263,10 @@ impl PainterApp {
             return false;
         }
         let live = st.live_preview;
+        let luts = st.params.compile_rgb_luts();
         let payload = st.params.to_json();
         self.refresh_tone_dialog_specs();
-        self.dispatch_tone_preview_now(live, payload);
+        self.dispatch_tone_lut_preview(live, luts, payload);
         true
     }
 
@@ -287,19 +298,27 @@ impl PainterApp {
         };
         if changed {
             let live = st.live_preview;
+            let luts = st.params.compile_rgb_luts();
             let payload = st.params.to_json();
             self.refresh_tone_dialog_specs();
-            self.dispatch_tone_preview_now(live, payload);
+            self.dispatch_tone_lut_preview(live, luts, payload);
         }
         changed
     }
 
-    fn dispatch_tone_preview_now(&mut self, live_preview: bool, payload: Value) {
+    fn dispatch_tone_lut_preview(&mut self, live_preview: bool, luts: [[u8; 256]; 3], fallback_payload: Value) {
         if !live_preview {
-            self.restore_filter_base_for_preview_off();
+            let had_gpu = self.gpu_cache.as_ref().is_some_and(|c| c.tone_proxy.is_some());
+            crate::gpu_cache::clear_tone_gpu_preview(&mut self.gpu_cache, &mut self.snapshot, false);
+            if !had_gpu {
+                self.restore_filter_base_for_preview_off();
+            }
             return;
         }
-        let cmd = CommandInvocation::new("painter.filter.preview", payload);
+        if crate::gpu_cache::sync_tone_lut_gpu_preview(&self.session, &mut self.gpu_cache, &mut self.snapshot, &luts) {
+            return;
+        }
+        let cmd = CommandInvocation::new("painter.filter.preview", fallback_payload);
         if let Ok(mut guard) = self.session.lock() {
             let _ = guard.execute(cmd);
         }
@@ -322,6 +341,15 @@ impl PainterApp {
     }
 
     fn apply_levels_clipping_overlay(&mut self, params: LevelsParams, handle: photon_cz_ui_kit::LevelsHandle) {
+        if crate::gpu_cache::sync_levels_clipping_gpu_overlay(
+            &self.session,
+            &mut self.gpu_cache,
+            &mut self.snapshot,
+            params,
+            handle,
+        ) {
+            return;
+        }
         if let Ok(mut guard) = self.session.lock() {
             let sess = guard.slot::<PainterState>().ok().and_then(|ws| ws.active_filter.clone());
             if let Some(sess) = sess

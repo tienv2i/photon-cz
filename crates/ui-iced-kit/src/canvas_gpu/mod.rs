@@ -108,8 +108,8 @@ impl ActiveGpuPreview {
                         rect_uv: [
                             (r.x0 + offset_px[0]) as f32 / dw,
                             (r.y0 + offset_px[1]) as f32 / dh,
-                            r.width() as f32 / dw,
-                            r.height() as f32 / dh,
+                            (r.x1 + offset_px[0]) as f32 / dw,
+                            (r.y1 + offset_px[1]) as f32 / dh,
                         ],
                         opacity: 1.0,
                     })

@@ -17,7 +17,9 @@ use photon_cz_engine::{
     UiState, alpha_display_signature, build_document_composite, compose_channel_display_pixel, flatten_slice,
     update_composite_dirty_tiles,
 };
-use photon_cz_ui_iced_kit::{LayerThumbMap, StageAnchorMarker, StageLayerQuad, StageTransformQuad, StageWarpGrid};
+use photon_cz_ui_iced_kit::{
+    ActiveGpuPreview, LayerThumbMap, StageAnchorMarker, StageLayerQuad, StageTransformQuad, StageWarpGrid,
+};
 
 use crate::SharedSession;
 use crate::components::workspace::TileHandleMap;
@@ -27,6 +29,7 @@ use crate::snapshot::{PainterSnapshot, SnapshotCacheHints, build_transform_overl
 mod lod;
 mod quick_mask;
 mod tint;
+pub(crate) mod tone_preview;
 pub(crate) use tint::object_tint;
 #[cfg(test)]
 mod tests;
@@ -110,6 +113,8 @@ pub(crate) struct CachedGpuDocument {
     pub(crate) transform_preview: Option<TransformGpuPreview>,
     pub(crate) vector_edit_preview: Option<VectorEditGpuPreview>,
     pub(crate) gradient_preview_quad: Option<StageLayerQuad>,
+    pub(crate) active_preview: Option<ActiveGpuPreview>,
+    pub(crate) tone_proxy: Option<tone_preview::ToneProxyBackdrop>,
     pub(crate) transform_sel_runs: Option<Vec<([f32; 2], [f32; 2])>>,
     pub(crate) histogram: Option<(u64, u64, RgbHistogram256)>,
     color_range_handles: Option<CachedColorRangeHandles>,
@@ -826,6 +831,8 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
         transform_preview: None,
         vector_edit_preview: None,
         gradient_preview_quad: None,
+        active_preview: None,
+        tone_proxy: None,
         transform_sel_runs: None,
         histogram: None,
         color_range_handles: None,
@@ -1676,6 +1683,24 @@ impl CachedGpuDocument {
         doc_w: u32,
         doc_h: u32,
     ) -> (&TileHandleMap, Vec<StageLayerQuad>, Vec<StageLayerQuad>, Option<StageTransformQuad>) {
+        if let Some(ap) = &self.active_preview {
+            match ap {
+                ActiveGpuPreview::ProxyLayer { backdrop, quad } => {
+                    return (&backdrop.below_tiles, vec![quad.clone()], backdrop.above_quads.clone(), None);
+                }
+                ActiveGpuPreview::OverlayMask { .. } => {
+                    let frame = ap.project_quads(doc_w, doc_h);
+                    return (&self.tile_handles, Vec::new(), frame.top_overlay_quads, None);
+                }
+                ActiveGpuPreview::OffsetQuads { backdrop, .. } => {
+                    let frame = ap.project_quads(doc_w, doc_h);
+                    return (&backdrop.below_tiles, frame.move_quads, frame.above_quads, None);
+                }
+                ActiveGpuPreview::QuadTransform { backdrop, quad } => {
+                    return (&backdrop.below_tiles, Vec::new(), backdrop.above_quads.clone(), Some(quad.clone()));
+                }
+            }
+        }
         if let Some(tp) = &self.transform_preview {
             let quad = StageTransformQuad {
                 source_id: tp.source_id,
@@ -1715,6 +1740,97 @@ impl CachedGpuDocument {
             })
             .collect();
         (&mp.below_tiles, move_quads, mp.above_quads.clone(), None)
+    }
+}
+
+/// Updates the shared [`ActiveGpuPreview::ProxyLayer`] for Levels/Curves/LUT dialogs without mutating
+/// `doc.raster_surface` or flattening the document. Returns `false` if the layer requires CPU fallback.
+pub(crate) fn sync_tone_lut_gpu_preview(
+    session: &SharedSession,
+    gpu_cache: &mut Option<CachedGpuDocument>,
+    snap: &mut PainterSnapshot,
+    luts: &[[u8; 256]; 3],
+) -> bool {
+    let Ok(guard) = session.lock() else {
+        return false;
+    };
+    let Ok(ws) = guard.slot::<PainterState>() else {
+        return false;
+    };
+    let Some(sess) = ws.active_filter.as_ref() else {
+        return false;
+    };
+    let Ok(docs) = guard.slot::<PainterDocumentSlot>() else {
+        return false;
+    };
+    let Some(doc) = docs.active_doc().filter(|d| d.id == sess.doc_id) else {
+        return false;
+    };
+    let c = gpu_cache.get_or_insert_with(|| build_cached_gpu_doc(doc, ws.quick_mask));
+    let needs_build = c.tone_proxy.as_ref().is_none_or(|tp| tp.doc_id != doc.id || tp.layer_id != sess.layer_id);
+    if needs_build {
+        c.tone_proxy = tone_preview::ToneProxyBackdrop::build(doc, sess.layer_id, &sess.base_surface);
+    }
+    let Some(proxy) = c.tone_proxy.as_ref() else {
+        return false;
+    };
+    let preview = proxy.render_lut_preview(luts, doc.view_mirror_h);
+    if let ActiveGpuPreview::ProxyLayer { ref backdrop, .. } = preview {
+        snap.overview_handle = Some(backdrop.below_overview.clone());
+    }
+    c.active_preview = Some(preview);
+    true
+}
+
+/// Renders Levels Alt-drag Clipping Preview as a top-most [`ActiveGpuPreview::OverlayMask`]
+/// without mutating `doc.raster_surface`.
+pub(crate) fn sync_levels_clipping_gpu_overlay(
+    session: &SharedSession,
+    gpu_cache: &mut Option<CachedGpuDocument>,
+    snap: &mut PainterSnapshot,
+    params: photon_cz_engine::painter::LevelsParams,
+    handle: photon_cz_ui_kit::LevelsHandle,
+) -> bool {
+    let Ok(guard) = session.lock() else {
+        return false;
+    };
+    let Ok(ws) = guard.slot::<PainterState>() else {
+        return false;
+    };
+    let Some(sess) = ws.active_filter.as_ref() else {
+        return false;
+    };
+    let Ok(docs) = guard.slot::<PainterDocumentSlot>() else {
+        return false;
+    };
+    let Some(doc) = docs.active_doc().filter(|d| d.id == sess.doc_id) else {
+        return false;
+    };
+    let c = gpu_cache.get_or_insert_with(|| build_cached_gpu_doc(doc, ws.quick_mask));
+    let needs_build = c.tone_proxy.as_ref().is_none_or(|tp| tp.doc_id != doc.id || tp.layer_id != sess.layer_id);
+    if needs_build {
+        c.tone_proxy = tone_preview::ToneProxyBackdrop::build(doc, sess.layer_id, &sess.base_surface);
+    }
+    let Some(proxy) = c.tone_proxy.as_ref() else {
+        return false;
+    };
+    c.active_preview = Some(proxy.render_clipping_overlay(params, handle));
+    snap.overview_handle = Some(c.overview.clone());
+    true
+}
+
+/// Clears the active tone GPU preview (restoring normal overview in 0 ms).
+pub(crate) fn clear_tone_gpu_preview(
+    gpu_cache: &mut Option<CachedGpuDocument>,
+    snap: &mut PainterSnapshot,
+    drop_proxy: bool,
+) {
+    if let Some(c) = gpu_cache.as_mut() {
+        c.active_preview = None;
+        if drop_proxy {
+            c.tone_proxy = None;
+        }
+        snap.overview_handle = Some(c.overview.clone());
     }
 }
 

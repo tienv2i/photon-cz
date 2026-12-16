@@ -298,7 +298,9 @@ fn open_filter_modal(
         }),
     ))?;
 
-    let _ = handle_filter_preview(session, &fields);
+    if !matches!(op, ActiveFilterOp::Levels | ActiveFilterOp::Curves) {
+        let _ = handle_filter_preview(session, &fields);
+    }
     Ok(json!({ "opened": kind }))
 }
 
