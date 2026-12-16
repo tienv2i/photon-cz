@@ -413,7 +413,7 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                             act(
                                 "image.adj.black_and_white",
                                 "painter.menu.image.adj.black_and_white",
-                                "",
+                                "Ctrl+Alt+Shift+B",
                                 "painter.dialog.blackAndWhite",
                                 json!({}),
                                 has_doc,
@@ -454,7 +454,7 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                             act(
                                 "image.adj.auto_tone",
                                 "painter.menu.image.auto_tone",
-                                "",
+                                "Ctrl+Shift+L",
                                 "painter.adjust.autoTone",
                                 json!({}),
                                 has_doc,
@@ -462,7 +462,7 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                             act(
                                 "image.adj.auto_contrast",
                                 "painter.menu.image.auto_contrast",
-                                "",
+                                "Ctrl+Alt+Shift+L",
                                 "painter.adjust.autoContrast",
                                 json!({}),
                                 has_doc,
@@ -470,7 +470,7 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                             act(
                                 "image.adj.auto_color",
                                 "painter.menu.image.auto_color",
-                                "",
+                                "Ctrl+Shift+B",
                                 "painter.adjust.autoColor",
                                 json!({}),
                                 has_doc,
@@ -990,7 +990,7 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                             act(
                                 "select.modify.feather",
                                 "painter.menu.select.modify.feather",
-                                "",
+                                "Shift+F6",
                                 "painter.dialog.select.feather",
                                 json!({}),
                                 has_doc && flags.has_selection,
@@ -1289,7 +1289,7 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                     MenuBarModel::check(
                         "view.guides",
                         tr("painter.menu.view.guides"),
-                        "",
+                        "Ctrl+;",
                         "painter.view.toggleGuides",
                         json!({}),
                         true,
@@ -1307,7 +1307,7 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                     MenuBarModel::check(
                         "view.snap",
                         tr("painter.menu.view.snap"),
-                        "",
+                        "Ctrl+Shift+;",
                         "painter.view.toggleSnap",
                         json!({}),
                         true,

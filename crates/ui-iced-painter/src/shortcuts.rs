@@ -8,6 +8,64 @@ use crate::PainterApp;
 use crate::components::workspace::PainterMsg;
 
 impl PainterApp {
+    fn dispatch_resolved_shortcut(&mut self, cmd: CommandInvocation) -> Task<PainterMsg> {
+        if cmd.id == "painter.dialog.open" {
+            return self.open_system_file_dialog(SystemDialogKind::OpenFile);
+        }
+        if cmd.id == "painter.dialog.export" {
+            return self.open_system_file_dialog(SystemDialogKind::SaveFile);
+        }
+        if cmd.id == "painter.menu.saveStub" && self.active_doc_has_no_path() {
+            return self.open_system_file_dialog(SystemDialogKind::SaveFile);
+        }
+        if cmd.id == "painter.brush.set" {
+            self.exec_brush_resize("shortcut", cmd);
+            return Task::none();
+        }
+        let direct_vec = self.snapshot.active_tool == PainterTool::DirectSelect
+            && self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer);
+        if direct_vec && cmd.id == "painter.layer.duplicate" {
+            self.exec("shortcut.path_join", CommandInvocation::new("painter.path.joinNodes", serde_json::json!({})));
+            return Task::none();
+        }
+        if direct_vec && cmd.id == "painter.select.all" {
+            self.exec(
+                "shortcut.path_select_all",
+                CommandInvocation::new("painter.path.selectAll", serde_json::json!({})),
+            );
+            return Task::none();
+        }
+        self.exec("shortcut", cmd);
+        Task::none()
+    }
+
+    fn handle_f6_shortcut(&mut self, modifiers: keyboard::Modifiers) -> Task<PainterMsg> {
+        if modifiers.shift() && !modifiers.alt() && !modifiers.command() && self.snapshot.active_doc.is_some() {
+            self.exec("key.feather", CommandInvocation::new("painter.dialog.select.feather", serde_json::json!({})));
+            return Task::none();
+        }
+        self.handle_studio_event(photon_cz_ui_iced_kit::StudioEvent::OpenColorPicker { target_bg: false })
+    }
+
+    fn handle_tab_shortcut(&mut self, modifiers: keyboard::Modifiers) -> Task<PainterMsg> {
+        if modifiers.command() {
+            let tabs = &self.snapshot.doc_tabs.tabs;
+            if tabs.len() >= 2
+                && let Some(idx) = tabs.iter().position(|t| t.active)
+            {
+                let next = if modifiers.shift() { (idx + tabs.len() - 1) % tabs.len() } else { (idx + 1) % tabs.len() };
+                let target_id = tabs[next].id;
+                self.exec(
+                    "key.ctrl_tab",
+                    CommandInvocation::new("painter.doc.select", serde_json::json!({ "id": target_id })),
+                );
+            }
+        } else if !modifiers.alt() && !modifiers.shift() {
+            self.exec("key.tab", CommandInvocation::new("painter.view.toggleSidebar", serde_json::json!({})));
+        }
+        Task::none()
+    }
+
     fn handle_f5_shortcut(&mut self, modifiers: keyboard::Modifiers) -> Task<PainterMsg> {
         if modifiers.shift() && !modifiers.alt() && !modifiers.command() {
             self.exec("key.fill", CommandInvocation::new("painter.dialog.edit.fill", serde_json::json!({})));
@@ -247,12 +305,14 @@ impl PainterApp {
                     return Task::none();
                 }
                 keyboard::key::Named::F6 if !self.snapshot.splash_open => {
-                    return self
-                        .handle_studio_event(photon_cz_ui_iced_kit::StudioEvent::OpenColorPicker { target_bg: false });
+                    return self.handle_f6_shortcut(modifiers);
                 }
                 keyboard::key::Named::F7 if !self.snapshot.splash_open => {
                     self.exec("key.f7", CommandInvocation::new("painter.view.toggleSidebar", serde_json::json!({})));
                     return Task::none();
+                }
+                keyboard::key::Named::Tab if !self.snapshot.splash_open => {
+                    return self.handle_tab_shortcut(modifiers);
                 }
                 keyboard::key::Named::ArrowUp
                 | keyboard::key::Named::ArrowDown
@@ -277,30 +337,7 @@ impl PainterApp {
         let scheme = self.snapshot.canvas_control_scheme;
         if let Some(cmd) = shortcut_command_with_scheme(&key, modifiers, doc_visible, self.snapshot.splash_open, scheme)
         {
-            if cmd.id == "painter.dialog.open" {
-                return self.open_system_file_dialog(SystemDialogKind::OpenFile);
-            }
-            if cmd.id == "painter.dialog.export" {
-                return self.open_system_file_dialog(SystemDialogKind::SaveFile);
-            }
-            if cmd.id == "painter.menu.saveStub" && self.active_doc_has_no_path() {
-                return self.open_system_file_dialog(SystemDialogKind::SaveFile);
-            }
-            if cmd.id == "painter.brush.set" {
-                self.exec_brush_resize("shortcut", cmd);
-                return Task::none();
-            }
-            if cmd.id == "painter.layer.duplicate"
-                && self.snapshot.active_tool == PainterTool::DirectSelect
-                && self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer)
-            {
-                self.exec(
-                    "shortcut.path_join",
-                    CommandInvocation::new("painter.path.joinNodes", serde_json::json!({})),
-                );
-                return Task::none();
-            }
-            self.exec("shortcut", cmd);
+            return self.dispatch_resolved_shortcut(cmd);
         }
         Task::none()
     }
@@ -584,8 +621,11 @@ fn physical_code_to_key(code: keyboard::key::Code) -> Option<keyboard::Key> {
         Code::Equal | Code::NumpadAdd => "+",
         Code::Minus | Code::NumpadSubtract => "-",
         Code::Backslash => "\\",
+        Code::Semicolon => ";",
+        Code::Slash => "/",
         Code::Comma => ",",
         Code::Period => ".",
+        Code::Tab => return Some(keyboard::Key::Named(Named::Tab)),
         Code::Space => return Some(keyboard::Key::Named(Named::Space)),
         Code::Enter | Code::NumpadEnter => return Some(keyboard::Key::Named(Named::Enter)),
         Code::Escape => return Some(keyboard::Key::Named(Named::Escape)),
@@ -690,22 +730,23 @@ pub(crate) fn shortcut_command_with_scheme(
             return Some(CommandInvocation::new("painter.view.toggleMirror", serde_json::json!({})));
         }
     }
-    if !scheme.krita_view_number_keys() && has_doc && !mods.shift() {
-        let opacity = match ch.as_str() {
-            "1" => Some(10.0),
-            "2" => Some(20.0),
-            "3" => Some(30.0),
-            "4" => Some(40.0),
-            "5" => Some(50.0),
-            "6" => Some(60.0),
-            "7" => Some(70.0),
-            "8" => Some(80.0),
-            "9" => Some(90.0),
-            "0" => Some(100.0),
+    if !scheme.krita_view_number_keys() && has_doc {
+        let pct = match ch.as_str() {
+            "1" | "!" => Some(10.0),
+            "2" | "@" => Some(20.0),
+            "3" | "#" => Some(30.0),
+            "4" | "$" => Some(40.0),
+            "5" | "%" => Some(50.0),
+            "6" | "^" => Some(60.0),
+            "7" | "&" => Some(70.0),
+            "8" | "*" => Some(80.0),
+            "9" | "(" => Some(90.0),
+            "0" | ")" => Some(100.0),
             _ => None,
         };
-        if let Some(op) = opacity {
-            return Some(CommandInvocation::new("painter.brush.set", serde_json::json!({ "opacity": op })));
+        if let Some(val) = pct {
+            let key = if mods.shift() { "flow" } else { "opacity" };
+            return Some(CommandInvocation::new("painter.brush.set", serde_json::json!({ key: val })));
         }
     }
     match ch.as_str() {
@@ -717,6 +758,9 @@ pub(crate) fn shortcut_command_with_scheme(
         }
         "[" => Some(CommandInvocation::new("painter.brush.set", serde_json::json!({ "scale_size": 0.909 }))),
         "]" => Some(CommandInvocation::new("painter.brush.set", serde_json::json!({ "scale_size": 1.1 }))),
+        "/" if has_doc && !mods.shift() => {
+            Some(CommandInvocation::new("painter.layer.toggleLockAlpha", serde_json::json!({})))
+        }
         "x" => Some(CommandInvocation::new("painter.colors.swap", serde_json::json!({}))),
         "d" => Some(CommandInvocation::new("painter.colors.reset", serde_json::json!({}))),
         "q" => Some(CommandInvocation::new("painter.select.quick_mask.toggle", serde_json::json!({}))),
@@ -741,6 +785,9 @@ pub(crate) fn shortcut_command_with_scheme(
         }
         "b" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "brush" }))),
         "s" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "clone_stamp" }))),
+        "e" if mods.shift() => {
+            Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "eraser", "cycle": true })))
+        }
         "e" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "eraser" }))),
         "g" if mods.shift() => {
             Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "gradient" })))
@@ -832,10 +879,21 @@ fn doc_modifier_shortcut(ch: &str, shift: bool, alt: bool) -> Option<(&'static s
         ("i", _, true) => ("painter.dialog.imageSize", serde_json::json!({})),
         ("i", true, _) => ("painter.select.invert", serde_json::json!({})),
         ("i", _, _) => ("painter.adjust.invert", serde_json::json!({})),
+        ("b", true, true) => ("painter.dialog.blackAndWhite", serde_json::json!({})),
+        ("b", true, false) => ("painter.adjust.autoColor", serde_json::json!({})),
         ("b", false, false) => ("painter.dialog.colorBalance", serde_json::json!({})),
         ("f", false, false) => ("painter.filter.repeatLast", serde_json::json!({})),
+        ("l", true, true) => ("painter.adjust.autoContrast", serde_json::json!({})),
+        ("l", true, false) => ("painter.adjust.autoTone", serde_json::json!({})),
         ("l", _, _) => ("painter.dialog.levels", serde_json::json!({})),
         ("m", _, _) => ("painter.dialog.curves", serde_json::json!({})),
+        ("]" | "}", true, false) => ("painter.layer.reorder", serde_json::json!({ "direction": "top" })),
+        ("[" | "{", true, false) => ("painter.layer.reorder", serde_json::json!({ "direction": "bottom" })),
+        ("]", false, false) => ("painter.layer.reorder", serde_json::json!({ "direction": "up" })),
+        ("[", false, false) => ("painter.layer.reorder", serde_json::json!({ "direction": "down" })),
+        (";" | ":", true, false) => ("painter.view.toggleSnap", serde_json::json!({})),
+        (";", false, true) => ("painter.guides.toggleLock", serde_json::json!({})),
+        (";", false, false) => ("painter.view.toggleGuides", serde_json::json!({})),
         ("u", true, _) => ("painter.adjust.desaturate", serde_json::json!({})),
         ("u", _, _) => ("painter.dialog.hueSaturation", serde_json::json!({})),
         ("c", _, true) => ("painter.dialog.canvasSize", serde_json::json!({})),
@@ -868,5 +926,135 @@ mod shape_shortcut_tests {
         assert_eq!(inv.as_ref().map(|c| c.id.as_str()), Some("painter.tool.select"));
         assert_eq!(inv.as_ref().map(|c| &c.params["tool"]), Some(&serde_json::json!("shape")));
         assert_eq!(inv.as_ref().map(|c| &c.params["cycle"]), Some(&serde_json::json!(true)));
+    }
+
+    #[test]
+    fn layer_order_guides_auto_adjust_lock_alpha_and_flow_shortcuts_resolve() {
+        use photon_cz_engine::CanvasControlScheme;
+        let ctrl = keyboard::Modifiers::COMMAND;
+        let ctrl_shift = keyboard::Modifiers::COMMAND | keyboard::Modifiers::SHIFT;
+        let ctrl_alt = keyboard::Modifiers::COMMAND | keyboard::Modifiers::ALT;
+        let ctrl_alt_shift = ctrl_shift | keyboard::Modifiers::ALT;
+
+        assert_eq!(
+            shortcut_command_with_scheme(
+                &keyboard::Key::Character("]".into()),
+                ctrl,
+                true,
+                false,
+                CanvasControlScheme::Krita
+            )
+            .map(|c| (c.id, c.params["direction"].clone())),
+            Some(("painter.layer.reorder".into(), serde_json::json!("up")))
+        );
+        assert_eq!(
+            shortcut_command_with_scheme(
+                &keyboard::Key::Character("[".into()),
+                ctrl_shift,
+                true,
+                false,
+                CanvasControlScheme::Krita
+            )
+            .map(|c| (c.id, c.params["direction"].clone())),
+            Some(("painter.layer.reorder".into(), serde_json::json!("bottom")))
+        );
+        assert_eq!(
+            shortcut_command_with_scheme(
+                &keyboard::Key::Character("/".into()),
+                keyboard::Modifiers::NONE,
+                true,
+                false,
+                CanvasControlScheme::Krita
+            )
+            .map(|c| c.id),
+            Some("painter.layer.toggleLockAlpha".into())
+        );
+        assert_eq!(
+            shortcut_command_with_scheme(
+                &keyboard::Key::Character("l".into()),
+                ctrl_shift,
+                true,
+                false,
+                CanvasControlScheme::Krita
+            )
+            .map(|c| c.id),
+            Some("painter.adjust.autoTone".into())
+        );
+        assert_eq!(
+            shortcut_command_with_scheme(
+                &keyboard::Key::Character("l".into()),
+                ctrl_alt_shift,
+                true,
+                false,
+                CanvasControlScheme::Krita
+            )
+            .map(|c| c.id),
+            Some("painter.adjust.autoContrast".into())
+        );
+        assert_eq!(
+            shortcut_command_with_scheme(
+                &keyboard::Key::Character("b".into()),
+                ctrl_shift,
+                true,
+                false,
+                CanvasControlScheme::Krita
+            )
+            .map(|c| c.id),
+            Some("painter.adjust.autoColor".into())
+        );
+        assert_eq!(
+            shortcut_command_with_scheme(
+                &keyboard::Key::Character("b".into()),
+                ctrl_alt_shift,
+                true,
+                false,
+                CanvasControlScheme::Krita
+            )
+            .map(|c| c.id),
+            Some("painter.dialog.blackAndWhite".into())
+        );
+        assert_eq!(
+            shortcut_command_with_scheme(
+                &keyboard::Key::Character(";".into()),
+                ctrl,
+                true,
+                false,
+                CanvasControlScheme::Krita
+            )
+            .map(|c| c.id),
+            Some("painter.view.toggleGuides".into())
+        );
+        assert_eq!(
+            shortcut_command_with_scheme(
+                &keyboard::Key::Character(";".into()),
+                ctrl_alt,
+                true,
+                false,
+                CanvasControlScheme::Krita
+            )
+            .map(|c| c.id),
+            Some("painter.guides.toggleLock".into())
+        );
+        assert_eq!(
+            shortcut_command_with_scheme(
+                &keyboard::Key::Character(";".into()),
+                ctrl_shift,
+                true,
+                false,
+                CanvasControlScheme::Krita
+            )
+            .map(|c| c.id),
+            Some("painter.view.toggleSnap".into())
+        );
+        // Shift+5 sets Brush Flow to 50% in Photoshop / Hybrid schemes.
+        let flow = shortcut_command_with_scheme(
+            &keyboard::Key::Character("5".into()),
+            keyboard::Modifiers::SHIFT,
+            true,
+            false,
+            CanvasControlScheme::Photoshop,
+        );
+        assert_eq!(flow.as_ref().map(|c| c.id.as_str()), Some("painter.brush.set"));
+        assert_eq!(flow.as_ref().map(|c| &c.params["flow"]), Some(&serde_json::json!(50.0)));
     }
 }

@@ -674,6 +674,23 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             sidebar_ops_handlers::handle_guides_remove,
             true,
         ),
+        cmd_schema(
+            "painter.guides.move",
+            "Move Guide",
+            "Reposition an existing canvas guide by ID",
+            json!({
+                "type": "object",
+                "required": ["id", "pos_px"],
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "pos_px": { "type": "number" },
+                    "horizontal": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            sidebar_ops_handlers::handle_guides_move,
+            true,
+        ),
         cmd(
             "painter.guides.clear",
             "Clear Guides",

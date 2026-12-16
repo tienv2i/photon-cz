@@ -75,6 +75,7 @@ pub struct CanvasGpuView<'a> {
     pub new_doc_inputs: &'a NewDocDraftInputs,
     pub inline_text_content: &'a text_editor::Content,
     pub cursor_override: Option<mouse::Interaction>,
+    pub preview_guide: Option<photon_cz_ui_iced_kit::StageGuide>,
     pub brush_resize_anchor_stage: Option<[f32; 2]>,
     pub brush_resize_label: Option<String>,
     pub chrome: &'a photon_cz_ui_kit::WindowChromeConfig,
@@ -433,8 +434,11 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let symmetry_lines_uv = snap.symmetry_lines_uv.clone();
             let symmetry_center_uv = snap.symmetry_center_uv;
             let show_rulers = snap.show_rulers;
-            let show_guides = snap.show_guides;
-            let guides = snap.guides.clone();
+            let show_guides = snap.show_guides || gpu.preview_guide.is_some();
+            let mut guides = snap.guides.clone();
+            if let Some(pg) = gpu.preview_guide {
+                guides.push(pg);
+            }
             let preview_rect_uv = gpu.preview_rect_uv;
             let preview_line_uv = gpu.preview_line_uv;
             let gradient_widget = gpu.gradient_widget.clone();

@@ -408,14 +408,65 @@ impl PainterApp {
         {
             return false;
         }
-        if btn == mouse::Button::Left {
+        let locked = self
+            .session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_doc().map(|d| d.guides_locked)))
+            .unwrap_or(false);
+        if btn == mouse::Button::Left && !locked {
             if ev.stage_pos.y < RULER_THICKNESS_PX && ev.stage_pos.x >= RULER_THICKNESS_PX {
-                self.dragging_guide = Some(true);
+                self.dragging_guide = Some(crate::GuideDragState {
+                    horizontal: true,
+                    existing_id: None,
+                    current_pos_px: ev.doc_pos[1],
+                    over_ruler: true,
+                });
             } else if ev.stage_pos.x < RULER_THICKNESS_PX && ev.stage_pos.y >= RULER_THICKNESS_PX {
-                self.dragging_guide = Some(false);
+                self.dragging_guide = Some(crate::GuideDragState {
+                    horizontal: false,
+                    existing_id: None,
+                    current_pos_px: ev.doc_pos[0],
+                    over_ruler: true,
+                });
             }
         }
         true
+    }
+
+    fn try_press_existing_guide(&mut self, btn: mouse::Button, ev: StagePointerEvent) -> bool {
+        if btn != mouse::Button::Left || self.snapshot.active_tool != PainterTool::Move || !self.snapshot.show_guides {
+            return false;
+        }
+        let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+        let grab_px = (6.0 / f64::from(zoom)).clamp(2.0, 24.0);
+        let hit = self.session.lock().ok().and_then(|g| {
+            let doc = g.slot::<PainterDocumentSlot>().ok()?.active_doc()?;
+            if doc.guides_locked {
+                return None;
+            }
+            doc.guides
+                .iter()
+                .filter_map(|guide| {
+                    let dist = if guide.horizontal {
+                        (ev.doc_pos[1] - f64::from(guide.pos_px)).abs()
+                    } else {
+                        (ev.doc_pos[0] - f64::from(guide.pos_px)).abs()
+                    };
+                    (dist <= grab_px).then_some((dist, guide.id, guide.horizontal, f64::from(guide.pos_px)))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+        });
+        if let Some((_, id, horizontal, pos_px)) = hit {
+            self.dragging_guide = Some(crate::GuideDragState {
+                horizontal,
+                existing_id: Some(id),
+                current_pos_px: pos_px,
+                over_ruler: false,
+            });
+            return true;
+        }
+        false
     }
 
     pub(crate) fn on_stage_press(&mut self, btn: mouse::Button, ev: StagePointerEvent) -> Task<PainterMsg> {
@@ -425,6 +476,7 @@ impl PainterApp {
         if self.try_tone_dialog_canvas_press(btn, ev)
             || self.try_begin_nav_gesture(btn, ev)
             || self.try_press_ruler(btn, ev)
+            || self.try_press_existing_guide(btn, ev)
         {
             return Task::none();
         }
@@ -762,7 +814,56 @@ impl PainterApp {
             self.update_gradient_widget_drag(ev.doc_pos);
             return Task::none();
         }
+        if self.step_guide_drag(ev) {
+            return Task::none();
+        }
         self.on_stage_move_inner(ev)
+    }
+
+    fn step_guide_drag(&mut self, ev: StagePointerEvent) -> bool {
+        let Some(ref mut gd) = self.dragging_guide else {
+            return false;
+        };
+        self.last_doc_pointer = Some(ev.doc_pos);
+        self.last_pointer = Some(ev.stage_pos);
+        gd.over_ruler =
+            self.snapshot.show_rulers && (ev.stage_pos.x < RULER_THICKNESS_PX || ev.stage_pos.y < RULER_THICKNESS_PX);
+        let horiz = gd.horizontal ^ self.modifiers.alt();
+        gd.current_pos_px = if horiz { ev.doc_pos[1] } else { ev.doc_pos[0] };
+        true
+    }
+
+    fn finish_guide_drag(&mut self) {
+        let Some(gd) = self.dragging_guide.take() else {
+            return;
+        };
+        if gd.over_ruler {
+            if let Some(id) = gd.existing_id {
+                self.exec(
+                    "canvas.ruler.remove_guide",
+                    CommandInvocation::new("painter.guides.remove", serde_json::json!({ "id": id })),
+                );
+            }
+            return;
+        }
+        if let Some([dx, dy]) = self.last_doc_pointer {
+            let horizontal = gd.horizontal ^ self.modifiers.alt();
+            let pos_px = if horizontal { dy } else { dx };
+            let (tag, cmd, params) = if let Some(id) = gd.existing_id {
+                (
+                    "canvas.ruler.move_guide",
+                    "painter.guides.move",
+                    serde_json::json!({ "id": id, "horizontal": horizontal, "pos_px": pos_px }),
+                )
+            } else {
+                (
+                    "canvas.ruler.add_guide",
+                    "painter.guides.add",
+                    serde_json::json!({ "horizontal": horizontal, "pos_px": pos_px }),
+                )
+            };
+            self.exec(tag, CommandInvocation::new(cmd, params));
+        }
     }
 
     fn on_stage_move_inner(&mut self, ev: StagePointerEvent) -> Task<PainterMsg> {
@@ -1643,19 +1744,7 @@ impl PainterApp {
             let draft = std::mem::take(&mut self.quick_select_draft);
             self.finish_quick_select(draft);
         }
-        if let Some(base_horizontal) = self.dragging_guide.take()
-            && let Some([dx, dy]) = self.last_doc_pointer
-        {
-            let horizontal = base_horizontal ^ self.modifiers.alt();
-            let pos_px = if horizontal { dy } else { dx };
-            self.exec(
-                "canvas.ruler.add_guide",
-                CommandInvocation::new(
-                    "painter.guides.add",
-                    serde_json::json!({ "horizontal": horizontal, "pos_px": pos_px }),
-                ),
-            );
-        }
+        self.finish_guide_drag();
         Task::none()
     }
 

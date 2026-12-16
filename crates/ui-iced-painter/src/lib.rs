@@ -99,6 +99,14 @@ pub fn run_painter_gui(session: SharedSession, control_port: u16, init_dims: [f3
     .run()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GuideDragState {
+    pub horizontal: bool,
+    pub existing_id: Option<u64>,
+    pub current_pos_px: f64,
+    pub over_ruler: bool,
+}
+
 struct PainterApp {
     session: SharedSession,
     control_port: u16,
@@ -173,7 +181,7 @@ struct PainterApp {
     last_path_step_pos: Option<[f64; 2]>,
     transform_drag: Option<input::TransformDragState>,
     transform_interactive_cpu: bool,
-    dragging_guide: Option<bool>,
+    dragging_guide: Option<GuideDragState>,
     drag_box: Option<input::selection::DragBox>,
     lasso_draft: input::selection::PointSelectDraft,
     magnetic_lasso: input::magnetic::MagneticLasso,
@@ -396,8 +404,8 @@ impl PainterApp {
     fn compute_cursor_override(&self) -> Option<mouse::Interaction> {
         if self.panning {
             Some(mouse::Interaction::Grabbing)
-        } else if let Some(horizontal) = self.dragging_guide {
-            let horiz = horizontal ^ self.modifiers.alt();
+        } else if let Some(gd) = self.dragging_guide {
+            let horiz = gd.horizontal ^ self.modifiers.alt();
             Some(if horiz { mouse::Interaction::ResizingVertically } else { mouse::Interaction::ResizingHorizontally })
         } else if self.moving_layer || self.moving_selection_float {
             Some(if self.modifiers.alt() { mouse::Interaction::Copy } else { mouse::Interaction::Move })
@@ -617,6 +625,12 @@ impl PainterApp {
             new_doc_inputs: &self.new_doc_inputs,
             inline_text_content: &self.inline_text_content,
             cursor_override,
+            preview_guide: self.dragging_guide.filter(|g| !g.over_ruler).map(|g| {
+                let horizontal = g.horizontal ^ self.modifiers.alt();
+                let pos_px =
+                    self.last_doc_pointer.map_or(g.current_pos_px, |[dx, dy]| if horizontal { dy } else { dx });
+                photon_cz_ui_iced_kit::StageGuide { horizontal, pos_px: pos_px as f32, locked: false, snapped: true }
+            }),
             brush_resize_anchor_stage,
             brush_resize_label,
             chrome: &self.chrome,
@@ -5194,8 +5208,9 @@ mod tests {
         let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [800.0, 600.0]);
         app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 200, "height": 200 })));
-        app.exec("t.tool", CommandInvocation::new("painter.tool.set", json!({ "tool": "brush" })));
-        app.snapshot.show_rulers = true;
+        app.exec("t.tool", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
+        app.exec("t.rulers", CommandInvocation::new("painter.view.toggleRulers", json!({})));
+        assert!(app.snapshot.show_rulers);
 
         let make_ev = |x: f32, y: f32, dx: f64, dy: f64| StagePointerEvent {
             kind: StagePointerKind::Pressed(mouse::Button::Right),
@@ -5220,14 +5235,64 @@ mod tests {
             doc_pos: [75.0, 40.0],
         };
         let _ = app.on_stage_press(mouse::Button::Left, press_top);
-        assert_eq!(app.dragging_guide, Some(true));
+        assert!(app.dragging_guide.is_some_and(|g| g.horizontal && g.over_ruler));
         app.modifiers = keyboard::Modifiers::ALT;
-        app.last_doc_pointer = Some([75.0, 40.0]);
+        let move_canvas = StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            stage_pos: iced::Point::new(120.0, 120.0),
+            stage_size: iced::Size::new(600.0, 500.0),
+            doc_pos: [75.0, 40.0],
+        };
+        let _ = app.on_stage_move(move_canvas);
+        assert!(app.dragging_guide.is_some_and(|g| !g.over_ruler));
         let _ = app.on_stage_release(mouse::Button::Left);
         assert!(app.dragging_guide.is_none());
         assert_eq!(app.snapshot.guides.len(), 1);
         assert!(!app.snapshot.guides[0].horizontal, "Alt flips horizontal guide drag to vertical");
         assert!((app.snapshot.guides[0].pos_px - 75.0).abs() < 1e-6);
+
+        // Releasing a ruler click on top of the ruler cancels without adding a garbage guide.
+        app.modifiers = keyboard::Modifiers::NONE;
+        let _ = app.on_stage_press(mouse::Button::Left, press_top);
+        let _ = app.on_stage_release(mouse::Button::Left);
+        assert_eq!(app.snapshot.guides.len(), 1, "releasing on ruler must cancel guide creation");
+
+        // Move tool grabs existing vertical guide at x=75, drags to x=110, then drags back onto left ruler to delete.
+        app.exec("t.move", CommandInvocation::new("painter.tool.select", json!({ "tool": "move" })));
+        let grab = StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            stage_pos: iced::Point::new(120.0, 120.0),
+            stage_size: iced::Size::new(600.0, 500.0),
+            doc_pos: [76.0, 100.0],
+        };
+        let _ = app.on_stage_press(mouse::Button::Left, grab);
+        assert!(app.dragging_guide.is_some_and(|g| g.existing_id.is_some()));
+        let drag_to = StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            stage_pos: iced::Point::new(160.0, 120.0),
+            stage_size: iced::Size::new(600.0, 500.0),
+            doc_pos: [110.0, 100.0],
+        };
+        let _ = app.on_stage_move(drag_to);
+        let _ = app.on_stage_release(mouse::Button::Left);
+        assert!((app.snapshot.guides[0].pos_px - 110.0).abs() < 1e-6, "Move tool must reposition existing guide");
+
+        let grab2 = StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            stage_pos: iced::Point::new(160.0, 120.0),
+            stage_size: iced::Size::new(600.0, 500.0),
+            doc_pos: [110.0, 100.0],
+        };
+        let _ = app.on_stage_press(mouse::Button::Left, grab2);
+        let back_to_ruler = StagePointerEvent {
+            kind: StagePointerKind::Moved,
+            stage_pos: iced::Point::new(5.0, 120.0),
+            stage_size: iced::Size::new(600.0, 500.0),
+            doc_pos: [-10.0, 100.0],
+        };
+        let _ = app.on_stage_move(back_to_ruler);
+        let _ = app.on_stage_release(mouse::Button::Left);
+        assert!(app.snapshot.guides.is_empty(), "dragging existing guide back onto ruler must delete it");
     }
 
     #[test]

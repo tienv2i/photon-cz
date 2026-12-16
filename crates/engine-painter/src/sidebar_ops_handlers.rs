@@ -349,7 +349,31 @@ pub fn handle_guides_add(session: &mut Session, args: &Value) -> Result<Value> {
     let guide = Guide { id, horizontal, pos_px };
     doc.guides.push(guide);
     doc.touch();
-    Ok(json!({ "id": id, "horizontal": horizontal, "pos_px": pos_px, "count": doc.guides.len() }))
+    let count = doc.guides.len();
+    session.slot_mut::<PainterState>()?.show_guides = true;
+    Ok(json!({ "id": id, "horizontal": horizontal, "pos_px": pos_px, "count": count }))
+}
+
+pub fn handle_guides_move(session: &mut Session, args: &Value) -> Result<Value> {
+    let id = args.get("id").and_then(Value::as_u64).ok_or_else(|| invalid("painter.guides.move", "missing `id`"))?;
+    let pos_px =
+        args.get("pos_px").and_then(Value::as_f64).ok_or_else(|| invalid("painter.guides.move", "missing `pos_px`"))?
+            as f32;
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    if doc.guides_locked {
+        return Err(EngineError::Failed("guides are locked".to_string()));
+    }
+    let Some(g) = doc.guides.iter_mut().find(|g| g.id == id) else {
+        return Err(EngineError::Failed(format!("guide {id} not found")));
+    };
+    if let Some(h) = args.get("horizontal").and_then(Value::as_bool) {
+        g.horizontal = h;
+    }
+    g.pos_px = pos_px;
+    let horizontal = g.horizontal;
+    doc.touch();
+    Ok(json!({ "id": id, "horizontal": horizontal, "pos_px": pos_px }))
 }
 
 pub fn handle_guides_remove(session: &mut Session, args: &Value) -> Result<Value> {
