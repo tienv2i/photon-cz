@@ -8,6 +8,7 @@ pub mod brush_popover;
 pub mod brush_settings;
 mod brush_settings_controls;
 mod brush_settings_preview;
+pub mod canvas_gpu;
 pub mod color_picker;
 pub mod floating_sidebar;
 pub mod gradient_editor;
@@ -45,6 +46,10 @@ use serde_json::Value;
 pub use brush_panel::{compute_brush_panel_size, floating_brush_panel_overlay};
 pub use brush_popover::{brush_popover_content, brush_tip_preview_widget};
 pub use brush_settings::{brush_settings_panel_body, brush_stroke_preview};
+pub use canvas_gpu::{
+    ActiveGpuPreview, CanvasRenderFrame, GpuTile, GpuTileHandleMap, RectPx, SparseGpuTile, SparseTileOverlay,
+    SplitBackdrop, TilePyramid, slice_tile_rgba8,
+};
 pub use floating_sidebar::{compute_floating_panel_size, right_sidebar_overlay};
 pub use gradient_editor::gradient_editor_dialog_card;
 pub use gradient_popover::{GRADIENT_POPOVER_WIDTH, gradient_popover_content, gradient_popover_list_height};
