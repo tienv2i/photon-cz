@@ -74,6 +74,7 @@ pub struct CameraRawSession {
     pub source_rgba: Vec<u8>,
     pub preview_rgba: Vec<u8>,
     pub params: CameraRawParams,
+    pub active_preset_id: Option<String>,
     pub masks: Vec<CameraRawMask>,
     pub active_mask_id: Option<u64>,
     pub active_tool: CameraRawTool,
@@ -106,6 +107,7 @@ impl CameraRawSession {
             source_rgba,
             preview_rgba,
             params: CameraRawParams::default(),
+            active_preset_id: Some(CameraRawPreset::Default.id().to_string()),
             masks: Vec::new(),
             active_mask_id: None,
             active_tool: CameraRawTool::Adjust,
@@ -188,6 +190,7 @@ impl CameraRawSession {
     pub fn reset_all(&mut self) {
         self.push_undo();
         self.params = CameraRawParams::default();
+        self.active_preset_id = Some(CameraRawPreset::Default.id().to_string());
         self.masks.clear();
         self.active_mask_id = None;
         self.rebuild_preview(self.full_rect());
@@ -196,6 +199,7 @@ impl CameraRawSession {
     pub fn apply_preset(&mut self, preset: CameraRawPreset) {
         self.push_undo();
         self.params = preset.params();
+        self.active_preset_id = Some(preset.id().to_string());
         self.rebuild_preview(self.full_rect());
     }
 
@@ -353,6 +357,7 @@ impl CameraRawSession {
             "vignette_feather" => self.params.vignette_feather = vf.clamp(0.0, 100.0),
             _ => return false,
         }
+        self.active_preset_id = None;
         self.rebuild_preview(self.full_rect());
         true
     }

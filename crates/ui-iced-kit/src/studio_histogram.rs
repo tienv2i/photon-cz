@@ -27,6 +27,7 @@ impl Default for StudioHistogramData {
 struct HistogramProgram {
     data: StudioHistogramData,
     grid_color: Color,
+    luma_color: Color,
 }
 
 impl<Message> canvas::Program<Message> for HistogramProgram {
@@ -76,7 +77,7 @@ impl<Message> canvas::Program<Message> for HistogramProgram {
                 b.move_to(Point::new(0.0, h));
                 for (i, &count) in bins.iter().enumerate() {
                     let x = (i as f32 / 255.0) * w;
-                    let norm = (count as f32 / peak).clamp(0.0, 1.0);
+                    let norm = (count as f32 / peak).clamp(0.0, 1.0).sqrt();
                     b.line_to(Point::new(x, h - norm * (h - 2.0)));
                 }
                 b.line_to(Point::new(w, h));
@@ -85,10 +86,10 @@ impl<Message> canvas::Program<Message> for HistogramProgram {
             frame.fill(&path, color);
         };
 
-        draw_channel(&mut frame, &self.data.red, Color::from_rgba(0.92, 0.25, 0.25, 0.36));
-        draw_channel(&mut frame, &self.data.green, Color::from_rgba(0.24, 0.84, 0.36, 0.36));
-        draw_channel(&mut frame, &self.data.blue, Color::from_rgba(0.28, 0.56, 0.96, 0.36));
-        draw_channel(&mut frame, &self.data.luma, Color::from_rgba(0.88, 0.90, 0.94, 0.28));
+        draw_channel(&mut frame, &self.data.red, Color::from_rgba(0.90, 0.22, 0.22, 0.45));
+        draw_channel(&mut frame, &self.data.green, Color::from_rgba(0.18, 0.78, 0.30, 0.45));
+        draw_channel(&mut frame, &self.data.blue, Color::from_rgba(0.22, 0.48, 0.94, 0.45));
+        draw_channel(&mut frame, &self.data.luma, self.luma_color);
 
         vec![frame.into_geometry()]
     }
@@ -100,7 +101,11 @@ pub fn studio_histogram_widget<'a, Message: 'a>(
     data: StudioHistogramData,
     height: f32,
 ) -> Element<'a, Message> {
-    let program = HistogramProgram { data, grid_color: Color { a: 0.22, ..tokens.border } };
+    let program = HistogramProgram {
+        data,
+        grid_color: Color { a: 0.22, ..tokens.border },
+        luma_color: Color { a: 0.34, ..tokens.text },
+    };
     let canvas_el: Element<'a, Message> = Canvas::new(program).width(Length::Fill).height(Length::Fixed(height)).into();
     container(canvas_el)
         .width(Length::Fill)

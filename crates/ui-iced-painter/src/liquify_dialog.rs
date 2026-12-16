@@ -45,6 +45,7 @@ pub(crate) struct LiquifyUiState {
     pub split_ratio: f32,
     pub live_preview: bool,
     pub peek_before: bool,
+    pub session_rev: u64,
     pub dragging: bool,
     pub panning: bool,
     pub last_doc_pt: Option<[f64; 2]>,
@@ -200,6 +201,7 @@ impl PainterApp {
             self.liquify_ui.as_ref().is_some_and(|l| l.doc_id == sess.doc_id && l.layer_id == sess.layer_id);
 
         if let Some(existing) = self.liquify_ui.as_mut().filter(|_| same_session) {
+            let needs_gpu_sync = existing.session_rev != sess.revision;
             existing.vm = vm;
             existing.quick_labels = quick_labels;
             existing.active_tool = sess.active_tool;
@@ -208,6 +210,12 @@ impl PainterApp {
             existing.view_mode = sess.view_mode;
             existing.split_ratio = sess.split_ratio;
             existing.live_preview = sess.live_preview;
+            if needs_gpu_sync {
+                let full = RectPx::new(0, 0, sess.doc_width as i32, sess.doc_height as i32);
+                let _ = existing.gpu_cache.patch_after_dirty_rect(&sess.preview_rgba, full);
+                existing.sync_mask_tiles(&sess.field, sess.field.bounds);
+                existing.session_rev = sess.revision;
+            }
             return;
         }
 
@@ -230,6 +238,7 @@ impl PainterApp {
             split_ratio: sess.split_ratio,
             live_preview: sess.live_preview,
             peek_before: false,
+            session_rev: sess.revision,
             dragging: false,
             panning: false,
             last_doc_pt: None,
@@ -266,6 +275,7 @@ impl PainterApp {
             liq.view_mode = sess.view_mode;
             liq.split_ratio = sess.split_ratio;
             liq.live_preview = sess.live_preview;
+            liq.session_rev = sess.revision;
         }
     }
 
@@ -644,6 +654,7 @@ fn patch_liquify_dirty_gpu(
         let r = RectPx::new(dirty.x0, dirty.y0, dirty.x1, dirty.y1);
         let _ = liq.gpu_cache.patch_after_dirty_rect(&sess.preview_rgba, r);
     }
+    liq.session_rev = sess.revision;
 }
 
 #[cfg(test)]

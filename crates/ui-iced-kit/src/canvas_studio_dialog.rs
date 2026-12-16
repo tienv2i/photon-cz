@@ -277,7 +277,7 @@ fn render_toolbar_field<'a, Message: Clone + 'a>(
                 *min as f32,
                 *max as f32,
                 (*step as f32).max(0.01),
-                110.0,
+                122.0,
                 enabled,
                 move |v| map(StudioDialogEvent::FieldChanged(key.clone(), json!(f64::from(v)))),
             )

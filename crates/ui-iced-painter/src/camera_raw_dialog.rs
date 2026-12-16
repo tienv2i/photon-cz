@@ -58,6 +58,7 @@ pub(crate) struct CameraRawUiState {
     pub vm: StudioDialogViewModel,
     pub histogram: StudioHistogramData,
     pub presets: Vec<(String, String)>,
+    pub active_preset_id: Option<String>,
     pub masks: Vec<CameraRawMaskRow>,
     pub labels: CameraRawPanelLabels,
     pub doc_id: u64,
@@ -68,6 +69,7 @@ pub(crate) struct CameraRawUiState {
     pub split_ratio: f32,
     pub live_preview: bool,
     pub peek_before: bool,
+    pub session_rev: u64,
     pub dragging: bool,
     pub panning: bool,
     pub last_stage_pt: Option<Point>,
@@ -175,6 +177,7 @@ fn build_left_panel<'a>(tokens: ThemeTokens, raw: &'a CameraRawUiState) -> Eleme
         preset_col.push(text(raw.labels.presets_title.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted));
     for (id, label) in &raw.presets {
         let pid = id.clone();
+        let is_active = raw.active_preset_id.as_deref() == Some(id.as_str());
         let pad = ButtonSize::Compact.padding();
         preset_col = preset_col.push(
             button(
@@ -188,7 +191,7 @@ fn build_left_panel<'a>(tokens: ThemeTokens, raw: &'a CameraRawUiState) -> Eleme
             .width(Length::Fill)
             .height(Length::Fixed(ButtonSize::Compact.min_height()))
             .padding([0, pad[0] as u16])
-            .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
+            .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, is_active))
             .on_press(PainterMsg::CameraRawPanel(CameraRawPanelAction::ApplyPreset(pid))),
         );
     }
@@ -196,12 +199,15 @@ fn build_left_panel<'a>(tokens: ThemeTokens, raw: &'a CameraRawUiState) -> Eleme
     let add_btn = |label: String, kind: &'static str| -> Element<'a, PainterMsg> {
         button(
             container(text(label).size(10.5).wrapping(text::Wrapping::None))
+                .width(Length::Fill)
                 .height(Length::Fill)
+                .clip(true)
+                .align_x(Alignment::Center)
                 .align_y(Alignment::Center),
         )
         .width(Length::FillPortion(1))
         .height(Length::Fixed(22.0))
-        .padding([0, 4])
+        .padding([0, 3])
         .style(move |_, st| tokens.button_style(st, ButtonVariant::Secondary, false))
         .on_press(PainterMsg::CameraRawPanel(CameraRawPanelAction::AddMask(kind.to_string())))
         .into()
@@ -316,9 +322,11 @@ impl PainterApp {
         let same = self.camera_raw_ui.as_ref().is_some_and(|r| r.doc_id == sess.doc_id && r.layer_id == sess.layer_id);
 
         if let Some(existing) = self.camera_raw_ui.as_mut().filter(|_| same) {
+            let needs_gpu_sync = existing.session_rev != sess.revision;
             existing.vm = vm;
             existing.histogram = histogram;
             existing.presets = presets;
+            existing.active_preset_id = sess.active_preset_id.clone();
             existing.masks = masks;
             existing.labels = labels;
             existing.active_tool = sess.active_tool;
@@ -326,6 +334,12 @@ impl PainterApp {
             existing.view_mode = sess.view_mode;
             existing.split_ratio = sess.split_ratio;
             existing.live_preview = sess.live_preview;
+            if needs_gpu_sync {
+                let full = RectPx::new(0, 0, sess.doc_width as i32, sess.doc_height as i32);
+                let _ = existing.gpu_cache.patch_after_dirty_rect(&sess.preview_rgba, full);
+                existing.sync_active_mask_tiles(sess.active_mask(), sess.full_rect());
+                existing.session_rev = sess.revision;
+            }
             return;
         }
 
@@ -335,11 +349,12 @@ impl PainterApp {
         gpu_cache.zoom_to_fit(est_stage);
         let mut vm_init = vm;
         vm_init.zoom_pct = (gpu_cache.zoom * 100.0).clamp(5.0, 3200.0);
-        self.camera_raw_ui = Some(CameraRawUiState {
+        let mut created = CameraRawUiState {
             gpu_cache,
             vm: vm_init,
             histogram,
             presets,
+            active_preset_id: sess.active_preset_id.clone(),
             masks,
             labels,
             doc_id: sess.doc_id,
@@ -350,11 +365,18 @@ impl PainterApp {
             split_ratio: sess.split_ratio,
             live_preview: sess.live_preview,
             peek_before: false,
+            session_rev: sess.revision,
             dragging: false,
             panning: false,
             last_stage_pt: None,
             last_stage_size: est_stage,
-        });
+        };
+        if !sess.params.is_identity() || sess.masks.iter().any(|m| m.enabled) {
+            let full = RectPx::new(0, 0, sess.doc_width as i32, sess.doc_height as i32);
+            let _ = created.gpu_cache.patch_after_dirty_rect(&sess.preview_rgba, full);
+            created.sync_active_mask_tiles(sess.active_mask(), sess.full_rect());
+        }
+        self.camera_raw_ui = Some(created);
     }
 
     fn refresh_camera_raw_ui_only(&mut self, patch_rect: Option<PixelRect>) {
@@ -386,11 +408,13 @@ impl PainterApp {
                     active: sess.active_mask_id == Some(m.id),
                 })
                 .collect();
+            raw.active_preset_id = sess.active_preset_id.clone();
             raw.active_tool = sess.active_tool;
             raw.brush_size = sess.brush_size;
             raw.view_mode = sess.view_mode;
             raw.split_ratio = sess.split_ratio;
             raw.live_preview = sess.live_preview;
+            raw.session_rev = sess.revision;
         }
     }
 
