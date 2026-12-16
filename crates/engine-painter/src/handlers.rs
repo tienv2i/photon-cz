@@ -662,6 +662,9 @@ pub fn handle_layer_set_blend(session: &mut Session, args: &Value) -> Result<Val
     for &id in &ids {
         if let Some(layer) = doc.layer_mut(id) {
             layer.blend = mode;
+            if let crate::doc::LayerKind::Group { pass_through, .. } = &mut layer.kind {
+                *pass_through = mode == BlendMode::PassThrough;
+            }
         }
     }
     doc.touch();

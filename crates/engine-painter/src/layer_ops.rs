@@ -188,36 +188,60 @@ pub fn flatten_image(doc: &mut PainterDocument) -> u64 {
     new_id
 }
 
-/// Wraps one or more sibling layers (`ids`) into a new `LayerKind::Group` (`pass_through: true`).
+fn collect_matching_ids_in_paint_order(layers: &[LayerNode], targets: &[u64], out: &mut Vec<u64>) {
+    for layer in layers {
+        if targets.contains(&layer.id) {
+            out.push(layer.id);
+            // Once a group itself is selected, its descendants stay inside it untouched.
+            continue;
+        }
+        if let LayerKind::Group { children, .. } = &layer.kind {
+            collect_matching_ids_in_paint_order(children, targets, out);
+        }
+    }
+}
+
+/// Wraps one or more selected layers (`ids`, even across parent groups) into a new `LayerKind::Group`
+/// (`BlendMode::PassThrough`, `pass_through: true`) placed at the topmost selected layer's position.
 pub fn group_layers(doc: &mut PainterDocument, ids: &[u64], name: Option<String>) -> Result<u64, String> {
-    let Some(&first_id) = ids.first() else {
+    if ids.is_empty() {
         return Err("no layers specified to group".to_string());
-    };
-    let (parent_id, _) =
-        find_parent_and_index(&doc.layers, first_id).ok_or_else(|| format!("layer {first_id} not found"))?;
+    }
+    let mut ordered_ids = Vec::new();
+    collect_matching_ids_in_paint_order(&doc.layers, ids, &mut ordered_ids);
+    if ordered_ids.is_empty() {
+        return Err("target layers not found in document".to_string());
+    }
+
+    let topmost_id = ordered_ids.last().copied().unwrap_or(ordered_ids[0]);
+    let (dest_parent, dest_idx) =
+        find_parent_and_index(&doc.layers, topmost_id).ok_or_else(|| format!("layer {topmost_id} not found"))?;
+    let same_parent_at_or_below = ordered_ids
+        .iter()
+        .filter(|&&id| find_parent_and_index(&doc.layers, id).is_some_and(|(p, i)| p == dest_parent && i <= dest_idx))
+        .count();
+    let insert_idx = (dest_idx + 1).saturating_sub(same_parent_at_or_below);
+
+    let mut children = Vec::with_capacity(ordered_ids.len());
+    for &id in &ordered_ids {
+        if let Some((parent_id, idx)) = find_parent_and_index(&doc.layers, id)
+            && let Some(container) = children_vec_mut(&mut doc.layers, parent_id)
+        {
+            children.push(container.remove(idx));
+        }
+    }
+    if children.is_empty() {
+        return Err("target layers not found in container".to_string());
+    }
 
     let group_id = doc.alloc_layer_id();
     let label = name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("Group {group_id}"));
+    let mut group = LayerNode::new(group_id, label, LayerKind::Group { children, pass_through: true });
+    group.blend = BlendMode::PassThrough;
 
-    let container =
-        children_vec_mut(&mut doc.layers, parent_id).ok_or_else(|| "parent container not found".to_string())?;
-    let mut selected_indices: Vec<usize> =
-        container.iter().enumerate().filter(|(_, l)| ids.contains(&l.id)).map(|(i, _)| i).collect();
-    if selected_indices.is_empty() {
-        return Err("target layers not found in container".to_string());
-    }
-    selected_indices.sort_unstable();
-    let last_idx = selected_indices.last().copied().unwrap_or(0);
-    let insert_idx = (last_idx + 1).saturating_sub(selected_indices.len());
-
-    let mut children = Vec::with_capacity(selected_indices.len());
-    for &idx in selected_indices.iter().rev() {
-        children.push(container.remove(idx));
-    }
-    children.reverse();
-
-    let group = LayerNode::new(group_id, label, LayerKind::Group { children, pass_through: true });
-    container.insert(insert_idx.min(container.len()), group);
+    let dest_container =
+        children_vec_mut(&mut doc.layers, dest_parent).ok_or_else(|| "parent container not found".to_string())?;
+    dest_container.insert(insert_idx.min(dest_container.len()), group);
 
     doc.active_layer_id = Some(group_id);
     doc.edit_target = LayerEditTarget::Content;
@@ -445,10 +469,10 @@ pub fn rename_layer(doc: &mut PainterDocument, target_id: u64, new_name: &str) -
     Ok(trimmed.to_string())
 }
 
-/// Sets or toggles `expanded` on a group layer `target_id`.
+/// Sets or toggles `expanded` on a group or live-blend container layer `target_id`.
 pub fn set_layer_expanded(doc: &mut PainterDocument, target_id: u64, expanded: Option<bool>) -> Result<bool, String> {
     let layer = doc.layer_mut(target_id).ok_or_else(|| format!("layer {target_id} not found"))?;
-    if !matches!(layer.kind, LayerKind::Group { .. }) {
+    if !matches!(layer.kind, LayerKind::Group { .. } | LayerKind::Blend(_)) {
         return Err(format!("layer {target_id} is not a group"));
     }
     let next = expanded.unwrap_or(!layer.expanded);
@@ -488,7 +512,8 @@ pub fn set_layer_label_color(
 pub fn add_empty_group(doc: &mut PainterDocument, name: Option<String>) -> u64 {
     let group_id = doc.alloc_layer_id();
     let label = name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("Group {group_id}"));
-    let group = LayerNode::new(group_id, label, LayerKind::Group { children: Vec::new(), pass_through: true });
+    let mut group = LayerNode::new(group_id, label, LayerKind::Group { children: Vec::new(), pass_through: true });
+    group.blend = BlendMode::PassThrough;
     if let Some(active) = doc.active_layer_id
         && let Some((parent_id, idx)) = find_parent_and_index(&doc.layers, active)
         && let Some(container) = children_vec_mut(&mut doc.layers, parent_id)

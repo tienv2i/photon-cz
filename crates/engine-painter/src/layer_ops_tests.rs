@@ -419,3 +419,54 @@ fn photocraft_selection_wand_group_refusal_empty_warning_and_pasteboard_deselect
     assert!(active_doc(&s)?.selection.is_none());
     Ok(())
 }
+
+#[test]
+fn group_blend_mode_syncs_pass_through_and_cross_parent_multiselect_groups_all() -> Result<()> {
+    let mut s = painter_session();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 16, "height": 16, "bg_preset": "white" })))?;
+    let l2 = s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "L2" })))?.data["layer_id"]
+        .as_u64()
+        .ok_or_else(|| EngineError::Failed("missing layer_id".into()))?;
+    let l3 = s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "L3" })))?.data["layer_id"]
+        .as_u64()
+        .ok_or_else(|| EngineError::Failed("missing layer_id".into()))?;
+    let l4 = s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "L4" })))?.data["layer_id"]
+        .as_u64()
+        .ok_or_else(|| EngineError::Failed("missing layer_id".into()))?;
+
+    // 1. New group starts with BlendMode::PassThrough and pass_through == true.
+    let g1 = s.execute(CommandInvocation::new("painter.layer.group", json!({ "ids": [l2, l3], "name": "G1" })))?.data
+        ["group_id"]
+        .as_u64()
+        .ok_or_else(|| EngineError::Failed("missing group_id".into()))?;
+    {
+        let doc = active_doc(&s)?;
+        let grp = doc.layer(g1).ok_or_else(|| EngineError::Failed("missing g1".into()))?;
+        assert_eq!(grp.blend, crate::color::BlendMode::PassThrough);
+        assert!(matches!(grp.kind, LayerKind::Group { pass_through: true, .. }));
+    }
+
+    // 2. Switching group blend mode to Multiply clears pass_through so Multiply actually isolates & blends.
+    s.execute(CommandInvocation::new("painter.layer.setBlend", json!({ "id": g1, "blend": "multiply" })))?;
+    {
+        let doc = active_doc(&s)?;
+        let grp = doc.layer(g1).ok_or_else(|| EngineError::Failed("missing g1".into()))?;
+        assert_eq!(grp.blend, crate::color::BlendMode::Multiply);
+        assert!(matches!(grp.kind, LayerKind::Group { pass_through: false, .. }));
+    }
+
+    // 3. Cross-parent multi-select (l3 inside G1 + l4 at root) groups BOTH without dropping either.
+    let g2 = s.execute(CommandInvocation::new("painter.layer.group", json!({ "ids": [l3, l4], "name": "G2" })))?.data
+        ["group_id"]
+        .as_u64()
+        .ok_or_else(|| EngineError::Failed("missing g2".into()))?;
+    {
+        let doc = active_doc(&s)?;
+        let grp2 = doc.layer(g2).ok_or_else(|| EngineError::Failed("missing g2".into()))?;
+        let LayerKind::Group { ref children, .. } = grp2.kind else {
+            return Err(EngineError::Failed("expected group".into()));
+        };
+        assert_eq!(children.iter().map(|c| c.id).collect::<Vec<_>>(), vec![l3, l4]);
+    }
+    Ok(())
+}

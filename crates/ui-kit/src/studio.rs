@@ -847,6 +847,7 @@ pub fn build_layer_row_context_menu(
     labels: &LayerContextLabels,
 ) -> Vec<MenuNode> {
     let id = row.id;
+    let multi_params = if row.active { serde_json::json!({}) } else { serde_json::json!({ "id": id }) };
     let act = |mid: &str, label: &str, shortcut: &str, cmd: &str, params: serde_json::Value, enabled: bool| {
         MenuBarModel::action(mid, label, shortcut, cmd, params, enabled)
     };
@@ -860,20 +861,13 @@ pub fn build_layer_row_context_menu(
             !row.locked,
         ),
         MenuNode::Separator,
-        act(
-            "layer.ctx.duplicate",
-            &labels.duplicate,
-            "Ctrl+J",
-            "painter.layer.duplicate",
-            serde_json::json!({ "id": id }),
-            true,
-        ),
+        act("layer.ctx.duplicate", &labels.duplicate, "Ctrl+J", "painter.layer.duplicate", multi_params.clone(), true),
         act(
             "layer.ctx.delete",
             &labels.delete,
             "",
             "painter.layer.delete",
-            serde_json::json!({ "id": id }),
+            multi_params.clone(),
             can_delete && !row.locked,
         ),
         act(
@@ -884,7 +878,7 @@ pub fn build_layer_row_context_menu(
             serde_json::json!({ "id": id }),
             !row.locked,
         ),
-        act("layer.ctx.group", &labels.group, "Ctrl+G", "painter.layer.group", serde_json::json!({ "id": id }), true),
+        act("layer.ctx.group", &labels.group, "Ctrl+G", "painter.layer.group", multi_params, true),
         act(
             "layer.ctx.ungroup",
             &labels.ungroup,
@@ -1807,5 +1801,54 @@ mod tests {
         assert!(!spec.matches_preset("Soft Star"));
         spec.search_query = "round".to_string();
         assert!(spec.matches_preset("hard ROUND"));
+    }
+
+    #[test]
+    fn layer_context_menu_preserves_multi_selection_for_active_rows() {
+        use super::{LayerContextLabels, LayerRowSpec, MenuNode, build_layer_row_context_menu};
+        use photon_cz_engine_ui::IconId;
+
+        let mut row = LayerRowSpec {
+            id: 42,
+            name: "L2".to_string(),
+            kind_label: "Raster".to_string(),
+            blend_label: "Normal".to_string(),
+            opacity_pct: 100,
+            visible: true,
+            active: true,
+            locked: false,
+            lock_alpha: false,
+            is_group: false,
+            expanded: true,
+            depth: 0,
+            has_mask: false,
+            mask_enabled: true,
+            editing_mask: false,
+            clip_to_below: false,
+            is_clipping_base: false,
+            has_effects: false,
+            label_color: None,
+            fill_swatch: None,
+            kind_icon: IconId::Layers,
+            can_rasterize: false,
+            can_merge_down: true,
+        };
+        let labels = LayerContextLabels::default();
+        let active_menu = build_layer_row_context_menu(&row, true, false, &labels);
+        let find_params = |nodes: &[MenuNode], mid: &str| {
+            nodes.iter().find_map(|n| match n {
+                MenuNode::Action { id, params, .. } if id == mid => Some(params.clone()),
+                _ => None,
+            })
+        };
+        assert_eq!(find_params(&active_menu, "layer.ctx.group"), Some(serde_json::json!({})));
+        assert_eq!(find_params(&active_menu, "layer.ctx.duplicate"), Some(serde_json::json!({})));
+        assert_eq!(find_params(&active_menu, "layer.ctx.delete"), Some(serde_json::json!({})));
+
+        row.active = false;
+        let inactive_menu = build_layer_row_context_menu(&row, true, false, &labels);
+        assert_eq!(find_params(&inactive_menu, "layer.ctx.group"), Some(serde_json::json!({ "id": 42 })));
+        assert_eq!(find_params(&inactive_menu, "layer.ctx.duplicate"), Some(serde_json::json!({ "id": 42 })));
+        assert_eq!(find_params(&inactive_menu, "layer.ctx.delete"), Some(serde_json::json!({ "id": 42 })));
     }
 }
