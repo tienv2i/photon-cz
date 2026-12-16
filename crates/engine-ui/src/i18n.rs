@@ -83,6 +83,7 @@ impl I18nCatalog {
 const CORE_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("ui.nav.home", "Home", "Trang chủ"),
     ("ui.nav.commands", "Commands", "Lệnh"),
+    ("ui.theme.system", "System", "Theo hệ thống"),
     ("ui.theme.dark", "Dark", "Tối"),
     ("ui.theme.light", "Light", "Sáng"),
     ("ui.theme.high_contrast", "High Contrast", "Tương phản cao"),

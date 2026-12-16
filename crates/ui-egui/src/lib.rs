@@ -482,9 +482,9 @@ impl eframe::App for EguiViewerApp {
         }
         if self.applied_theme != Some(self.snapshot.ui.theme) || self.applied_appearance != Some(appearance) {
             tokens.apply(&ctx);
-            let sys_theme = match self.snapshot.ui.theme {
+            let sys_theme = match self.snapshot.ui.theme.resolve() {
                 UiThemeMode::Light => egui::SystemTheme::Light,
-                UiThemeMode::Dark | UiThemeMode::HighContrast => egui::SystemTheme::Dark,
+                UiThemeMode::Dark | UiThemeMode::HighContrast | UiThemeMode::System => egui::SystemTheme::Dark,
             };
             ctx.send_viewport_cmd(ViewportCommand::SetTheme(sys_theme));
             self.applied_theme = Some(self.snapshot.ui.theme);

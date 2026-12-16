@@ -134,7 +134,7 @@ fn settings_dialog_live_preview_reset_and_cancel_rollback() -> Result<(), Box<dy
     // Pressing `reset` restores defaults live and keeps the dialog open.
     let _ = session.execute(CommandInvocation::new("ui.dialog.pressButton", json!({ "button_id": "reset" })))?;
     assert_eq!(session.slot::<UiState>()?.dialogs.len(), 1);
-    assert_eq!(session.slot::<UiState>()?.theme, UiThemeMode::Dark);
+    assert_eq!(session.slot::<UiState>()?.theme, UiThemeMode::System);
     assert_eq!(session.slot::<UiState>()?.locale, Locale::En);
 
     // Disabling live preview restores persisted look immediately and suppresses live edits; Cancel rolls back.
@@ -142,16 +142,16 @@ fn settings_dialog_live_preview_reset_and_cancel_rollback() -> Result<(), Box<dy
         .execute(CommandInvocation::new("ui.dialog.setField", json!({ "field": "theme", "value": "high_contrast" })))?;
     assert_eq!(session.slot::<UiState>()?.theme, UiThemeMode::HighContrast);
     let _ = session.execute(CommandInvocation::new("ui.dialog.setLivePreview", json!({ "enabled": false })))?;
-    assert_eq!(session.slot::<UiState>()?.theme, UiThemeMode::Dark);
+    assert_eq!(session.slot::<UiState>()?.theme, UiThemeMode::System);
     let _ =
         session.execute(CommandInvocation::new("ui.dialog.setField", json!({ "field": "theme", "value": "light" })))?;
-    assert_eq!(session.slot::<UiState>()?.theme, UiThemeMode::Dark);
+    assert_eq!(session.slot::<UiState>()?.theme, UiThemeMode::System);
     let _ = session.execute(CommandInvocation::new("ui.dialog.setLivePreview", json!({ "enabled": true })))?;
     assert_eq!(session.slot::<UiState>()?.theme, UiThemeMode::Light);
 
     let _ = session.execute(CommandInvocation::new("ui.dialog.pressButton", json!({ "button_id": "cancel" })))?;
     assert!(session.slot::<UiState>()?.dialogs.is_empty());
-    assert_eq!(session.slot::<UiState>()?.theme, UiThemeMode::Dark);
+    assert_eq!(session.slot::<UiState>()?.theme, UiThemeMode::System);
     assert_eq!(session.slot::<UiState>()?.locale, Locale::En);
     assert!(!cfg_path.exists());
 

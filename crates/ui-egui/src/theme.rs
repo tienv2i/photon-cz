@@ -43,10 +43,11 @@ impl ThemeTokens {
     }
 
     pub fn from_appearance(mode: UiThemeMode, appearance: UiAppearance) -> Self {
-        let raw = DesignTokens::from_appearance(mode, appearance);
+        let resolved = mode.resolve();
+        let raw = DesignTokens::from_appearance(resolved, appearance);
         Self {
             raw,
-            mode,
+            mode: resolved,
             background: to_color32(raw.background),
             surface: to_color32(raw.surface),
             surface_alt: to_color32(raw.surface_alt),
@@ -61,9 +62,9 @@ impl ThemeTokens {
     }
 
     pub fn apply(self, ctx: &egui::Context) {
-        let mut visuals = match self.mode {
+        let mut visuals = match self.mode.resolve() {
             UiThemeMode::Light => Visuals::light(),
-            UiThemeMode::Dark | UiThemeMode::HighContrast => Visuals::dark(),
+            UiThemeMode::Dark | UiThemeMode::HighContrast | UiThemeMode::System => Visuals::dark(),
         };
         let input_idle = resolve_input_style(&self.raw, false);
         let input_focus = resolve_input_style(&self.raw, true);
@@ -87,9 +88,9 @@ impl ThemeTokens {
         visuals.widgets.active.bg_fill = self.accent;
         visuals.widgets.active.corner_radius = radius;
 
-        let theme_pref = match self.mode {
+        let theme_pref = match self.mode.resolve() {
             UiThemeMode::Light => ThemePreference::Light,
-            UiThemeMode::Dark | UiThemeMode::HighContrast => ThemePreference::Dark,
+            UiThemeMode::Dark | UiThemeMode::HighContrast | UiThemeMode::System => ThemePreference::Dark,
         };
         let active_theme = match theme_pref {
             ThemePreference::Light => egui::Theme::Light,

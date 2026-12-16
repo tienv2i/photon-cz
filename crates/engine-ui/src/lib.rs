@@ -34,9 +34,103 @@ pub use tokens::{DesignTokens, Rgba8};
 #[serde(rename_all = "snake_case")]
 pub enum UiThemeMode {
     #[default]
+    System,
     Dark,
     Light,
     HighContrast,
+}
+
+impl UiThemeMode {
+    /// Resolves `System` to the current OS color scheme (`Dark` or `Light`); explicit modes pass through.
+    pub fn resolve(self) -> Self {
+        match self {
+            Self::System => detect_system_theme(),
+            explicit => explicit,
+        }
+    }
+}
+
+/// Detects the OS color scheme (`UiThemeMode::Dark` or `UiThemeMode::Light`, falling back to `Dark`).
+///
+/// Results are cached for 2 seconds so per-frame `DesignTokens::from_appearance` calls have zero
+/// subprocess overhead while still picking up live OS Dark/Light switches automatically.
+pub fn detect_system_theme() -> UiThemeMode {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    static CACHE: OnceLock<Mutex<Option<(Instant, UiThemeMode)>>> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = lock.lock()
+        && let Some((at, mode)) = *guard
+        && at.elapsed() < Duration::from_secs(2)
+    {
+        return mode;
+    }
+    let detected = probe_system_theme_now();
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some((Instant::now(), detected));
+    }
+    detected
+}
+
+fn probe_system_theme_now() -> UiThemeMode {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(out) = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+            .output()
+            && out.status.success()
+        {
+            let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+            if s.contains("prefer-dark") {
+                return UiThemeMode::Dark;
+            }
+            if s.contains("prefer-light") || s.contains("default") {
+                return UiThemeMode::Light;
+            }
+        }
+        if let Ok(gtk_theme) = std::env::var("GTK_THEME") {
+            return if gtk_theme.to_ascii_lowercase().contains("dark") {
+                UiThemeMode::Dark
+            } else {
+                UiThemeMode::Light
+            };
+        }
+        UiThemeMode::Dark
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("defaults").args(["read", "-g", "AppleInterfaceStyle"]).output()
+            && out.status.success()
+            && String::from_utf8_lossy(&out.stdout).to_ascii_lowercase().contains("dark")
+        {
+            return UiThemeMode::Dark;
+        }
+        UiThemeMode::Light
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(out) = std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "/v",
+                "AppsUseLightTheme",
+            ])
+            .output()
+            && out.status.success()
+        {
+            let s = String::from_utf8_lossy(&out.stdout);
+            if s.contains("0x1") {
+                return UiThemeMode::Light;
+            }
+        }
+        UiThemeMode::Dark
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        UiThemeMode::Dark
+    }
 }
 
 /// Shared button visual emphasis variants across all UI kits.
@@ -605,7 +699,7 @@ impl Default for UiState {
         panels.insert("debug_log".to_string(), true);
         let windows = vec![LogicalWindow { id: 1, kind: "main".to_string(), title: "photon-cz".to_string() }];
         let mut state = Self {
-            theme: UiThemeMode::Dark,
+            theme: UiThemeMode::System,
             appearance: UiAppearance::default(),
             locale: Locale::En,
             i18n: I18nCatalog::default(),

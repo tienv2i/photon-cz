@@ -329,8 +329,16 @@ mod tests {
             assert!(model.tabs[1].active);
             assert_eq!(model.fields.len(), 5);
             assert!(
-                model.fields.iter().filter(|f| f.key == "theme").all(DialogFieldModel::is_inline_row),
-                "3 concise options (dark/light/high_contrast) should sit inline with label"
+                model.fields.iter().filter(|f| f.key == "icon_size").all(DialogFieldModel::is_inline_row),
+                "3 concise options (compact/standard/large) should sit inline with label"
+            );
+            assert!(
+                model
+                    .fields
+                    .iter()
+                    .find(|f| f.key == "theme")
+                    .is_some_and(|f| matches!(&f.kind, photon_cz_engine_ui::DialogFieldKind::LocalizedSelect { options } if options.len() == 4 && options[0].value == "system")),
+                "theme should expose 4 options starting with system"
             );
             let keys: Vec<&str> = model.fields.iter().map(|f| f.key.as_str()).collect();
             assert_eq!(keys, vec!["theme", "ui_font", "font_size", "icon_size", "ui_scale"]);

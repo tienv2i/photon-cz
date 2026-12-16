@@ -27,7 +27,7 @@ pub struct ThemeTokens {
 }
 
 impl ThemeTokens {
-    pub const fn from_mode(mode: UiThemeMode) -> Self {
+    pub fn from_mode(mode: UiThemeMode) -> Self {
         Self::from_appearance(
             mode,
             UiAppearance {
@@ -39,8 +39,9 @@ impl ThemeTokens {
         )
     }
 
-    pub const fn from_appearance(mode: UiThemeMode, appearance: UiAppearance) -> Self {
-        let raw = DesignTokens::from_appearance(mode, appearance);
+    pub fn from_appearance(mode: UiThemeMode, appearance: UiAppearance) -> Self {
+        let resolved = mode.resolve();
+        let raw = DesignTokens::from_appearance(resolved, appearance);
         Self {
             raw,
             mode,
@@ -64,7 +65,7 @@ impl ThemeTokens {
 
     pub fn to_iced_theme(self) -> Theme {
         let name = match self.mode {
-            UiThemeMode::Dark => "photon-cz-dark",
+            UiThemeMode::Dark | UiThemeMode::System => "photon-cz-dark",
             UiThemeMode::Light => "photon-cz-light",
             UiThemeMode::HighContrast => "photon-cz-high-contrast",
         };

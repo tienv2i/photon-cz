@@ -464,6 +464,7 @@ fn appearance_field_specs(
         .map(|s| DialogChoice { value: s.as_str().to_string(), label: tr(s.label_key()) })
         .collect();
     let theme_choices = vec![
+        DialogChoice { value: "system".to_string(), label: "ui.theme.system".to_string() },
         DialogChoice { value: "dark".to_string(), label: "ui.theme.dark".to_string() },
         DialogChoice { value: "light".to_string(), label: "ui.theme.light".to_string() },
         DialogChoice { value: "high_contrast".to_string(), label: "ui.theme.high_contrast".to_string() },
@@ -512,12 +513,12 @@ fn appearance_field_specs(
         "icon_size".to_string(),
         "ui_scale".to_string(),
     ];
-    fields.insert("theme".to_string(), serde_json::to_value(settings.theme).unwrap_or(json!("dark")));
+    fields.insert("theme".to_string(), serde_json::to_value(settings.theme).unwrap_or(json!("system")));
     fields.insert("ui_font".to_string(), json!(settings.appearance.font_family.as_str()));
     fields.insert("font_size".to_string(), json!(settings.appearance.font_size.as_str()));
     fields.insert("icon_size".to_string(), json!(settings.appearance.icon_size.as_str()));
     fields.insert("ui_scale".to_string(), json!(settings.appearance.ui_scale.as_str()));
-    reset_fields.insert("theme".to_string(), serde_json::to_value(defaults.theme).unwrap_or(json!("dark")));
+    reset_fields.insert("theme".to_string(), serde_json::to_value(defaults.theme).unwrap_or(json!("system")));
     reset_fields.insert("ui_font".to_string(), json!(defaults.appearance.font_family.as_str()));
     reset_fields.insert("font_size".to_string(), json!(defaults.appearance.font_size.as_str()));
     reset_fields.insert("icon_size".to_string(), json!(defaults.appearance.icon_size.as_str()));

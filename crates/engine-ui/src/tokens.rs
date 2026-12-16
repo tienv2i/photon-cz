@@ -58,7 +58,7 @@ pub struct DesignTokens {
 }
 
 impl DesignTokens {
-    pub const fn from_mode(mode: UiThemeMode) -> Self {
+    pub fn from_mode(mode: UiThemeMode) -> Self {
         Self::from_appearance(
             mode,
             UiAppearance {
@@ -70,7 +70,8 @@ impl DesignTokens {
         )
     }
 
-    pub const fn from_appearance(mode: UiThemeMode, appearance: UiAppearance) -> Self {
+    pub fn from_appearance(mode: UiThemeMode, appearance: UiAppearance) -> Self {
+        let resolved = mode.resolve();
         let (font_size_sm, font_size_md, font_size_lg) = appearance.font_size.scale_px();
         let (icon_size_sm, icon_size_md, icon_size_lg) = appearance.icon_size.scale_px();
         let (
@@ -86,8 +87,8 @@ impl DesignTokens {
             accent,
             danger,
             success,
-        ) = match mode {
-            UiThemeMode::Dark => (
+        ) = match resolved {
+            UiThemeMode::Dark | UiThemeMode::System => (
                 Rgba8::rgb(23, 25, 31),
                 Rgba8::rgb(36, 38, 46),
                 Rgba8::rgb(48, 53, 64),
