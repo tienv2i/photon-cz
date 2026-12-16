@@ -219,8 +219,47 @@ fn set_knot_smooth(knot: &mut VectorKnot, prev_anchor: [f64; 2], next_anchor: [f
 }
 
 pub fn handle_path_select_node(session: &mut Session, args: &Value) -> Result<Value> {
-    let (_, layer_id, vec_data) = active_vector_layer(session)?;
     let additive = args.get("additive").and_then(Value::as_bool).unwrap_or(false);
+    let whole_subpath = args.get("whole_subpath").and_then(Value::as_bool).unwrap_or(false);
+    let requested_layer_id = args.get("layer_id").and_then(Value::as_u64);
+    let all_layers = session.slot::<PainterState>()?.path_select_all_layers;
+
+    if let Some(target_lid) = requested_layer_id {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let is_vec = doc.layer(target_lid).is_some_and(|l| matches!(l.kind, LayerKind::Vector(_)));
+        if is_vec {
+            if whole_subpath && additive {
+                if let Some(prev_active) = doc.active_layer_id
+                    && doc.layer(prev_active).is_some_and(|l| matches!(l.kind, LayerKind::Vector(_)))
+                    && !doc.move_layer_selection.contains(&prev_active)
+                {
+                    doc.move_layer_selection.push(prev_active);
+                }
+                if let Some(pos) = doc.move_layer_selection.iter().position(|&id| id == target_lid) {
+                    if doc.move_layer_selection.len() > 1 {
+                        doc.move_layer_selection.remove(pos);
+                        if doc.active_layer_id == Some(target_lid) {
+                            doc.active_layer_id = doc.move_layer_selection.last().copied();
+                        }
+                    }
+                } else {
+                    doc.move_layer_selection.push(target_lid);
+                    doc.active_layer_id = Some(target_lid);
+                }
+            } else if whole_subpath {
+                if !(!all_layers && doc.move_layer_selection.contains(&target_lid)) {
+                    doc.move_layer_selection.clear();
+                }
+                doc.active_layer_id = Some(target_lid);
+            } else if doc.active_layer_id != Some(target_lid) {
+                doc.move_layer_selection.clear();
+                doc.active_layer_id = Some(target_lid);
+            }
+        }
+    }
+
+    let (_, layer_id, vec_data) = active_vector_layer(session)?;
     let apply_selection = |session: &mut Session, node: Option<SelectedPathNode>| -> Result<()> {
         let ws = session.slot_mut::<PainterState>()?;
         ws.selected_path_nodes.retain(|n| n.layer_id == layer_id);
@@ -236,6 +275,7 @@ pub fn handle_path_select_node(session: &mut Session, args: &Value) -> Result<Va
             }
             ws.selected_path_node = ws.selected_path_nodes.last().copied();
         } else if !additive {
+            ws.selected_path_nodes.clear();
             ws.selected_path_node = None;
         } else {
             ws.selected_path_node = ws.selected_path_nodes.last().copied();
@@ -244,7 +284,6 @@ pub fn handle_path_select_node(session: &mut Session, args: &Value) -> Result<Va
     };
     if let Some(si) = args.get("subpath_idx").and_then(Value::as_u64) {
         let si = si as usize;
-        let whole_subpath = args.get("whole_subpath").and_then(Value::as_bool).unwrap_or(false);
         if whole_subpath {
             let Some(sub) = vec_data.path.subpaths.get(si) else {
                 return Err(invalid("painter.path.selectNode", "subpath index out of range"));
@@ -252,6 +291,8 @@ pub fn handle_path_select_node(session: &mut Session, args: &Value) -> Result<Va
             let ws = session.slot_mut::<PainterState>()?;
             if !additive {
                 ws.selected_path_nodes.clear();
+            } else {
+                ws.selected_path_nodes.retain(|n| n.layer_id == layer_id);
             }
             for ki in 0..sub.knots.len() {
                 let node = SelectedPathNode { layer_id, subpath_idx: si, knot_idx: ki };
@@ -645,9 +686,28 @@ pub fn handle_path_delete_node(session: &mut Session, args: &Value) -> Result<Va
     Ok(json!({ "deleted": removed > 0, "deleted_count": removed, "remaining_knots": remaining }))
 }
 
-/// Sets or toggles the interactive `PathSelect` sub-mode (`select` | `add_node` | `delete_node`).
+/// Sets or toggles the interactive `PathSelect` sub-mode (`select` | `add_node` | `delete_node`)
+/// and/or `Select: All Layers | Active Layers` scope (`all_layers`).
 pub fn handle_path_set_edit_mode(session: &mut Session, args: &Value) -> Result<Value> {
     let ws = session.slot_mut::<PainterState>()?;
+    let mut scope_set = false;
+    if let Some(all) = args.get("all_layers").and_then(Value::as_bool) {
+        ws.path_select_all_layers = all;
+        scope_set = true;
+    }
+    if let Some(scope) = args.get("scope").and_then(Value::as_str) {
+        match scope.trim().to_ascii_lowercase().as_str() {
+            "all" | "all_layers" => {
+                ws.path_select_all_layers = true;
+                scope_set = true;
+            }
+            "active" | "active_layers" => {
+                ws.path_select_all_layers = false;
+                scope_set = true;
+            }
+            _ => return Err(invalid("painter.path.setEditMode", format!("unknown scope `{scope}`"))),
+        }
+    }
     if let Some(raw) = args.get("toggle").and_then(Value::as_str) {
         let target = crate::tools::PathEditSubMode::from_id(raw)
             .ok_or_else(|| invalid("painter.path.setEditMode", format!("unknown mode `{raw}`")))?;
@@ -655,10 +715,10 @@ pub fn handle_path_set_edit_mode(session: &mut Session, args: &Value) -> Result<
     } else if let Some(raw) = args.get("mode").and_then(Value::as_str) {
         ws.path_edit_mode = crate::tools::PathEditSubMode::from_id(raw)
             .ok_or_else(|| invalid("painter.path.setEditMode", format!("unknown mode `{raw}`")))?;
-    } else {
+    } else if !scope_set {
         ws.path_edit_mode = crate::tools::PathEditSubMode::Select;
     }
-    Ok(json!({ "mode": ws.path_edit_mode.id() }))
+    Ok(json!({ "mode": ws.path_edit_mode.id(), "all_layers": ws.path_select_all_layers }))
 }
 
 pub fn handle_path_toggle_smooth(session: &mut Session, _args: &Value) -> Result<Value> {

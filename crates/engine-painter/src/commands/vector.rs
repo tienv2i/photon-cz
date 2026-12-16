@@ -662,7 +662,9 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                 "type": "object",
                 "properties": {
                     "mode": { "type": "string", "enum": ["select", "add_node", "delete_node"] },
-                    "toggle": { "type": "string", "enum": ["select", "add_node", "delete_node"] }
+                    "toggle": { "type": "string", "enum": ["select", "add_node", "delete_node"] },
+                    "all_layers": { "type": "boolean" },
+                    "scope": { "type": "string", "enum": ["all_layers", "active_layers"] }
                 }
             }),
             has_active_doc,

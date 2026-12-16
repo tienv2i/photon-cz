@@ -1111,6 +1111,8 @@ pub struct PainterState {
     #[serde(default)]
     pub path_edit_mode: PathEditSubMode,
     #[serde(default = "default_true")]
+    pub path_select_all_layers: bool,
+    #[serde(default = "default_true")]
     pub pen_rubber_band: bool,
     #[serde(default = "default_vector_brush_tolerance")]
     pub vector_brush_tolerance: f32,
@@ -1406,6 +1408,7 @@ impl Default for PainterState {
             shape_path_op: PathOp::Combine,
             shape_add_to_active: false,
             path_edit_mode: PathEditSubMode::Select,
+            path_select_all_layers: true,
             pen_rubber_band: true,
             vector_brush_tolerance: default_vector_brush_tolerance(),
             vector_brush_taper_start: 0.0,

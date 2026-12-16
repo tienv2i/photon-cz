@@ -939,8 +939,8 @@ impl PainterApp {
     fn begin_whole_path_select_gesture(&mut self, ev: StagePointerEvent) {
         let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
         let tol = pen_anchor_grab_radius(zoom);
-        let can_vec = self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer);
-        let hit = if can_vec {
+        let has_doc = self.snapshot.active_doc.is_some();
+        let hit = if has_doc {
             self.session.lock().ok().and_then(|mut g| {
                 g.execute(CommandInvocation::new(
                     "painter.path.hitTest",
@@ -957,6 +957,7 @@ impl PainterApp {
             None
         };
         let kind = hit.as_ref().and_then(|h| h.data.get("kind").and_then(serde_json::Value::as_str)).unwrap_or("none");
+        let hit_lid = hit.as_ref().and_then(|h| h.data.get("layer_id").and_then(serde_json::Value::as_u64));
         let si = hit.as_ref().and_then(|h| h.data.get("subpath_idx").and_then(serde_json::Value::as_u64));
         if matches!(kind, "node" | "segment" | "handle" | "interior")
             && let Some(sub_idx) = si
@@ -966,31 +967,34 @@ impl PainterApp {
                 CommandInvocation::new(
                     "painter.path.selectNode",
                     serde_json::json!({
+                        "layer_id": hit_lid,
                         "subpath_idx": sub_idx,
                         "whole_subpath": true,
                         "additive": self.modifiers.shift(),
                     }),
                 ),
             );
-            self.exec(
-                "canvas.path.subpath_move_begin",
-                CommandInvocation::new(
-                    "painter.path.moveNodesBegin",
-                    serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
-                ),
-            );
-            let started = self
-                .session
-                .lock()
-                .ok()
-                .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.active_multi_node_edit.is_some()))
-                .unwrap_or(false);
-            if started {
-                self.moving_path_nodes = true;
-                self.last_path_step_at = None;
-                self.last_path_step_pos = Some(ev.doc_pos);
+            if !self.modifiers.shift() {
+                self.exec(
+                    "canvas.path.subpath_move_begin",
+                    CommandInvocation::new(
+                        "painter.path.moveNodesBegin",
+                        serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                    ),
+                );
+                let started = self
+                    .session
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.active_multi_node_edit.is_some()))
+                    .unwrap_or(false);
+                if started {
+                    self.moving_path_nodes = true;
+                    self.last_path_step_at = None;
+                    self.last_path_step_pos = Some(ev.doc_pos);
+                }
             }
-        } else if can_vec {
+        } else if has_doc {
             self.drag_box = Some(DragBox {
                 tool: PainterTool::PathSelect,
                 start: ev.doc_pos,
@@ -1106,8 +1110,8 @@ impl PainterApp {
         let tol = pen_anchor_grab_radius(zoom);
         let handle_tol = path_handle_grab_radius(zoom);
         let scheme = self.snapshot.canvas_control_scheme;
-        let can_multi = self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer);
-        let hit = if can_multi {
+        let has_doc = self.snapshot.active_doc.is_some();
+        let hit = if has_doc {
             self.session.lock().ok().and_then(|mut g| {
                 g.execute(CommandInvocation::new(
                     "painter.path.hitTest",
@@ -1124,12 +1128,27 @@ impl PainterApp {
             None
         };
         let kind = hit.as_ref().and_then(|h| h.data.get("kind").and_then(serde_json::Value::as_str)).unwrap_or("none");
+        let hit_lid = hit.as_ref().and_then(|h| h.data.get("layer_id").and_then(serde_json::Value::as_u64));
         let si = hit.as_ref().and_then(|h| h.data.get("subpath_idx").and_then(serde_json::Value::as_u64));
         let ki = hit.as_ref().and_then(|h| h.data.get("knot_idx").and_then(serde_json::Value::as_u64));
         let handle_name =
             hit.as_ref().and_then(|h| h.data.get("handle").and_then(serde_json::Value::as_str)).unwrap_or("anchor");
         let seg = hit.as_ref().and_then(|h| h.data.get("segment_idx").and_then(serde_json::Value::as_u64));
         let t = hit.as_ref().and_then(|h| h.data.get("t").and_then(serde_json::Value::as_f64));
+
+        // If DirectSelect hit another vector layer (under All Layers), switch active layer to it first.
+        if matches!(kind, "node" | "segment" | "handle")
+            && let Some(lid) = hit_lid
+            && self.snapshot.active_doc.as_ref().and_then(|d| d.active_vector.map(|v| v.layer_id)) != Some(lid)
+        {
+            self.exec(
+                "canvas.path.switch_vector_layer",
+                CommandInvocation::new(
+                    "painter.path.selectNode",
+                    serde_json::json!({ "layer_id": lid, "subpath_idx": si, "knot_idx": ki.unwrap_or(0) }),
+                ),
+            );
+        }
 
         // Interactive Add Node mode: click anywhere on a segment to insert an anchor right at the click point.
         if self.snapshot.path_edit_mode == photon_cz_engine::painter::PathEditSubMode::AddNode {
@@ -1313,7 +1332,7 @@ impl PainterApp {
             }
         } else {
             self.drag_box = Some(DragBox {
-                tool: PainterTool::PathSelect,
+                tool: PainterTool::DirectSelect,
                 start: ev.doc_pos,
                 end: ev.doc_pos,
                 op: self.selection_gesture_op(),
@@ -1477,6 +1496,30 @@ impl PainterApp {
         self.on_stage_release_inner(btn)
     }
 
+    fn finish_path_drag_box(&mut self, tool: PainterTool, a: [f64; 2], b: [f64; 2], has_box: bool) {
+        if has_box {
+            self.exec(
+                "canvas.path.marquee_select",
+                CommandInvocation::new(
+                    "painter.path.selectNodesInRect",
+                    serde_json::json!({
+                        "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1],
+                        "additive": self.modifiers.shift(),
+                        "whole_subpath": tool == PainterTool::PathSelect,
+                    }),
+                ),
+            );
+        } else if !self.modifiers.shift() {
+            self.exec(
+                "canvas.path.deselect_empty",
+                CommandInvocation::new(
+                    "painter.path.deselectNodes",
+                    serde_json::json!({ "clear_layers": tool == PainterTool::PathSelect }),
+                ),
+            );
+        }
+    }
+
     fn on_stage_release_inner(&mut self, btn: mouse::Button) -> Task<PainterMsg> {
         self.panning = false;
         self.zooming_drag = None;
@@ -1534,19 +1577,10 @@ impl PainterApp {
             let bh = (b[1] - a[1]).abs();
             if tool == PainterTool::Gradient {
                 self.finish_gradient_drag_box(a, b, bw, bh);
+            } else if matches!(tool, PainterTool::PathSelect | PainterTool::DirectSelect) {
+                self.finish_path_drag_box(tool, a, b, bw >= 2.0 || bh >= 2.0);
             } else if bw >= 2.0 || bh >= 2.0 || (tool == PainterTool::MarqueeRect && bw >= 1.0 && bh >= 1.0) {
-                if matches!(tool, PainterTool::PathSelect | PainterTool::DirectSelect) {
-                    self.exec(
-                        "canvas.path.marquee_select",
-                        CommandInvocation::new(
-                            "painter.path.selectNodesInRect",
-                            serde_json::json!({
-                                "x0": a[0], "y0": a[1], "x1": b[0], "y1": b[1],
-                                "additive": self.modifiers.shift(),
-                            }),
-                        ),
-                    );
-                } else if tool == PainterTool::Move {
+                if tool == PainterTool::Move {
                     self.exec(
                         "canvas.move.marquee",
                         CommandInvocation::new(

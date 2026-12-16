@@ -229,6 +229,8 @@ pub(crate) fn build_options_bar(
             let live_cmd = if vec_ready { "painter.shape.updateLive" } else { "painter.shape.set" };
             let stroke_val = if ws.shape_stroke_enabled { ws.shape_stroke_width } else { 0.0 };
             vec![
+                path_select_scope_dropdown("path.select_scope", ws.path_select_all_layers, tr),
+                OptionControlSpec::Divider,
                 OptionControlSpec::IconAction {
                     id: "path.fill_toggle".to_string(),
                     icon: IconId::Fill,
@@ -312,6 +314,8 @@ pub(crate) fn build_options_bar(
             let has_node = has_doc && has_vector && ws.selected_path_node.is_some();
             let vec_ready = has_doc && has_vector;
             vec![
+                path_select_scope_dropdown("direct.select_scope", ws.path_select_all_layers, tr),
+                OptionControlSpec::Divider,
                 OptionControlSpec::IconAction {
                     id: "path.mode.sharp".to_string(),
                     icon: IconId::Shape,
@@ -1926,6 +1930,22 @@ pub(crate) fn build_gradient_options(
         fg_bg_swatch_btn("grad.fg", true, tr("painter.options.fg_short"), ws, tr),
         fg_bg_swatch_btn("grad.bg", false, tr("painter.options.bg_short"), ws, tr),
     ]
+}
+
+fn path_select_scope_dropdown(id: &str, all_layers: bool, tr: &dyn Fn(&str) -> String) -> OptionControlSpec {
+    OptionControlSpec::Dropdown {
+        id: id.to_string(),
+        selected: if all_layers { "all_layers" } else { "active_layers" }.to_string(),
+        options: vec![
+            ("all_layers".to_string(), tr("painter.path.select_all_layers")),
+            ("active_layers".to_string(), tr("painter.path.select_active_layers")),
+        ],
+        width: 112.0,
+        command_id: "painter.path.setEditMode".to_string(),
+        param_key: "scope".to_string(),
+        tooltip: tr("painter.path.select_scope"),
+        enabled: true,
+    }
 }
 
 fn path_op_dropdown(id: &str, selected: PathOp, tr: &dyn Fn(&str) -> String) -> OptionControlSpec {

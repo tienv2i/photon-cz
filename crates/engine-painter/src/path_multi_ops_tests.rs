@@ -471,3 +471,100 @@ fn vector_layer_knots(session: &Session) -> Result<Vec<Vec<crate::shapes::Vector
     };
     Ok(data.path.subpaths.iter().map(|s| s.knots.clone()).collect())
 }
+
+#[test]
+fn path_select_all_layers_vs_active_layers_and_multi_layer_selection() -> Result<()> {
+    let mut session = rect_session()?;
+    let layer_a = session
+        .slot::<crate::PainterDocumentSlot>()?
+        .active_doc()
+        .and_then(|d| d.active_layer_id)
+        .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing layer A".into()))?;
+    // Create a second vector rectangle B at [120..180]x[20..80].
+    session.execute(CommandInvocation::new(
+        "painter.shape.create",
+        json!({ "kind": "rectangle", "x0": 120.0, "y0": 20.0, "x1": 180.0, "y1": 80.0, "new_layer": true }),
+    ))?;
+    let layer_b = session
+        .slot::<crate::PainterDocumentSlot>()?
+        .active_doc()
+        .and_then(|d| d.active_layer_id)
+        .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing layer B".into()))?;
+    assert_ne!(layer_a, layer_b);
+
+    // 1. Default All Layers mode: hitTest on layer A's interior hits A even while B is active.
+    let hit_a = session.execute(CommandInvocation::new(
+        "painter.path.hitTest",
+        json!({ "x": 50.0, "y": 50.0, "tolerance": 8.0, "include_interior": true }),
+    ))?;
+    assert_eq!(hit_a.data["kind"], json!("interior"));
+    assert_eq!(hit_a.data["layer_id"], json!(layer_a));
+
+    // 2. Active Layers mode: hitTest on layer A misses when only B is active.
+    session.execute(CommandInvocation::new("painter.path.setEditMode", json!({ "scope": "active_layers" })))?;
+    let miss_a = session.execute(CommandInvocation::new(
+        "painter.path.hitTest",
+        json!({ "x": 50.0, "y": 50.0, "tolerance": 8.0, "include_interior": true }),
+    ))?;
+    assert_eq!(miss_a.data["kind"], json!("none"));
+
+    // 3. Switch back to All Layers: Shift+Click layer A while B is active selects BOTH layers for Boolean/Blend.
+    session.execute(CommandInvocation::new("painter.path.setEditMode", json!({ "scope": "all_layers" })))?;
+    session.execute(CommandInvocation::new(
+        "painter.path.selectNode",
+        json!({ "layer_id": layer_a, "subpath_idx": 0, "whole_subpath": true, "additive": true }),
+    ))?;
+    {
+        let docs = session.slot::<crate::PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        assert!(doc.move_layer_selection.contains(&layer_a) && doc.move_layer_selection.contains(&layer_b));
+        assert!(crate::can_boolean_vectors(doc));
+    }
+
+    // 4. Whole-subpath marquee across both A and B selects both vector layers even when starting from background Raster layer.
+    {
+        let docs = session.slot_mut::<crate::PainterDocumentSlot>()?;
+        let doc = docs.active_doc_mut().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        doc.active_layer_id = Some(doc.layers[0].id);
+        doc.move_layer_selection.clear();
+    }
+    let marq = session.execute(CommandInvocation::new(
+        "painter.path.selectNodesInRect",
+        json!({ "x0": 0.0, "y0": 0.0, "x1": 195.0, "y1": 100.0, "whole_subpath": true }),
+    ))?;
+    assert_eq!(marq.data["layers"], json!(2));
+    {
+        let docs = session.slot::<crate::PainterDocumentSlot>()?;
+        let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        assert_eq!(doc.move_layer_selection.len(), 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn direct_select_shift_marquee_keeps_prior_nodes_and_empty_click_clears() -> Result<()> {
+    let mut session = rect_session()?;
+    // Marquee top-left corner (20,20) of rect [20..80]x[20..80].
+    let m1 = session.execute(CommandInvocation::new(
+        "painter.path.selectNodesInRect",
+        json!({ "x0": 15.0, "y0": 15.0, "x1": 25.0, "y1": 25.0, "additive": false }),
+    ))?;
+    assert_eq!(m1.data["selected"], json!(1));
+
+    // Shift+Marquee bottom-right corner (60,60) must ADD to existing selection (1 -> 2), not wipe it!
+    let m2 = session.execute(CommandInvocation::new(
+        "painter.path.selectNodesInRect",
+        json!({ "x0": 55.0, "y0": 55.0, "x1": 65.0, "y1": 65.0, "additive": true }),
+    ))?;
+    assert_eq!(m2.data["selected"], json!(2));
+
+    // Clicking empty space (additive=false) must clear ALL selected_path_nodes.
+    session.execute(CommandInvocation::new(
+        "painter.path.selectNode",
+        json!({ "x": 190.0, "y": 190.0, "tolerance": 4.0, "additive": false }),
+    ))?;
+    let ws = session.slot::<crate::PainterState>()?;
+    assert!(ws.selected_path_nodes.is_empty(), "empty click must clear selected_path_nodes");
+    assert!(ws.selected_path_node.is_none());
+    Ok(())
+}

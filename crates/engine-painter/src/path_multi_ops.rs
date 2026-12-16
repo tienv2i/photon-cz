@@ -17,11 +17,13 @@ pub use move_nodes::{
 };
 pub use selection::{handle_path_deselect_nodes, handle_path_select_all, handle_path_select_nodes_in_rect};
 
-use photon_cz_engine_core::{CommandInvocation, Result, Session};
+use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::curve_math::nearest_on_subpath;
+use crate::doc::{LayerKind, LayerNode, PainterDocument, PainterDocumentSlot};
 use crate::path_edit_handlers::{active_vector_layer, invalid, num_arg, selected_nodes};
+use crate::shapes::VectorLayerData;
 use crate::tools::{PainterState, SelectedPathNode};
 
 pub(crate) fn parse_nodes(args: &Value) -> Vec<SelectedPathNode> {
@@ -56,49 +58,41 @@ pub(super) fn nodes_value(nodes: &[SelectedPathNode]) -> Value {
     )
 }
 
-/// Hit-tests handles (priority 1), anchors (priority 2), and segment bodies (priority 3) in document space.
-pub fn handle_path_hit_test(session: &mut Session, args: &Value) -> Result<Value> {
-    let (_, layer_id, data) = active_vector_layer(session)?;
-    let x = num_arg(args, "x").ok_or_else(|| invalid("painter.path.hitTest", "missing `x`"))?;
-    let y = num_arg(args, "y").ok_or_else(|| invalid("painter.path.hitTest", "missing `y`"))?;
-    let tol = num_arg(args, "tolerance").unwrap_or(10.0).max(1.0);
-    let handle_tol = num_arg(args, "handle_tolerance").unwrap_or(tol).max(1.0);
-
-    // Priority 1: Bézier control handles on currently selected nodes.
-    let selected_nodes = {
-        let ws = session.slot::<PainterState>()?;
-        let mut nodes = ws.selected_path_nodes.clone();
-        if let Some(primary) = ws.selected_path_node
-            && !nodes.contains(&primary)
-        {
-            nodes.push(primary);
-        }
-        nodes
-    };
-    let mut best_handle: Option<(f64, usize, usize, &'static str)> = None;
-    for sel in &selected_nodes {
-        if sel.layer_id != layer_id {
+fn collect_visible_vectors_top_down_rec(layers: &[LayerNode], out: &mut Vec<u64>) {
+    for layer in layers.iter().rev() {
+        if !layer.visible || layer.locked {
             continue;
         }
-        let Some(knot) = data.path.subpaths.get(sel.subpath_idx).and_then(|s| s.knots.get(sel.knot_idx)) else {
-            continue;
-        };
-        for (ctrl, name) in [(knot.in_ctrl, "in"), (knot.out_ctrl, "out")] {
-            if (ctrl[0] - knot.anchor[0]).hypot(ctrl[1] - knot.anchor[1]) <= 1.5 {
-                continue;
-            }
-            let d = (x - ctrl[0]).hypot(y - ctrl[1]);
-            if d <= handle_tol && best_handle.is_none_or(|(bd, _, _, _)| d < bd) {
-                best_handle = Some((d, sel.subpath_idx, sel.knot_idx, name));
-            }
+        match &layer.kind {
+            LayerKind::Vector(_) => out.push(layer.id),
+            LayerKind::Group { children, .. } => collect_visible_vectors_top_down_rec(children, out),
+            _ => {}
         }
     }
-    if let Some((_, si, ki, handle)) = best_handle {
-        return Ok(json!({
-            "kind": "handle", "layer_id": layer_id, "subpath_idx": si, "knot_idx": ki, "handle": handle,
-        }));
-    }
+}
 
+/// Collects candidate vector layer IDs in top-to-bottom visual order for `PathSelect` / `DirectSelect`.
+/// When `all_layers` is true, returns all visible unlocked vector layers; otherwise only selected/active ones.
+pub(crate) fn collect_candidate_vector_layers(doc: &PainterDocument, all_layers: bool) -> Vec<u64> {
+    let mut top_down = Vec::new();
+    collect_visible_vectors_top_down_rec(&doc.layers, &mut top_down);
+    if all_layers {
+        return top_down;
+    }
+    top_down
+        .into_iter()
+        .filter(|id| doc.active_layer_id == Some(*id) || doc.move_layer_selection.contains(id))
+        .collect()
+}
+
+fn hit_test_single_vector(
+    layer_id: u64,
+    data: &VectorLayerData,
+    x: f64,
+    y: f64,
+    tol: f64,
+    include_interior: bool,
+) -> Option<Value> {
     // Priority 2: Anchor nodes across all subpaths.
     let mut best: Option<(f64, usize, usize)> = None;
     for (si, sub) in data.path.subpaths.iter().enumerate() {
@@ -110,7 +104,7 @@ pub fn handle_path_hit_test(session: &mut Session, args: &Value) -> Result<Value
         }
     }
     if let Some((_, si, ki)) = best {
-        return Ok(json!({
+        return Some(json!({
             "kind": "node", "layer_id": layer_id, "subpath_idx": si, "knot_idx": ki, "handle": "anchor",
         }));
     }
@@ -125,26 +119,94 @@ pub fn handle_path_hit_test(session: &mut Session, args: &Value) -> Result<Value
         }
     }
     if let Some((distance, si, segment, t, point)) = near {
-        return Ok(json!({
+        return Some(json!({
             "kind": "segment", "layer_id": layer_id, "subpath_idx": si,
             "segment_idx": segment, "t": t, "distance": distance, "point": point,
         }));
     }
 
-    if args.get("include_interior").and_then(Value::as_bool).unwrap_or(false) {
+    if include_interior {
         for (si, sub) in data.path.subpaths.iter().enumerate().rev() {
             if !sub.closed || sub.knots.len() < 3 {
                 continue;
             }
             let (poly, _) = sub.to_polyline(1.5);
             if point_in_polygon([x, y], &poly) {
-                return Ok(json!({
+                return Some(json!({
                     "kind": "interior", "layer_id": layer_id, "subpath_idx": si,
                 }));
             }
         }
     }
-    Ok(json!({ "kind": "none", "layer_id": layer_id }))
+    None
+}
+
+/// Hit-tests handles (priority 1), anchors (priority 2), segments (priority 3), and interiors (priority 4)
+/// in document space, respecting `Select: All Layers` vs `Active Layers`.
+pub fn handle_path_hit_test(session: &mut Session, args: &Value) -> Result<Value> {
+    let x = num_arg(args, "x").ok_or_else(|| invalid("painter.path.hitTest", "missing `x`"))?;
+    let y = num_arg(args, "y").ok_or_else(|| invalid("painter.path.hitTest", "missing `y`"))?;
+    let tol = num_arg(args, "tolerance").unwrap_or(10.0).max(1.0);
+    let handle_tol = num_arg(args, "handle_tolerance").unwrap_or(tol).max(1.0);
+    let include_interior = args.get("include_interior").and_then(Value::as_bool).unwrap_or(false);
+
+    let (all_layers, selected_nodes) = {
+        let ws = session.slot::<PainterState>()?;
+        let all = args.get("all_layers").and_then(Value::as_bool).unwrap_or(ws.path_select_all_layers);
+        let mut nodes = ws.selected_path_nodes.clone();
+        if let Some(primary) = ws.selected_path_node
+            && !nodes.contains(&primary)
+        {
+            nodes.push(primary);
+        }
+        (all, nodes)
+    };
+
+    let doc = session
+        .slot::<PainterDocumentSlot>()?
+        .active_doc()
+        .ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+
+    // Priority 1: Bézier control handles on currently selected nodes of the active vector layer.
+    if let Some(active_id) = doc.active_layer_id
+        && let Some(LayerKind::Vector(data)) = doc.layer(active_id).map(|l| &l.kind)
+    {
+        let mut best_handle: Option<(f64, usize, usize, &'static str)> = None;
+        for sel in &selected_nodes {
+            if sel.layer_id != active_id {
+                continue;
+            }
+            let Some(knot) = data.path.subpaths.get(sel.subpath_idx).and_then(|s| s.knots.get(sel.knot_idx)) else {
+                continue;
+            };
+            for (ctrl, name) in [(knot.in_ctrl, "in"), (knot.out_ctrl, "out")] {
+                if (ctrl[0] - knot.anchor[0]).hypot(ctrl[1] - knot.anchor[1]) <= 1.5 {
+                    continue;
+                }
+                let d = (x - ctrl[0]).hypot(y - ctrl[1]);
+                if d <= handle_tol && best_handle.is_none_or(|(bd, _, _, _)| d < bd) {
+                    best_handle = Some((d, sel.subpath_idx, sel.knot_idx, name));
+                }
+            }
+        }
+        if let Some((_, si, ki, handle)) = best_handle {
+            return Ok(json!({
+                "kind": "handle", "layer_id": active_id, "subpath_idx": si, "knot_idx": ki, "handle": handle,
+            }));
+        }
+    }
+
+    // Priority 2–4: Test candidate vector layers in top-to-bottom visual order.
+    let candidates = collect_candidate_vector_layers(doc, all_layers);
+    for lid in candidates {
+        if let Some(LayerKind::Vector(data)) = doc.layer(lid).map(|l| &l.kind)
+            && let Some(hit) = hit_test_single_vector(lid, data, x, y, tol, include_interior)
+        {
+            return Ok(hit);
+        }
+    }
+
+    Ok(json!({ "kind": "none", "layer_id": doc.active_layer_id }))
 }
 
 fn point_in_polygon(pt: [f64; 2], poly: &[(f64, f64)]) -> bool {
