@@ -4,9 +4,9 @@
 //! app profiles such as `Session::editor`) and interact solely through [`CommandInvocation`]s and snapshots.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
-pub use photon_cz_codecs::downsample_2x_region;
-pub use photon_cz_codecs::{decode_png_rgba8, save_rgba8_png};
+pub use photon_cz_codecs::{MipLevel, choose_lod, decode_png_rgba8, downsample_2x_region, save_rgba8_png};
 pub use photon_cz_engine_core::registry::{CommandInfo, CommandRegistry, CommandSpec, Install, SlotInit, Table};
 pub use photon_cz_engine_core::{
     CommandInvocation, CommandOutput, CommandSource, DebugLogEntry, EngineError, EngineEvent, HistoryEntryInfo,
@@ -43,32 +43,49 @@ pub use photon_cz_engine_ui::{
     StudioLeftMode, StudioSectionSpec, StudioToolItemSpec, StudioViewMode, UiAppearance, UiFontFamily, UiFontSize,
     UiIconSize, UiScalePreference, UiState, UiThemeMode, ViewerBackend, attach_storage, set_settings_scope,
 };
-pub use photon_cz_engine_viewer::{
-    DecodeBudget, EDGE_NAV_ZONE_WIDTH, LoadStatus, LoadedImage, MipLevel, PaddedTileRgba, PlaylistEntry,
-    SUPPORTED_IMAGE_MIME_TYPES, TILE_CONTENT_PX, TILE_GUARD_PX, TILE_SIZE_PX, ViewerState, choose_lod,
-    compute_edge_nav_overlap, compute_startup_window_size, detect_mime_type,
-    enable_async_decode_with as enable_async_decode, extract_padded_tile_rgba8, mime_from_extension,
-    resolve_startup_path,
-};
 
 use photon_cz_engine_core::registry::{always_enabled, parse_params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// Normalizes a CLI startup path (decoding `file://` URIs into a filesystem [`PathBuf`]).
+pub fn resolve_startup_path(raw: &Path) -> PathBuf {
+    let raw_str = raw.to_string_lossy();
+    if let Some(rest) = raw_str.strip_prefix("file://") {
+        let stripped = rest.strip_prefix("localhost").unwrap_or(rest);
+        let bytes = stripped.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%'
+                && i + 2 < bytes.len()
+                && let (Some(h), Some(l)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+            {
+                out.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        return PathBuf::from(String::from_utf8_lossy(&out).into_owned());
+    }
+    raw.to_path_buf()
+}
+
+const fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 /// Domain-agnostic key/value configuration slot demonstrating undoable module state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AppConfig {
     pub values: BTreeMap<String, Value>,
-}
-
-/// Assembles all modules required by the `photon-cz-viewer` profile into an [`Install`].
-pub fn viewer_install() -> Install {
-    let mut install = Install::new();
-    photon_cz_engine_ui::register(&mut install);
-    photon_cz_engine_viewer::register(&mut install);
-    install.add_undoable_slot::<AppConfig>();
-    install.add_table(config_table());
-    install
 }
 
 /// Assembles all modules required by the `photoncz-painter` profile into an [`Install`].
@@ -81,9 +98,9 @@ pub fn painter_install() -> Install {
     install
 }
 
-/// Assembles all built-in modules (`engine-ui`, `engine-viewer`, `app-config`) into an [`Install`].
+/// Assembles all built-in modules (`engine-ui`, `engine-painter`, `app-config`) into an [`Install`].
 pub fn default_install() -> Install {
-    viewer_install()
+    painter_install()
 }
 
 fn config_table() -> Table {
@@ -143,18 +160,6 @@ fn config_table() -> Table {
 pub struct Session(CoreSession);
 
 impl Session {
-    /// Builds an in-memory session configured for the `PhotonCZ Viewer` profile (no disk side effects).
-    pub fn viewer() -> Self {
-        Self(CoreSession::from_install(viewer_install()))
-    }
-
-    /// Builds a desktop viewer session loaded from and persisted to [`AppSettings::default_path`].
-    pub fn viewer_desktop(boot_backend: ViewerBackend) -> Self {
-        let mut session = Self::viewer();
-        let _ = attach_storage(&mut session, AppSettings::default_path(), Some(boot_backend));
-        session
-    }
-
     /// Builds an in-memory session configured for the `PhotonCZ Painter` profile (no disk side effects).
     pub fn painter() -> Self {
         let mut session = Self(CoreSession::from_install(painter_install()));
@@ -172,7 +177,7 @@ impl Session {
     }
 
     pub fn new() -> Self {
-        Self::viewer()
+        Self::painter()
     }
 }
 
@@ -198,13 +203,7 @@ impl std::ops::DerefMut for Session {
 
 #[cfg(test)]
 mod tests {
-    use super::{CommandRegistry, painter_install, viewer_install};
-
-    #[test]
-    fn viewer_profile_has_no_duplicate_command_ids() {
-        let install = viewer_install();
-        assert!(CommandRegistry::find_duplicate_ids(&install).is_empty());
-    }
+    use super::{CommandRegistry, painter_install};
 
     #[test]
     fn painter_profile_has_no_duplicate_command_ids() {

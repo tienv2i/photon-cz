@@ -35,10 +35,6 @@ impl LocalSessionBackend {
         Self::new(Arc::new(Mutex::new(Session::painter())))
     }
 
-    pub fn viewer() -> Self {
-        Self::new(Arc::new(Mutex::new(Session::viewer())))
-    }
-
     pub fn shared(&self) -> Arc<Mutex<Session>> {
         Arc::clone(&self.session)
     }

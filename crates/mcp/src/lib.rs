@@ -106,7 +106,7 @@ mod tests {
     #[test]
     fn rhai_sandbox_terminates_infinite_loop_and_stdio_serve_works() -> Result<(), String> {
         let limits = SandboxLimits { max_operations: 500, ..SandboxLimits::default() };
-        let server = McpServer::new(Arc::new(LocalSessionBackend::viewer())).with_limits(limits);
+        let server = McpServer::new(Arc::new(LocalSessionBackend::painter())).with_limits(limits);
 
         let input = format!(
             "{}\n{}\n",

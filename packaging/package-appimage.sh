@@ -81,13 +81,3 @@ build_appimage \
   "photoncz-painter" \
   "assets/icons/photoncz-painter.png" \
   "assets/icons/photoncz-painter.svg"
-
-build_appimage \
-  "PhotonCZ-Viewer" \
-  "photoncz-viewer-launcher" \
-  "packaging/desktop/photoncz-viewer-launcher.desktop" \
-  "photoncz-viewer-launcher" \
-  "assets/icons/photoncz-viewer.png" \
-  "assets/icons/photoncz-viewer.svg" \
-  "photoncz-viewer-egui-glow" \
-  "photoncz-viewer-iced-wgpu"

@@ -37,7 +37,6 @@ pub const TABLE: &[(&str, Class)] = &[
     ("ai-runtime", Class::Layer(1)),
     ("codecs", Class::Layer(1)),
     ("engine-ui", Class::Layer(1)),
-    ("engine-viewer", Class::Layer(2)),
     ("engine-painter", Class::Layer(2)),
     ("engine", Class::Layer(3)),
     ("automation", Class::Layer(4)),
@@ -45,17 +44,9 @@ pub const TABLE: &[(&str, Class)] = &[
     ("ui-kit", Class::Layer(4)),
     ("system-dialog", Class::Layer(5)),
     ("ui-iced-kit", Class::Layer(5)),
-    ("ui-iced", Class::Layer(6)),
     ("ui-iced-painter", Class::Layer(6)),
-    ("ui-egui", Class::Layer(6)),
     ("cli", Class::ExemptNoGui),
-    ("photoncz-viewer-launcher", Class::ExemptNoGui),
-    ("photoncz-viewer-iced-wgpu", Class::ExemptUi),
-    ("photoncz-viewer-egui-glow", Class::ExemptUi),
     ("photoncz-painter", Class::ExemptUi),
-    ("gui", Class::ExemptUi),
-    ("egui-wgpu", Class::ExemptUi),
-    ("egui-glow", Class::ExemptUi),
     ("xtask", Class::ExemptNoGui),
 ];
 
@@ -170,37 +161,32 @@ mod tests {
         let graph = [
             c("photon-cz-engine-core", &[("serde", false)]),
             c("photon-cz-engine-ui", &[("photon-cz-engine-core", true)]),
-            c("photon-cz-engine-viewer", &[("photon-cz-engine-core", true), ("photon-cz-engine-ui", true)]),
+            c("photon-cz-engine-painter", &[("photon-cz-engine-core", true), ("photon-cz-engine-ui", true)]),
             c(
                 "photon-cz-engine",
-                &[("photon-cz-engine-core", true), ("photon-cz-engine-ui", true), ("photon-cz-engine-viewer", true)],
+                &[("photon-cz-engine-core", true), ("photon-cz-engine-ui", true), ("photon-cz-engine-painter", true)],
             ),
             c("photon-cz-automation", &[("photon-cz-engine", true)]),
             c("photon-cz-ui-kit", &[("photon-cz-engine-ui", true), ("photon-cz-engine-core", true)]),
-            c("photon-cz-ui-iced", &[("photon-cz-engine", true), ("photon-cz-ui-kit", true), ("iced", false)]),
+            c("photon-cz-ui-iced-kit", &[("photon-cz-ui-kit", true), ("iced", false)]),
             c(
-                "photon-cz-ui-egui",
-                &[("photon-cz-engine", true), ("photon-cz-ui-kit", true), ("egui", false), ("eframe", false)],
+                "photon-cz-ui-iced-painter",
+                &[("photon-cz-engine", true), ("photon-cz-ui-iced-kit", true), ("iced", false)],
             ),
-            c("photon-cz-cli", &[("photon-cz-automation", true)]),
-            c("photoncz-viewer-launcher", &[("photon-cz-engine-ui", true)]),
-            c("photoncz-viewer-iced-wgpu", &[("photon-cz-ui-iced", true)]),
-            c("photoncz-viewer-egui-glow", &[("photon-cz-ui-egui", true)]),
-            c("photon-cz-gui", &[("photon-cz-ui-iced", true)]),
-            c("photon-cz-egui-wgpu", &[("photon-cz-ui-egui", true)]),
-            c("photon-cz-egui-glow", &[("photon-cz-ui-egui", true)]),
+            c("photon-cz-cli", &[("photon-cz-automation", true), ("photon-cz-mcp", true)]),
+            c("photoncz-painter", &[("photon-cz-ui-iced-painter", true)]),
         ];
         assert!(check(&graph).is_empty());
     }
 
     #[test]
-    fn gui_in_core_or_cli_and_sideways_ui_are_rejected() {
+    fn gui_in_core_or_xtask_and_upward_deps_are_rejected() {
         let v = check(&[
             c("photon-cz-engine-core", &[("iced", false)]),
-            c("photon-cz-engine-viewer", &[("egui", false)]),
-            c("photon-cz-cli", &[("eframe", false)]),
-            c("photoncz-viewer-launcher", &[("iced", false)]),
-            c("photon-cz-ui-iced", &[("photon-cz-ui-egui", true)]),
+            c("photon-cz-engine-painter", &[("winit", false)]),
+            c("photon-cz-cli", &[("iced", false)]),
+            c("xtask", &[("iced", false)]),
+            c("photon-cz-ui-kit", &[("photon-cz-ui-iced-kit", true)]),
         ]);
         assert_eq!(v.len(), 5);
     }

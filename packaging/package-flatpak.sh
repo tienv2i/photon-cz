@@ -96,13 +96,3 @@ build_flatpak \
   "packaging/desktop/photoncz-painter.desktop" \
   "assets/icons/photoncz-painter.png" \
   "assets/icons/photoncz-painter.svg"
-
-build_flatpak \
-  "io.github.tienv2i.PhotonCZ.Viewer" \
-  "PhotonCZ-Viewer" \
-  "photoncz-viewer-launcher" \
-  "packaging/desktop/photoncz-viewer-launcher.desktop" \
-  "assets/icons/photoncz-viewer.png" \
-  "assets/icons/photoncz-viewer.svg" \
-  "photoncz-viewer-egui-glow" \
-  "photoncz-viewer-iced-wgpu"

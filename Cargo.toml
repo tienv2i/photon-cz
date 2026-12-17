@@ -21,8 +21,6 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 png = "0.18"
 tiff = "0.11"
 iced = { version = "0.14", default-features = false, features = ["wgpu", "crisp", "thread-pool", "x11", "wayland", "image-without-codecs", "advanced", "canvas"] }
-egui = { version = "0.38", default-features = false }
-eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "wayland", "x11"] }
 rfd = "0.18"
 arboard = { version = "3", features = ["image-data", "wayland-data-control"] }
 rhai = { version = "1.27", default-features = false, features = ["std", "serde", "sync", "no_module", "no_custom_syntax"] }
@@ -32,7 +30,6 @@ photon-cz-ai-runtime = { path = "crates/ai-runtime" }
 photon-cz-codecs = { path = "crates/codecs" }
 photon-cz-engine-core = { path = "crates/engine-core" }
 photon-cz-engine-ui = { path = "crates/engine-ui" }
-photon-cz-engine-viewer = { path = "crates/engine-viewer" }
 photon-cz-engine-painter = { path = "crates/engine-painter" }
 photon-cz-engine = { path = "crates/engine" }
 photon-cz-automation = { path = "crates/automation" }
@@ -40,9 +37,7 @@ photon-cz-mcp = { path = "crates/mcp" }
 photon-cz-system-dialog = { path = "crates/system-dialog" }
 photon-cz-ui-kit = { path = "crates/ui-kit" }
 photon-cz-ui-iced-kit = { path = "crates/ui-iced-kit" }
-photon-cz-ui-iced = { path = "crates/ui-iced" }
 photon-cz-ui-iced-painter = { path = "crates/ui-iced-painter" }
-photon-cz-ui-egui = { path = "crates/ui-egui" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -68,7 +63,4 @@ opt-level = 1
 debug = "line-tables-only"
 
 [profile.dev.package.photon-cz-codecs]
-opt-level = 2
-
-[profile.dev.package.photon-cz-engine-viewer]
 opt-level = 2

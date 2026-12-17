@@ -105,9 +105,6 @@ jobs:
         run: |
           cargo build --release --locked \
             -p photoncz-painter \
-            -p photoncz-viewer-launcher \
-            -p photoncz-viewer-egui-glow \
-            -p photoncz-viewer-iced-wgpu \
             -p photon-cz-cli
 
       - name: Stage stripped binaries and tarball
@@ -118,16 +115,13 @@ jobs:
           mkdir -p "bin-stage" "dist/${STAGE}/icons"
           for bin in \
             photoncz-painter \
-            photoncz-viewer-launcher \
-            photoncz-viewer-egui-glow \
-            photoncz-viewer-iced-wgpu \
             photon-cz-cli; do
             cp "target/release/${bin}" "bin-stage/${bin}"
             strip "bin-stage/${bin}" || true
             chmod 0755 "bin-stage/${bin}"
             cp "bin-stage/${bin}" "dist/${STAGE}/${bin}"
           done
-          cp assets/icons/photoncz-*.svg "dist/${STAGE}/icons/"
+          cp assets/icons/photoncz-painter.svg "dist/${STAGE}/icons/"
           cp README.md "dist/${STAGE}/"
           tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
           rm -rf "dist/${STAGE}"

@@ -14,15 +14,14 @@ use serde_json::{Value, json};
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
 enum Profile {
     #[default]
-    Viewer,
     Painter,
 }
 
 #[derive(Parser)]
-#[command(name = "photon-cz-cli", about = "Headless command-driven engine CLI for photon-cz")]
+#[command(name = "photon-cz-cli", about = "Headless command-driven engine CLI for photon-cz Painter")]
 struct Cli {
-    /// Engine profile to run when running standalone (`viewer` or `painter`)
-    #[arg(long, value_enum, default_value_t = Profile::Viewer, global = true)]
+    /// Engine profile to run when running standalone (`painter`)
+    #[arg(long, value_enum, default_value_t = Profile::Painter, global = true)]
     profile: Profile,
     /// Attach to a running GUI/daemon control server (e.g. 127.0.0.1:7878) instead of running isolated
     #[arg(long, global = true)]
@@ -98,7 +97,6 @@ fn dispatch<R: BufRead, W: Write>(
     }
 
     let runner = match profile {
-        Profile::Viewer => HeadlessRunner::new(),
         Profile::Painter => HeadlessRunner::from_shared(Arc::new(Mutex::new(Session::painter()))),
     };
     match cmd {
@@ -236,7 +234,7 @@ mod tests {
         assert_eq!(outputs[4]["data"]["values"]["mode"], serde_json::json!("headless"));
 
         // Verify `ui.debug.screenshot` + `ui.debug.completeScreenshot` round-trip via RPC server & CLI screenshot helper
-        let session = Arc::new(Mutex::new(Session::new()));
+        let session = Arc::new(Mutex::new(Session::painter()));
         let srv = photon_cz_automation::LiveControlServer::start(0, Arc::clone(&session), Arc::new(|_| {}))?;
         let client = RpcClient::new(srv.addr().to_string());
         let session_clone = Arc::clone(&session);

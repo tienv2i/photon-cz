@@ -8,14 +8,9 @@ Engine-first, command-driven Rust multi-app workspace with shared headless Engin
 - **High-Speed Pipelined Decoding**: `BufReader` streaming, `Tier 2` `512x512` padded-tile mip pyramids for `> 4096 px` images, `Tier 3` low-RAM streaming overview (`> 512 MiB` raw PNG/TIFF/JPEG), async background sibling scan, and local GUI GPU thumbnail LRU cache (`ThumbnailCoordinator`).
 - **Unified Multi-App UI-Kit, Desktop Polish & CLI Automation**: `ui-kit` (`L4`) + `ui-iced-kit` (`L5`) + `system-dialog` (`L5`) + `ui-egui::kit` (`L6`) keeping seamless IDE chrome, native Wayland `text-scaling-factor` scaling + GNOME-aware `window_titlebar` (`PHOTON_CZ_CSD`), custom minimalist SVG/PNG app icons (`assets/icons/photoncz-{viewer,painter}.*`), persistent Painter open history (`~/.config/photon-cz/painter_history.json`) with `.ext`-preserving filename truncation & tab close buttons, tabbed Settings (`General` + `Debug` IME test), studio color/layers/histogram docks, floating capsule bottom bar, EN/VI i18n, keyboard shortcuts, locked modal dialogs with Live Preview, and window-focus-independent GUI framebuffer screenshots via `photon-cz-cli --attach <addr> screenshot <path.png>`.
 
-## Apps & Backends
+## App
 
-- **Launcher (`PhotonCZ Viewer`)**: `apps/photoncz-viewer-launcher` (reads `~/.config/photon-cz/settings.json`; default `egui-glow`)
-- **iced + wgpu (`PhotonCZ Viewer (iced+wgpu)`)**: `apps/photoncz-viewer-iced-wgpu` (`crates/ui-iced` + `crates/ui-iced-kit`)
-- **egui + glow (`PhotonCZ Viewer (egui+glow)`)**: `apps/photoncz-viewer-egui-glow` (`crates/ui-egui`)
 - **Studio Painter (`PhotonCZ Painter`, `iced+wgpu`)**: `apps/photoncz-painter` (`crates/ui-iced-painter` + `crates/engine-painter` + `crates/ui-iced-kit`)
-- **Headless CLI**: `apps/photon-cz-cli` (`--profile viewer` or `--profile painter`)
-- *(Comparison shells: `apps/photon-cz-gui`, `apps/photon-cz-egui-wgpu`, `apps/photon-cz-egui-glow`)*
 
 ## Build, Test, Benchmark & Install
 
@@ -26,31 +21,21 @@ cargo xtask ci
 # Generate sample images for decode benchmarking (512px..16k landscape/portrait)
 cargo xtask benchmark create-sample-image --sizes 512,4k,16k --formats png,jpg,webp,avif,heic
 
-# Install release binaries, icons & desktop entries
-cargo xtask install viewer painter cli --desktop
+# Install release binary, icon & desktop entry
+cargo xtask install painter --desktop
 
-# Install debug/dev binaries
-cargo xtask install-dev viewer painter cli --desktop
+# Install debug/dev binary
+cargo xtask install-dev painter --desktop
 
 # Uninstall
-cargo xtask uninstall viewer
-cargo xtask uninstall all
+cargo xtask uninstall painter
 ```
 
-## Run & Control via CLI
+## Run
 
 ```sh
-photoncz-viewer-launcher path/to/image.png
-cargo run --release -p photoncz-viewer-egui-glow -- path/to/image.png
-cargo run --release -p photoncz-viewer-iced-wgpu -- path/to/image.png
-
 # Launch PhotonCZ Painter (iced + wgpu, maximized)
 cargo run --release -p photoncz-painter
-
-# Drive a running GUI window, capture PNG screenshot, or inspect Painter commands from CLI
-photon-cz-cli --attach 127.0.0.1:7878 run viewer.settings
-photon-cz-cli --attach 127.0.0.1:7879 screenshot debug_frame.png
-photon-cz-cli --profile painter commands
 ```
 
 ## Documentation

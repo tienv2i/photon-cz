@@ -18,60 +18,6 @@ struct InstallTarget {
 
 const TARGETS: &[InstallTarget] = &[
     InstallTarget {
-        key: "viewer",
-        path: "apps/photoncz-viewer-launcher",
-        bin: "photoncz-viewer-launcher",
-        label: "PhotonCZ Viewer",
-        desktop: true,
-        icon_svg: Some("assets/icons/photoncz-viewer.svg"),
-        categories: "Graphics;Viewer;Photography;",
-    },
-    InstallTarget {
-        key: "viewer-iced",
-        path: "apps/photoncz-viewer-iced-wgpu",
-        bin: "photoncz-viewer-iced-wgpu",
-        label: "PhotonCZ Viewer (iced+wgpu)",
-        desktop: false,
-        icon_svg: None,
-        categories: "Graphics;Viewer;",
-    },
-    InstallTarget {
-        key: "viewer-egui",
-        path: "apps/photoncz-viewer-egui-glow",
-        bin: "photoncz-viewer-egui-glow",
-        label: "PhotonCZ Viewer (egui+glow)",
-        desktop: false,
-        icon_svg: None,
-        categories: "Graphics;Viewer;",
-    },
-    InstallTarget {
-        key: "iced",
-        path: "apps/photon-cz-gui",
-        bin: "photon-cz-gui",
-        label: "PhotonCZ Viewer (iced+wgpu)",
-        desktop: false,
-        icon_svg: None,
-        categories: "Graphics;Viewer;",
-    },
-    InstallTarget {
-        key: "egui-wgpu",
-        path: "apps/photon-cz-egui-wgpu",
-        bin: "photon-cz-egui-wgpu",
-        label: "PhotonCZ Viewer (egui+wgpu)",
-        desktop: false,
-        icon_svg: None,
-        categories: "Graphics;Viewer;",
-    },
-    InstallTarget {
-        key: "egui-glow",
-        path: "apps/photon-cz-egui-glow",
-        bin: "photon-cz-egui-glow",
-        label: "PhotonCZ Viewer (egui+glow)",
-        desktop: false,
-        icon_svg: None,
-        categories: "Graphics;Viewer;",
-    },
-    InstallTarget {
         key: "painter",
         path: "apps/photoncz-painter",
         bin: "photoncz-painter",
@@ -144,13 +90,8 @@ fn run_layers() -> Result<(), String> {
 fn check_ui_kit_rules() -> Result<Vec<String>, String> {
     let mut violations = Vec::new();
     let forbidden_iced = ["iced::widget::button", "button(", "text_input(", "checkbox("];
-    let forbidden_egui = ["ui.button(", "egui::Button::new", "ui.text_edit_", "egui::Window::new"];
 
-    for (dir, patterns) in [
-        ("crates/ui-iced/src/components", forbidden_iced.as_slice()),
-        ("crates/ui-iced-painter/src/components", forbidden_iced.as_slice()),
-        ("crates/ui-egui/src/components", forbidden_egui.as_slice()),
-    ] {
+    for (dir, patterns) in [("crates/ui-iced-painter/src/components", forbidden_iced.as_slice())] {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
         };
@@ -258,23 +199,11 @@ fn parse_targets<'a>(args: &'a [String], flags: &[&str]) -> Result<Vec<&'a str>,
     if selected.is_empty() || selected.contains(&"all") {
         return Ok(TARGETS.iter().map(|t| t.key).collect());
     }
-    let mut out = Vec::new();
-    for item in selected {
-        if item == "viewer" {
-            out.extend(["viewer-egui", "viewer-iced", "viewer"]);
-        } else {
-            out.push(item);
-        }
-    }
-    Ok(out)
+    Ok(selected)
 }
 
 fn find_target(key: &str) -> Result<&'static InstallTarget, String> {
-    TARGETS.iter().find(|t| t.key == key).ok_or_else(|| {
-        format!(
-            "unknown target `{key}` (expected: viewer, viewer-iced, viewer-egui, painter, iced, egui-wgpu, egui-glow, cli, all)"
-        )
-    })
+    TARGETS.iter().find(|t| t.key == key).ok_or_else(|| format!("unknown target `{key}` (expected: painter, cli, all)"))
 }
 
 fn cargo_bin_dir() -> Result<PathBuf, String> {
@@ -290,9 +219,6 @@ fn exe_name(bin: &str) -> String {
 }
 
 fn remove_desktop_entry(target: &InstallTarget) -> Result<(), String> {
-    if target.key == "cli" {
-        return Ok(());
-    }
     let Ok(home) = std::env::var("HOME") else {
         return Ok(());
     };

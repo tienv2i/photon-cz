@@ -2,9 +2,8 @@
 
 **Engine-first & command-driven** Rust multi-app workspace sharing one headless Engine Core (`L0`–`L3`), Shared Media Codecs (`L1`), Automation/RPC & Pure UI-Kit (`L4`), Shared `iced` UI-Kit (`L5`), and interchangeable Viewer/App UI shells (`L6`):
 
-- **`PhotonCZ Viewer`**: Launcher (`photoncz-viewer-launcher`) reading `~/.config/photon-cz/settings.json` (default: `egui-glow`) to launch **`PhotonCZ Viewer (egui+glow)`** (`photoncz-viewer-egui-glow`) or **`PhotonCZ Viewer (iced+wgpu)`** (`photoncz-viewer-iced-wgpu`), sharing identical `DesignTokens`, `i18n`, `DialogFieldSpec`, and `ControlId` behavior *(plus comparison shells `photon-cz-gui`, `photon-cz-egui-wgpu`, `photon-cz-egui-glow`)*.
+- **`PhotonCZ Viewer`**: Launcher (`photoncz-viewer-launcher`) reading `~/.config/photon-cz/settings.json` (default: `egui-glow`) to launch **`PhotonCZ Viewer (egui+glow)`** (`photoncz-viewer-egui-glow`) or **`PhotonCZ Viewer (iced+wgpu)`** (`photoncz-viewer-iced-wgpu`), sharing identical `DesignTokens`, `i18n`, `DialogFieldSpec`, and `ControlId` behavior.
 - **`PhotonCZ Painter`** (`apps/photoncz-painter`): **`iced + wgpu` only**, maximized by default with single embedded `Noto Sans` at startup (`LazyFontCatalog` scans OS fonts only on `Type` tool), persistent open history & custom presets (`~/.config/photon-cz/painter_history.json`), reusing `ui-iced-kit` (`L5`), `ui-kit` (`L4`), `codecs` (`L1`), and `engine-ui` (`L1`) with zero `egui`/`glow` dependencies.
-- **`photon-cz-cli`**: Headless CLI (`--attach` or standalone; `--profile viewer|painter`; `0%` GUI), including `screenshot <path.png>` (`--attach`) for window-focus-independent `wgpu` framebuffer capture.
 
 All GUIs share `DesignTokens` from `engine-ui` (ignoring OS theme differences) and embed a single font (`assets/fonts/NotoSans-Regular.ttf`, supporting EN/VI with zero system `fontdb` scan). Ephemeral visual caches (filmstrip thumbnails, hover previews, GPU texture LRU pools) coordinate directly in `L6` using `photon-cz-codecs::ThumbnailCoordinator` (`L1`) without locking `Session`, while primary application state (`LoadedImage`, commands, validation, journal) stays strictly inside `Engine`. Debugging captures flow via `ui.debug.screenshot` (`L1`) -> `ui-iced-kit::capture_window_screenshot_task` (`L5`) -> `codecs::save_rgba8_png` (`L1`) -> `ui.debug.completeScreenshot`.
 
@@ -15,10 +14,6 @@ Exempt        apps/photoncz-viewer-launcher   Zero-GUI launcher reading settings
 Exempt        apps/photoncz-viewer-egui-glow  egui + glow viewer shell (`PhotonCZ Viewer (egui+glow)`)
 Exempt        apps/photoncz-viewer-iced-wgpu  iced + wgpu viewer shell (`PhotonCZ Viewer (iced+wgpu)`)
 Exempt        apps/photoncz-painter           iced + wgpu multi-layer painter (`PhotonCZ Painter`, maximized)
-Exempt        apps/photon-cz-gui              iced + wgpu comparison shell
-Exempt        apps/photon-cz-egui-wgpu        egui + wgpu comparison shell
-Exempt        apps/photon-cz-egui-glow        egui + glow comparison shell
-Exempt        apps/photon-cz-cli              Headless CLI (`--attach` or standalone; `--profile viewer|painter`; 0% GUI)
 L6            crates/ui-iced                  Viewer iced+wgpu shell & components built on `ui-iced-kit`
 L6            crates/ui-iced-painter          Painter iced+wgpu Studio shell & workspace built on `ui-iced-kit`
 L6            crates/ui-egui                  Viewer egui UI-Kit adapter & components (egui-glow / egui-wgpu)
