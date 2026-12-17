@@ -997,6 +997,39 @@ pub fn handle_brushes_delete(session: &mut Session, args: &Value) -> Result<Valu
     Ok(json!({ "deleted": id }))
 }
 
+pub fn handle_brushes_set_tag_filter(session: &mut Session, args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    let next = args
+        .get("tag")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+        .map(|s| s.to_ascii_lowercase());
+    ws.brush_tag_filter = next.clone();
+    let count = ws.brush_presets.iter().filter(|p| ws.preset_matches_tag_filter(p)).count();
+    Ok(json!({ "tag": next.unwrap_or_else(|| "all".to_string()), "count": count }))
+}
+
+pub fn handle_brushes_set_tags(session: &mut Session, args: &Value) -> Result<Value> {
+    let id =
+        args.get("id").and_then(Value::as_str).ok_or_else(|| invalid("painter.brushes.setTags", "missing `id`"))?;
+    let tags: Vec<String> = args
+        .get("tags")
+        .and_then(Value::as_array)
+        .ok_or_else(|| invalid("painter.brushes.setTags", "missing array `tags`"))?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let ws = session.slot_mut::<PainterState>()?;
+    let Some(preset) = ws.brush_presets.iter_mut().find(|p| p.id == id) else {
+        return Err(EngineError::Failed(format!("brush preset `{id}` not found")));
+    };
+    preset.tags = tags.clone();
+    Ok(json!({ "id": id, "tags": tags }))
+}
+
 pub fn handle_brushes_reset(session: &mut Session, _args: &Value) -> Result<Value> {
     let ws = session.slot_mut::<PainterState>()?;
     ws.brush_presets = default_brush_presets();

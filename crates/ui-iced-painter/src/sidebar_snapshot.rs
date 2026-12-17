@@ -1307,9 +1307,20 @@ pub(crate) fn build_brushes_spec(ws: &PainterState, tr: &dyn Fn(&str) -> String)
             builtin_label: tr("painter.brushes.builtin"),
             custom_label: tr("painter.brushes.custom"),
         },
+        active_tag: ws.brush_tag_filter.clone().unwrap_or_else(|| "all".to_string()),
+        tag_chips: vec![
+            ("all".to_string(), tr("painter.brushes.tag.all")),
+            ("favorites".to_string(), tr("painter.brushes.tag.favorites")),
+            ("sketch".to_string(), tr("painter.brushes.tag.sketch")),
+            ("ink".to_string(), tr("painter.brushes.tag.ink")),
+            ("paint".to_string(), tr("painter.brushes.tag.paint")),
+            ("smudge".to_string(), tr("painter.brushes.tag.smudge")),
+            ("eraser".to_string(), tr("painter.brushes.tag.eraser")),
+        ],
         presets: ws
             .brush_presets
             .iter()
+            .filter(|p| ws.preset_matches_tag_filter(p))
             .map(|p| BrushPresetEntrySpec {
                 id: p.id.clone(),
                 name: p.name.clone(),

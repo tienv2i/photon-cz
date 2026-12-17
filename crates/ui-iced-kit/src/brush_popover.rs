@@ -314,7 +314,61 @@ pub fn brush_popover_content<'a>(
     .max_height(max_list_height)
     .clip(true);
 
-    container(column![quick_row, search_row, divider(tokens), list_scroll].spacing(6).width(Length::Fill))
+    let tag_bar = brush_tag_chips_bar(tokens, &brushes.active_tag, &brushes.tag_chips);
+    container(column![quick_row, search_row, tag_bar, divider(tokens), list_scroll].spacing(6).width(Length::Fill))
+        .width(Length::Fill)
+        .into()
+}
+
+/// Horizontal scrollable row of localized Krita-style brush tag filter chips (`All`, `Favorites`, `Sketch`, ...).
+pub fn brush_tag_chips_bar<'a>(
+    tokens: ThemeTokens,
+    active_tag: &str,
+    chips: &'a [(String, String)],
+) -> Element<'a, StudioEvent> {
+    if chips.is_empty() {
+        return space().width(Length::Shrink).height(Length::Fixed(0.0)).into();
+    }
+    let mut r = row![].spacing(4).align_y(Alignment::Center);
+    for (id, label) in chips {
+        let active = active_tag.eq_ignore_ascii_case(id);
+        let tag_id = id.clone();
+        let chip = button(
+            text(label.clone())
+                .size(10.5)
+                .color(if active { tokens.text } else { tokens.text_muted })
+                .wrapping(text::Wrapping::None),
+        )
+        .height(Length::Fixed(22.0))
+        .padding([2, 8])
+        .style(move |_, status| {
+            let bg = if active {
+                to_iced_color(tokens.raw.surface_selected)
+            } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                to_iced_color(tokens.raw.surface_hover)
+            } else {
+                tokens.surface_alt
+            };
+            button::Style {
+                background: Some(Background::Color(bg)),
+                text_color: tokens.text,
+                border: Border {
+                    color: if active { tokens.accent } else { tokens.border },
+                    width: 1.0,
+                    radius: tokens.raw.radius_sm.into(),
+                },
+                shadow: Shadow::default(),
+                snap: false,
+            }
+        })
+        .on_press(StudioEvent::RunCommand {
+            command_id: "painter.brushes.setTagFilter".to_string(),
+            params: serde_json::json!({ "tag": tag_id }),
+        });
+        r = r.push(chip);
+    }
+    scrollable(r)
+        .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::new().width(3).margin(0).scroller_width(3)))
         .width(Length::Fill)
         .into()
 }

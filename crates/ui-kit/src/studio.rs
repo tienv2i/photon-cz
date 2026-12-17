@@ -1293,6 +1293,10 @@ pub struct BrushesPanelSpec {
     pub active_summary: String,
     #[serde(default)]
     pub dynamics: BrushDynamicsUiSpec,
+    #[serde(default)]
+    pub active_tag: String,
+    #[serde(default)]
+    pub tag_chips: Vec<(String, String)>,
     pub presets: Vec<BrushPresetEntrySpec>,
 }
 

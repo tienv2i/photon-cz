@@ -208,6 +208,36 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             paint_handlers::handle_brushes_add,
             false,
         ),
+        cmd_schema(
+            "painter.brushes.setTagFilter",
+            "Filter Brush Presets by Tag",
+            "Filter visible brush presets by tag (all, favorites, sketch, ink, paint, smudge, eraser)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "tag": { "type": ["string", "null"] }
+                }
+            }),
+            always_enabled,
+            paint_handlers::handle_brushes_set_tag_filter,
+            false,
+        ),
+        cmd_schema(
+            "painter.brushes.setTags",
+            "Set Brush Preset Tags",
+            "Replace the tag list on a brush preset",
+            json!({
+                "type": "object",
+                "required": ["id", "tags"],
+                "properties": {
+                    "id": { "type": "string" },
+                    "tags": { "type": "array", "items": { "type": "string" } }
+                }
+            }),
+            always_enabled,
+            paint_handlers::handle_brushes_set_tags,
+            false,
+        ),
         cmd(
             "painter.brushes.duplicate",
             "Duplicate Brush Preset",

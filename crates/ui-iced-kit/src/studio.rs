@@ -2400,7 +2400,8 @@ fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) ->
         }
     }
 
-    let body = column![header, divider(tokens), scrollable(list).height(Length::Fill)]
+    let tag_bar = crate::brush_popover::brush_tag_chips_bar(tokens, &brushes.active_tag, &brushes.tag_chips);
+    let body = column![header, tag_bar, divider(tokens), scrollable(list).height(Length::Fill)]
         .spacing(6)
         .padding(tokens.raw.panel_padding())
         .width(Length::Fill)

@@ -287,6 +287,8 @@ impl Default for PainterSnapshot {
                 reset_tooltip: String::new(),
                 active_summary: String::new(),
                 dynamics: Default::default(),
+                active_tag: "all".to_string(),
+                tag_chips: Vec::new(),
                 presets: Vec::new(),
             },
             brush_popover_spec: BrushPopoverSpec {

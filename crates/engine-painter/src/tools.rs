@@ -768,6 +768,8 @@ pub struct BrushPreset {
     #[serde(default = "default_smudge_color_rate")]
     pub smudge_color_rate: f32,
     #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
     pub builtin: bool,
 }
 
@@ -856,6 +858,11 @@ impl BrushPreset {
             taper_opacity: ws.brush_taper_opacity,
             smudge_length: ws.brush_smudge_length,
             smudge_color_rate: ws.brush_smudge_color_rate,
+            tags: if ws.brush_smudge_length > 0.0 {
+                vec!["smudge".to_string(), "paint".to_string()]
+            } else {
+                vec!["paint".to_string()]
+            },
             builtin,
         }
     }
@@ -934,6 +941,7 @@ pub fn default_brush_presets() -> Vec<BrushPreset> {
                     taper_opacity: false,
                     smudge_length: 0.0,
                     smudge_color_rate: 50.0,
+                    tags: default_tags_for_preset(id),
                     builtin: true,
                 }
             },
@@ -970,6 +978,7 @@ pub fn default_brush_presets() -> Vec<BrushPreset> {
         taper_opacity: false,
         smudge_length: 0.0,
         smudge_color_rate: 50.0,
+        tags: vec!["ink".to_string(), "sketch".to_string()],
         builtin: true,
     });
     presets.push(BrushPreset {
@@ -1001,6 +1010,7 @@ pub fn default_brush_presets() -> Vec<BrushPreset> {
         taper_opacity: false,
         smudge_length: 72.0,
         smudge_color_rate: 45.0,
+        tags: vec!["smudge".to_string(), "paint".to_string()],
         builtin: true,
     });
     presets.push(BrushPreset {
@@ -1032,9 +1042,21 @@ pub fn default_brush_presets() -> Vec<BrushPreset> {
         taper_opacity: false,
         smudge_length: 85.0,
         smudge_color_rate: 0.0,
+        tags: vec!["smudge".to_string()],
         builtin: true,
     });
     presets
+}
+
+fn default_tags_for_preset(id: &str) -> Vec<String> {
+    let tags: &[&str] = match id {
+        "hard_round" | "hard_round_pressure" | "soft_round" => &["paint", "eraser"],
+        "soft_airbrush" | "marker_chisel" | "chalk_texture" | "charcoal" => &["paint"],
+        "fine_ink" | "ink_pen" | "tapered_ink" => &["ink"],
+        "sketch_pencil" | "pencil" => &["sketch"],
+        _ => &["paint"],
+    };
+    tags.iter().map(|s| (*s).to_string()).collect()
 }
 
 /// Which control handle of a [`crate::shapes::VectorKnot`] is currently targeted by Direct Selection.
@@ -1153,6 +1175,8 @@ pub struct PainterState {
     pub popup_palette_open: bool,
     #[serde(default)]
     pub favorite_brush_ids: Vec<String>,
+    #[serde(default)]
+    pub brush_tag_filter: Option<String>,
     pub splash_visible: bool,
     pub brush_size: f32,
     pub brush_opacity: f32,
@@ -1535,6 +1559,20 @@ const fn default_path_slot_tool() -> PainterTool {
 }
 
 impl PainterState {
+    /// Returns `true` if `preset` matches the currently active brush tag filter (`All` / `Favorites` / tag).
+    pub fn preset_matches_tag_filter(&self, preset: &BrushPreset) -> bool {
+        let Some(tag) = self.brush_tag_filter.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            return true;
+        };
+        if tag.eq_ignore_ascii_case("all") {
+            return true;
+        }
+        if tag.eq_ignore_ascii_case("favorites") {
+            return self.resolved_favorite_brushes().iter().any(|p| p.id == preset.id);
+        }
+        preset.tags.iter().any(|t| t.eq_ignore_ascii_case(tag))
+    }
+
     /// Resolves up to 10 favorite brush presets for the Krita Pop-up Palette.
     pub fn resolved_favorite_brushes(&self) -> Vec<&BrushPreset> {
         if self.favorite_brush_ids.is_empty() {
@@ -1568,6 +1606,7 @@ impl Default for PainterState {
             canvas_only: false,
             popup_palette_open: false,
             favorite_brush_ids: Vec::new(),
+            brush_tag_filter: None,
             splash_visible: true,
             brush_size: 24.0,
             brush_opacity: 100.0,
