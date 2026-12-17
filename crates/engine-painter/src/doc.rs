@@ -326,6 +326,9 @@ pub struct PainterDocument {
     /// Floating on-canvas Krita-style reference images (never flattened or exported).
     #[serde(default)]
     pub reference_images: Vec<crate::reference::ReferenceImage>,
+    /// In-session non-destructive Document Snapshots (preserved across Undo/Redo, not saved in `.pcz`).
+    #[serde(skip)]
+    pub snapshots: Vec<crate::snapshots::DocumentSnapshot>,
     next_layer_id: u64,
     #[serde(default)]
     next_path_id: u64,
@@ -337,6 +340,8 @@ pub struct PainterDocument {
     next_assistant_id: u64,
     #[serde(default = "default_next_alpha_id")]
     next_reference_id: u64,
+    #[serde(skip, default = "default_next_alpha_id")]
+    pub(crate) next_snapshot_id: u64,
 }
 
 const fn default_next_alpha_id() -> u64 {
@@ -405,12 +410,14 @@ impl PainterDocument {
             assistants_visible: true,
             assistants_snap: true,
             reference_images: Vec::new(),
+            snapshots: Vec::new(),
             next_layer_id: 2,
             next_path_id: 1,
             next_guide_id: 1,
             next_alpha_channel_id: 1,
             next_assistant_id: 1,
             next_reference_id: 1,
+            next_snapshot_id: 1,
         }
     }
 
@@ -485,13 +492,31 @@ impl PainterDocument {
             assistants_visible: true,
             assistants_snap: true,
             reference_images: Vec::new(),
+            snapshots: Vec::new(),
             next_layer_id: next_id.max(1),
             next_path_id: 1,
             next_guide_id: 1,
             next_alpha_channel_id: 1,
             next_assistant_id: 1,
             next_reference_id: 1,
+            next_snapshot_id: 1,
         }
+    }
+
+    /// Recursively counts all layers in the document tree (including children inside Groups).
+    pub fn total_layer_count(&self) -> usize {
+        fn count_slice(nodes: &[LayerNode]) -> usize {
+            nodes
+                .iter()
+                .map(|n| {
+                    1 + match &n.kind {
+                        LayerKind::Group { children, .. } => count_slice(children),
+                        _ => 0,
+                    }
+                })
+                .sum()
+        }
+        count_slice(&self.layers)
     }
 
     /// Marks pixel/layer tree changed and advances `revision` for GPU cache invalidation.
@@ -1418,6 +1443,8 @@ impl PainterDocumentSlot {
                 doc.pan = current.pan;
                 doc.view_rotation_deg = current.view_rotation_deg;
                 doc.view_mirror_h = current.view_mirror_h;
+                doc.snapshots.clone_from(&current.snapshots);
+                doc.next_snapshot_id = current.next_snapshot_id;
 
                 if current.pixel_revision == doc.pixel_revision {
                     doc.dirty = current.dirty;

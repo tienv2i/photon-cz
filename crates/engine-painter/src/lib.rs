@@ -113,6 +113,7 @@ pub mod sidebar_ops;
 pub mod sidebar_ops_handlers;
 #[cfg(test)]
 mod sidebar_ops_tests;
+pub mod snapshots;
 pub mod spill;
 pub mod stabilizer;
 #[cfg(test)]

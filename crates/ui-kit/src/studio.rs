@@ -1360,11 +1360,31 @@ pub struct HistoryEntrySpec {
     pub is_future: bool,
 }
 
-/// View-model for an interactive Studio History panel supporting direct Undo/Redo jump.
+/// One saved in-session Document Snapshot row inside [`HistoryPanelSpec`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotEntrySpec {
+    pub id: u64,
+    pub name: String,
+    pub layer_count: usize,
+}
+
+/// View-model for an interactive Studio History panel supporting direct Undo/Redo jump and Snapshots.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryPanelSpec {
     pub empty_label: String,
     pub entries: Vec<HistoryEntrySpec>,
+    #[serde(default)]
+    pub has_doc: bool,
+    #[serde(default)]
+    pub snapshots_title: String,
+    #[serde(default)]
+    pub create_snapshot_tooltip: String,
+    #[serde(default)]
+    pub delete_snapshot_tooltip: String,
+    #[serde(default)]
+    pub restore_snapshot_tooltip: String,
+    #[serde(default)]
+    pub snapshots: Vec<SnapshotEntrySpec>,
 }
 
 /// Channel row category inside [`ChannelsPanelSpec`] (`L4`, zero GUI).

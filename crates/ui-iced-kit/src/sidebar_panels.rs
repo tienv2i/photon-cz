@@ -60,15 +60,95 @@ fn with_tip<'a>(
     )
 }
 
-/// Interactive History panel with clickable rows that jump directly to any Undo/Redo state.
+/// Interactive History panel with Document Snapshots header and clickable Undo/Redo rows.
 pub fn history_panel_body<'a>(tokens: ThemeTokens, history: &'a HistoryPanelSpec) -> Element<'a, StudioEvent> {
-    if history.entries.is_empty() {
-        return container(text(history.empty_label.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted))
-            .padding(tokens.raw.panel_padding())
-            .width(Length::Fill)
-            .into();
+    let mut sections = column![].spacing(4).width(Length::Fill);
+
+    // Compact Snapshots section (Krita Snapshots / Photoshop History Snapshots)
+    let create_btn = with_tip(
+        tokens,
+        icon_button_enabled(
+            tokens,
+            IconId::Plus,
+            ButtonVariant::Ghost,
+            history.has_doc,
+            StudioEvent::RunCommand { command_id: "painter.snapshot.create".to_string(), params: json!({}) },
+        ),
+        &history.create_snapshot_tooltip,
+    );
+    let snap_header = row![
+        text(history.snapshots_title.clone()).size(11.0).color(tokens.text_muted).wrapping(text::Wrapping::None),
+        space::horizontal(),
+        create_btn,
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center)
+    .padding([4, 8])
+    .width(Length::Fill);
+    sections = sections.push(snap_header);
+
+    if !history.snapshots.is_empty() {
+        let mut snap_col = column![].spacing(2).padding([0, 6]).width(Length::Fill);
+        for snap in &history.snapshots {
+            let sid = snap.id;
+            let restore_btn = with_tip(
+                tokens,
+                button(
+                    row![
+                        vector_icon_widget(IconId::History, 11.0, tokens.accent),
+                        text(snap.name.clone())
+                            .size(tokens.raw.font_size_sm)
+                            .color(tokens.text)
+                            .wrapping(text::Wrapping::None),
+                        space::horizontal(),
+                        text(format!("{}", snap.layer_count))
+                            .size(10.0)
+                            .color(tokens.text_muted)
+                            .wrapping(text::Wrapping::None),
+                    ]
+                    .spacing(5)
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill),
+                )
+                .width(Length::Fill)
+                .padding([3, 6])
+                .style(flat_row_style(tokens, false))
+                .on_press(StudioEvent::RunCommand {
+                    command_id: "painter.snapshot.restore".to_string(),
+                    params: json!({ "id": sid }),
+                }),
+                &history.restore_snapshot_tooltip,
+            );
+            let del_btn = with_tip(
+                tokens,
+                icon_button_enabled(
+                    tokens,
+                    IconId::Close,
+                    ButtonVariant::Ghost,
+                    true,
+                    StudioEvent::RunCommand {
+                        command_id: "painter.snapshot.delete".to_string(),
+                        params: json!({ "id": sid }),
+                    },
+                ),
+                &history.delete_snapshot_tooltip,
+            );
+            snap_col =
+                snap_col.push(row![restore_btn, del_btn].spacing(2).align_y(Alignment::Center).width(Length::Fill));
+        }
+        sections = sections.push(snap_col);
     }
-    let mut list = column![].spacing(2).padding([6, 6]).width(Length::Fill);
+    sections = sections.push(divider(tokens));
+
+    if history.entries.is_empty() {
+        sections = sections.push(
+            container(text(history.empty_label.clone()).size(tokens.raw.font_size_sm).color(tokens.text_muted))
+                .padding(tokens.raw.panel_padding())
+                .width(Length::Fill),
+        );
+        return scrollable(sections).width(Length::Fill).height(Length::Fill).into();
+    }
+    let mut list = column![].spacing(2).padding([4, 6]).width(Length::Fill);
     for entry in history.entries.iter().rev() {
         let idx = entry.index;
         let marker = if entry.is_current { "●" } else { "○" };
@@ -99,7 +179,8 @@ pub fn history_panel_body<'a>(tokens: ThemeTokens, history: &'a HistoryPanelSpec
             });
         list = list.push(btn);
     }
-    scrollable(list).width(Length::Fill).height(Length::Fill).into()
+    sections = sections.push(list);
+    scrollable(sections).width(Length::Fill).height(Length::Fill).into()
 }
 
 /// PhotoCraft-style Channels panel (Composite, Color channels, Masks, Alpha/Spot rows + 4 footer icons).

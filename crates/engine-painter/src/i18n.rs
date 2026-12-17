@@ -1040,6 +1040,10 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     // Step 3.3: Interactive Sidebar Panels (History, Channels, Paths, Navigator) & Rulers/Guides/Snapping
     ("painter.panel.navigator", "Navigator", "Điều hướng"),
     ("painter.history.empty", "No history entries yet.", "Chưa có bước lịch sử nào."),
+    ("painter.history.snapshots", "Snapshots", "Bản chụp"),
+    ("painter.history.snapshot_create_tip", "Create Snapshot", "Tạo bản chụp mới"),
+    ("painter.history.snapshot_delete_tip", "Delete Snapshot", "Xóa bản chụp"),
+    ("painter.history.snapshot_restore_tip", "Click to restore snapshot", "Nhấn để khôi phục bản chụp"),
     ("painter.channels.red", "Red", "Đỏ (R)"),
     ("painter.channels.green", "Green", "Lục (G)"),
     ("painter.channels.blue", "Blue", "Lam (B)"),

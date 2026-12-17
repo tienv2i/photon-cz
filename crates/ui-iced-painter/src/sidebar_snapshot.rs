@@ -1133,6 +1133,16 @@ pub(crate) fn build_right_sidebar(
     };
 
     let cur_hist_idx = history_entries.iter().position(|h| h.is_current).unwrap_or(0);
+    let snapshots = doc.map_or_else(Vec::new, |d| {
+        d.snapshots
+            .iter()
+            .map(|s| photon_painter_ui_kit::SnapshotEntrySpec {
+                id: s.id,
+                name: s.name.clone(),
+                layer_count: s.layer_count,
+            })
+            .collect()
+    });
     let history_spec = HistoryPanelSpec {
         empty_label: tr("painter.history.empty"),
         entries: history_entries
@@ -1145,6 +1155,12 @@ pub(crate) fn build_right_sidebar(
                 is_future: index > cur_hist_idx,
             })
             .collect(),
+        has_doc: doc.is_some(),
+        snapshots_title: tr("painter.history.snapshots"),
+        create_snapshot_tooltip: tr("painter.history.snapshot_create_tip"),
+        delete_snapshot_tooltip: tr("painter.history.snapshot_delete_tip"),
+        restore_snapshot_tooltip: tr("painter.history.snapshot_restore_tip"),
+        snapshots,
     };
     let history_tab = SidebarPanelTab {
         history_panel: Some(history_spec),

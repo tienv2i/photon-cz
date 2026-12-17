@@ -617,6 +617,53 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             crate::autosave::handle_doc_discard_recovery,
             false,
         ),
+        cmd_schema(
+            "painter.snapshot.create",
+            "Create Document Snapshot",
+            "Capture a named in-session snapshot of the active document layers",
+            json!({
+                "type": "object",
+                "properties": { "name": { "type": "string" } }
+            }),
+            has_active_doc,
+            crate::snapshots::handle_snapshot_create,
+            false,
+        ),
+        cmd_schema(
+            "painter.snapshot.restore",
+            "Restore Document Snapshot",
+            "Restore the active document layers from a saved in-session snapshot (undoable)",
+            json!({
+                "type": "object",
+                "required": ["id"],
+                "properties": { "id": { "type": "integer", "minimum": 1 } }
+            }),
+            has_active_doc,
+            crate::snapshots::handle_snapshot_restore,
+            true,
+        ),
+        cmd_schema(
+            "painter.snapshot.delete",
+            "Delete Document Snapshot",
+            "Delete a saved in-session snapshot by id",
+            json!({
+                "type": "object",
+                "required": ["id"],
+                "properties": { "id": { "type": "integer", "minimum": 1 } }
+            }),
+            has_active_doc,
+            crate::snapshots::handle_snapshot_delete,
+            false,
+        ),
+        cmd_schema(
+            "painter.snapshot.list",
+            "List Document Snapshots",
+            "List all saved in-session snapshots for the active document",
+            json!({ "type": "object" }),
+            has_active_doc,
+            crate::snapshots::handle_snapshot_list,
+            false,
+        ),
         cmd(
             "painter.menu.placeholder",
             "Menu Action",
