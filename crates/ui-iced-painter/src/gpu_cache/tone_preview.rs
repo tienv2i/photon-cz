@@ -14,7 +14,7 @@ use photon_painter_engine::painter::{
 use photon_painter_ui_iced_kit::{ActiveGpuPreview, SplitBackdrop, StageLayerQuad};
 use photon_painter_ui_kit::LevelsHandle;
 
-use super::{MAX_SYNC_HANDLE_BYTES, build_below_above_preview};
+use super::{MAX_SYNC_HANDLE_BYTES, build_below_above_preview_for_ids};
 
 /// Computes the smallest integer downsample factor `>= 1` so the resulting RGBA8 proxy buffer fits
 /// strictly within `MAX_SYNC_HANDLE_BYTES` (`1.5 MB < 2 MB` `iced_wgpu::MAX_SYNC_SIZE`), ensuring
@@ -53,8 +53,7 @@ impl ToneProxyBackdrop {
     /// Builds a GPU tone proxy when `layer_id` is a top-level normal-blend raster layer with no mask
     /// or clipping complications; returns `None` to fall back cleanly to CPU preview otherwise.
     pub(crate) fn build(doc: &PainterDocument, layer_id: u64, base_surface: &TiledSurface) -> Option<Self> {
-        let idx = doc.layers.iter().position(|l| l.id == layer_id)?;
-        let layer = &doc.layers[idx];
+        let layer = doc.layer(layer_id)?;
         if layer.blend != BlendMode::Normal
             || layer.clip_to_below
             || layer.mask.is_some()
@@ -62,7 +61,7 @@ impl ToneProxyBackdrop {
         {
             return None;
         }
-        let (below_overview, below_tiles, above_quads) = build_below_above_preview(doc, idx, None);
+        let (below_overview, below_tiles, above_quads, _) = build_below_above_preview_for_ids(doc, &[layer_id], None)?;
         let backdrop = SplitBackdrop { doc_id: doc.id, layer_id, below_overview, below_tiles, above_quads };
 
         let full_rect = PixelRect::from_size(doc.size);

@@ -364,6 +364,32 @@ pub(crate) fn sync_snapshot_with_cache(
             snap.quick_mask_tiles = c.quick_mask_tiles.clone();
             return snap;
         }
+        if let Some(mv) = ws_state.and_then(|ws| ws.active_move.as_ref().filter(|m| m.doc_id == doc.id))
+            && mv.deferred
+            && !mv.layers.is_empty()
+        {
+            let moving_ids: Vec<u64> = mv.layers.iter().map(|l| l.id).collect();
+            if can_gpu_move_preview_ids(doc, &moving_ids) {
+                let needs_build = c
+                    .move_preview
+                    .as_ref()
+                    .is_none_or(|mp| mp.doc_id != doc.id || mp.layer_id != mv.layer_id || mp.float);
+                if needs_build {
+                    c.move_preview = build_move_gpu_preview_multi(doc, &moving_ids);
+                }
+                if let Some(mp) = c.move_preview.as_mut() {
+                    mp.offset_px = [mv.last_ix, mv.last_iy];
+                    snap.overview_handle = Some(mp.below_overview.clone());
+                }
+                snap.overview_width = c.overview_width;
+                snap.overview_height = c.overview_height;
+                snap.selection_outline = c.selection_outline.clone();
+                snap.selection_edges_uv = c.selection_edges_uv.clone();
+                snap.quick_mask_tiles = c.quick_mask_tiles.clone();
+                c.revision = doc.revision;
+                return snap;
+            }
+        }
         if let Some(fl) = active_float
             && fl.deferred
             && can_gpu_float_preview(doc, fl)
@@ -986,9 +1012,7 @@ fn collect_layer_thumbs(layers: &[LayerNode], doc_w: u32, doc_h: u32, out: &mut 
             LayerKind::Vector(v) if !v.cache.tiles().is_empty() => {
                 out.insert(layer.id, sample_surface_thumb(&v.cache, doc_w, doc_h));
             }
-            LayerKind::Text(t) if !t.cache.tiles().is_empty() => {
-                out.insert(layer.id, sample_surface_thumb(&t.cache, doc_w, doc_h));
-            }
+            LayerKind::Text(_) => {}
             LayerKind::Group { children, .. } => {
                 collect_layer_thumbs(children, doc_w, doc_h, out);
             }
@@ -1092,34 +1116,73 @@ fn downsample_rgba_to_max_edge(mut rgba: Vec<u8>, mut w: u32, mut h: u32, max_ed
     (rgba, w, h)
 }
 
-fn can_gpu_layer_preview_base(doc: &PainterDocument, layer_id: u64) -> Option<usize> {
+fn layer_allowed_for_gpu_preview(layer: &LayerNode) -> bool {
+    !layer.clip_to_below
+        && layer.blend == BlendMode::Normal
+        && !layer.effects.has_any_enabled()
+        && !matches!(layer.kind, LayerKind::SolidFill { .. } | LayerKind::GradientFill(_) | LayerKind::Adjustment(_))
+}
+
+fn check_layer_tree_for_gpu_preview(
+    layers: &[LayerNode],
+    layer_id: u64,
+    ancestor_ok: bool,
+    found: &mut bool,
+    valid: &mut bool,
+) {
+    for (idx, layer) in layers.iter().enumerate() {
+        if *found {
+            if layer.visible && matches!(layer.kind, LayerKind::Adjustment(_)) {
+                *valid = false;
+            }
+            if let LayerKind::Group { children, .. } = &layer.kind
+                && layer.visible
+            {
+                check_layer_tree_for_gpu_preview(children, layer_id, false, found, valid);
+            }
+            continue;
+        }
+        if layer.id == layer_id {
+            *found = true;
+            let next_clips = layers.get(idx + 1).is_some_and(|n| n.clip_to_below);
+            *valid = ancestor_ok && !next_clips && layer_allowed_for_gpu_preview(layer);
+            continue;
+        }
+        if let LayerKind::Group { children, .. } = &layer.kind {
+            let group_ok = ancestor_ok
+                && layer.visible
+                && !layer.clip_to_below
+                && !layer.effects.has_any_enabled()
+                && matches!(layer.blend, BlendMode::Normal | BlendMode::PassThrough)
+                && !layers.get(idx + 1).is_some_and(|n| n.clip_to_below);
+            check_layer_tree_for_gpu_preview(children, layer_id, group_ok, found, valid);
+        }
+    }
+}
+
+fn can_gpu_layer_preview_base(doc: &PainterDocument, layer_id: u64) -> bool {
     if doc.view_mirror_h
         || doc.channel_mask != ChannelMask::all()
         || doc.is_editing_mask()
         || doc.channel_target != ChannelTarget::Composite
         || doc.alpha_channels.iter().any(|c| c.visible && c.spot.is_some())
     {
-        return None;
+        return false;
     }
-    let idx = doc.layers.iter().position(|l| l.id == layer_id)?;
-    let layer = &doc.layers[idx];
-    if layer.clip_to_below
-        || doc.layers.get(idx + 1).is_some_and(|n| n.clip_to_below)
-        || layer.blend != BlendMode::Normal
-        || layer.effects.has_any_enabled()
-        || matches!(layer.kind, LayerKind::SolidFill { .. } | LayerKind::GradientFill(_) | LayerKind::Adjustment(_))
-        || doc.layers[idx + 1..].iter().any(|l| l.visible && matches!(l.kind, LayerKind::Adjustment(_)))
-    {
-        return None;
-    }
-    Some(idx)
+    let mut found = false;
+    let mut valid = false;
+    check_layer_tree_for_gpu_preview(&doc.layers, layer_id, true, &mut found, &mut valid);
+    found && valid
 }
 
 pub(crate) fn can_gpu_move_preview(doc: &PainterDocument, layer_id: u64) -> bool {
-    let Some(idx) = can_gpu_layer_preview_base(doc, layer_id) else {
+    if !can_gpu_layer_preview_base(doc, layer_id) {
+        return false;
+    }
+    let Some(layer) = doc.layer(layer_id) else {
         return false;
     };
-    let bounds = photon_painter_engine::painter::selection_handlers::layer_content_bounds(&doc.layers[idx], false);
+    let bounds = photon_painter_engine::painter::selection_handlers::layer_content_bounds(layer, false);
     bounds.is_none_or(|b| b.x0 >= 0 && b.y0 >= 0 && b.x1 <= doc.size.width as i32 && b.y1 <= doc.size.height as i32)
 }
 
@@ -1132,7 +1195,7 @@ pub(crate) fn can_gpu_float_preview(doc: &PainterDocument, fl: &FloatingSelectio
     !fl.mask_only
         && fl.piece_surface.as_ref().is_some_and(|s| !s.is_empty())
         && fl.rest_surface.is_some()
-        && can_gpu_layer_preview_base(doc, fl.layer_id).is_some()
+        && can_gpu_layer_preview_base(doc, fl.layer_id)
 }
 
 /// Gates starting a deferred float drag before the [`FloatingSelection`] exists.
@@ -1143,7 +1206,7 @@ pub(crate) fn can_gpu_float_preview_doc(doc: &PainterDocument) -> bool {
     doc.selection.as_ref().is_some_and(|s| !s.is_empty())
         && doc.active_layer().is_some_and(|l| matches!(l.kind, LayerKind::Raster(_)))
         && !doc.is_editing_mask()
-        && can_gpu_layer_preview_base(doc, layer_id).is_some()
+        && can_gpu_layer_preview_base(doc, layer_id)
 }
 
 pub(crate) fn can_gpu_transform_preview(doc: &PainterDocument, sess: &ActiveTransformSession) -> bool {
@@ -1154,10 +1217,10 @@ pub(crate) fn can_gpu_transform_preview(doc: &PainterDocument, sess: &ActiveTran
         | TransformTarget::TextLayer { layer_id, .. } => layer_id,
         TransformTarget::SelectionOnly { .. } => return false,
     };
-    let Some(idx) = can_gpu_layer_preview_base(doc, layer_id) else {
+    if !can_gpu_layer_preview_base(doc, layer_id) {
         return false;
-    };
-    !doc.layers[idx].mask.as_ref().is_some_and(|m| m.enabled && !m.linked)
+    }
+    doc.layer(layer_id).is_some_and(|l| !l.mask.as_ref().is_some_and(|m| m.enabled && !m.linked))
 }
 
 fn slice_non_empty_quads(
@@ -1210,20 +1273,112 @@ fn slice_non_empty_quads(
     (rects, uvs)
 }
 
-fn build_below_above_preview(
+fn tree_contains_any(layer: &LayerNode, ids: &[u64]) -> bool {
+    if ids.contains(&layer.id) {
+        return true;
+    }
+    if let LayerKind::Group { children, .. } = &layer.kind {
+        return children.iter().any(|c| tree_contains_any(c, ids));
+    }
+    false
+}
+
+fn wrap_group_shell(template: &LayerNode, children: Vec<LayerNode>) -> LayerNode {
+    let mut node = template.clone();
+    if let LayerKind::Group { children: ref mut slot, .. } = node.kind {
+        *slot = children;
+    }
+    node
+}
+
+fn split_layers_rec(
+    layers: &[LayerNode],
+    target_ids: &[u64],
+    cleared_base: Option<(u64, &TiledSurface)>,
+    seen_target: &mut bool,
+    below: &mut Vec<LayerNode>,
+    moving: &mut Vec<LayerNode>,
+    above: &mut Vec<LayerNode>,
+) {
+    let last_target_pos = layers.iter().rposition(|l| tree_contains_any(l, target_ids));
+    for (idx, layer) in layers.iter().enumerate() {
+        if target_ids.contains(&layer.id) {
+            *seen_target = true;
+            if let Some((cid, cleared)) = cleared_base
+                && cid == layer.id
+            {
+                let mut rest_node = layer.clone();
+                rest_node.kind = LayerKind::Raster(cleared.clone());
+                below.push(rest_node);
+            }
+            moving.push(layer.clone());
+        } else if let LayerKind::Group { children, .. } = &layer.kind
+            && tree_contains_any(layer, target_ids)
+        {
+            let mut g_below = Vec::new();
+            let mut g_moving = Vec::new();
+            let mut g_above = Vec::new();
+            split_layers_rec(
+                children,
+                target_ids,
+                cleared_base,
+                seen_target,
+                &mut g_below,
+                &mut g_moving,
+                &mut g_above,
+            );
+            if !g_below.is_empty() {
+                below.push(wrap_group_shell(layer, g_below));
+            }
+            if !g_moving.is_empty() {
+                moving.push(wrap_group_shell(layer, g_moving));
+            }
+            if !g_above.is_empty() {
+                above.push(wrap_group_shell(layer, g_above));
+            }
+        } else if !*seen_target || last_target_pos.is_some_and(|last| idx < last) {
+            below.push(layer.clone());
+        } else {
+            above.push(layer.clone());
+        }
+    }
+}
+
+fn has_visible_layer(layers: &[LayerNode]) -> bool {
+    layers.iter().any(|l| {
+        l.visible
+            && l.opacity > 0.0
+            && match &l.kind {
+                LayerKind::Group { children, .. } => has_visible_layer(children),
+                _ => true,
+            }
+    })
+}
+
+fn build_below_above_preview_for_ids(
     doc: &PainterDocument,
-    idx: usize,
-    cleared_base: Option<&TiledSurface>,
-) -> (Handle, TileHandleMap, Vec<StageLayerQuad>) {
+    target_ids: &[u64],
+    cleared_base: Option<(u64, &TiledSurface)>,
+) -> Option<(Handle, TileHandleMap, Vec<StageLayerQuad>, Vec<LayerNode>)> {
     let w = doc.size.width.max(1);
     let h = doc.size.height.max(1);
-    let below_rgba = if let Some(cleared) = cleared_base {
-        let mut layers = doc.layers[..=idx].to_vec();
-        layers[idx].kind = LayerKind::Raster(cleared.clone());
-        flatten_slice(doc.size, &layers)
-    } else {
-        flatten_slice(doc.size, &doc.layers[..idx])
-    };
+    let mut below_layers = Vec::new();
+    let mut moving_layers = Vec::new();
+    let mut above_layers = Vec::new();
+    let mut seen_target = false;
+    split_layers_rec(
+        &doc.layers,
+        target_ids,
+        cleared_base,
+        &mut seen_target,
+        &mut below_layers,
+        &mut moving_layers,
+        &mut above_layers,
+    );
+    if !seen_target {
+        return None;
+    }
+    let below_rgba = flatten_slice(doc.size, &below_layers);
     let (below_ds, bw, bh) = downsample_rgba_to_max_edge(below_rgba, w, h, MAX_LIVE_PREVIEW_EDGE);
     let mut below_checker = vec![0u8; below_ds.len()];
     blend_checker_channel_region(
@@ -1247,14 +1402,14 @@ fn build_below_above_preview(
             }
         }
     }
-    let above_quads = if doc.layers[idx + 1..].iter().any(|l| l.visible && l.opacity > 0.0) {
-        let above_rgba = flatten_slice(doc.size, &doc.layers[idx + 1..]);
+    let above_quads = if has_visible_layer(&above_layers) {
+        let above_rgba = flatten_slice(doc.size, &above_layers);
         let (above_ds, aw, ah) = downsample_rgba_to_max_edge(above_rgba, w, h, MAX_LIVE_PREVIEW_EDGE);
         slice_non_empty_quads(&above_ds, aw, ah, true).1
     } else {
         Vec::new()
     };
-    (below_overview, below_tiles, above_quads)
+    Some((below_overview, below_tiles, above_quads, moving_layers))
 }
 
 /// Hot-path live GPU proxy quad for `PathSelect` node dragging (`<= 384 px` single quad).
@@ -1281,10 +1436,9 @@ pub(crate) fn sync_path_edit_preview(
         }
         return;
     };
-    let Some(idx) = doc.layers.iter().position(|l| l.id == sess.layer_id) else {
+    let Some(layer) = doc.layer(sess.layer_id) else {
         return;
     };
-    let layer = &doc.layers[idx];
     let LayerKind::Vector(ref vec_data) = layer.kind else {
         return;
     };
@@ -1292,7 +1446,11 @@ pub(crate) fn sync_path_edit_preview(
     let needs_build =
         c.vector_edit_preview.as_ref().is_none_or(|vp| vp.doc_id != doc.id || vp.layer_id != sess.layer_id);
     if needs_build {
-        let (below_overview, below_tiles, above_quads) = build_below_above_preview(doc, idx, None);
+        let Some((below_overview, below_tiles, above_quads, _)) =
+            build_below_above_preview_for_ids(doc, &[sess.layer_id], None)
+        else {
+            return;
+        };
         c.vector_edit_preview = Some(VectorEditGpuPreview {
             doc_id: doc.id,
             layer_id: sess.layer_id,
@@ -1320,46 +1478,10 @@ pub(crate) fn sync_path_edit_preview(
 }
 
 fn build_move_gpu_preview_multi(doc: &PainterDocument, ids: &[u64]) -> Option<MoveGpuPreview> {
-    if ids.len() == 1 {
-        return build_move_gpu_preview(doc, ids[0]);
-    }
     let primary_id = *ids.first()?;
-    let max_idx = doc.layers.iter().rposition(|l| ids.contains(&l.id))?;
     let w = doc.size.width.max(1);
     let h = doc.size.height.max(1);
-    let below_layers: Vec<_> = doc.layers[..=max_idx].iter().filter(|l| !ids.contains(&l.id)).cloned().collect();
-    let moving_layers: Vec<_> = doc.layers.iter().filter(|l| ids.contains(&l.id)).cloned().collect();
-    let below_rgba = flatten_slice(doc.size, &below_layers);
-    let (below_ds, bw, bh) = downsample_rgba_to_max_edge(below_rgba, w, h, MAX_LIVE_PREVIEW_EDGE);
-    let mut below_checker = vec![0u8; below_ds.len()];
-    blend_checker_channel_region(
-        doc,
-        &below_ds,
-        bw,
-        bh,
-        PixelRect { x0: 0, y0: 0, x1: bw as i32, y1: bh as i32 },
-        &mut below_checker,
-    );
-    let below_overview = make_sync_handle(bw, bh, &below_checker);
-    let mut below_tiles = BTreeMap::new();
-    if w <= MAX_LIVE_PREVIEW_EDGE && h <= MAX_LIVE_PREVIEW_EDGE && (bw > GPU_TILE_PX || bh > GPU_TILE_PX) {
-        let nx = bw.div_ceil(GPU_TILE_PX);
-        let ny = bh.div_ceil(GPU_TILE_PX);
-        for ty in 0..ny {
-            for tx in 0..nx {
-                if let Some(entry) = slice_gpu_tile(&below_checker, bw, bh, tx, ty) {
-                    below_tiles.insert((0, tx, ty), entry);
-                }
-            }
-        }
-    }
-    let above_quads = if doc.layers[max_idx + 1..].iter().any(|l| l.visible && l.opacity > 0.0) {
-        let above_rgba = flatten_slice(doc.size, &doc.layers[max_idx + 1..]);
-        let (above_ds, aw, ah) = downsample_rgba_to_max_edge(above_rgba, w, h, MAX_LIVE_PREVIEW_EDGE);
-        slice_non_empty_quads(&above_ds, aw, ah, true).1
-    } else {
-        Vec::new()
-    };
+    let (below_overview, below_tiles, above_quads, moving_layers) = build_below_above_preview_for_ids(doc, ids, None)?;
     let moving_rgba = flatten_slice(doc.size, &moving_layers);
     let (moving_ds, mw, mh) = downsample_rgba_to_max_edge(moving_rgba, w, h, MAX_LIVE_PREVIEW_EDGE);
     let (mut moving_quads, _) = slice_non_empty_quads(&moving_ds, mw, mh, false);
@@ -1385,43 +1507,13 @@ fn build_move_gpu_preview_multi(doc: &PainterDocument, ids: &[u64]) -> Option<Mo
     })
 }
 
-fn build_move_gpu_preview(doc: &PainterDocument, layer_id: u64) -> Option<MoveGpuPreview> {
-    let idx = doc.layers.iter().position(|l| l.id == layer_id)?;
-    let w = doc.size.width.max(1);
-    let h = doc.size.height.max(1);
-    let (below_overview, below_tiles, above_quads) = build_below_above_preview(doc, idx, None);
-    let moving_rgba = flatten_slice(doc.size, &doc.layers[idx..=idx]);
-    let (moving_ds, mw, mh) = downsample_rgba_to_max_edge(moving_rgba, w, h, MAX_LIVE_PREVIEW_EDGE);
-    let (mut moving_quads, _) = slice_non_empty_quads(&moving_ds, mw, mh, false);
-    if mw != w || mh != h {
-        let mw_u = u64::from(mw.max(1));
-        let mh_u = u64::from(mh.max(1));
-        for (rect, _) in &mut moving_quads {
-            rect.x0 = ((u64::from(rect.x0.max(0) as u32) * u64::from(w)) / mw_u) as i32;
-            rect.y0 = ((u64::from(rect.y0.max(0) as u32) * u64::from(h)) / mh_u) as i32;
-            rect.x1 = (u64::from(rect.x1.max(0) as u32) * u64::from(w)).div_ceil(mw_u) as i32;
-            rect.y1 = (u64::from(rect.y1.max(0) as u32) * u64::from(h)).div_ceil(mh_u) as i32;
-        }
-    }
-    Some(MoveGpuPreview {
-        doc_id: doc.id,
-        layer_id,
-        below_overview,
-        below_tiles,
-        moving_quads,
-        above_quads,
-        offset_px: [0, 0],
-        float: false,
-    })
-}
-
 /// Builds the GPU preview for a deferred floating selection: the active layer rendered from the
 /// hole (`rest_surface`) below, the floating piece as offset quads, and layers above on top.
 fn build_float_gpu_preview(doc: &PainterDocument, fl: &FloatingSelection) -> Option<MoveGpuPreview> {
-    let idx = doc.layers.iter().position(|l| l.id == fl.layer_id)?;
     let rest = fl.rest_surface.as_ref()?;
     let piece = fl.piece_surface.as_ref()?;
-    let (below_overview, below_tiles, above_quads) = build_below_above_preview(doc, idx, Some(rest));
+    let (below_overview, below_tiles, above_quads, _) =
+        build_below_above_preview_for_ids(doc, &[fl.layer_id], Some((fl.layer_id, rest)))?;
     let bounds = piece.content_bounds()?;
     let rw = bounds.width().max(1);
     let rh = bounds.height().max(1);
@@ -1486,6 +1578,13 @@ fn sync_float_gpu_preview(
     snap.quick_mask_tiles = c.quick_mask_tiles.clone();
     snap.has_floating_selection = true;
     let bounds = fl.start_bbox.map(|b| b.translate(fl.offset_x, fl.offset_y));
+    if snap.active_tool == photon_painter_engine::PainterTool::Move {
+        let box_uv = bounds.map(|b| photon_painter_engine::painter::move_ops::layer_bounds_uv(doc, b));
+        snap.move_selection_box_uv = box_uv;
+        if snap.move_show_transform_box_uv.is_some() {
+            snap.move_show_transform_box_uv = box_uv;
+        }
+    }
     for guide in &mut snap.guides {
         guide.snapped = snap_active
             && bounds.is_some_and(|bounds| {
@@ -1550,9 +1649,9 @@ fn build_transform_gpu_preview(doc: &PainterDocument, sess: &ActiveTransformSess
         TransformTarget::TextLayer { layer_id, base } => (*layer_id, &base.cache, None),
         TransformTarget::SelectionOnly { .. } => return None,
     };
-    let idx = doc.layers.iter().position(|l| l.id == layer_id)?;
-    let layer = &doc.layers[idx];
-    let (below_overview, below_tiles, above_quads) = build_below_above_preview(doc, idx, cleared_base);
+    let layer = doc.layer(layer_id)?;
+    let (below_overview, below_tiles, above_quads, _) =
+        build_below_above_preview_for_ids(doc, &[layer_id], cleared_base.map(|s| (layer_id, s)))?;
 
     let rx0 = sess.src_bounds[0].floor() as i32;
     let ry0 = sess.src_bounds[1].floor() as i32;

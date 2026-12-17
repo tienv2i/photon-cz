@@ -858,6 +858,16 @@ impl PainterSnapshot {
         let move_selection_box_uv =
             if doc_visible && ws.active_tool == PainterTool::Move && ws.active_transform.is_none() {
                 docs.active_doc().and_then(|d| {
+                    if let Some(mv) = ws.active_move.as_ref().filter(|m| m.doc_id == d.id)
+                        && let Some(bounds) = mv.last_bounds
+                    {
+                        return Some(photon_painter_engine::painter::move_ops::layer_bounds_uv(d, bounds));
+                    }
+                    if let Some(fl) = ws.active_float.as_ref().filter(|f| f.doc_id == d.id && f.deferred)
+                        && let Some(bounds) = fl.start_bbox.map(|b| b.translate(fl.offset_x, fl.offset_y))
+                    {
+                        return Some(photon_painter_engine::painter::move_ops::layer_bounds_uv(d, bounds));
+                    }
                     let is_raster = d.active_layer().is_some_and(|l| matches!(l.kind, LayerKind::Raster(_)));
                     if is_raster && let Some(sel_bounds) = d.selection.as_ref().and_then(|s| s.bounds()) {
                         Some(photon_painter_engine::painter::move_ops::layer_bounds_uv(d, sel_bounds))
