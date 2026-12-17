@@ -365,7 +365,7 @@ pub(crate) fn build_layers_panel(
             move_down_tooltip: tr("painter.layers.move_down_tip"),
             group_tooltip: tr("painter.layers.group_tip"),
             ungroup_tooltip: tr("painter.layers.ungroup_tip"),
-            blend_options: BlendMode::all().iter().map(|b| b.label().to_string()).collect(),
+            blend_options: BlendMode::all().iter().map(|b| tr(b.i18n_key())).collect(),
             active_is_group: false,
             active_has_mask: false,
             active_clipped: false,
@@ -373,7 +373,7 @@ pub(crate) fn build_layers_panel(
             active_lock_alpha: false,
             active_inherit_alpha: false,
             active_can_ungroup: false,
-            active_blend_label: BlendMode::Normal.label().to_string(),
+            active_blend_label: tr(BlendMode::Normal.i18n_key()),
             active_opacity_pct: 100,
             active_layer_id: None,
             can_delete: false,
@@ -401,16 +401,16 @@ pub(crate) fn build_layers_panel(
     let active_is_group = active_layer.is_some_and(|l| matches!(l.kind, LayerKind::Group { .. }));
     let mut blend_options: Vec<String> = Vec::with_capacity(BlendMode::all().len() + 1);
     if active_is_group {
-        blend_options.push(BlendMode::PassThrough.label().to_string());
+        blend_options.push(tr(BlendMode::PassThrough.i18n_key()));
     }
-    blend_options.extend(BlendMode::all().iter().map(|b| b.label().to_string()));
-    let active_blend_label = active_layer.map_or("Normal", |l| l.blend.label()).to_string();
+    blend_options.extend(BlendMode::all().iter().map(|b| tr(b.i18n_key())));
+    let active_blend_label = tr(active_layer.map_or(BlendMode::Normal, |l| l.blend).i18n_key());
     let active_opacity_pct = active_layer.map_or(100, |l| (l.opacity * 100.0).round().clamp(0.0, 100.0) as u8);
     let editing_mask = doc.edit_target == LayerEditTarget::Mask;
     let active_can_ungroup = active_is_group
         || doc.active_layer_id.is_some_and(|id| photon_painter_engine::painter::is_layer_in_group(doc, id));
     let mut rows = Vec::new();
-    collect_layer_rows(doc, &doc.layers, doc.active_layer_id, editing_mask, 0, &mut rows);
+    collect_layer_rows(doc, &doc.layers, doc.active_layer_id, editing_mask, 0, tr, &mut rows);
 
     LayersPanelSpec {
         add_label: tr("painter.layers.add"),
@@ -478,6 +478,7 @@ pub(crate) fn collect_layer_rows(
     active_id: Option<u64>,
     editing_mask: bool,
     depth: usize,
+    tr: &dyn Fn(&str) -> String,
     out: &mut Vec<LayerRowSpec>,
 ) {
     for (rev_idx, l) in layers.iter().rev().enumerate() {
@@ -517,7 +518,7 @@ pub(crate) fn collect_layer_rows(
             id: l.id,
             name: l.name.clone(),
             kind_label: l.kind.kind_name().to_string(),
-            blend_label: l.blend.label().to_string(),
+            blend_label: tr(l.blend.i18n_key()),
             opacity_pct: (l.opacity * 100.0).round().clamp(0.0, 100.0) as u8,
             visible: l.visible,
             active: doc.move_layer_ids().contains(&l.id),
@@ -550,10 +551,10 @@ pub(crate) fn collect_layer_rows(
         });
         match &l.kind {
             LayerKind::Group { children, .. } if l.expanded => {
-                collect_layer_rows(doc, children, active_id, editing_mask, depth + 1, out);
+                collect_layer_rows(doc, children, active_id, editing_mask, depth + 1, tr, out);
             }
             LayerKind::Blend(blend) if l.expanded => {
-                collect_layer_rows(doc, &blend.keys, active_id, editing_mask, depth + 1, out);
+                collect_layer_rows(doc, &blend.keys, active_id, editing_mask, depth + 1, tr, out);
             }
             _ => {}
         }

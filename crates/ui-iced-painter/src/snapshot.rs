@@ -593,7 +593,7 @@ impl PainterSnapshot {
                     && doc.active_layer().is_some_and(|layer| layer.visible && !layer.locked)
                     && matches!(active_kind, Some(LayerKind::Raster(_) | LayerKind::Vector(_) | LayerKind::Text(_))),
                 move_layer_count: doc.move_layer_ids().iter().filter(|&&id| doc.layer(id).is_some()).count(),
-                layer_count: doc.layers.len(),
+                layer_count: doc.total_layer_count(),
                 active_layer_name: doc.active_layer().map_or_else(|| "-".to_string(), |l| l.name.clone()),
                 revision: doc.revision,
                 zoom_override: doc.zoom_override,

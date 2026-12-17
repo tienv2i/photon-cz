@@ -822,9 +822,30 @@ impl PainterApp {
             StudioEvent::CycleLayerBlend(delta) => self.cycle_active_layer_blend(delta),
             StudioEvent::StepLayerOpacity(delta) => self.step_active_layer_opacity(delta),
             StudioEvent::SetLayerBlend(label) => {
+                let canonical = self
+                    .snapshot
+                    .right_sidebar
+                    .expanded_groups
+                    .iter()
+                    .flat_map(|g| &g.tabs)
+                    .find_map(|t| t.layers_panel.as_ref())
+                    .and_then(|layers| {
+                        layers.blend_options.iter().position(|o| *o == label).and_then(|idx| {
+                            if layers.active_is_group {
+                                if idx == 0 {
+                                    Some(photon_painter_engine::painter::BlendMode::PassThrough)
+                                } else {
+                                    photon_painter_engine::painter::BlendMode::all().get(idx - 1).copied()
+                                }
+                            } else {
+                                photon_painter_engine::painter::BlendMode::all().get(idx).copied()
+                            }
+                        })
+                    })
+                    .map_or(label.as_str(), |b| b.label());
                 self.exec(
                     "layers.blend",
-                    CommandInvocation::new("painter.layer.setBlend", serde_json::json!({ "blend": label })),
+                    CommandInvocation::new("painter.layer.setBlend", serde_json::json!({ "blend": canonical })),
                 );
             }
             StudioEvent::SetLayerOpacity(opacity) => {

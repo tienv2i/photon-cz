@@ -174,6 +174,40 @@ impl BlendMode {
             Self::Luminosity => "Luminosity",
         }
     }
+
+    /// i18n catalog key for localized blend mode labels (`En` / `Vi`).
+    pub const fn i18n_key(self) -> &'static str {
+        match self {
+            Self::Normal => "painter.blend.normal",
+            Self::Dissolve => "painter.blend.dissolve",
+            Self::PassThrough => "painter.blend.pass_through",
+            Self::Darken => "painter.blend.darken",
+            Self::Multiply => "painter.blend.multiply",
+            Self::ColorBurn => "painter.blend.color_burn",
+            Self::LinearBurn => "painter.blend.linear_burn",
+            Self::DarkerColor => "painter.blend.darker_color",
+            Self::Lighten => "painter.blend.lighten",
+            Self::Screen => "painter.blend.screen",
+            Self::ColorDodge => "painter.blend.color_dodge",
+            Self::LinearDodge => "painter.blend.linear_dodge",
+            Self::LighterColor => "painter.blend.lighter_color",
+            Self::Overlay => "painter.blend.overlay",
+            Self::SoftLight => "painter.blend.soft_light",
+            Self::HardLight => "painter.blend.hard_light",
+            Self::VividLight => "painter.blend.vivid_light",
+            Self::LinearLight => "painter.blend.linear_light",
+            Self::PinLight => "painter.blend.pin_light",
+            Self::HardMix => "painter.blend.hard_mix",
+            Self::Difference => "painter.blend.difference",
+            Self::Exclusion => "painter.blend.exclusion",
+            Self::Subtract => "painter.blend.subtract",
+            Self::Divide => "painter.blend.divide",
+            Self::Hue => "painter.blend.hue",
+            Self::Saturation => "painter.blend.saturation",
+            Self::Color => "painter.blend.color",
+            Self::Luminosity => "painter.blend.luminosity",
+        }
+    }
 }
 
 /// Converts 8-bit straight RGBA pixel into normalized `[0.0, 1.0]` floats.
