@@ -221,7 +221,8 @@ where
         let r_mid = (RING_OUTER_FRAC + RING_INNER_FRAC) * 0.5 * side;
         let hx = cx + rad.cos() * r_mid;
         let hy = cy + rad.sin() * r_mid;
-        draw_reticle(renderer, hx, hy, 5.0);
+        let ring_col = hsv_to_rgb(self.hue_deg, 1.0, 1.0, 255);
+        draw_reticle(renderer, hx, hy, 5.5, Color::from_rgba8(ring_col.r, ring_col.g, ring_col.b, 1.0));
 
         // Inner SV Square reticle
         let sq_side = 2.0 * INNER_SQ_HALF_FRAC * side;
@@ -229,7 +230,8 @@ where
         let sq_y0 = cy - INNER_SQ_HALF_FRAC * side;
         let sx = sq_x0 + self.sat.clamp(0.0, 1.0) * sq_side;
         let sy = sq_y0 + (1.0 - self.val.clamp(0.0, 1.0)) * sq_side;
-        draw_reticle(renderer, sx, sy, 4.5);
+        let sv_col = hsv_to_rgb(self.hue_deg, self.sat, self.val, 255);
+        draw_reticle(renderer, sx, sy, 5.0, Color::from_rgba8(sv_col.r, sv_col.g, sv_col.b, 1.0));
     }
 
     fn update(
@@ -296,15 +298,17 @@ where
     }
 }
 
-fn draw_reticle<Renderer: CoreRenderer>(renderer: &mut Renderer, cx: f32, cy: f32, r: f32) {
+fn draw_reticle<Renderer: CoreRenderer>(renderer: &mut Renderer, cx: f32, cy: f32, r: f32, fill: Color) {
+    // High-contrast outer dark halo + white ring + active color core
+    let outer = r + 2.0;
     renderer.fill_quad(
         Quad {
-            bounds: Rectangle { x: cx - r - 1.0, y: cy - r - 1.0, width: (r + 1.0) * 2.0, height: (r + 1.0) * 2.0 },
-            border: Border { color: Color::BLACK, width: 1.5, radius: (r + 1.0).into() },
+            bounds: Rectangle { x: cx - outer, y: cy - outer, width: outer * 2.0, height: outer * 2.0 },
+            border: Border { color: Color::from_rgba(0.0, 0.0, 0.0, 0.92), width: 1.5, radius: outer.into() },
             shadow: Shadow::default(),
             snap: true,
         },
-        Color::TRANSPARENT,
+        Color::from_rgba(0.0, 0.0, 0.0, 0.88),
     );
     renderer.fill_quad(
         Quad {
@@ -313,7 +317,17 @@ fn draw_reticle<Renderer: CoreRenderer>(renderer: &mut Renderer, cx: f32, cy: f3
             shadow: Shadow::default(),
             snap: true,
         },
-        Color::TRANSPARENT,
+        Color::WHITE,
+    );
+    let inner = (r - 2.0).max(2.0);
+    renderer.fill_quad(
+        Quad {
+            bounds: Rectangle { x: cx - inner, y: cy - inner, width: inner * 2.0, height: inner * 2.0 },
+            border: Border { color: Color::TRANSPARENT, width: 0.0, radius: inner.into() },
+            shadow: Shadow::default(),
+            snap: true,
+        },
+        fill,
     );
 }
 
