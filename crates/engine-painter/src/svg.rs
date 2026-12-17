@@ -64,9 +64,10 @@ fn write_svg_layer(layer: &LayerNode, canvas: PixelSize, dpi: u16, out: &mut Str
     let lock_attr = if layer.locked { " data-locked=\"true\"" } else { "" };
 
     match &layer.kind {
-        LayerKind::Group { children, pass_through, .. } => {
+        LayerKind::Group { children, pass_through, vector_layer } => {
+            let vl_attr = if *vector_layer { " data-vector-layer=\"true\"" } else { "" };
             out.push_str(&format!(
-                "{pad}<g id=\"layer-{}\" data-name=\"{name_esc}\" data-pass-through=\"{pass_through}\"{op_attr}{lock_attr}{style}>\n",
+                "{pad}<g id=\"layer-{}\" data-name=\"{name_esc}\" data-pass-through=\"{pass_through}\"{vl_attr}{op_attr}{lock_attr}{style}>\n",
                 layer.id
             ));
             for child in children {
@@ -399,12 +400,16 @@ impl SvgImportCtx {
                     return Ok(Some(ln));
                 }
                 let children = self.parse_children(node, xf, &style)?;
+                let vector_layer = node.attribute("data-vector-layer") == Some("true");
                 let pass_through = node.attribute("data-pass-through").is_some_and(|v| v == "true")
-                    || (blend == BlendMode::Normal && node.attribute("data-pass-through") != Some("false"));
-                let mut ln = LayerNode::new(id, name, LayerKind::Group { children, pass_through, vector_layer: false });
+                    || (!vector_layer
+                        && blend == BlendMode::Normal
+                        && node.attribute("data-pass-through") != Some("false"));
+                let mut ln = LayerNode::new(id, name, LayerKind::Group { children, pass_through, vector_layer });
                 ln.visible = visible;
                 ln.locked = locked;
                 ln.opacity = opacity;
+                ln.expanded = !vector_layer;
                 ln.blend = if pass_through && blend == BlendMode::Normal { BlendMode::PassThrough } else { blend };
                 Ok(Some(ln))
             }
@@ -1176,10 +1181,9 @@ mod tests {
         let mut artwork = LayerNode::new(
             2,
             "Artwork",
-            LayerKind::Group { pass_through: true, children: vec![card, greeting], vector_layer: false },
+            LayerKind::Group { pass_through: false, children: vec![card, greeting], vector_layer: true },
         );
         artwork.opacity = 0.9;
-        artwork.blend = BlendMode::PassThrough;
         doc.layers.push(artwork);
 
         let dir = std::env::temp_dir().join(format!("photon_painter_svg_test_{}", std::process::id()));
@@ -1191,9 +1195,10 @@ mod tests {
         assert_eq!(reopened.document.size, size);
         assert_eq!(reopened.document.layers.len(), 2);
         assert!(matches!(reopened.document.layers[0].kind, LayerKind::Raster(_)));
-        let LayerKind::Group { children, .. } = &reopened.document.layers[1].kind else {
-            return Err(EngineError::Failed("expected Group layer".to_string()));
+        let LayerKind::Group { children, vector_layer, .. } = &reopened.document.layers[1].kind else {
+            return Err(EngineError::Failed("expected Vector Layer group".to_string()));
         };
+        assert!(*vector_layer, "SVG round-trip must preserve data-vector-layer=\"true\"");
         assert_eq!(children.len(), 2);
         let LayerKind::Vector(rv) = &children[0].kind else {
             return Err(EngineError::Failed("expected Vector layer".to_string()));
