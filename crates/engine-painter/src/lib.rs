@@ -79,6 +79,7 @@ mod pen_curve_tests;
 pub mod preview_worker;
 pub mod psd;
 pub mod quick_mask;
+pub mod reference;
 pub mod remove_background;
 pub mod tone;
 pub use remove_background::poll_remove_bg_preview;

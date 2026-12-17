@@ -142,6 +142,14 @@ pub struct StageLayerQuad {
     pub opacity: f32,
 }
 
+/// Floating Krita-style reference image rendered on/beside the canvas (excluded from flatten/export).
+#[derive(Clone, Debug)]
+pub struct StageReferenceImage {
+    pub handle: Handle,
+    pub rect_uv: [f32; 4],
+    pub opacity: f32,
+}
+
 /// Tessellated GPU mesh grid for live `TransformMode::Warp` preview.
 #[derive(Clone, Debug)]
 pub struct StageWarpGrid {
@@ -572,6 +580,8 @@ pub struct StageOverlay {
     pub assistant_handles_uv: Vec<[f32; 2]>,
     /// Krita-style Wrap-Around Mode 3x3 tiled canvas preview around primary canvas.
     pub wrap_around: bool,
+    /// Floating on-canvas Krita-style reference images (never flattened or exported).
+    pub reference_images: Vec<StageReferenceImage>,
     /// Show top & left pixel rulers along canvas viewport edges (`Ctrl+R`).
     pub show_rulers: bool,
     /// Show alignment guide lines over the canvas.
@@ -1265,9 +1275,7 @@ fn draw_stage_overlay<Renderer>(
     let m = UvMap::new(stage, bounds);
 
     renderer.with_layer(clip, |renderer| {
-        if overlay.wrap_around {
-            draw_wrap_around_tiles(renderer, stage, img_bounds, clip);
-        }
+        draw_canvas_aids_underlay(renderer, stage, &m, overlay, img_bounds, clip);
         if let Some(mask) = &overlay.quick_mask_overlay {
             draw_rotated_image(renderer, mask, stage.rad, img_bounds, clip);
         } else if let Some(mask) = &overlay.quick_mask_tiles {
@@ -1737,6 +1745,69 @@ fn draw_symmetry_and_stabilizer_overlays<Renderer: CoreRenderer>(
     if let Some((tip_uv, raw_uv, delay_px)) = overlay.stabilizer_tether {
         let px_per_doc = stage.draw_w / (overlay.doc_width.max(1) as f32);
         draw_stabilizer_tether(renderer, m, tip_uv, raw_uv, delay_px, px_per_doc);
+    }
+}
+
+fn draw_canvas_aids_underlay<Renderer>(
+    renderer: &mut Renderer,
+    stage: &ImageStage,
+    m: &UvMap,
+    overlay: &StageOverlay,
+    img_bounds: Rectangle,
+    clip: Rectangle,
+) where
+    Renderer: ImageRenderer<Handle = Handle> + CoreRenderer,
+{
+    if overlay.wrap_around {
+        draw_wrap_around_tiles(renderer, stage, img_bounds, clip);
+    }
+    if !overlay.reference_images.is_empty() {
+        draw_reference_images(renderer, m, stage.rad, &overlay.reference_images, clip);
+    }
+}
+
+fn draw_reference_images<Renderer>(
+    renderer: &mut Renderer,
+    m: &UvMap,
+    rad: f32,
+    refs: &[StageReferenceImage],
+    clip: Rectangle,
+) where
+    Renderer: ImageRenderer<Handle = Handle> + CoreRenderer,
+{
+    for r in refs {
+        let [u0, v0, u1, v1] = r.rect_uv;
+        let (x0, y0) = m.map([u0, v0]);
+        let (x1, y1) = m.map([u1, v1]);
+        let left = x0.min(x1);
+        let top = y0.min(y1);
+        let w = (x1 - x0).abs().max(2.0);
+        let h = (y1 - y0).abs().max(2.0);
+        let rb = Rectangle::new(Point::new(left, top), Size::new(w, h));
+        if rb.intersection(&clip).is_none() {
+            continue;
+        }
+        renderer.draw_image(
+            RenderImage {
+                handle: r.handle.clone(),
+                border_radius: Default::default(),
+                filter_method: image::FilterMethod::Linear,
+                rotation: Radians(rad),
+                opacity: r.opacity.clamp(0.05, 1.0),
+                snap: true,
+            },
+            rb,
+            clip,
+        );
+        renderer.fill_quad(
+            Quad {
+                bounds: rb,
+                border: Border { color: Color::from_rgba8(240, 244, 250, 0.70), width: 1.0, radius: 2.0.into() },
+                shadow: Shadow::default(),
+                snap: true,
+            },
+            Color::TRANSPARENT,
+        );
     }
 }
 

@@ -1158,6 +1158,110 @@ pub fn handle_view_toggle_wrap_around(session: &mut Session, args: &Value) -> Re
     Ok(json!({ "wrap_around": doc.wrap_around }))
 }
 
+pub fn handle_reference_add(session: &mut Session, args: &Value) -> Result<Value> {
+    let (width, height, rgba, default_label, source_path) = if let Some(path_str) =
+        args.get("path").and_then(Value::as_str)
+    {
+        let p = std::path::Path::new(path_str);
+        let (w, h, buf, lbl) = crate::reference::load_reference_from_path(p)?;
+        (w, h, buf, lbl, Some(path_str.to_string()))
+    } else {
+        let w = args.get("width").and_then(Value::as_u64).unwrap_or(160).clamp(1, 1024) as u32;
+        let h = args.get("height").and_then(Value::as_u64).unwrap_or(120).clamp(1, 1024) as u32;
+        let color = args.get("color").and_then(crate::paint_handlers::parse_rgba).unwrap_or(Rgba8::rgb(235, 195, 120));
+        (w, h, crate::reference::solid_reference_rgba(w, h, color), "Reference".to_string(), None)
+    };
+    let label = args
+        .get("label")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or(default_label, ToString::to_string);
+    let docs = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let default_x = f64::from(doc.size.width) + 24.0;
+    let default_y = 16.0 + (doc.reference_images.len() as f64) * 28.0;
+    let x = args.get("x").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(default_x);
+    let y = args.get("y").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(default_y);
+    let scale = args.get("scale").and_then(Value::as_f64).map_or(1.0, |v| (v as f32).clamp(0.05, 16.0));
+    let opacity = args.get("opacity").and_then(Value::as_f64).map_or(0.88, |v| (v as f32).clamp(0.05, 1.0));
+    let added = doc.add_reference_image(crate::reference::ReferenceImage {
+        id: 0,
+        label,
+        source_path,
+        x,
+        y,
+        width,
+        height,
+        scale,
+        opacity,
+        visible: true,
+        rgba,
+    });
+    Ok(json!({
+        "id": added.id,
+        "label": added.label,
+        "width": added.width,
+        "height": added.height,
+        "count": doc.reference_images.len(),
+    }))
+}
+
+pub fn handle_reference_update(session: &mut Session, args: &Value) -> Result<Value> {
+    let id = args.get("id").and_then(Value::as_u64).ok_or_else(|| EngineError::InvalidParams {
+        command: "painter.reference.update".to_string(),
+        message: "missing integer `id`".to_string(),
+    })?;
+    let docs = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let Some(item) = doc.reference_images.iter_mut().find(|r| r.id == id) else {
+        return Err(EngineError::Failed(format!("reference image {id} not found")));
+    };
+    if let Some(x) = args.get("x").and_then(Value::as_f64).filter(|v| v.is_finite()) {
+        item.x = x;
+    }
+    if let Some(y) = args.get("y").and_then(Value::as_f64).filter(|v| v.is_finite()) {
+        item.y = y;
+    }
+    if let Some(s) = args.get("scale").and_then(Value::as_f64).filter(|v| v.is_finite()) {
+        item.scale = (s as f32).clamp(0.05, 16.0);
+    }
+    if let Some(o) = args.get("opacity").and_then(Value::as_f64).filter(|v| v.is_finite()) {
+        item.opacity = (o as f32).clamp(0.05, 1.0);
+    }
+    if let Some(v) = args.get("visible").and_then(Value::as_bool) {
+        item.visible = v;
+    }
+    let out = json!({
+        "id": item.id,
+        "x": item.x,
+        "y": item.y,
+        "scale": item.scale,
+        "opacity": item.opacity,
+        "visible": item.visible,
+    });
+    doc.revision = doc.revision.wrapping_add(1);
+    Ok(out)
+}
+
+pub fn handle_reference_remove(session: &mut Session, args: &Value) -> Result<Value> {
+    let id = args.get("id").and_then(Value::as_u64).ok_or_else(|| EngineError::InvalidParams {
+        command: "painter.reference.remove".to_string(),
+        message: "missing integer `id`".to_string(),
+    })?;
+    let docs = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let removed = doc.remove_reference_image(id);
+    Ok(json!({ "id": id, "removed": removed, "count": doc.reference_images.len() }))
+}
+
+pub fn handle_reference_clear(session: &mut Session, _args: &Value) -> Result<Value> {
+    let docs = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let removed = doc.clear_reference_images();
+    Ok(json!({ "removed": removed }))
+}
+
 pub fn handle_view_toggle_sidebar(session: &mut Session, _args: &Value) -> Result<Value> {
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     docs.right_sidebar_open = !docs.right_sidebar_open;

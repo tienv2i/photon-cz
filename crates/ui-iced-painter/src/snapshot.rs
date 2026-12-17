@@ -209,6 +209,7 @@ pub struct PainterSnapshot {
     pub assistant_polylines_uv: Vec<Vec<[f32; 2]>>,
     pub assistant_handles_uv: Vec<[f32; 2]>,
     pub wrap_around: bool,
+    pub reference_images: Vec<photon_painter_ui_iced_kit::StageReferenceImage>,
     pub canvas_only: bool,
     pub stabilizer_tether: Option<([f32; 2], [f32; 2], f32)>,
     pub inline_text: Option<InlineTextOverlaySpec>,
@@ -403,6 +404,7 @@ impl Default for PainterSnapshot {
             assistant_polylines_uv: Vec::new(),
             assistant_handles_uv: Vec::new(),
             wrap_around: false,
+            reference_images: Vec::new(),
             canvas_only: false,
             stabilizer_tether: None,
             inline_text: None,
@@ -694,6 +696,7 @@ impl PainterSnapshot {
                 assistants_visible: docs.active_doc().is_none_or(|d| d.assistants_visible),
                 assistants_snap: docs.active_doc().is_some_and(|d| d.assistants_snap),
                 has_assistants: docs.active_doc().is_some_and(|d| !d.assistants.is_empty()),
+                has_reference_images: docs.active_doc().is_some_and(|d| !d.reference_images.is_empty()),
                 has_last_filter: ws.last_filter.is_some(),
                 symmetry_mode,
                 color_mode,
@@ -835,6 +838,22 @@ impl PainterSnapshot {
             (polylines, handles)
         } else {
             (Vec::new(), Vec::new())
+        };
+        let reference_images = if doc_visible
+            && let Some(d) = docs.active_doc()
+            && !d.reference_images.is_empty()
+        {
+            d.reference_images
+                .iter()
+                .filter(|r| r.visible && !r.rgba.is_empty())
+                .map(|r| photon_painter_ui_iced_kit::StageReferenceImage {
+                    handle: Handle::from_rgba(r.width, r.height, r.rgba.as_ref().clone()),
+                    rect_uv: r.rect_uv(d.size.width, d.size.height),
+                    opacity: r.opacity,
+                })
+                .collect()
+        } else {
+            Vec::new()
         };
         let (inline_text, inline_text_body) = if doc_visible {
             match (active_doc.as_ref(), ws.active_inline_text.as_ref()) {
@@ -1093,6 +1112,7 @@ impl PainterSnapshot {
             assistant_polylines_uv,
             assistant_handles_uv,
             wrap_around: doc_visible && docs.active_doc().is_some_and(|d| d.wrap_around),
+            reference_images,
             canvas_only: ws.canvas_only,
             stabilizer_tether: if doc_visible { active_stabilizer_tether_uv(ws, docs.active_doc()) } else { None },
             inline_text,

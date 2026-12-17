@@ -318,6 +318,9 @@ pub struct PainterDocument {
     pub assistants_visible: bool,
     #[serde(default)]
     pub assistants_snap: bool,
+    /// Floating on-canvas Krita-style reference images (never flattened or exported).
+    #[serde(default)]
+    pub reference_images: Vec<crate::reference::ReferenceImage>,
     next_layer_id: u64,
     #[serde(default)]
     next_path_id: u64,
@@ -327,6 +330,8 @@ pub struct PainterDocument {
     next_alpha_channel_id: u64,
     #[serde(default = "default_next_alpha_id")]
     next_assistant_id: u64,
+    #[serde(default = "default_next_alpha_id")]
+    next_reference_id: u64,
 }
 
 const fn default_next_alpha_id() -> u64 {
@@ -394,11 +399,13 @@ impl PainterDocument {
             assistants: Vec::new(),
             assistants_visible: true,
             assistants_snap: true,
+            reference_images: Vec::new(),
             next_layer_id: 2,
             next_path_id: 1,
             next_guide_id: 1,
             next_alpha_channel_id: 1,
             next_assistant_id: 1,
+            next_reference_id: 1,
         }
     }
 
@@ -472,11 +479,13 @@ impl PainterDocument {
             assistants: Vec::new(),
             assistants_visible: true,
             assistants_snap: true,
+            reference_images: Vec::new(),
             next_layer_id: next_id.max(1),
             next_path_id: 1,
             next_guide_id: 1,
             next_alpha_channel_id: 1,
             next_assistant_id: 1,
+            next_reference_id: 1,
         }
     }
 
@@ -522,6 +531,41 @@ impl PainterDocument {
         if n > 0 {
             self.assistants.clear();
             self.dirty = true;
+            self.revision = self.revision.wrapping_add(1);
+        }
+        n
+    }
+
+    /// Adds a floating reference image (excluded from flatten/export).
+    pub fn add_reference_image(
+        &mut self,
+        mut item: crate::reference::ReferenceImage,
+    ) -> crate::reference::ReferenceImage {
+        let id = self.next_reference_id.max(1);
+        self.next_reference_id = id + 1;
+        item.id = id;
+        self.reference_images.push(item.clone());
+        self.revision = self.revision.wrapping_add(1);
+        item
+    }
+
+    /// Removes a reference image by `id`.
+    pub fn remove_reference_image(&mut self, id: u64) -> bool {
+        let before = self.reference_images.len();
+        self.reference_images.retain(|r| r.id != id);
+        if self.reference_images.len() != before {
+            self.revision = self.revision.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Clears all reference images on this document.
+    pub fn clear_reference_images(&mut self) -> usize {
+        let n = self.reference_images.len();
+        if n > 0 {
+            self.reference_images.clear();
             self.revision = self.revision.wrapping_add(1);
         }
         n

@@ -69,6 +69,7 @@ pub struct MenuEnableFlags {
     pub assistants_visible: bool,
     pub assistants_snap: bool,
     pub has_assistants: bool,
+    pub has_reference_images: bool,
     pub has_last_filter: bool,
     pub symmetry_mode: SymmetryMode,
     pub color_mode: Option<ColorMode>,
@@ -1499,6 +1500,14 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         json!({}),
                         has_doc,
                         flags.wrap_around,
+                    ),
+                    act(
+                        "view.reference_clear",
+                        "painter.menu.view.reference_clear",
+                        "",
+                        "painter.reference.clear",
+                        json!({}),
+                        has_doc && flags.has_reference_images,
                     ),
                     MenuBarModel::check(
                         "view.canvas_only",

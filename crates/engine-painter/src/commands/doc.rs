@@ -386,6 +386,69 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_view_toggle_wrap_around,
             false,
         ),
+        cmd_schema(
+            "painter.reference.add",
+            "Add Reference Image",
+            "Add a floating Krita-style reference image beside or over the canvas (excluded from export)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "label": { "type": "string" },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "scale": { "type": "number", "minimum": 0.05, "maximum": 16.0 },
+                    "opacity": { "type": "number", "minimum": 0.05, "maximum": 1.0 },
+                    "width": { "type": "integer", "minimum": 1, "maximum": 1024 },
+                    "height": { "type": "integer", "minimum": 1, "maximum": 1024 },
+                    "color": {}
+                }
+            }),
+            has_active_doc,
+            handlers::handle_reference_add,
+            false,
+        ),
+        cmd_schema(
+            "painter.reference.update",
+            "Update Reference Image",
+            "Move, scale, adjust opacity, or toggle visibility of a reference image",
+            json!({
+                "type": "object",
+                "required": ["id"],
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "scale": { "type": "number", "minimum": 0.05, "maximum": 16.0 },
+                    "opacity": { "type": "number", "minimum": 0.05, "maximum": 1.0 },
+                    "visible": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            handlers::handle_reference_update,
+            false,
+        ),
+        cmd_schema(
+            "painter.reference.remove",
+            "Remove Reference Image",
+            "Remove a reference image by id",
+            json!({
+                "type": "object",
+                "required": ["id"],
+                "properties": { "id": { "type": "integer", "minimum": 1 } }
+            }),
+            has_active_doc,
+            handlers::handle_reference_remove,
+            false,
+        ),
+        cmd(
+            "painter.reference.clear",
+            "Clear Reference Images",
+            "Remove all reference images from the active document",
+            has_active_doc,
+            handlers::handle_reference_clear,
+            false,
+        ),
         cmd(
             "painter.view.toggleSidebar",
             "Toggle Sidebar",
