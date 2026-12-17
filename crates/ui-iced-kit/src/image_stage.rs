@@ -1275,7 +1275,7 @@ fn draw_stage_overlay<Renderer>(
     let m = UvMap::new(stage, bounds);
 
     renderer.with_layer(clip, |renderer| {
-        draw_canvas_aids_underlay(renderer, stage, &m, overlay, img_bounds, clip);
+        draw_canvas_aids_underlay(renderer, stage, &m, overlay, bounds, img_bounds, clip);
         if let Some(mask) = &overlay.quick_mask_overlay {
             draw_rotated_image(renderer, mask, stage.rad, img_bounds, clip);
         } else if let Some(mask) = &overlay.quick_mask_tiles {
@@ -1753,13 +1753,14 @@ fn draw_canvas_aids_underlay<Renderer>(
     stage: &ImageStage,
     m: &UvMap,
     overlay: &StageOverlay,
+    bounds: Rectangle,
     img_bounds: Rectangle,
     clip: Rectangle,
 ) where
     Renderer: ImageRenderer<Handle = Handle> + CoreRenderer,
 {
     if overlay.wrap_around {
-        draw_wrap_around_tiles(renderer, stage, img_bounds, clip);
+        draw_wrap_around_tiles(renderer, stage, bounds, img_bounds, clip);
     }
     if !overlay.reference_images.is_empty() {
         draw_reference_images(renderer, m, stage.rad, &overlay.reference_images, clip);
@@ -1801,8 +1802,8 @@ fn draw_reference_images<Renderer>(
         );
         renderer.fill_quad(
             Quad {
-                bounds: rb,
-                border: Border { color: Color::from_rgba8(240, 244, 250, 0.70), width: 1.0, radius: 2.0.into() },
+                bounds: Rectangle::new(Point::new(left - 1.0, top - 1.0), Size::new(w + 2.0, h + 2.0)),
+                border: Border { color: Color::from_rgba8(24, 30, 40, 0.78), width: 1.5, radius: 2.0.into() },
                 shadow: Shadow::default(),
                 snap: true,
             },
@@ -1811,8 +1812,13 @@ fn draw_reference_images<Renderer>(
     }
 }
 
-fn draw_wrap_around_tiles<Renderer>(renderer: &mut Renderer, stage: &ImageStage, img_bounds: Rectangle, clip: Rectangle)
-where
+fn draw_wrap_around_tiles<Renderer>(
+    renderer: &mut Renderer,
+    stage: &ImageStage,
+    bounds: Rectangle,
+    img_bounds: Rectangle,
+    clip: Rectangle,
+) where
     Renderer: ImageRenderer<Handle = Handle> + CoreRenderer,
 {
     for dy in -1..=1 {
@@ -1820,13 +1826,9 @@ where
             if dx == 0 && dy == 0 {
                 continue;
             }
-            let tb = Rectangle::new(
-                Point::new(
-                    img_bounds.x + (dx as f32) * img_bounds.width,
-                    img_bounds.y + (dy as f32) * img_bounds.height,
-                ),
-                img_bounds.size(),
-            );
+            let ox = (dx as f32) * img_bounds.width;
+            let oy = (dy as f32) * img_bounds.height;
+            let tb = Rectangle::new(Point::new(img_bounds.x + ox, img_bounds.y + oy), img_bounds.size());
             if tb.intersection(&clip).is_none() {
                 continue;
             }
@@ -1836,12 +1838,33 @@ where
                     border_radius: Default::default(),
                     filter_method: image::FilterMethod::Linear,
                     rotation: Radians(stage.rad),
-                    opacity: 0.88,
+                    opacity: 0.90,
                     snap: true,
                 },
                 tb,
                 clip,
             );
+            for tile in &stage.tiles {
+                let tile_b = Rectangle::new(
+                    Point::new(bounds.x + tile.rel_x + ox, bounds.y + tile.rel_y + oy),
+                    Size::new(tile.width, tile.height),
+                );
+                if tile_b.intersection(&clip).is_none() {
+                    continue;
+                }
+                renderer.draw_image(
+                    RenderImage {
+                        handle: tile.handle.clone(),
+                        border_radius: Default::default(),
+                        filter_method: image::FilterMethod::Linear,
+                        rotation: Radians(stage.rad),
+                        opacity: 0.90,
+                        snap: true,
+                    },
+                    tile_b,
+                    clip,
+                );
+            }
         }
     }
     renderer.fill_quad(
