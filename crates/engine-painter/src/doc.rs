@@ -287,6 +287,9 @@ pub struct PainterDocument {
     /// Non-destructive horizontal view mirror (Krita/PhotoCraft Flip View Horizontal).
     #[serde(default)]
     pub view_mirror_h: bool,
+    /// Krita-style Wrap-Around Mode (`W`): tiles canvas seamlessly across edges during painting & preview.
+    #[serde(default)]
+    pub wrap_around: bool,
     #[serde(default)]
     pub channel_mask: ChannelMask,
     #[serde(default)]
@@ -376,6 +379,7 @@ impl PainterDocument {
             pan: [0.0, 0.0],
             view_rotation_deg: 0.0,
             view_mirror_h: false,
+            wrap_around: false,
             channel_mask: ChannelMask::all(),
             channel_target: ChannelTarget::Composite,
             alpha_channels: Vec::new(),
@@ -453,6 +457,7 @@ impl PainterDocument {
             pan: [0.0, 0.0],
             view_rotation_deg: 0.0,
             view_mirror_h: false,
+            wrap_around: false,
             channel_mask: ChannelMask::all(),
             channel_target: ChannelTarget::Composite,
             alpha_channels: Vec::new(),

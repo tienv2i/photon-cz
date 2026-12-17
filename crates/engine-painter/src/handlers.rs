@@ -1147,6 +1147,17 @@ pub fn handle_assistant_set_options(session: &mut Session, args: &Value) -> Resu
     }))
 }
 
+pub fn handle_view_toggle_wrap_around(session: &mut Session, args: &Value) -> Result<Value> {
+    let docs = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    doc.wrap_around = match args.get("enabled").and_then(Value::as_bool) {
+        Some(v) => v,
+        None => !doc.wrap_around,
+    };
+    doc.revision = doc.revision.wrapping_add(1);
+    Ok(json!({ "wrap_around": doc.wrap_around }))
+}
+
 pub fn handle_view_toggle_sidebar(session: &mut Session, _args: &Value) -> Result<Value> {
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     docs.right_sidebar_open = !docs.right_sidebar_open;

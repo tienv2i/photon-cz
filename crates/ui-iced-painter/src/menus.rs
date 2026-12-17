@@ -63,6 +63,7 @@ pub struct MenuEnableFlags {
     pub marquee_style: photon_painter_engine::MarqueeStyle,
     pub snap_enabled: bool,
     pub view_mirror_h: bool,
+    pub wrap_around: bool,
     pub guides_locked: bool,
     pub has_guides: bool,
     pub assistants_visible: bool,
@@ -1490,6 +1491,15 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         ],
                     },
                     MenuNode::Separator,
+                    MenuBarModel::check(
+                        "view.wrap_around",
+                        tr("painter.menu.view.wrap_around"),
+                        "W",
+                        "painter.view.toggleWrapAround",
+                        json!({}),
+                        has_doc,
+                        flags.wrap_around,
+                    ),
                     MenuBarModel::check(
                         "view.canvas_only",
                         tr("painter.menu.view.canvas_only"),

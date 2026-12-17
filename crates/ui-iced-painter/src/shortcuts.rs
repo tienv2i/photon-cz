@@ -752,6 +752,14 @@ pub(crate) fn shortcut_command_with_scheme(
             return Some(CommandInvocation::new("painter.view.toggleMirror", serde_json::json!({})));
         }
     }
+    if has_doc && ch == "w" {
+        if scheme.w_key_toggles_wrap_around() && !mods.shift() {
+            return Some(CommandInvocation::new("painter.view.toggleWrapAround", serde_json::json!({})));
+        }
+        if scheme == photon_painter_engine::CanvasControlScheme::Hybrid && mods.shift() {
+            return Some(CommandInvocation::new("painter.view.toggleWrapAround", serde_json::json!({})));
+        }
+    }
     if !scheme.krita_view_number_keys() && has_doc {
         let pct = match ch.as_str() {
             "1" | "!" => Some(10.0),

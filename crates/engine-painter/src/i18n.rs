@@ -552,6 +552,7 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.menu.view.actual", "Actual Size (100%)", "Kích thước thực (100%)"),
     ("painter.menu.view.screen_mode", "Cycle Screen Mode", "Đổi chế độ màn hình"),
     ("painter.menu.view.canvas_only", "Canvas-Only Mode", "Chỉ hiện khung vẽ"),
+    ("painter.menu.view.wrap_around", "Wrap-Around Mode", "Chế độ lặp viền"),
     ("painter.menu.view.assistants", "Assistants", "Trợ lý vẽ"),
     ("painter.menu.view.assistants_show", "Show Assistants", "Hiện trợ lý vẽ"),
     ("painter.menu.view.assistants_snap", "Snap to Assistants", "Hút vào trợ lý vẽ"),

@@ -570,6 +570,8 @@ pub struct StageOverlay {
     pub assistant_polylines_uv: Vec<Vec<[f32; 2]>>,
     /// Geometric drawing assistant control handle markers in normalized image UVs.
     pub assistant_handles_uv: Vec<[f32; 2]>,
+    /// Krita-style Wrap-Around Mode 3x3 tiled canvas preview around primary canvas.
+    pub wrap_around: bool,
     /// Show top & left pixel rulers along canvas viewport edges (`Ctrl+R`).
     pub show_rulers: bool,
     /// Show alignment guide lines over the canvas.
@@ -1263,6 +1265,9 @@ fn draw_stage_overlay<Renderer>(
     let m = UvMap::new(stage, bounds);
 
     renderer.with_layer(clip, |renderer| {
+        if overlay.wrap_around {
+            draw_wrap_around_tiles(renderer, stage, img_bounds, clip);
+        }
         if let Some(mask) = &overlay.quick_mask_overlay {
             draw_rotated_image(renderer, mask, stage.rad, img_bounds, clip);
         } else if let Some(mask) = &overlay.quick_mask_tiles {
@@ -1733,6 +1738,50 @@ fn draw_symmetry_and_stabilizer_overlays<Renderer: CoreRenderer>(
         let px_per_doc = stage.draw_w / (overlay.doc_width.max(1) as f32);
         draw_stabilizer_tether(renderer, m, tip_uv, raw_uv, delay_px, px_per_doc);
     }
+}
+
+fn draw_wrap_around_tiles<Renderer>(renderer: &mut Renderer, stage: &ImageStage, img_bounds: Rectangle, clip: Rectangle)
+where
+    Renderer: ImageRenderer<Handle = Handle> + CoreRenderer,
+{
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            if dx == 0 && dy == 0 {
+                continue;
+            }
+            let tb = Rectangle::new(
+                Point::new(
+                    img_bounds.x + (dx as f32) * img_bounds.width,
+                    img_bounds.y + (dy as f32) * img_bounds.height,
+                ),
+                img_bounds.size(),
+            );
+            if tb.intersection(&clip).is_none() {
+                continue;
+            }
+            renderer.draw_image(
+                RenderImage {
+                    handle: stage.overview.clone(),
+                    border_radius: Default::default(),
+                    filter_method: image::FilterMethod::Linear,
+                    rotation: Radians(stage.rad),
+                    opacity: 0.88,
+                    snap: true,
+                },
+                tb,
+                clip,
+            );
+        }
+    }
+    renderer.fill_quad(
+        Quad {
+            bounds: img_bounds,
+            border: Border { color: Color::from_rgba8(110, 196, 255, 0.72), width: 1.0, radius: 0.0.into() },
+            shadow: Shadow::default(),
+            snap: true,
+        },
+        Color::TRANSPARENT,
+    );
 }
 
 fn draw_drawing_assistants<Renderer: CoreRenderer>(

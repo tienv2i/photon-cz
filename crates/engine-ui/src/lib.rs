@@ -646,6 +646,12 @@ impl CanvasControlScheme {
         matches!(self, Self::Krita)
     }
 
+    /// `W` toggles Krita Wrap-Around Mode (pure Krita); in `Hybrid`, `Shift+W` toggles Wrap-Around Mode
+    /// while plain `W` selects Magic Wand.
+    pub const fn w_key_toggles_wrap_around(self) -> bool {
+        matches!(self, Self::Krita)
+    }
+
     /// `Alt` breaks Pen handle symmetry (cusp) or collapses the live anchor, identically in all schemes.
     pub const fn pen_alt_breaks_handle(self) -> bool {
         let _ = self;
@@ -1206,5 +1212,12 @@ mod pen_scheme_tests {
             assert!(scheme.path_arrow_nudges_nodes(), "Arrow path nudge missing in {scheme:?}");
             assert!(scheme.path_delete_removes_nodes(), "Delete path nodes missing in {scheme:?}");
         }
+    }
+
+    #[test]
+    fn wrap_around_shortcut_respects_all_three_schemes() {
+        assert!(CanvasControlScheme::Krita.w_key_toggles_wrap_around());
+        assert!(!CanvasControlScheme::Photoshop.w_key_toggles_wrap_around());
+        assert!(!CanvasControlScheme::Hybrid.w_key_toggles_wrap_around());
     }
 }

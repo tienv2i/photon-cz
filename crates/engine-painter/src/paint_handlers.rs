@@ -265,7 +265,8 @@ pub fn handle_stroke_begin(session: &mut Session, args: &Value) -> Result<Value>
         let mut s = ActiveStrokeSession::begin(doc_id, layer_id, tool, params, doc.size, doc.selection.clone())
             .with_symmetry(doc.symmetry_mode, doc.symmetry_center_px())
             .with_channel_mask(ch_mask)
-            .with_assistants(&doc.assistants, doc.assistants_snap && doc.assistants_visible);
+            .with_assistants(&doc.assistants, doc.assistants_snap && doc.assistants_visible)
+            .with_wrap_around(doc.wrap_around);
         s.lock_alpha = lock_alpha;
         (s, doc.size)
     };

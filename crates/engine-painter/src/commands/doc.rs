@@ -372,6 +372,20 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_assistant_set_options,
             false,
         ),
+        cmd_schema(
+            "painter.view.toggleWrapAround",
+            "Wrap-Around Mode",
+            "Toggle seamless Krita Wrap-Around Mode for tileable textures",
+            json!({
+                "type": "object",
+                "properties": {
+                    "enabled": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            handlers::handle_view_toggle_wrap_around,
+            false,
+        ),
         cmd(
             "painter.view.toggleSidebar",
             "Toggle Sidebar",

@@ -710,6 +710,7 @@ pub struct ActiveStrokeSession {
     pub channel_mask: ChannelWriteMask,
     pub symmetry_mode: SymmetryMode,
     pub symmetry_center: [f64; 2],
+    pub wrap_around: bool,
     selection: Option<SelectionMask>,
     assistant_snapper: Option<crate::assistants::AssistantSnapper>,
     stabilizer: StrokeStabilizer,
@@ -757,6 +758,7 @@ impl ActiveStrokeSession {
             channel_mask: ChannelWriteMask::ALL,
             symmetry_mode: SymmetryMode::Off,
             symmetry_center: [f64::from(doc_size.width) * 0.5, f64::from(doc_size.height) * 0.5],
+            wrap_around: false,
             selection,
             assistant_snapper: None,
             stabilizer: StrokeStabilizer::with_config(
@@ -808,6 +810,12 @@ impl ActiveStrokeSession {
     /// Enables Krita-style stroke snapping against visible document drawing assistants.
     pub fn with_assistants(mut self, assistants: &[crate::assistants::DrawingAssistant], snap: bool) -> Self {
         self.assistant_snapper = if snap { crate::assistants::AssistantSnapper::new(assistants) } else { None };
+        self
+    }
+
+    /// Enables Krita-style Wrap-Around Mode so dabs wrap seamlessly across opposite canvas edges.
+    pub const fn with_wrap_around(mut self, enabled: bool) -> Self {
+        self.wrap_around = enabled;
         self
     }
 
@@ -948,9 +956,11 @@ impl ActiveStrokeSession {
         let instances = transform_dab(self.symmetry_mode, self.symmetry_center, pt.x, pt.y, self.params.angle_deg);
         let mut rect = PixelRect::EMPTY;
         for inst in instances {
-            self.dab_count = self.dab_count.saturating_add(1);
-            let dab_rect = self.blend_smudge_instance(target, inst.x, inst.y, radius, mixed, strength);
-            rect = rect.union(&dab_rect);
+            for [wx, wy] in wrapped_dab_positions(inst.x, inst.y, radius, self.doc_size, self.wrap_around) {
+                self.dab_count = self.dab_count.saturating_add(1);
+                let dab_rect = self.blend_smudge_instance(target, wx, wy, radius, mixed, strength);
+                rect = rect.union(&dab_rect);
+            }
         }
         rect
     }
@@ -1130,21 +1140,23 @@ impl ActiveStrokeSession {
             let flow = (self.params.flow * op_jit * press_opacity).clamp(0.01, 1.0);
             let instances = transform_dab(self.symmetry_mode, self.symmetry_center, sx, sy, angle_deg);
             for inst in instances {
-                self.dab_count = self.dab_count.saturating_add(1);
-                let base = DabStamp {
-                    x: inst.x,
-                    y: inst.y,
-                    radius,
-                    roundness,
-                    angle_rad: inst.angle_deg.to_radians(),
-                    hardness: self.params.hardness,
-                    flow,
-                    tip_shape: self.params.tip_shape,
-                };
-                let stamp = tapered_stamp(base, start_scale, self.params.taper_opacity);
-                rect = rect.union(&self.coverage.accumulate_stamp(stamp, self.doc_size));
-                if track_tail {
-                    recorded.push(base);
+                for [wx, wy] in wrapped_dab_positions(inst.x, inst.y, radius, self.doc_size, self.wrap_around) {
+                    self.dab_count = self.dab_count.saturating_add(1);
+                    let base = DabStamp {
+                        x: wx,
+                        y: wy,
+                        radius,
+                        roundness,
+                        angle_rad: inst.angle_deg.to_radians(),
+                        hardness: self.params.hardness,
+                        flow,
+                        tip_shape: self.params.tip_shape,
+                    };
+                    let stamp = tapered_stamp(base, start_scale, self.params.taper_opacity);
+                    rect = rect.union(&self.coverage.accumulate_stamp(stamp, self.doc_size));
+                    if track_tail {
+                        recorded.push(base);
+                    }
                 }
             }
         }
@@ -1623,6 +1635,45 @@ pub fn eyedrop_document_pixel(doc: &PainterDocument, x: i32, y: i32, sample_all_
     Some(Rgba8::rgba(px[0], px[1], px[2], px[3]))
 }
 
+/// Computes wrapped dab positions when Krita Wrap-Around Mode is enabled, keeping edits tile-bounded.
+fn wrapped_dab_positions(x: f64, y: f64, radius: f32, doc_size: PixelSize, wrap_around: bool) -> Vec<[f64; 2]> {
+    if !wrap_around {
+        return vec![[x, y]];
+    }
+    let w = f64::from(doc_size.width.max(1));
+    let h = f64::from(doc_size.height.max(1));
+    let r = f64::from(radius.max(0.5)) + 2.0;
+    let wx = x.rem_euclid(w);
+    let wy = y.rem_euclid(h);
+    let mut xs = [wx, 0.0, 0.0];
+    let mut xn = 1usize;
+    if wx - r < 0.0 {
+        xs[xn] = wx + w;
+        xn += 1;
+    }
+    if wx + r > w {
+        xs[xn] = wx - w;
+        xn += 1;
+    }
+    let mut ys = [wy, 0.0, 0.0];
+    let mut yn = 1usize;
+    if wy - r < 0.0 {
+        ys[yn] = wy + h;
+        yn += 1;
+    }
+    if wy + r > h {
+        ys[yn] = wy - h;
+        yn += 1;
+    }
+    let mut out = Vec::with_capacity(xn * yn);
+    for &cy in &ys[..yn] {
+        for &cx in &xs[..xn] {
+            out.push([cx, cy]);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use photon_painter_engine_ui::Rgba8;
@@ -1728,5 +1779,30 @@ mod tests {
         }
         assert_eq!(eyedrop_document_pixel(&doc, 10, 10, true), Some(Rgba8::rgb(25, 140, 240)));
         assert_eq!(eyedrop_document_pixel(&doc, 10, 40, true), Some(Rgba8::rgb(255, 255, 255)));
+    }
+
+    #[test]
+    fn wrap_around_stroke_wraps_across_opposite_edge() {
+        let mut doc =
+            PainterDocument::new(1, "Wrap", PixelSize { width: 128, height: 128 }, 72, Rgba8::rgb(255, 255, 255));
+        let crate::doc::LayerKind::Raster(mut surf) = doc.layers[0].kind.clone() else {
+            return;
+        };
+        let params = BrushParams {
+            size: 16.0,
+            hardness: 1.0,
+            opacity: 1.0,
+            flow: 1.0,
+            color: Rgba8::rgb(220, 20, 40),
+            ..BrushParams::default()
+        };
+        let mut session =
+            ActiveStrokeSession::begin(1, 1, PainterTool::Brush, params, doc.size, None).with_wrap_around(true);
+        let _ = session.push_points(&[StrokePoint::from_mouse(2.0, 64.0)], &mut surf);
+        let left_px = surf.read_pixel(2, 64);
+        let wrapped_right_px = surf.read_pixel(126, 64);
+        assert!(left_px[0] > 200 && left_px[1] < 50);
+        assert!(wrapped_right_px[0] > 200 && wrapped_right_px[1] < 50);
+        doc.layers[0].kind = crate::doc::LayerKind::Raster(surf);
     }
 }
