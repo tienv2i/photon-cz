@@ -365,3 +365,31 @@ pub fn handle_snap_warning(session: &mut Session, args: &Value) -> Result<Value>
         "out_of_gamut": model_values.is_out_of_gamut(),
     }))
 }
+
+/// Switches sidebar Color Selector Docker mode (`wheel` | `box`) and/or Krita Gamut Mask preset.
+pub fn handle_set_selector(session: &mut Session, args: &Value) -> Result<Value> {
+    let mode = args.get("mode").and_then(Value::as_str);
+    let gamut = args.get("gamut_mask").and_then(Value::as_str);
+    let (next_mode, next_gamut) = {
+        let ws = session.slot_mut::<PainterState>()?;
+        if let Some(m) = mode {
+            let norm = m.trim().to_ascii_lowercase();
+            if norm != "wheel" && norm != "box" {
+                return Err(invalid(&format!("unknown selector mode `{m}`")));
+            }
+            ws.color_selector_mode = norm;
+        }
+        if let Some(g) = gamut {
+            let norm = g.trim().to_ascii_lowercase();
+            if !matches!(norm.as_str(), "none" | "atmospheric_triad" | "complementary" | "warm_cool" | "analogous") {
+                return Err(invalid(&format!("unknown gamut_mask `{g}`")));
+            }
+            ws.gamut_mask = norm;
+        }
+        (ws.color_selector_mode.clone(), ws.gamut_mask.clone())
+    };
+    if let Ok(ui) = session.slot_mut::<UiState>() {
+        ui.bump_revision();
+    }
+    Ok(json!({ "mode": next_mode, "gamut_mask": next_gamut }))
+}

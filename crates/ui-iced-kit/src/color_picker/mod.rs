@@ -6,6 +6,7 @@ use photon_painter_engine_ui::Rgba8;
 mod dialog_card;
 mod panel;
 mod swatches;
+mod wheel;
 mod widgets;
 
 pub use dialog_card::color_picker_dialog_card;

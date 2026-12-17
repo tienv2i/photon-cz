@@ -163,5 +163,22 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             always_enabled,
             crate::color_picker::preview::handle_clear,
         ),
+        cmd_quiet_schema(
+            "painter.color.setSelector",
+            "Configure Color Selector Docker",
+            "Switch sidebar Color Selector mode (wheel/box) and Krita Gamut Mask preset",
+            json!({
+                "type": "object",
+                "properties": {
+                    "mode": { "type": "string", "enum": ["wheel", "box"] },
+                    "gamut_mask": {
+                        "type": "string",
+                        "enum": ["none", "atmospheric_triad", "complementary", "warm_cool", "analogous"]
+                    }
+                }
+            }),
+            always_enabled,
+            handlers::handle_set_selector,
+        ),
     ]
 }

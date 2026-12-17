@@ -1045,6 +1045,22 @@ pub struct ColorPanelSpec {
     pub fg_label: String,
     pub bg_label: String,
     pub swap_label: String,
+    #[serde(default)]
+    pub selector_mode: crate::ColorSelectorMode,
+    #[serde(default)]
+    pub gamut_mask: crate::GamutMaskPreset,
+    #[serde(default)]
+    pub wheel_mode_label: String,
+    #[serde(default)]
+    pub box_mode_label: String,
+    #[serde(default)]
+    pub gamut_options: Vec<String>,
+    #[serde(default)]
+    pub active_gamut_label: String,
+    #[serde(default)]
+    pub recent_label: String,
+    #[serde(default)]
+    pub recent_colors: Vec<Rgba8>,
 }
 
 /// One color chip inside [`SwatchesPanelSpec`].

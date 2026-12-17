@@ -6,6 +6,7 @@
 pub mod brush_overlay;
 pub mod button;
 pub mod canvas_scrollbar;
+pub mod color_wheel;
 pub mod desktop;
 pub mod dialog;
 pub mod icons;
@@ -29,6 +30,7 @@ pub use button::{
 pub use canvas_scrollbar::{
     CANVAS_SCROLLBAR_INSET, CANVAS_SCROLLBAR_THICKNESS, CanvasScrollbarAxis, CanvasScrollbarsLayout,
 };
+pub use color_wheel::{ColorSelectorMode, GamutMaskPreset, angular_distance_deg};
 pub use desktop::{
     DesktopEnv, DesktopSessionEnv, FontScaleWatcher, MAX_FONT_SCALE, MIN_FONT_SCALE, TitlebarDoubleClickAction,
     WindowButtonLayout, WindowChromeConfig, WindowChromeMetrics, WindowControlButton, WindowResizeEdge,

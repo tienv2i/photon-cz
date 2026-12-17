@@ -1034,6 +1034,10 @@ pub(crate) fn build_right_sidebar(
 ) -> RightSidebarSpec {
     let active_color = if ws.picker_target_bg { ws.bg_color } else { ws.fg_color };
     let [_computed_hue, sat, val] = rgb_to_hsv(active_color);
+    let selector_mode = photon_painter_ui_kit::ColorSelectorMode::from_id(&ws.color_selector_mode).unwrap_or_default();
+    let gamut_mask = photon_painter_ui_kit::GamutMaskPreset::from_id(&ws.gamut_mask).unwrap_or_default();
+    let gamut_options: Vec<String> =
+        photon_painter_ui_kit::GamutMaskPreset::ALL.iter().map(|p| tr(p.i18n_key())).collect();
     let color_spec = ColorPanelSpec {
         fg_color: ws.fg_color,
         bg_color: ws.bg_color,
@@ -1045,6 +1049,14 @@ pub(crate) fn build_right_sidebar(
         fg_label: tr("painter.colors.fg"),
         bg_label: tr("painter.colors.bg"),
         swap_label: tr("painter.colors.swap"),
+        selector_mode,
+        gamut_mask,
+        wheel_mode_label: tr("painter.colors.mode.wheel"),
+        box_mode_label: tr("painter.colors.mode.box"),
+        gamut_options,
+        active_gamut_label: tr(gamut_mask.i18n_key()),
+        recent_label: tr("painter.popup.recent_colors"),
+        recent_colors: ws.recent_colors.iter().copied().take(8).collect(),
     };
     let swatches_spec = SwatchesPanelSpec {
         active_fg: ws.fg_color,

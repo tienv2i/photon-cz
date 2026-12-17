@@ -24,6 +24,10 @@ pub enum GradientTarget {
 }
 
 impl GradientTarget {
+    pub(super) fn emit_color(self, color: Rgba8, hue_deg: f32) -> StudioEvent {
+        self.emit(color, hue_deg)
+    }
+
     fn emit(self, color: Rgba8, hue_deg: f32) -> StudioEvent {
         match self {
             Self::Sidebar { target_bg } => StudioEvent::SetColorRgba { target_bg, color, hue_deg: Some(hue_deg) },

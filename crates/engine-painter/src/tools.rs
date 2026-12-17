@@ -1262,6 +1262,10 @@ pub struct PainterState {
     pub picker_only_web: bool,
     #[serde(default)]
     pub recent_colors: Vec<Rgba8>,
+    #[serde(default = "default_color_selector_mode")]
+    pub color_selector_mode: String,
+    #[serde(default = "default_gamut_mask")]
+    pub gamut_mask: String,
     #[serde(skip)]
     pub color_picker_tool_restore: Option<PainterTool>,
     #[serde(skip)]
@@ -1591,6 +1595,14 @@ impl PainterState {
     }
 }
 
+fn default_color_selector_mode() -> String {
+    "wheel".to_string()
+}
+
+fn default_gamut_mask() -> String {
+    "none".to_string()
+}
+
 impl Default for PainterState {
     fn default() -> Self {
         let mut group_tabs = BTreeMap::new();
@@ -1654,6 +1666,8 @@ impl Default for PainterState {
             picker_model: None,
             picker_only_web: false,
             recent_colors: Vec::new(),
+            color_selector_mode: default_color_selector_mode(),
+            gamut_mask: default_gamut_mask(),
             color_picker_tool_restore: None,
             color_picker_preview: None,
             selection_op: crate::selection::SelectOp::Replace,
