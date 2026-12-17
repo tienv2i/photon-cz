@@ -19,6 +19,7 @@ use photon_cz_engine::{
 };
 use photon_cz_ui_iced_kit::{
     ActiveGpuPreview, LayerThumbMap, StageAnchorMarker, StageLayerQuad, StageTransformQuad, StageWarpGrid,
+    mask_thumb_key,
 };
 
 use crate::SharedSession;
@@ -931,34 +932,69 @@ fn build_layer_thumbs(doc: &PainterDocument) -> LayerThumbMap {
     map
 }
 
-fn collect_layer_thumbs(layers: &[LayerNode], doc_w: u32, doc_h: u32, out: &mut LayerThumbMap) {
+fn sample_surface_thumb(surface: &photon_cz_engine::TiledSurface, doc_w: u32, doc_h: u32) -> Handle {
     const THUMB_SIDE: u32 = 24;
+    let mut rgba = vec![0u8; (THUMB_SIDE * THUMB_SIDE * 4) as usize];
+    for ty in 0..THUMB_SIDE {
+        let sy = ((u64::from(ty) * u64::from(doc_h)) / u64::from(THUMB_SIDE)) as i32;
+        for tx in 0..THUMB_SIDE {
+            let sx = ((u64::from(tx) * u64::from(doc_w)) / u64::from(THUMB_SIDE)) as i32;
+            let px = surface.read_pixel(sx, sy);
+            let dark = ((tx / 4) + (ty / 4)) % 2 == 0;
+            let bg = if dark { 72u16 } else { 104u16 };
+            let a = u16::from(px[3]);
+            let inv = 255 - a;
+            let idx = ((ty * THUMB_SIDE + tx) * 4) as usize;
+            rgba[idx] = ((u16::from(px[0]) * a + bg * inv) / 255) as u8;
+            rgba[idx + 1] = ((u16::from(px[1]) * a + bg * inv) / 255) as u8;
+            rgba[idx + 2] = ((u16::from(px[2]) * a + bg * inv) / 255) as u8;
+            rgba[idx + 3] = 255;
+        }
+    }
+    Handle::from_rgba(THUMB_SIDE, THUMB_SIDE, rgba)
+}
+
+fn sample_mask_thumb(mask: &LayerMask, doc_w: u32, doc_h: u32) -> Handle {
+    const THUMB_SIDE: u32 = 24;
+    let mut rgba = vec![0u8; (THUMB_SIDE * THUMB_SIDE * 4) as usize];
+    for ty in 0..THUMB_SIDE {
+        let sy = ((u64::from(ty) * u64::from(doc_h)) / u64::from(THUMB_SIDE)) as i32;
+        for tx in 0..THUMB_SIDE {
+            let sx = ((u64::from(tx) * u64::from(doc_w)) / u64::from(THUMB_SIDE)) as i32;
+            let raw = mask.raw_byte_at(sx, sy);
+            let v = if mask.inverted { 255 - raw } else { raw };
+            let idx = ((ty * THUMB_SIDE + tx) * 4) as usize;
+            rgba[idx] = v;
+            rgba[idx + 1] = v;
+            rgba[idx + 2] = v;
+            rgba[idx + 3] = 255;
+        }
+    }
+    Handle::from_rgba(THUMB_SIDE, THUMB_SIDE, rgba)
+}
+
+fn collect_layer_thumbs(layers: &[LayerNode], doc_w: u32, doc_h: u32, out: &mut LayerThumbMap) {
     for layer in layers {
+        if let Some(mask) = layer.mask.as_ref() {
+            out.insert(mask_thumb_key(layer.id), sample_mask_thumb(mask, doc_w, doc_h));
+        }
         match &layer.kind {
             LayerKind::Raster(surface) => {
-                let mut rgba = vec![0u8; (THUMB_SIDE * THUMB_SIDE * 4) as usize];
-                for ty in 0..THUMB_SIDE {
-                    let sy = ((u64::from(ty) * u64::from(doc_h)) / u64::from(THUMB_SIDE)) as i32;
-                    for tx in 0..THUMB_SIDE {
-                        let sx = ((u64::from(tx) * u64::from(doc_w)) / u64::from(THUMB_SIDE)) as i32;
-                        let px = surface.read_pixel(sx, sy);
-                        let dark = ((tx / 4) + (ty / 4)) % 2 == 0;
-                        let bg = if dark { 72u16 } else { 104u16 };
-                        let a = u16::from(px[3]);
-                        let inv = 255 - a;
-                        let idx = ((ty * THUMB_SIDE + tx) * 4) as usize;
-                        rgba[idx] = ((u16::from(px[0]) * a + bg * inv) / 255) as u8;
-                        rgba[idx + 1] = ((u16::from(px[1]) * a + bg * inv) / 255) as u8;
-                        rgba[idx + 2] = ((u16::from(px[2]) * a + bg * inv) / 255) as u8;
-                        rgba[idx + 3] = 255;
-                    }
-                }
-                out.insert(layer.id, Handle::from_rgba(THUMB_SIDE, THUMB_SIDE, rgba));
+                out.insert(layer.id, sample_surface_thumb(surface, doc_w, doc_h));
+            }
+            LayerKind::Vector(v) if !v.cache.tiles().is_empty() => {
+                out.insert(layer.id, sample_surface_thumb(&v.cache, doc_w, doc_h));
+            }
+            LayerKind::Text(t) if !t.cache.tiles().is_empty() => {
+                out.insert(layer.id, sample_surface_thumb(&t.cache, doc_w, doc_h));
             }
             LayerKind::Group { children, .. } => {
                 collect_layer_thumbs(children, doc_w, doc_h, out);
             }
             LayerKind::Blend(blend) => {
+                if !blend.cache.tiles().is_empty() {
+                    out.insert(layer.id, sample_surface_thumb(&blend.cache, doc_w, doc_h));
+                }
                 collect_layer_thumbs(&blend.keys, doc_w, doc_h, out);
             }
             _ => {}

@@ -26,7 +26,14 @@ use crate::studio::StudioEvent;
 use crate::theme::ThemeTokens;
 
 /// Map `layer_id -> GPU thumbnail Handle` supplied by the GUI shell (`L6`) to avoid cloning pixels into snapshots.
+/// Ephemeral per-layer thumbnail cache keyed by `layer_id` (and `mask_thumb_key(layer_id)` for masks).
 pub type LayerThumbMap = HashMap<u64, image::Handle>;
+
+/// Namespaced [`LayerThumbMap`] key for a layer's grayscale mask thumbnail.
+#[must_use]
+pub const fn mask_thumb_key(layer_id: u64) -> u64 {
+    layer_id | (1u64 << 63)
+}
 
 fn rgba(c: Rgba8) -> Color {
     Color::from_rgba8(c.r, c.g, c.b, c.a as f32 / 255.0)
@@ -103,7 +110,8 @@ pub fn layers_panel_body<'a>(
     let mut rows_col = column![].spacing(2).padding([4, 6]).width(Length::Fill);
     for layer_row in &layers.rows {
         let thumb = thumbs.and_then(|m| m.get(&layer_row.id));
-        rows_col = rows_col.push(layer_row_widget(tokens, layers, layer_row, thumb));
+        let mask_thumb = thumbs.and_then(|m| m.get(&mask_thumb_key(layer_row.id)));
+        rows_col = rows_col.push(layer_row_widget(tokens, layers, layer_row, thumb, mask_thumb));
     }
     let footer = layers_footer(tokens, layers);
     let bg_row = background_layer_row(tokens, layers);
@@ -305,6 +313,7 @@ fn layer_row_widget<'a>(
     layers: &'a LayersPanelSpec,
     item: &'a LayerRowSpec,
     thumb: Option<&'a image::Handle>,
+    mask_thumb: Option<&'a image::Handle>,
 ) -> Element<'a, StudioEvent> {
     let lid = item.id;
     let vis_icon = if item.visible { IconId::Eye } else { IconId::EyeOff };
@@ -357,8 +366,42 @@ fn layer_row_widget<'a>(
         row_items = row_items.push(expand_btn);
     }
 
-    // 26x26 Layer Thumbnail / Kind Preview
-    row_items = row_items.push(layer_thumbnail_tile(tokens, item, thumb));
+    // 26x26 Layer Thumbnail / Kind Preview (Ctrl+Click loads selection, Click selects layer content)
+    row_items = row_items.push(with_tip(
+        tokens,
+        button(layer_thumbnail_tile(tokens, item, thumb))
+            .padding(0)
+            .style(flat_row_style(tokens, false))
+            .on_press(StudioEvent::ClickLayerThumb(lid)),
+        &layers.layer_thumb_tooltip,
+    ));
+
+    // Photoshop-style Link button + 26x26 Grayscale Mask Thumbnail right next to Layer Thumbnail
+    if item.has_mask {
+        let link_icon_col = if item.mask_linked { tokens.text_muted } else { Color { a: 0.22, ..tokens.text_muted } };
+        let link_btn = with_tip(
+            tokens,
+            button(center(vector_icon_widget(IconId::LinkChain, 11.0, link_icon_col)))
+                .width(Length::Fixed(14.0))
+                .height(Length::Fixed(24.0))
+                .padding(0)
+                .style(flat_row_style(tokens, false))
+                .on_press(StudioEvent::RunCommand {
+                    command_id: "painter.mask.update".to_string(),
+                    params: json!({ "id": lid, "linked": !item.mask_linked }),
+                }),
+            &layers.mask_link_tooltip,
+        );
+        let mask_btn = with_tip(
+            tokens,
+            button(mask_thumbnail_tile(tokens, item, mask_thumb))
+                .padding(0)
+                .style(flat_row_style(tokens, false))
+                .on_press(StudioEvent::ClickMaskThumb(lid)),
+            &layers.mask_thumb_tooltip,
+        );
+        row_items = row_items.push(link_btn).push(mask_btn);
+    }
 
     // Name / Inline Rename
     let content_focused = item.active && !item.editing_mask;
@@ -408,21 +451,7 @@ fn layer_row_widget<'a>(
     };
     row_items = row_items.push(center_el);
 
-    // Status badges (Mask, Lock Alpha, Lock, fx)
-    if item.has_mask {
-        let mask_focused = item.active && item.editing_mask;
-        let mask_col = if item.mask_enabled { tokens.text } else { tokens.text_muted };
-        let mask_btn = button(center(vector_icon_widget(IconId::LayerMask, 12.0, mask_col)))
-            .width(Length::Fixed(22.0))
-            .height(Length::Fixed(22.0))
-            .padding(0)
-            .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, mask_focused))
-            .on_press(StudioEvent::RunCommand {
-                command_id: "painter.mask.setTarget".to_string(),
-                params: json!({ "id": lid, "target": "mask" }),
-            });
-        row_items = row_items.push(mask_btn);
-    }
+    // Status badges (Lock Alpha, Lock, fx)
     if item.lock_alpha {
         row_items = row_items.push(with_tip(
             tokens,
@@ -488,7 +517,9 @@ fn layer_thumbnail_tile<'a>(
     item: &'a LayerRowSpec,
     thumb: Option<&'a image::Handle>,
 ) -> Element<'a, StudioEvent> {
-    let border_col = if item.active { tokens.accent } else { tokens.border };
+    let focused = item.active && !item.editing_mask;
+    let border_col = if focused { tokens.accent } else { tokens.border };
+    let border_w = if focused { 1.5 } else { 1.0 };
     if let Some(handle) = thumb {
         return container(image(handle.clone()).width(Length::Fixed(24.0)).height(Length::Fixed(24.0)))
             .width(Length::Fixed(26.0))
@@ -496,7 +527,7 @@ fn layer_thumbnail_tile<'a>(
             .padding(1)
             .style(move |_| container::Style {
                 background: Some(Background::Color(rgba(tokens.raw.canvas_backdrop))),
-                border: Border { color: border_col, width: 1.0, radius: 2.0.into() },
+                border: Border { color: border_col, width: border_w, radius: 2.0.into() },
                 ..container::Style::default()
             })
             .into();
@@ -508,7 +539,7 @@ fn layer_thumbnail_tile<'a>(
             .height(Length::Fixed(26.0))
             .style(move |_| container::Style {
                 background: Some(Background::Color(fill_col)),
-                border: Border { color: border_col, width: 1.0, radius: 2.0.into() },
+                border: Border { color: border_col, width: border_w, radius: 2.0.into() },
                 ..container::Style::default()
             })
             .into();
@@ -519,7 +550,40 @@ fn layer_thumbnail_tile<'a>(
         .height(Length::Fixed(26.0))
         .style(move |_| container::Style {
             background: Some(Background::Color(tokens.surface)),
-            border: Border { color: border_col, width: 1.0, radius: 2.0.into() },
+            border: Border { color: border_col, width: border_w, radius: 2.0.into() },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+fn mask_thumbnail_tile<'a>(
+    tokens: ThemeTokens,
+    item: &'a LayerRowSpec,
+    mask_thumb: Option<&'a image::Handle>,
+) -> Element<'a, StudioEvent> {
+    let focused = item.active && item.editing_mask;
+    let border_col = if focused { tokens.accent } else { tokens.border };
+    let border_w = if focused { 1.5 } else { 1.0 };
+    let base: Element<'a, StudioEvent> = if let Some(handle) = mask_thumb {
+        image(handle.clone()).width(Length::Fixed(24.0)).height(Length::Fixed(24.0)).into()
+    } else {
+        center(vector_icon_widget(IconId::LayerMask, 12.0, tokens.text_muted)).into()
+    };
+    let content: Element<'a, StudioEvent> = if item.mask_enabled {
+        base
+    } else {
+        iced::widget::stack![base, center(vector_icon_widget(IconId::Close, 16.0, tokens.danger)),]
+            .width(Length::Fixed(24.0))
+            .height(Length::Fixed(24.0))
+            .into()
+    };
+    container(content)
+        .width(Length::Fixed(26.0))
+        .height(Length::Fixed(26.0))
+        .padding(1)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(Color::BLACK)),
+            border: Border { color: border_col, width: border_w, radius: 2.0.into() },
             ..container::Style::default()
         })
         .into()
@@ -577,6 +641,17 @@ fn layers_footer<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Elemen
         ),
         &layers.add_adjustment_tooltip,
     );
+    let new_vector_btn = with_tip(
+        tokens,
+        mini_icon_btn(
+            tokens,
+            IconId::Pen,
+            false,
+            has_active,
+            StudioEvent::RunCommand { command_id: "painter.layer.addVector".to_string(), params: json!({}) },
+        ),
+        &layers.new_vector_tooltip,
+    );
     let new_group_btn = with_tip(
         tokens,
         mini_icon_btn(
@@ -604,11 +679,22 @@ fn layers_footer<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Elemen
         container::Style { background: Some(Background::Color(tokens.border)), ..container::Style::default() }
     });
 
-    // `photon-painter` priority order: [+ New Layer] [New Group] [Add Mask] | [Clip] [Adj] [fx] ... [Trash]
+    // `photon-painter` priority order: [+ New Layer] [New Vector] [New Group] [Add Mask] | [Clip] [Adj] [fx] ... [Trash]
     container(
-        row![add_btn, new_group_btn, mask_btn, sep, clip_btn, adj_btn, fx_btn, space::horizontal(), del_btn]
-            .spacing(3)
-            .align_y(Alignment::Center),
+        row![
+            add_btn,
+            new_vector_btn,
+            new_group_btn,
+            mask_btn,
+            sep,
+            clip_btn,
+            adj_btn,
+            fx_btn,
+            space::horizontal(),
+            del_btn
+        ]
+        .spacing(3)
+        .align_y(Alignment::Center),
     )
     .padding(tokens.raw.panel_padding())
     .width(Length::Fill)

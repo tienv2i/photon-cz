@@ -63,7 +63,7 @@ pub use image_stage::{
     StageWarpGrid, TileQuad,
 };
 pub use inline_text::inline_text_editor_card;
-pub use layers_panel::LayerThumbMap;
+pub use layers_panel::{LayerThumbMap, mask_thumb_key};
 pub use new_document::{NewDocDraftInputs, new_document_dialog_card, new_document_dialog_overlay};
 pub use overlay_tooltip::overlay_safe_tooltip;
 pub use pill::{action_icon_button, floating_pill_bar, vector_icon_widget};
@@ -105,23 +105,18 @@ pub const fn ui_font(family: photon_cz_engine_ui::UiFontFamily) -> Font {
     Font::with_name(family.family_name())
 }
 
-/// Embedded 128×128 PNG application icon for `PhotonCZ Viewer`.
-pub const APP_ICON_VIEWER_PNG: &[u8] = include_bytes!("../../../assets/icons/photoncz-viewer.png");
-
 /// Embedded 128×128 PNG application icon for `PhotonCZ Painter`.
 pub const APP_ICON_PAINTER_PNG: &[u8] = include_bytes!("../../../assets/icons/photoncz-painter.png");
 
 /// Built-in PhotonCZ desktop application icon variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppIconKind {
-    Viewer,
     Painter,
 }
 
 /// Decodes the embedded application icon into an [`iced::window::Icon`] for OS dock/taskbar/window frames.
 pub fn app_window_icon(kind: AppIconKind) -> Option<iced::window::Icon> {
     let bytes = match kind {
-        AppIconKind::Viewer => APP_ICON_VIEWER_PNG,
         AppIconKind::Painter => APP_ICON_PAINTER_PNG,
     };
     let (w, h, rgba) = photon_cz_codecs::decode_png_rgba8(bytes)?;
@@ -131,7 +126,6 @@ pub fn app_window_icon(kind: AppIconKind) -> Option<iced::window::Icon> {
 /// Decodes the embedded application icon into an [`iced::widget::image::Handle`] for custom titlebars.
 pub fn app_icon_handle(kind: AppIconKind) -> Option<iced::widget::image::Handle> {
     let bytes = match kind {
-        AppIconKind::Viewer => APP_ICON_VIEWER_PNG,
         AppIconKind::Painter => APP_ICON_PAINTER_PNG,
     };
     let (w, h, rgba) = photon_cz_codecs::decode_png_rgba8(bytes)?;

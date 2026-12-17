@@ -501,6 +501,16 @@ pub fn handle_layer_add(session: &mut Session, args: &Value) -> Result<Value> {
     Ok(json!({ "layer_id": layer_id, "layer_count": doc.layers.len() }))
 }
 
+pub fn handle_layer_add_vector(session: &mut Session, args: &Value) -> Result<Value> {
+    let name = args.get("name").and_then(Value::as_str).map(str::to_string);
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let Some(doc) = slot.active_doc_mut() else {
+        return Err(EngineError::Failed("no active document".to_string()));
+    };
+    let layer_id = doc.add_vector_layer(name);
+    Ok(json!({ "layer_id": layer_id, "layer_count": doc.layers.len() }))
+}
+
 fn collect_visible_layer_order(layers: &[crate::doc::LayerNode], out: &mut Vec<u64>) {
     for layer in layers.iter().rev() {
         out.push(layer.id);

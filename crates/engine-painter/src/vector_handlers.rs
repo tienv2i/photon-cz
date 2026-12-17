@@ -507,14 +507,21 @@ fn upsert_vector_subpath(
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
         let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let bounds = PixelRect::from_size(doc.size);
-        if add_to_active
-            && let Some(active_id) = doc.active_layer_id
+        if let Some(active_id) = doc.active_layer_id
             && let Some(layer) = doc.layer_mut(active_id)
             && !layer.locked
             && let LayerKind::Vector(ref mut vec_data) = layer.kind
+            && (add_to_active || vec_data.path.subpaths.is_empty())
         {
+            let was_empty = vec_data.path.subpaths.is_empty();
+            if was_empty {
+                vec_data.fill_color = fill_color;
+                vec_data.stroke = stroke;
+                vec_data.live_shape = live_shape;
+            } else {
+                vec_data.live_shape = None;
+            }
             let dirty = subpath_dirty_rect(&sub, vec_data.stroke, bounds);
-            vec_data.live_shape = None;
             vec_data.path.subpaths.push(sub);
             vec_data.rebuild_cache(bounds);
             let count = vec_data.path.subpaths.len();

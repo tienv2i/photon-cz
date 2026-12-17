@@ -411,6 +411,19 @@ pub struct VectorLayerData {
 }
 
 impl VectorLayerData {
+    /// Creates an empty vector layer with no subpaths and an empty raster cache.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self {
+            path: VectorPath::default(),
+            fill_color: None,
+            stroke: None,
+            brush_stroke: None,
+            live_shape: None,
+            cache: TiledSurface::empty(),
+        }
+    }
+
     pub fn new(
         path: VectorPath,
         fill_color: Option<Rgba8>,

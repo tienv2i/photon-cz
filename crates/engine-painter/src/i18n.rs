@@ -1028,7 +1028,19 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.symmetry.radial_8", "Radial (8)", "Xuyên tâm (8)"),
     ("painter.symmetry.reset_center", "Reset Center", "Đặt lại tâm"),
     // PhotoCraft Layers Panel & Krita Canvas View Controls
+    ("painter.layers.new_vector_tip", "New Vector Layer", "Tạo lớp vector mới"),
     ("painter.layers.new_group_tip", "New Layer Group", "Tạo nhóm lớp mới"),
+    ("painter.layers.mask_link_tip", "Link / Unlink Layer Mask", "Liên kết / Bỏ liên kết mặt nạ lớp"),
+    (
+        "painter.layers.layer_thumb_tip",
+        "Layer thumbnail (Ctrl+Click to select)",
+        "Ảnh thu nhỏ lớp (Ctrl+Nhấp để tạo vùng chọn)",
+    ),
+    (
+        "painter.layers.mask_thumb_tip",
+        "Layer mask (Click to edit, Shift+Click to toggle, Ctrl+Click to select)",
+        "Mặt nạ lớp (Nhấp để sửa, Shift+Nhấp để bật/tắt, Ctrl+Nhấp để tạo vùng chọn)",
+    ),
     ("painter.layers.add_kind_tip", "Add layer kind…", "Thêm loại lớp…"),
     ("painter.layers.background_row", "Background", "Nền"),
     ("painter.layers.background_tip", "Click to change canvas background color", "Nhấp để đổi màu nền canvas"),

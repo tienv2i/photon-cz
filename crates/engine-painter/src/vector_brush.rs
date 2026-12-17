@@ -358,13 +358,17 @@ pub fn handle_vector_brush_commit(session: &mut Session, args: &Value) -> Result
         let doc_size = doc.size;
         let bounds = PixelRect::from_size(doc_size);
 
-        let can_append = add_to_active
-            && doc.active_layer_id.is_some_and(|lid| {
-                doc.layer(lid).is_some_and(|l| {
-                    !l.locked
-                        && matches!(&l.kind, LayerKind::Vector(v) if v.brush_stroke.is_some() && v.live_shape.is_none())
-                })
-            });
+        let can_append = doc.active_layer_id.is_some_and(|lid| {
+            doc.layer(lid).is_some_and(|l| {
+                !l.locked
+                    && matches!(
+                        &l.kind,
+                        LayerKind::Vector(v)
+                            if v.path.subpaths.is_empty()
+                                || (add_to_active && v.brush_stroke.is_some() && v.live_shape.is_none())
+                    )
+            })
+        });
 
         let (lid, dirty) = if can_append && let Some(lid) = doc.active_layer_id {
             if let Some(layer) = doc.layer_mut(lid)
@@ -568,5 +572,68 @@ mod tests {
             })
         });
         assert_eq!(updated_size, Some(28.0));
+    }
+
+    #[test]
+    fn add_vector_layer_creates_empty_vector_and_reuses_for_brush_and_shape() {
+        use photon_cz_engine_core::CommandInvocation;
+
+        let mut install = photon_cz_engine_core::Install::new();
+        photon_cz_engine_ui::register(&mut install);
+        crate::register(&mut install);
+        let mut session = photon_cz_engine_core::Session::from_install(install);
+        assert!(
+            session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 256, "height": 256 }))).is_ok()
+        );
+
+        let added = session.execute(CommandInvocation::new("painter.layer.addVector", json!({ "name": "My Vector" })));
+        assert!(added.is_ok(), "painter.layer.addVector failed: {added:?}");
+        let vec_id = added.ok().and_then(|v| v.data.get("layer_id").and_then(Value::as_u64));
+        assert!(vec_id.is_some());
+
+        let is_empty_vec = session
+            .slot::<PainterDocumentSlot>()
+            .ok()
+            .and_then(|d| d.active_doc())
+            .and_then(|d| d.active_layer())
+            .is_some_and(|l| {
+                Some(l.id) == vec_id
+                    && l.name == "My Vector"
+                    && matches!(&l.kind, LayerKind::Vector(v) if v.path.subpaths.is_empty())
+            });
+        assert!(is_empty_vec, "expected active empty LayerKind::Vector");
+
+        // Undo & Redo
+        assert!(session.execute(CommandInvocation::new("engine.history.undo", json!({}))).is_ok());
+        assert_eq!(
+            session.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc()).map(|d| d.layers.len()),
+            Some(1)
+        );
+        assert!(session.execute(CommandInvocation::new("engine.history.redo", json!({}))).is_ok());
+        assert_eq!(
+            session.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc()).map(|d| d.layers.len()),
+            Some(2)
+        );
+
+        // Vector Brush stroke should populate the empty Vector layer in-place.
+        let brush_res = session.execute(CommandInvocation::new(
+            "painter.vectorBrush.commit",
+            json!({ "points": [[20.0, 20.0, 1.0], [100.0, 80.0, 1.0], [180.0, 40.0, 1.0]] }),
+        ));
+        assert!(brush_res.is_ok(), "vectorBrush.commit failed: {brush_res:?}");
+        let brush_layer_id = brush_res.ok().and_then(|v| v.data.get("layer_id").and_then(Value::as_u64));
+        assert_eq!(brush_layer_id, vec_id, "vectorBrush should reuse active empty vector layer");
+
+        // Another empty Vector layer + Shape should also populate in-place.
+        let added2 = session.execute(CommandInvocation::new("painter.layer.addVector", json!({})));
+        assert!(added2.is_ok(), "second painter.layer.addVector failed: {added2:?}");
+        let vec_id2 = added2.ok().and_then(|v| v.data.get("layer_id").and_then(Value::as_u64));
+        let shape_res = session.execute(CommandInvocation::new(
+            "painter.shape.create",
+            json!({ "x0": 20.0, "y0": 20.0, "x1": 120.0, "y1": 100.0 }),
+        ));
+        assert!(shape_res.is_ok(), "painter.shape.create failed: {shape_res:?}");
+        let shape_layer_id = shape_res.ok().and_then(|v| v.data.get("layer_id").and_then(Value::as_u64));
+        assert_eq!(shape_layer_id, vec_id2, "shape.create should reuse active empty vector layer");
     }
 }

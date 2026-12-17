@@ -275,6 +275,22 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             crate::alpha_channel_handlers::handle_select_load_from_channel,
             true,
         ),
+        cmd_schema(
+            "painter.select.fromLayer",
+            "Select from Layer",
+            "Load selection from a layer's alpha transparency or its layer mask",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "target": { "type": "string", "enum": ["content", "mask"] },
+                    "op": { "type": "string", "enum": ["replace", "add", "subtract", "intersect"] }
+                }
+            }),
+            has_active_doc,
+            crate::alpha_channel_handlers::handle_select_from_layer,
+            true,
+        ),
         cmd(
             "painter.dialog.saveSelection",
             "Save Selection Dialog",

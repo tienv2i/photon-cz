@@ -686,6 +686,8 @@ pub struct LayerRowSpec {
     pub has_mask: bool,
     #[serde(default)]
     pub mask_enabled: bool,
+    #[serde(default = "default_true_row")]
+    pub mask_linked: bool,
     #[serde(default)]
     pub editing_mask: bool,
     #[serde(default)]
@@ -720,7 +722,15 @@ pub struct LayersPanelSpec {
     pub add_label: String,
     pub delete_label: String,
     #[serde(default)]
+    pub new_vector_tooltip: String,
+    #[serde(default)]
     pub new_group_tooltip: String,
+    #[serde(default)]
+    pub mask_link_tooltip: String,
+    #[serde(default)]
+    pub layer_thumb_tooltip: String,
+    #[serde(default)]
+    pub mask_thumb_tooltip: String,
     #[serde(default)]
     pub search_placeholder: String,
     #[serde(default)]
@@ -1823,6 +1833,7 @@ mod tests {
             depth: 0,
             has_mask: false,
             mask_enabled: true,
+            mask_linked: true,
             editing_mask: false,
             clip_to_below: false,
             is_clipping_base: false,

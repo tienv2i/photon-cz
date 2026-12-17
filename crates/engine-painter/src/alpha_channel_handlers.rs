@@ -1,5 +1,8 @@
 //! Command handlers for Alpha/Spot channels CRUD & Save/Load Selection (`L2`, zero GUI).
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
 use photon_cz_engine_ui::{DialogChoice, DialogFieldKind, DialogFieldSpec, Rgba8};
 use serde_json::{Value, json};
@@ -7,10 +10,12 @@ use serde_json::{Value, json};
 use crate::alpha_channels::{AlphaChannel, ChannelIndicates, SpotInk, selection_from_composite_luminosity};
 use crate::channels::ChannelTarget;
 use crate::compose::flatten_document;
-use crate::doc::{PainterDocument, PainterDocumentSlot};
+use crate::doc::{LayerKind, LayerNode, PainterDocument, PainterDocumentSlot};
+use crate::geom::{PixelRect, PixelSize};
 use crate::mask::{LayerEditTarget, LayerMask};
 use crate::selection::{SelectOp, SelectionMask};
 use crate::sidebar_ops::ChannelMask;
+use crate::surface::{TILE_SIZE, TiledSurface};
 use crate::tools::PainterState;
 
 fn invalid(cmd: &str, msg: impl Into<String>) -> EngineError {
@@ -342,6 +347,171 @@ pub fn handle_select_load_from_channel(session: &mut Session, args: &Value) -> R
     Ok(json!({ "has_selection": doc.selection.is_some() }))
 }
 
+fn selection_from_tiled_alpha(surf: &TiledSurface, size: PixelSize) -> Option<SelectionMask> {
+    if size.is_empty() {
+        return None;
+    }
+    let side = TILE_SIZE as i32;
+    let doc_w = size.width as i32;
+    let doc_h = size.height as i32;
+    let mut tiles = BTreeMap::new();
+    let mut tight = PixelRect::EMPTY;
+    for (&(tx, ty), tile) in surf.tiles() {
+        let left = tx * side;
+        let top = ty * side;
+        if left >= doc_w || top >= doc_h || left + side <= 0 || top + side <= 0 {
+            continue;
+        }
+        let mut buf = vec![0u8; TILE_SIZE * TILE_SIZE];
+        let mut any = false;
+        let (mut lx0, mut ly0, mut lx1, mut ly1) = (TILE_SIZE, TILE_SIZE, 0usize, 0usize);
+        let y_start = (-top).max(0) as usize;
+        let y_end = (doc_h - top).min(side) as usize;
+        let x_start = (-left).max(0) as usize;
+        let x_end = (doc_w - left).min(side) as usize;
+        for ly in y_start..y_end {
+            for lx in x_start..x_end {
+                let a = tile[(ly * TILE_SIZE + lx) * 4 + 3];
+                if a == 0 {
+                    continue;
+                }
+                buf[ly * TILE_SIZE + lx] = a;
+                any = true;
+                lx0 = lx0.min(lx);
+                ly0 = ly0.min(ly);
+                lx1 = lx1.max(lx);
+                ly1 = ly1.max(ly);
+            }
+        }
+        if !any {
+            continue;
+        }
+        tiles.insert((tx, ty), Arc::new(buf));
+        tight = tight.union(&PixelRect::new(
+            left + lx0 as i32,
+            top + ly0 as i32,
+            left + lx1 as i32 + 1,
+            top + ly1 as i32 + 1,
+        ));
+    }
+    (!tight.is_empty()).then_some(SelectionMask { tiles, bounds: Some(tight), ..Default::default() })
+}
+
+fn selection_from_layer_mask(mask: &LayerMask, size: PixelSize) -> Option<SelectionMask> {
+    if size.is_empty() {
+        return None;
+    }
+    let side = TILE_SIZE as i32;
+    let doc_w = size.width as i32;
+    let doc_h = size.height as i32;
+    let tx_end = (doc_w + side - 1) / side;
+    let ty_end = (doc_h + side - 1) / side;
+    let mut tiles = BTreeMap::new();
+    let mut tight = PixelRect::EMPTY;
+    for ty in 0..ty_end {
+        let top = ty * side;
+        let y_end = (doc_h - top).min(side) as usize;
+        for tx in 0..tx_end {
+            let left = tx * side;
+            let x_end = (doc_w - left).min(side) as usize;
+            let mut buf = vec![0u8; TILE_SIZE * TILE_SIZE];
+            let mut any = false;
+            let (mut lx0, mut ly0, mut lx1, mut ly1) = (TILE_SIZE, TILE_SIZE, 0usize, 0usize);
+            for ly in 0..y_end {
+                let wy = top + ly as i32;
+                for lx in 0..x_end {
+                    let wx = left + lx as i32;
+                    let raw = mask.raw_byte_at(wx, wy);
+                    let v = if mask.inverted { 255 - raw } else { raw };
+                    if v == 0 {
+                        continue;
+                    }
+                    buf[ly * TILE_SIZE + lx] = v;
+                    any = true;
+                    lx0 = lx0.min(lx);
+                    ly0 = ly0.min(ly);
+                    lx1 = lx1.max(lx);
+                    ly1 = ly1.max(ly);
+                }
+            }
+            if !any {
+                continue;
+            }
+            tiles.insert((tx, ty), Arc::new(buf));
+            tight = tight.union(&PixelRect::new(
+                left + lx0 as i32,
+                top + ly0 as i32,
+                left + lx1 as i32 + 1,
+                top + ly1 as i32 + 1,
+            ));
+        }
+    }
+    (!tight.is_empty()).then_some(SelectionMask { tiles, bounds: Some(tight), ..Default::default() })
+}
+
+fn selection_from_layer_node(layer: &LayerNode, size: PixelSize) -> Option<SelectionMask> {
+    match &layer.kind {
+        LayerKind::Raster(surf) => selection_from_tiled_alpha(surf, size),
+        LayerKind::Vector(v) => selection_from_tiled_alpha(&v.cache, size),
+        LayerKind::Text(t) => selection_from_tiled_alpha(&t.cache, size),
+        LayerKind::Blend(b) => selection_from_tiled_alpha(&b.cache, size),
+        LayerKind::SolidFill { color } => (color.a > 0 && !size.is_empty()).then(|| SelectionMask::select_all(size)),
+        LayerKind::GradientFill(_) | LayerKind::Adjustment(_) => {
+            (!size.is_empty()).then(|| SelectionMask::select_all(size))
+        }
+        LayerKind::Group { children, .. } => {
+            let mut acc: Option<SelectionMask> = None;
+            for child in children {
+                if !child.visible {
+                    continue;
+                }
+                if let Some(m) = selection_from_layer_node(child, size) {
+                    acc = Some(match acc {
+                        Some(cur) => cur.combine(&m, SelectOp::Add, size),
+                        None => m,
+                    });
+                }
+            }
+            acc
+        }
+    }
+}
+
+pub fn handle_select_from_layer(session: &mut Session, args: &Value) -> Result<Value> {
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
+    let lid = args
+        .get("id")
+        .and_then(Value::as_u64)
+        .or(doc.active_layer_id)
+        .ok_or_else(|| invalid("painter.select.fromLayer", "no target layer"))?;
+    let target = args.get("target").and_then(Value::as_str).unwrap_or("content");
+    let op = SelectOp::parse(args.get("op").and_then(Value::as_str));
+    let layer = doc.layer(lid).ok_or_else(|| EngineError::Failed(format!("layer {lid} not found")))?;
+
+    let loaded = if target.eq_ignore_ascii_case("mask") {
+        let mask = layer.mask.as_ref().ok_or_else(|| EngineError::Failed(format!("layer {lid} has no mask")))?;
+        selection_from_layer_mask(mask, doc.size)
+    } else {
+        selection_from_layer_node(layer, doc.size)
+    };
+
+    doc.selection = match (doc.selection.take(), loaded) {
+        (_, None) if matches!(op, SelectOp::Replace | SelectOp::Intersect) => None,
+        (cur, None) => cur,
+        (None, Some(new_mask)) => match op {
+            SelectOp::Replace | SelectOp::Add => Some(new_mask),
+            SelectOp::Subtract | SelectOp::Intersect => None,
+        },
+        (Some(cur), Some(new_mask)) => {
+            let combined = cur.combine(&new_mask, op, doc.size);
+            (!combined.is_empty()).then_some(combined)
+        }
+    };
+    doc.touch_selection();
+    Ok(json!({ "layer_id": lid, "target": target, "has_selection": doc.selection.is_some() }))
+}
+
 fn dialog_field(key: &str, label: &str, label_key: &str, kind: DialogFieldKind) -> DialogFieldSpec {
     DialogFieldSpec {
         key: key.to_string(),
@@ -489,4 +659,62 @@ pub fn handle_dialog_channel_options(session: &mut Session, args: &Value) -> Res
         }),
     ))?;
     Ok(json!({ "opened": "channel_options", "id": id }))
+}
+
+#[cfg(test)]
+mod select_from_layer_tests {
+    use photon_cz_engine_core::{CommandInvocation, Install, Session};
+    use serde_json::json;
+
+    use crate::doc::PainterDocumentSlot;
+
+    #[test]
+    fn select_from_layer_loads_vector_alpha_and_mask_with_boolean_ops() {
+        let mut install = Install::new();
+        photon_cz_engine_ui::register(&mut install);
+        crate::register(&mut install);
+        let mut session = Session::from_install(install);
+
+        assert!(
+            session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 }))).is_ok()
+        );
+        let shape = session.execute(CommandInvocation::new(
+            "painter.shape.create",
+            json!({ "x0": 20.0, "y0": 20.0, "x1": 80.0, "y1": 80.0 }),
+        ));
+        assert!(shape.is_ok());
+        let lid = shape.ok().and_then(|o| o.data.get("layer_id").and_then(serde_json::Value::as_u64));
+        assert!(lid.is_some());
+
+        // Select from vector layer alpha
+        let sel = session.execute(CommandInvocation::new(
+            "painter.select.fromLayer",
+            json!({ "id": lid, "target": "content", "op": "replace" }),
+        ));
+        assert!(sel.is_ok(), "select.fromLayer content failed: {sel:?}");
+        let (inside, outside) = session
+            .slot::<PainterDocumentSlot>()
+            .ok()
+            .and_then(|s| s.active_doc())
+            .and_then(|d| d.selection.as_ref())
+            .map_or((0, 0), |m| (m.byte_at(50, 50), m.byte_at(5, 5)));
+        assert!(inside > 200, "inside shape must be selected, got {inside}");
+        assert_eq!(outside, 0, "outside shape must not be selected");
+
+        // Attach a hide_all mask, then select from mask -> empty selection
+        assert!(
+            session
+                .execute(CommandInvocation::new("painter.mask.add", json!({ "id": lid, "mode": "hide_all" })))
+                .is_ok()
+        );
+        let mask_sel = session.execute(CommandInvocation::new(
+            "painter.select.fromLayer",
+            json!({ "id": lid, "target": "mask", "op": "replace" }),
+        ));
+        assert!(mask_sel.is_ok());
+        assert_eq!(
+            session.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_doc()).map(|d| d.selection.is_some()),
+            Some(false)
+        );
+    }
 }

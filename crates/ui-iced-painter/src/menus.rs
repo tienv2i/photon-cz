@@ -534,6 +534,14 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         enabled: has_doc,
                         children: vec![
                             act(
+                                "layer.new_vector",
+                                "painter.layers.new_vector_tip",
+                                "",
+                                "painter.layer.addVector",
+                                json!({}),
+                                has_doc,
+                            ),
+                            act(
                                 "layer.new_group",
                                 "painter.layers.new_group_tip",
                                 "",

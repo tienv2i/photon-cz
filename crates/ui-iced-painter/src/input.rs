@@ -1038,7 +1038,83 @@ impl PainterApp {
         }
     }
 
+    /// Detects an unmodified double-click on the canvas for `Move` / `PathSelect` / `DirectSelect` drill-down.
+    pub(super) fn take_canvas_double_click(&mut self, tool: PainterTool, ev: &StagePointerEvent) -> bool {
+        if self.modifiers.shift() || self.modifiers.alt() || self.modifiers.command() || self.modifiers.control() {
+            self.last_select_click = None;
+            return false;
+        }
+        let zoom = self
+            .snapshot
+            .active_doc
+            .as_ref()
+            .and_then(|d| d.zoom_override)
+            .unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size))
+            .max(0.05);
+        let max_dist = (8.0 / f64::from(zoom)).clamp(4.0, 48.0);
+        let now = Instant::now();
+        let is_double = self.last_select_click.is_some_and(|(at, pos, prev_tool)| {
+            prev_tool == tool
+                && now.duration_since(at).as_millis() <= 350
+                && (ev.doc_pos[0] - pos[0]).hypot(ev.doc_pos[1] - pos[1]) <= max_dist
+        });
+        if is_double {
+            self.last_select_click = None;
+            true
+        } else {
+            self.last_select_click = Some((now, ev.doc_pos, tool));
+            false
+        }
+    }
+
+    /// Drills down from `Move` to `PathSelect` when double-clicking a vector shape/path.
+    pub(super) fn try_drill_move_to_path_select(&mut self, ev: StagePointerEvent) -> bool {
+        let Some(doc) = self.snapshot.active_doc.as_ref() else {
+            return false;
+        };
+        let zoom = doc.zoom_override.unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size)).max(0.1);
+        let tol = pen_anchor_grab_radius(zoom);
+        let hit = self.session.lock().ok().and_then(|mut g| {
+            g.execute(CommandInvocation::new(
+                "painter.path.hitTest",
+                serde_json::json!({
+                    "x": ev.doc_pos[0],
+                    "y": ev.doc_pos[1],
+                    "tolerance": tol,
+                    "include_interior": true,
+                }),
+            ))
+            .ok()
+        });
+        let kind = hit.as_ref().and_then(|h| h.data.get("kind").and_then(serde_json::Value::as_str)).unwrap_or("none");
+        let hit_lid = hit.as_ref().and_then(|h| h.data.get("layer_id").and_then(serde_json::Value::as_u64));
+        let si = hit.as_ref().and_then(|h| h.data.get("subpath_idx").and_then(serde_json::Value::as_u64));
+        if matches!(kind, "node" | "segment" | "handle" | "interior")
+            && let Some(sub_idx) = si
+        {
+            self.exec(
+                "canvas.drill.move_to_path_select",
+                CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "path_select" })),
+            );
+            self.exec(
+                "canvas.drill.select_subpath",
+                CommandInvocation::new(
+                    "painter.path.selectNode",
+                    serde_json::json!({
+                        "layer_id": hit_lid,
+                        "subpath_idx": sub_idx,
+                        "whole_subpath": true,
+                        "additive": false,
+                    }),
+                ),
+            );
+            return true;
+        }
+        false
+    }
+
     fn begin_whole_path_select_gesture(&mut self, ev: StagePointerEvent) {
+        let is_double = self.take_canvas_double_click(PainterTool::PathSelect, &ev);
         let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
         let tol = pen_anchor_grab_radius(zoom);
         let has_doc = self.snapshot.active_doc.is_some();
@@ -1061,6 +1137,44 @@ impl PainterApp {
         let kind = hit.as_ref().and_then(|h| h.data.get("kind").and_then(serde_json::Value::as_str)).unwrap_or("none");
         let hit_lid = hit.as_ref().and_then(|h| h.data.get("layer_id").and_then(serde_json::Value::as_u64));
         let si = hit.as_ref().and_then(|h| h.data.get("subpath_idx").and_then(serde_json::Value::as_u64));
+        let ki = hit.as_ref().and_then(|h| h.data.get("knot_idx").and_then(serde_json::Value::as_u64));
+        if is_double {
+            if matches!(kind, "node" | "segment" | "handle" | "interior")
+                && let Some(sub_idx) = si
+            {
+                self.exec(
+                    "canvas.drill.path_to_direct_select",
+                    CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "direct_select" })),
+                );
+                let sel_params = if kind == "node"
+                    && let Some(knot_idx) = ki
+                {
+                    serde_json::json!({
+                        "layer_id": hit_lid,
+                        "subpath_idx": sub_idx,
+                        "knot_idx": knot_idx,
+                        "additive": false,
+                    })
+                } else {
+                    serde_json::json!({
+                        "layer_id": hit_lid,
+                        "subpath_idx": sub_idx,
+                        "whole_subpath": true,
+                        "additive": false,
+                    })
+                };
+                self.exec(
+                    "canvas.drill.direct_select_node",
+                    CommandInvocation::new("painter.path.selectNode", sel_params),
+                );
+                return;
+            }
+            self.exec(
+                "canvas.drill.path_to_move",
+                CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "move" })),
+            );
+            return;
+        }
         if matches!(kind, "node" | "segment" | "handle" | "interior")
             && let Some(sub_idx) = si
         {
@@ -1287,6 +1401,7 @@ impl PainterApp {
     fn begin_path_select_gesture(&mut self, ev: StagePointerEvent) {
         let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
         let tol = pen_anchor_grab_radius(zoom);
+        let is_double = self.take_canvas_double_click(PainterTool::DirectSelect, &ev);
         let handle_tol = path_handle_grab_radius(zoom);
         let scheme = self.snapshot.canvas_control_scheme;
         let has_doc = self.snapshot.active_doc.is_some();
@@ -1509,6 +1624,11 @@ impl PainterApp {
                     self.last_path_step_pos = Some(ev.doc_pos);
                 }
             }
+        } else if is_double {
+            self.exec(
+                "canvas.drill.direct_to_path_select",
+                CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "path_select" })),
+            );
         } else {
             self.drag_box = Some(DragBox {
                 tool: PainterTool::DirectSelect,

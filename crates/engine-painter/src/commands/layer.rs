@@ -16,6 +16,18 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_layer_add,
             true,
         ),
+        cmd_schema(
+            "painter.layer.addVector",
+            "New Vector Layer",
+            "Append a blank vector layer on top",
+            json!({
+                "type": "object",
+                "properties": { "name": { "type": "string" } }
+            }),
+            has_active_doc,
+            handlers::handle_layer_add_vector,
+            true,
+        ),
         cmd(
             "painter.layer.select",
             "Select Layer",

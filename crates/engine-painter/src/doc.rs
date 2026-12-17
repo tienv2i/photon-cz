@@ -485,6 +485,18 @@ impl PainterDocument {
         id
     }
 
+    /// Appends a new empty vector layer on top of the stack and selects it.
+    pub fn add_vector_layer(&mut self, name: Option<String>) -> u64 {
+        let id = self.next_layer_id;
+        self.next_layer_id = self.next_layer_id.saturating_add(1);
+        let label = name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("Vector Layer {id}"));
+        self.layers.push(LayerNode::new(id, label, LayerKind::Vector(VectorLayerData::empty())));
+        self.active_layer_id = Some(id);
+        self.edit_target = LayerEditTarget::Content;
+        self.touch();
+        id
+    }
+
     /// Appends a non-destructive adjustment layer (with an initial Reveal All mask) and selects it.
     pub fn add_adjustment_layer(&mut self, data: AdjustmentData, name: Option<String>) -> u64 {
         let id = self.next_layer_id;
@@ -1133,13 +1145,35 @@ impl Default for PainterDocumentSlot {
 impl PainterDocumentSlot {
     pub(crate) fn restore_history(live: &mut Self, snapshot: &Self) {
         let mut restored = snapshot.clone();
+        // Preserve non-historical app/UI shell state from live so Undo/Redo never
+        // rolls back sidebar layout, flyouts, modals, presets, recent files, or fonts.
+        restored.right_sidebar_open = live.right_sidebar_open;
+        restored.right_active_group_tab = live.right_active_group_tab;
+        restored.right_flyout.clone_from(&live.right_flyout);
+        restored.recent_files.clone_from(&live.recent_files);
+        restored.fonts.clone_from(&live.fonts);
+        restored.new_doc_modal.clone_from(&live.new_doc_modal);
+        restored.modal_sync_seq = live.modal_sync_seq;
+        restored.last_preset_category = live.last_preset_category;
+        restored.recent_presets.clone_from(&live.recent_presets);
+        restored.user_presets.clone_from(&live.user_presets);
+        restored.next_user_preset_id = live.next_user_preset_id;
+        restored.history_storage_path.clone_from(&live.history_storage_path);
+        restored.pending_unsaved.clone_from(&live.pending_unsaved);
+
         for doc in &mut restored.documents {
-            if let Some(current) = live.documents.iter().find(|current| current.id == doc.id)
-                && current.pixel_revision == doc.pixel_revision
-            {
-                doc.dirty = current.dirty;
-                doc.file_path.clone_from(&current.file_path);
-                doc.title.clone_from(&current.title);
+            if let Some(current) = live.documents.iter().find(|current| current.id == doc.id) {
+                // Always preserve live camera/viewport state so Undo/Redo never jerks zoom/pan/rotation/mirror.
+                doc.zoom_override = current.zoom_override;
+                doc.pan = current.pan;
+                doc.view_rotation_deg = current.view_rotation_deg;
+                doc.view_mirror_h = current.view_mirror_h;
+
+                if current.pixel_revision == doc.pixel_revision {
+                    doc.dirty = current.dirty;
+                    doc.file_path.clone_from(&current.file_path);
+                    doc.title.clone_from(&current.title);
+                }
             }
         }
         *live = restored;
@@ -1471,4 +1505,55 @@ pub fn normalize_deg(deg: f32) -> f32 {
         a -= 360.0;
     }
     a
+}
+
+#[cfg(test)]
+mod history_scope_tests {
+    use photon_cz_engine_core::{CommandInvocation, Install, Session};
+    use serde_json::json;
+
+    use super::PainterDocumentSlot;
+
+    #[test]
+    fn undo_redo_preserves_viewport_and_ui_shell_state() {
+        let mut install = Install::new();
+        photon_cz_engine_ui::register(&mut install);
+        crate::register(&mut install);
+        let mut session = Session::from_install(install);
+
+        assert!(
+            session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 }))).is_ok()
+        );
+        assert!(session.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "L2" }))).is_ok());
+
+        // Mutate live viewport & UI shell state after the undoable edit.
+        if let Ok(slot) = session.slot_mut::<PainterDocumentSlot>() {
+            slot.right_sidebar_open = false;
+            slot.right_active_group_tab = [1, 2];
+            slot.right_flyout = Some("brushes".to_string());
+            if let Some(doc) = slot.active_doc_mut() {
+                doc.zoom_override = Some(3.5);
+                doc.pan = [42.0, -18.0];
+                doc.view_rotation_deg = 25.0;
+                doc.view_mirror_h = true;
+            }
+        }
+
+        // Undo should roll back the added layer, while keeping camera & UI shell untouched.
+        assert!(session.execute(CommandInvocation::new("engine.history.undo", json!({}))).is_ok());
+        let ok_after_undo = session.slot::<PainterDocumentSlot>().ok().is_some_and(|slot| {
+            let doc = slot.active_doc();
+            !slot.right_sidebar_open
+                && slot.right_active_group_tab == [1, 2]
+                && slot.right_flyout.as_deref() == Some("brushes")
+                && doc.is_some_and(|d| {
+                    d.layers.len() == 1
+                        && d.zoom_override == Some(3.5)
+                        && d.pan == [42.0, -18.0]
+                        && (d.view_rotation_deg - 25.0).abs() < 1e-4
+                        && d.view_mirror_h
+                })
+        });
+        assert!(ok_after_undo, "undo must preserve live viewport and UI shell state");
+    }
 }

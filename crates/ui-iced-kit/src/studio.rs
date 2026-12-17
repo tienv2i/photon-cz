@@ -116,6 +116,8 @@ pub enum StudioEvent {
     CloseTabContextMenu,
     ShowHome,
     SelectLayer(u64),
+    ClickLayerThumb(u64),
+    ClickMaskThumb(u64),
     ToggleLayerVisibility(u64),
     AddLayer,
     DeleteLayer(u64),

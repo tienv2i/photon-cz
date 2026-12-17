@@ -641,6 +641,8 @@ impl PainterApp {
                 Task::none()
             }
             StudioEvent::SelectLayer(_)
+            | StudioEvent::ClickLayerThumb(_)
+            | StudioEvent::ClickMaskThumb(_)
             | StudioEvent::ToggleLayerVisibility(_)
             | StudioEvent::AddLayer
             | StudioEvent::DeleteLayer(_)
@@ -726,6 +728,68 @@ impl PainterApp {
                     self.exec(
                         "layers.dblclick.effects",
                         CommandInvocation::new("painter.effectsDialog.open", serde_json::json!({ "id": id })),
+                    );
+                }
+            }
+            StudioEvent::ClickLayerThumb(id) => {
+                if self.modifiers.command() || self.modifiers.control() {
+                    let op = match (self.modifiers.shift(), self.modifiers.alt()) {
+                        (true, true) => "intersect",
+                        (true, false) => "add",
+                        (false, true) => "subtract",
+                        (false, false) => "replace",
+                    };
+                    self.exec(
+                        "layers.thumb.select_from_layer",
+                        CommandInvocation::new(
+                            "painter.select.fromLayer",
+                            serde_json::json!({ "id": id, "target": "content", "op": op }),
+                        ),
+                    );
+                } else {
+                    self.exec(
+                        "layers.thumb.select",
+                        CommandInvocation::new(
+                            "painter.layer.select",
+                            serde_json::json!({ "id": id, "target": "content", "mode": "replace" }),
+                        ),
+                    );
+                }
+            }
+            StudioEvent::ClickMaskThumb(id) => {
+                if self.modifiers.command() || self.modifiers.control() {
+                    let op = match (self.modifiers.shift(), self.modifiers.alt()) {
+                        (true, true) => "intersect",
+                        (true, false) => "add",
+                        (false, true) => "subtract",
+                        (false, false) => "replace",
+                    };
+                    self.exec(
+                        "layers.mask_thumb.select_from_mask",
+                        CommandInvocation::new(
+                            "painter.select.fromLayer",
+                            serde_json::json!({ "id": id, "target": "mask", "op": op }),
+                        ),
+                    );
+                } else if self.modifiers.shift() {
+                    self.exec(
+                        "layers.mask_thumb.toggle",
+                        CommandInvocation::new("painter.mask.toggle", serde_json::json!({ "id": id })),
+                    );
+                } else {
+                    self.exec(
+                        "layers.mask_thumb.select",
+                        CommandInvocation::new(
+                            "painter.layer.select",
+                            serde_json::json!({ "id": id, "target": "mask", "mode": "replace" }),
+                        ),
+                    );
+                    self.exec(
+                        "layers.mask_thumb.target",
+                        CommandInvocation::new(
+                            "painter.mask.setTarget",
+                            serde_json::json!({ "id": id, "target": "mask" }),
+                        ),
                     );
                 }
             }

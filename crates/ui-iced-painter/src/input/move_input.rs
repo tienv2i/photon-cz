@@ -31,6 +31,12 @@ impl PainterApp {
         if self.begin_move_transform(ev) {
             return;
         }
+        if !self.active_doc_has_selection_float()
+            && self.take_canvas_double_click(PainterTool::Move, &ev)
+            && self.try_drill_move_to_path_select(ev)
+        {
+            return;
+        }
         if !self.active_doc_has_selection_float() && (self.snapshot.move_auto_select != self.modifiers.command()) {
             let hit = self.exec_with_output(
                 "canvas.move.pick",
