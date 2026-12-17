@@ -229,7 +229,11 @@ pub(crate) fn build_options_bar(
             let can_bool = has_doc && doc.is_some_and(|d| d.can_boolean_vector);
             let active_vec = doc.and_then(|d| d.active_vector);
             let live_cmd = if vec_ready { "painter.shape.updateLive" } else { "painter.shape.set" };
-            let stroke_val = if ws.shape_stroke_enabled { ws.shape_stroke_width } else { 0.0 };
+            let stroke_val = active_vec.and_then(|v| v.stroke_width).unwrap_or(if ws.shape_stroke_enabled {
+                ws.shape_stroke_width
+            } else {
+                0.0
+            });
             let mut controls = vec![
                 path_select_scope_dropdown("path.select_scope", ws.path_select_all_layers, tr),
                 OptionControlSpec::Divider,
@@ -2299,7 +2303,11 @@ pub(crate) fn build_shape_options(
             enabled: true,
         },
     ];
-    let stroke_val = if ws.shape_stroke_enabled { ws.shape_stroke_width } else { 0.0 };
+    let stroke_val = active_vector.and_then(|v| v.stroke_width).unwrap_or(if ws.shape_stroke_enabled {
+        ws.shape_stroke_width
+    } else {
+        0.0
+    });
     controls.push(sized_scrubber(
         "shape.stroke",
         tr("painter.shape.stroke"),

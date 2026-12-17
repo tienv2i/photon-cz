@@ -397,8 +397,59 @@ impl GlyphVectorPathBuilder {
 
     fn finish(mut self) -> Vec<VectorSubpath> {
         self.flush_contour();
+        assign_glyph_contour_ops(&mut self.subpaths);
         self.subpaths
     }
+}
+
+/// Classifies per-glyph contours by nesting depth so inner counters (`O`, `P`, `A`, `B`, `8`)
+/// become `PathOp::Subtract` holes ordered immediately after their enclosing outer contours.
+fn assign_glyph_contour_ops(subpaths: &mut Vec<VectorSubpath>) {
+    if subpaths.len() <= 1 {
+        return;
+    }
+    let polys: Vec<Vec<(f64, f64)>> = subpaths.iter().map(|s| s.to_polyline(0.25).0).collect();
+    let mut depths: Vec<(usize, usize)> = Vec::with_capacity(subpaths.len());
+    for (i, poly) in polys.iter().enumerate() {
+        let sample = poly.first().copied().unwrap_or((0.0, 0.0));
+        let mut depth = 0usize;
+        for (j, other) in polys.iter().enumerate() {
+            if i != j && point_in_polygon(sample, other) {
+                depth += 1;
+            }
+        }
+        depths.push((i, depth));
+    }
+    depths.sort_by_key(|&(_, depth)| depth);
+    let mut ordered = Vec::with_capacity(subpaths.len());
+    let mut slots: Vec<Option<VectorSubpath>> = subpaths.drain(..).map(Some).collect();
+    for (idx, depth) in depths {
+        if let Some(mut sub) = slots[idx].take() {
+            sub.op = if depth % 2 == 1 { PathOp::Subtract } else { PathOp::Combine };
+            ordered.push(sub);
+        }
+    }
+    *subpaths = ordered;
+}
+
+fn point_in_polygon(pt: (f64, f64), poly: &[(f64, f64)]) -> bool {
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let (px, py) = pt;
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let (xi, yi) = poly[i];
+        let (xj, yj) = poly[j];
+        let intersects = ((yi > py) != (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi);
+        if intersects {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
 }
 
 impl OutlineBuilder for GlyphVectorPathBuilder {
@@ -458,15 +509,15 @@ mod tests {
         session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 240, "height": 120 })))?;
         let created = session.execute(CommandInvocation::new(
             "painter.text.create",
-            json!({ "body": "AB", "x": 20.0, "y": 24.0, "size_pt": 36.0, "color": [30, 80, 220, 255] }),
+            json!({ "body": "O", "x": 20.0, "y": 10.0, "size_pt": 72.0, "color": [30, 80, 220, 255] }),
         ))?;
         let text_lid =
             created.data["layer_id"].as_u64().ok_or_else(|| EngineError::Failed("missing text layer_id".into()))?;
 
         let converted = session.execute(CommandInvocation::new("painter.text.toPath", json!({})))?;
         assert_eq!(converted.data["layer_id"], json!(text_lid));
-        assert!(converted.data["subpath_count"].as_u64().is_some_and(|n| n >= 3));
-        assert!(converted.data["knot_count"].as_u64().is_some_and(|n| n >= 10));
+        assert!(converted.data["subpath_count"].as_u64().is_some_and(|n| n >= 2));
+        assert!(converted.data["knot_count"].as_u64().is_some_and(|n| n >= 8));
 
         {
             let slot = session.slot::<PainterDocumentSlot>()?;
@@ -479,6 +530,16 @@ mod tests {
             };
             assert_eq!(v.fill_color, Some(photon_painter_engine_ui::Rgba8::rgb(30, 80, 220)));
             assert!(!v.cache.is_empty());
+            // Inner counter of 'O' must be a Subtract hole with transparent center pixel
+            assert!(
+                v.path.subpaths.iter().any(|s| s.op == crate::vector::PathOp::Subtract),
+                "glyph 'O' must contain a Subtract counter subpath"
+            );
+            let [min_x, min_y, max_x, max_y] = v.path.object_bounds();
+            let cx = ((min_x + max_x) * 0.5).round() as i32;
+            let cy = ((min_y + max_y) * 0.5).round() as i32;
+            let center_px = v.cache.read_pixel(cx, cy);
+            assert_eq!(center_px[3], 0, "center hole of 'O' must be transparent, got {center_px:?}");
         }
 
         // Undo restores editable Text layer
