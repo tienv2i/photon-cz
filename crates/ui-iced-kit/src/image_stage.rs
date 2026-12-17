@@ -566,6 +566,10 @@ pub struct StageOverlay {
     pub symmetry_center_uv: Option<[f32; 2]>,
     /// Live stabilizer tether `(smoothed_tip_uv, raw_cursor_uv, delay_radius_px)` during active strokes.
     pub stabilizer_tether: Option<([f32; 2], [f32; 2], f32)>,
+    /// Geometric drawing assistant guide polylines in normalized image UVs.
+    pub assistant_polylines_uv: Vec<Vec<[f32; 2]>>,
+    /// Geometric drawing assistant control handle markers in normalized image UVs.
+    pub assistant_handles_uv: Vec<[f32; 2]>,
     /// Show top & left pixel rulers along canvas viewport edges (`Ctrl+R`).
     pub show_rulers: bool,
     /// Show alignment guide lines over the canvas.
@@ -1719,12 +1723,53 @@ fn draw_symmetry_and_stabilizer_overlays<Renderer: CoreRenderer>(
     overlay: &StageOverlay,
     stage: &ImageStage,
 ) {
+    if !overlay.assistant_polylines_uv.is_empty() || !overlay.assistant_handles_uv.is_empty() {
+        draw_drawing_assistants(renderer, m, &overlay.assistant_polylines_uv, &overlay.assistant_handles_uv);
+    }
     if !overlay.symmetry_lines_uv.is_empty() {
         draw_symmetry_axes(renderer, m, &overlay.symmetry_lines_uv, overlay.symmetry_center_uv);
     }
     if let Some((tip_uv, raw_uv, delay_px)) = overlay.stabilizer_tether {
         let px_per_doc = stage.draw_w / (overlay.doc_width.max(1) as f32);
         draw_stabilizer_tether(renderer, m, tip_uv, raw_uv, delay_px, px_per_doc);
+    }
+}
+
+fn draw_drawing_assistants<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    m: &UvMap,
+    polylines: &[Vec<[f32; 2]>],
+    handles: &[[f32; 2]],
+) {
+    let halo = Color::from_rgba8(14, 24, 30, 0.55);
+    let guide_col = Color::from_rgba8(78, 224, 196, 0.90);
+    for poly in polylines {
+        for pair in poly.windows(2) {
+            let (x0, y0) = m.map(pair[0]);
+            let (x1, y1) = m.map(pair[1]);
+            let dist = (x1 - x0).hypot(y1 - y0);
+            let steps = (dist / 2.2).ceil().clamp(1.0, 220.0) as usize;
+            for i in 0..=steps {
+                let t = (i as f32) / (steps as f32);
+                let px = x0 + (x1 - x0) * t;
+                let py = y0 + (y1 - y0) * t;
+                dot(renderer, px, py, 2.2, halo);
+                dot(renderer, px, py, 1.3, guide_col);
+            }
+        }
+    }
+    for &h_uv in handles {
+        let (hx, hy) = m.map(h_uv);
+        let r = 4.0_f32;
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle::new(Point::new(hx - r, hy - r), Size::new(r * 2.0, r * 2.0)),
+                border: Border { color: halo, width: 1.5, radius: r.into() },
+                shadow: Shadow::default(),
+                snap: false,
+            },
+            guide_col,
+        );
     }
 }
 

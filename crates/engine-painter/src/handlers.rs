@@ -1061,6 +1061,92 @@ pub fn handle_palette_toggle_favorite(session: &mut Session, args: &Value) -> Re
     }))
 }
 
+pub fn handle_assistant_add(session: &mut Session, args: &Value) -> Result<Value> {
+    let kind_str = args.get("kind").and_then(Value::as_str).unwrap_or("ruler");
+    let docs = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let w = f64::from(doc.size.width.max(1));
+    let h = f64::from(doc.size.height.max(1));
+    let num = |k: &str, default: f64| args.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(default);
+    let kind = match kind_str {
+        "ruler" => crate::assistants::AssistantKind::Ruler {
+            x0: num("x0", w * 0.2),
+            y0: num("y0", h * 0.5),
+            x1: num("x1", w * 0.8),
+            y1: num("y1", h * 0.5),
+        },
+        "parallel" => crate::assistants::AssistantKind::Parallel {
+            x0: num("x0", w * 0.2),
+            y0: num("y0", h * 0.35),
+            x1: num("x1", w * 0.8),
+            y1: num("y1", h * 0.65),
+        },
+        "ellipse" => crate::assistants::AssistantKind::Ellipse {
+            cx: num("cx", w * 0.5),
+            cy: num("cy", h * 0.5),
+            rx: num("rx", w * 0.28).max(4.0),
+            ry: num("ry", h * 0.22).max(4.0),
+            rotation_deg: num("rotation_deg", 0.0),
+        },
+        "vanishing_point" => {
+            crate::assistants::AssistantKind::VanishingPoint { x: num("x", w * 0.5), y: num("y", h * 0.42) }
+        }
+        other => {
+            return Err(EngineError::InvalidParams {
+                command: "painter.assistant.add".to_string(),
+                message: format!("unknown assistant kind `{other}`"),
+            });
+        }
+    };
+    let added = doc.add_assistant(kind);
+    Ok(json!({
+        "id": added.id,
+        "kind": added.kind.kind_id(),
+        "count": doc.assistants.len(),
+        "visible": doc.assistants_visible,
+        "snap": doc.assistants_snap,
+    }))
+}
+
+pub fn handle_assistant_remove(session: &mut Session, args: &Value) -> Result<Value> {
+    let id = args.get("id").and_then(Value::as_u64).ok_or_else(|| EngineError::InvalidParams {
+        command: "painter.assistant.remove".to_string(),
+        message: "missing integer `id`".to_string(),
+    })?;
+    let docs = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let removed = doc.remove_assistant(id);
+    Ok(json!({ "id": id, "removed": removed, "count": doc.assistants.len() }))
+}
+
+pub fn handle_assistant_clear(session: &mut Session, _args: &Value) -> Result<Value> {
+    let docs = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    let removed = doc.clear_assistants();
+    Ok(json!({ "removed": removed }))
+}
+
+pub fn handle_assistant_set_options(session: &mut Session, args: &Value) -> Result<Value> {
+    let docs = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+    if let Some(v) = args.get("visible").and_then(Value::as_bool) {
+        doc.assistants_visible = v;
+    } else if args.get("toggle_visible").and_then(Value::as_bool) == Some(true) {
+        doc.assistants_visible = !doc.assistants_visible;
+    }
+    if let Some(s) = args.get("snap").and_then(Value::as_bool) {
+        doc.assistants_snap = s;
+    } else if args.get("toggle_snap").and_then(Value::as_bool) == Some(true) {
+        doc.assistants_snap = !doc.assistants_snap;
+    }
+    doc.revision = doc.revision.wrapping_add(1);
+    Ok(json!({
+        "visible": doc.assistants_visible,
+        "snap": doc.assistants_snap,
+        "count": doc.assistants.len(),
+    }))
+}
+
 pub fn handle_view_toggle_sidebar(session: &mut Session, _args: &Value) -> Result<Value> {
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     docs.right_sidebar_open = !docs.right_sidebar_open;

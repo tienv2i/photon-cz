@@ -478,6 +478,8 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             };
             let symmetry_lines_uv = snap.symmetry_lines_uv.clone();
             let symmetry_center_uv = snap.symmetry_center_uv;
+            let assistant_polylines_uv = snap.assistant_polylines_uv.clone();
+            let assistant_handles_uv = snap.assistant_handles_uv.clone();
             let stabilizer_tether = snap.stabilizer_tether;
             let show_rulers = snap.show_rulers;
             let show_guides = snap.show_guides || gpu.preview_guide.is_some();
@@ -528,6 +530,8 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     brush_resize_label: brush_resize_label.clone(),
                     symmetry_lines_uv: symmetry_lines_uv.clone(),
                     symmetry_center_uv,
+                    assistant_polylines_uv: assistant_polylines_uv.clone(),
+                    assistant_handles_uv: assistant_handles_uv.clone(),
                     stabilizer_tether,
                     show_rulers,
                     show_guides,

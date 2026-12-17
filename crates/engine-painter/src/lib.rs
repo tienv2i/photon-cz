@@ -9,6 +9,7 @@ pub mod ai_studio_handlers;
 pub mod ai_studio_session;
 pub mod alpha_channel_handlers;
 pub mod alpha_channels;
+pub mod assistants;
 pub mod autosave;
 mod blend_eval;
 pub mod blend_spec;

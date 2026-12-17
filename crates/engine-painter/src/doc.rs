@@ -309,6 +309,12 @@ pub struct PainterDocument {
     pub symmetry_locked: bool,
     #[serde(default = "default_symmetry_visible")]
     pub symmetry_visible: bool,
+    #[serde(default)]
+    pub assistants: Vec<crate::assistants::DrawingAssistant>,
+    #[serde(default = "default_symmetry_visible")]
+    pub assistants_visible: bool,
+    #[serde(default)]
+    pub assistants_snap: bool,
     next_layer_id: u64,
     #[serde(default)]
     next_path_id: u64,
@@ -316,6 +322,8 @@ pub struct PainterDocument {
     next_guide_id: u64,
     #[serde(default = "default_next_alpha_id")]
     next_alpha_channel_id: u64,
+    #[serde(default = "default_next_alpha_id")]
+    next_assistant_id: u64,
 }
 
 const fn default_next_alpha_id() -> u64 {
@@ -379,10 +387,14 @@ impl PainterDocument {
             symmetry_center: None,
             symmetry_locked: false,
             symmetry_visible: true,
+            assistants: Vec::new(),
+            assistants_visible: true,
+            assistants_snap: true,
             next_layer_id: 2,
             next_path_id: 1,
             next_guide_id: 1,
             next_alpha_channel_id: 1,
+            next_assistant_id: 1,
         }
     }
 
@@ -452,10 +464,14 @@ impl PainterDocument {
             symmetry_center: None,
             symmetry_locked: false,
             symmetry_visible: true,
+            assistants: Vec::new(),
+            assistants_visible: true,
+            assistants_snap: true,
             next_layer_id: next_id.max(1),
             next_path_id: 1,
             next_guide_id: 1,
             next_alpha_channel_id: 1,
+            next_assistant_id: 1,
         }
     }
 
@@ -468,6 +484,42 @@ impl PainterDocument {
     /// Sets view rotation, normalizing into `(-180, 180]`.
     pub fn set_view_rotation_deg(&mut self, deg: f32) {
         self.view_rotation_deg = normalize_deg(deg);
+    }
+
+    /// Adds a new Krita-style drawing assistant to this document.
+    pub fn add_assistant(&mut self, kind: crate::assistants::AssistantKind) -> crate::assistants::DrawingAssistant {
+        let id = self.next_assistant_id.max(1);
+        self.next_assistant_id = id + 1;
+        let assistant = crate::assistants::DrawingAssistant { id, kind, visible: true };
+        self.assistants.push(assistant.clone());
+        self.assistants_visible = true;
+        self.dirty = true;
+        self.revision = self.revision.wrapping_add(1);
+        assistant
+    }
+
+    /// Removes a drawing assistant by `id`. Returns `true` if removed.
+    pub fn remove_assistant(&mut self, id: u64) -> bool {
+        let before = self.assistants.len();
+        self.assistants.retain(|a| a.id != id);
+        if self.assistants.len() != before {
+            self.dirty = true;
+            self.revision = self.revision.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Removes all drawing assistants on this document. Returns the number removed.
+    pub fn clear_assistants(&mut self) -> usize {
+        let n = self.assistants.len();
+        if n > 0 {
+            self.assistants.clear();
+            self.dirty = true;
+            self.revision = self.revision.wrapping_add(1);
+        }
+        n
     }
 
     /// Returns the active symmetry center in document pixels (defaulting to canvas center).

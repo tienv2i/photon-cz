@@ -308,6 +308,70 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_palette_toggle_favorite,
             false,
         ),
+        cmd_schema(
+            "painter.assistant.add",
+            "Add Drawing Assistant",
+            "Add a geometric Krita-style drawing assistant (ruler, parallel, ellipse, vanishing_point)",
+            json!({
+                "type": "object",
+                "required": ["kind"],
+                "properties": {
+                    "kind": { "type": "string", "enum": ["ruler", "parallel", "ellipse", "vanishing_point"] },
+                    "x0": { "type": "number" },
+                    "y0": { "type": "number" },
+                    "x1": { "type": "number" },
+                    "y1": { "type": "number" },
+                    "cx": { "type": "number" },
+                    "cy": { "type": "number" },
+                    "rx": { "type": "number" },
+                    "ry": { "type": "number" },
+                    "rotation_deg": { "type": "number" },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" }
+                }
+            }),
+            has_active_doc,
+            handlers::handle_assistant_add,
+            false,
+        ),
+        cmd_schema(
+            "painter.assistant.remove",
+            "Remove Drawing Assistant",
+            "Remove a drawing assistant by id",
+            json!({
+                "type": "object",
+                "required": ["id"],
+                "properties": { "id": { "type": "integer", "minimum": 1 } }
+            }),
+            has_active_doc,
+            handlers::handle_assistant_remove,
+            false,
+        ),
+        cmd(
+            "painter.assistant.clear",
+            "Clear Drawing Assistants",
+            "Remove all drawing assistants from the active document",
+            has_active_doc,
+            handlers::handle_assistant_clear,
+            false,
+        ),
+        cmd_schema(
+            "painter.assistant.setOptions",
+            "Set Assistant Options",
+            "Toggle or set visibility and snapping for drawing assistants",
+            json!({
+                "type": "object",
+                "properties": {
+                    "visible": { "type": "boolean" },
+                    "snap": { "type": "boolean" },
+                    "toggle_visible": { "type": "boolean" },
+                    "toggle_snap": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            handlers::handle_assistant_set_options,
+            false,
+        ),
         cmd(
             "painter.view.toggleSidebar",
             "Toggle Sidebar",

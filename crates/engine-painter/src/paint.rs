@@ -711,6 +711,7 @@ pub struct ActiveStrokeSession {
     pub symmetry_mode: SymmetryMode,
     pub symmetry_center: [f64; 2],
     selection: Option<SelectionMask>,
+    assistant_snapper: Option<crate::assistants::AssistantSnapper>,
     stabilizer: StrokeStabilizer,
     walker: DabWalker,
     rng: BrushRng,
@@ -757,6 +758,7 @@ impl ActiveStrokeSession {
             symmetry_mode: SymmetryMode::Off,
             symmetry_center: [f64::from(doc_size.width) * 0.5, f64::from(doc_size.height) * 0.5],
             selection,
+            assistant_snapper: None,
             stabilizer: StrokeStabilizer::with_config(
                 params.stabilizer_mode,
                 params.smoothing,
@@ -803,11 +805,25 @@ impl ActiveStrokeSession {
         self
     }
 
+    /// Enables Krita-style stroke snapping against visible document drawing assistants.
+    pub fn with_assistants(mut self, assistants: &[crate::assistants::DrawingAssistant], snap: bool) -> Self {
+        self.assistant_snapper = if snap { crate::assistants::AssistantSnapper::new(assistants) } else { None };
+        self
+    }
+
+    fn apply_assistant_snap(&mut self, raw: StrokePoint) -> StrokePoint {
+        match self.assistant_snapper.as_mut() {
+            Some(snapper) => snapper.snap(raw),
+            None => raw,
+        }
+    }
+
     /// Stamps `points` into coverage buffer without compositing onto a raster surface (used by masks).
     pub fn push_points_to_coverage(&mut self, points: &[StrokePoint]) -> PixelRect {
         let mut step_dirty = PixelRect::EMPTY;
         for &raw in points {
-            let smoothed = self.stabilizer.push(raw);
+            let snapped = self.apply_assistant_snap(raw);
+            let smoothed = self.stabilizer.push(snapped);
             step_dirty = step_dirty.union(&self.push_stabilized(&smoothed));
         }
         if !step_dirty.is_empty() {
@@ -843,7 +859,8 @@ impl ActiveStrokeSession {
         if self.params.smudge_length > 0.0 && !self.params.erase {
             let mut step_dirty = PixelRect::EMPTY;
             for &raw in points {
-                let smoothed = self.stabilizer.push(raw);
+                let snapped = self.apply_assistant_snap(raw);
+                let smoothed = self.stabilizer.push(snapped);
                 step_dirty = step_dirty.union(&self.push_smudge_stabilized(&smoothed, target));
             }
             if !step_dirty.is_empty() {

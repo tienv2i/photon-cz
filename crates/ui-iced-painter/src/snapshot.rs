@@ -206,6 +206,8 @@ pub struct PainterSnapshot {
     pub symmetry_center_doc: Option<[f64; 2]>,
     pub symmetry_locked: bool,
     pub symmetry_visible: bool,
+    pub assistant_polylines_uv: Vec<Vec<[f32; 2]>>,
+    pub assistant_handles_uv: Vec<[f32; 2]>,
     pub canvas_only: bool,
     pub stabilizer_tether: Option<([f32; 2], [f32; 2], f32)>,
     pub inline_text: Option<InlineTextOverlaySpec>,
@@ -397,6 +399,8 @@ impl Default for PainterSnapshot {
             symmetry_center_doc: None,
             symmetry_locked: false,
             symmetry_visible: true,
+            assistant_polylines_uv: Vec::new(),
+            assistant_handles_uv: Vec::new(),
             canvas_only: false,
             stabilizer_tether: None,
             inline_text: None,
@@ -684,6 +688,9 @@ impl PainterSnapshot {
                 view_mirror_h: doc_visible && active_doc.as_ref().is_some_and(|d| d.view_mirror_h),
                 guides_locked,
                 has_guides,
+                assistants_visible: docs.active_doc().is_none_or(|d| d.assistants_visible),
+                assistants_snap: docs.active_doc().is_some_and(|d| d.assistants_snap),
+                has_assistants: docs.active_doc().is_some_and(|d| !d.assistants.is_empty()),
                 has_last_filter: ws.last_filter.is_some(),
                 symmetry_mode,
                 color_mode,
@@ -808,6 +815,24 @@ impl PainterSnapshot {
             } else {
                 (Vec::new(), None, None, false, true)
             };
+        let (assistant_polylines_uv, assistant_handles_uv) = if doc_visible
+            && let Some(d) = docs.active_doc()
+            && d.assistants_visible
+            && !d.assistants.is_empty()
+        {
+            let w = f64::from(d.size.width.max(1));
+            let h = f64::from(d.size.height.max(1));
+            let mut polylines = Vec::new();
+            let mut handles = Vec::new();
+            for a in d.assistants.iter().filter(|a| a.visible) {
+                let (mut ps, mut hs) = a.kind.overlay_uv(w, h);
+                polylines.append(&mut ps);
+                handles.append(&mut hs);
+            }
+            (polylines, handles)
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let (inline_text, inline_text_body) = if doc_visible {
             match (active_doc.as_ref(), ws.active_inline_text.as_ref()) {
                 (Some(d), Some(sess)) if sess.doc_id == d.id => (
@@ -1062,6 +1087,8 @@ impl PainterSnapshot {
             symmetry_center_doc,
             symmetry_locked,
             symmetry_visible,
+            assistant_polylines_uv,
+            assistant_handles_uv,
             canvas_only: ws.canvas_only,
             stabilizer_tether: if doc_visible { active_stabilizer_tether_uv(ws, docs.active_doc()) } else { None },
             inline_text,
