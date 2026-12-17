@@ -50,8 +50,10 @@ pub struct SystemDialogSpec {
 
 const VIEWER_IMAGE_EXTS: &[&str] =
     &["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "avif", "heic", "heif", "hif", "icns", "ico"];
-const PAINTER_OPEN_EXTS: &[&str] =
-    &["ora", "psd", "svg", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "avif", "heic", "icns", "ico"];
+const PAINTER_OPEN_EXTS: &[&str] = &[
+    "pcz", "ora", "psd", "svg", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "avif", "heic", "icns",
+    "ico",
+];
 
 impl SystemDialogSpec {
     /// Standard image-viewer Open dialog filter preset.
@@ -74,13 +76,14 @@ impl SystemDialogSpec {
         }
     }
 
-    /// Standard Painter Export / Save As preset supporting `.ora`, `.psd`, `.svg`, `.pdf`, PNG, JPEG, WebP, TIFF/BMP.
+    /// Standard Painter Export / Save As preset supporting `.pcz`, `.ora`, `.psd`, `.svg`, `.pdf`, PNG, JPEG, WebP, TIFF/BMP.
     pub fn painter_export() -> Self {
         Self {
             title: None,
-            default_file_name: Some("artwork.ora".to_string()),
+            default_file_name: Some("artwork.pcz".to_string()),
             initial_directory: None,
             filters: vec![
+                FileFilterSpec { name: "Photon Painter Project (.pcz)", extensions: &["pcz"] },
                 FileFilterSpec { name: "OpenRaster Multi-Layer (.ora)", extensions: &["ora"] },
                 FileFilterSpec { name: "Adobe Photoshop (.psd)", extensions: &["psd"] },
                 FileFilterSpec { name: "Scalable Vector Graphics (.svg)", extensions: &["svg"] },
@@ -459,15 +462,17 @@ mod tests {
         assert!(v.filters[0].extensions.contains(&"heic"));
 
         let po = SystemDialogSpec::painter_open();
+        assert!(po.filters[0].extensions.contains(&"pcz"));
         assert!(po.filters[0].extensions.contains(&"ora"));
         assert!(po.filters[0].extensions.contains(&"psd"));
         assert!(po.filters[0].extensions.contains(&"svg"));
 
         let pe = SystemDialogSpec::painter_export();
-        assert_eq!(pe.default_file_name.as_deref(), Some("artwork.ora"));
+        assert_eq!(pe.default_file_name.as_deref(), Some("artwork.pcz"));
+        assert!(pe.filters.iter().any(|f| f.extensions.contains(&"pcz")));
         assert!(pe.filters.iter().any(|f| f.extensions.contains(&"psd")));
         assert!(pe.filters.iter().any(|f| f.extensions.contains(&"svg")));
         assert!(pe.filters.iter().any(|f| f.extensions.contains(&"pdf")));
-        assert_eq!(pe.filters.len(), 8);
+        assert_eq!(pe.filters.len(), 9);
     }
 }

@@ -919,7 +919,7 @@ impl PainterApp {
                 if let Some(title) = self.snapshot.active_doc.as_ref().map(|d| d.title.as_str()) {
                     let stem = std::path::Path::new(title).file_stem().and_then(|s| s.to_str()).unwrap_or(title);
                     if !stem.trim().is_empty() {
-                        spec.default_file_name = Some(format!("{stem}.ora"));
+                        spec.default_file_name = Some(format!("{stem}.pcz"));
                     }
                 }
                 Task::perform(run_save_file_async(id, spec), PainterMsg::SystemDialogFinished)
