@@ -1067,6 +1067,10 @@ pub struct PainterState {
     pub show_right_sidebar: bool,
     #[serde(default)]
     pub canvas_only: bool,
+    #[serde(skip)]
+    pub popup_palette_open: bool,
+    #[serde(default)]
+    pub favorite_brush_ids: Vec<String>,
     pub splash_visible: bool,
     pub brush_size: f32,
     pub brush_opacity: f32,
@@ -1436,6 +1440,25 @@ const fn default_path_slot_tool() -> PainterTool {
     PainterTool::PathSelect
 }
 
+impl PainterState {
+    /// Resolves up to 10 favorite brush presets for the Krita Pop-up Palette.
+    pub fn resolved_favorite_brushes(&self) -> Vec<&BrushPreset> {
+        if self.favorite_brush_ids.is_empty() {
+            return self.brush_presets.iter().take(8).collect();
+        }
+        let mut out = Vec::with_capacity(self.favorite_brush_ids.len().min(10));
+        for id in &self.favorite_brush_ids {
+            if let Some(p) = self.brush_presets.iter().find(|b| &b.id == id) {
+                out.push(p);
+                if out.len() >= 10 {
+                    break;
+                }
+            }
+        }
+        if out.is_empty() { self.brush_presets.iter().take(8).collect() } else { out }
+    }
+}
+
 impl Default for PainterState {
     fn default() -> Self {
         let mut group_tabs = BTreeMap::new();
@@ -1449,6 +1472,8 @@ impl Default for PainterState {
             show_options_bar: true,
             show_right_sidebar: true,
             canvas_only: false,
+            popup_palette_open: false,
+            favorite_brush_ids: Vec::new(),
             splash_visible: true,
             brush_size: 24.0,
             brush_opacity: 100.0,

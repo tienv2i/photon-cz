@@ -151,6 +151,8 @@ pub struct PainterSnapshot {
     pub layer_context_menu: Option<(u64, Point)>,
     pub layer_context_items: Vec<MenuNode>,
     pub brush_picker_anchor: Option<Point>,
+    pub popup_palette_open: bool,
+    pub popup_palette: photon_painter_ui_kit::PopupPaletteSpec,
     pub brushes_spec: BrushesPanelSpec,
     pub brush_popover_spec: BrushPopoverSpec,
     /// Pure view-model for the Gradient Preset Popover (`L4` data only).
@@ -277,6 +279,8 @@ impl Default for PainterSnapshot {
             layer_context_menu: None,
             layer_context_items: Vec::new(),
             brush_picker_anchor: None,
+            popup_palette_open: false,
+            popup_palette: photon_painter_ui_kit::PopupPaletteSpec::default(),
             brushes_spec: BrushesPanelSpec {
                 add_tooltip: String::new(),
                 delete_tooltip: String::new(),
@@ -987,6 +991,8 @@ impl PainterSnapshot {
             layer_context_menu: None,
             layer_context_items: Vec::new(),
             brush_picker_anchor: None,
+            popup_palette_open: doc_visible && ws.popup_palette_open,
+            popup_palette: build_popup_palette_spec(ws, docs.active_doc(), &tr),
             brushes_spec: crate::sidebar_snapshot::build_brushes_spec(ws, &tr),
             brush_popover_spec: BrushPopoverSpec {
                 search_query: String::new(),
@@ -1074,6 +1080,48 @@ impl PainterSnapshot {
 
     pub fn window_title(&self) -> String {
         self.window_title.clone()
+    }
+}
+
+/// Builds the Krita-style Pop-up Palette view-model from workspace & active document state.
+fn build_popup_palette_spec(
+    ws: &PainterState,
+    doc: Option<&photon_painter_engine::painter::doc::PainterDocument>,
+    tr: &dyn Fn(&str) -> String,
+) -> photon_painter_ui_kit::PopupPaletteSpec {
+    let active_id = ws.active_brush_preset_id.as_deref();
+    let slots = ws
+        .resolved_favorite_brushes()
+        .into_iter()
+        .map(|p| photon_painter_ui_kit::PopupPaletteSlotSpec {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            size_px: p.size,
+            active: active_id == Some(p.id.as_str()),
+        })
+        .collect();
+    photon_painter_ui_kit::PopupPaletteSpec {
+        title: tr("painter.popup.title"),
+        favorites_label: tr("painter.popup.favorites"),
+        recent_label: tr("painter.popup.recent_colors"),
+        size_label: tr("painter.options.size"),
+        opacity_label: tr("painter.options.opacity"),
+        swap_tooltip: tr("painter.popup.swap_colors"),
+        picker_tooltip: tr("painter.popup.open_picker"),
+        fit_zoom_tooltip: tr("painter.popup.fit_zoom"),
+        rotate_left_tooltip: tr("painter.popup.rotate_left"),
+        rotate_reset_tooltip: tr("painter.popup.rotate_reset"),
+        rotate_right_tooltip: tr("painter.popup.rotate_right"),
+        mirror_h_tooltip: tr("painter.popup.mirror_h"),
+        canvas_only_tooltip: tr("painter.menu.view.canvas_only"),
+        fg_color: ws.fg_color,
+        bg_color: ws.bg_color,
+        recent_colors: ws.recent_colors.clone(),
+        brush_size: ws.brush_size,
+        brush_opacity: ws.brush_opacity,
+        mirror_h: doc.is_some_and(|d| d.view_mirror_h),
+        canvas_only: ws.canvas_only,
+        slots,
     }
 }
 

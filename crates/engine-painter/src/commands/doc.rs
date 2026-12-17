@@ -279,6 +279,35 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_view_canvas_only,
             false,
         ),
+        cmd_schema(
+            "painter.view.popupPalette",
+            "Pop-up Palette",
+            "Open or close the Krita-style radial Pop-up Palette on canvas",
+            json!({
+                "type": "object",
+                "properties": {
+                    "open": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            handlers::handle_view_popup_palette,
+            false,
+        ),
+        cmd_schema(
+            "painter.palette.toggleFavorite",
+            "Toggle Favorite Brush",
+            "Add or remove a brush preset from the Pop-up Palette favorite slots",
+            json!({
+                "type": "object",
+                "required": ["id"],
+                "properties": {
+                    "id": { "type": "string" }
+                }
+            }),
+            always_enabled,
+            handlers::handle_palette_toggle_favorite,
+            false,
+        ),
         cmd(
             "painter.view.toggleSidebar",
             "Toggle Sidebar",

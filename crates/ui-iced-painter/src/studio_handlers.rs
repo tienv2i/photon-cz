@@ -122,6 +122,17 @@ impl PainterApp {
         }
     }
 
+    fn close_brush_picker_and_popup_palette(&mut self) {
+        self.brush_picker_anchor = None;
+        self.snapshot.brush_picker_anchor = None;
+        if self.snapshot.popup_palette_open {
+            self.exec(
+                "popup_palette.close",
+                CommandInvocation::new("painter.view.popupPalette", serde_json::json!({ "open": false })),
+            );
+        }
+    }
+
     pub(crate) fn handle_studio_event(&mut self, ev: StudioEvent) -> Task<PainterMsg> {
         if self.system_dialogs.is_open() {
             return Task::none();
@@ -673,8 +684,7 @@ impl PainterApp {
                 Task::none()
             }
             StudioEvent::CloseBrushPicker => {
-                self.brush_picker_anchor = None;
-                self.snapshot.brush_picker_anchor = None;
+                self.close_brush_picker_and_popup_palette();
                 Task::none()
             }
             StudioEvent::AddBrushPreset => {

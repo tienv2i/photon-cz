@@ -1430,6 +1430,14 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         flags.canvas_only,
                     ),
                     act(
+                        "view.popup_palette",
+                        "painter.menu.view.popup_palette",
+                        "",
+                        "painter.view.popupPalette",
+                        json!({}),
+                        has_doc,
+                    ),
+                    act(
                         "view.screen_mode",
                         "painter.menu.view.screen_mode",
                         "F",

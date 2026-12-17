@@ -1463,6 +1463,69 @@ pub struct SidebarGroupSpec {
     pub active_tab: usize,
 }
 
+/// Single favorite brush slot displayed in the Krita-style Pop-up Palette (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PopupPaletteSlotSpec {
+    pub id: String,
+    pub name: String,
+    pub size_px: f32,
+    pub active: bool,
+}
+
+/// Complete view-model for the Krita-style canvas Pop-up Palette (`L4`, zero GUI).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PopupPaletteSpec {
+    pub title: String,
+    pub favorites_label: String,
+    pub recent_label: String,
+    pub size_label: String,
+    pub opacity_label: String,
+    pub swap_tooltip: String,
+    pub picker_tooltip: String,
+    pub fit_zoom_tooltip: String,
+    pub rotate_left_tooltip: String,
+    pub rotate_reset_tooltip: String,
+    pub rotate_right_tooltip: String,
+    pub mirror_h_tooltip: String,
+    pub canvas_only_tooltip: String,
+    pub fg_color: Rgba8,
+    pub bg_color: Rgba8,
+    pub recent_colors: Vec<Rgba8>,
+    pub brush_size: f32,
+    pub brush_opacity: f32,
+    pub mirror_h: bool,
+    pub canvas_only: bool,
+    pub slots: Vec<PopupPaletteSlotSpec>,
+}
+
+impl Default for PopupPaletteSpec {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            favorites_label: String::new(),
+            recent_label: String::new(),
+            size_label: String::new(),
+            opacity_label: String::new(),
+            swap_tooltip: String::new(),
+            picker_tooltip: String::new(),
+            fit_zoom_tooltip: String::new(),
+            rotate_left_tooltip: String::new(),
+            rotate_reset_tooltip: String::new(),
+            rotate_right_tooltip: String::new(),
+            mirror_h_tooltip: String::new(),
+            canvas_only_tooltip: String::new(),
+            fg_color: Rgba8::rgb(24, 24, 28),
+            bg_color: Rgba8::rgb(255, 255, 255),
+            recent_colors: Vec::new(),
+            brush_size: 24.0,
+            brush_opacity: 100.0,
+            mirror_h: false,
+            canvas_only: false,
+            slots: Vec::new(),
+        }
+    }
+}
+
 /// Complete specification of PhotoCraft-style 2-column Right Sidebar (Collapsed Icon Strip + Expanded Dock).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RightSidebarSpec {

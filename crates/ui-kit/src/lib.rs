@@ -52,12 +52,12 @@ pub use studio::{
     DocumentTabBarSpec, DocumentTabSpec, GradientEditorAlphaStopSpec, GradientEditorSpec, GradientPopoverSpec,
     GradientPresetItemSpec, GradientSwatchStopSpec, HistoryEntrySpec, HistoryPanelSpec, LayerContextLabels,
     LayerRowSpec, LayersPanelSpec, NavigatorPanelSpec, NewDocumentDialogSpec, OptionControlSpec, OptionsBarSpec,
-    PathRowSpec, PathsPanelSpec, PresetCardSpec, PresetCategoryChipSpec, RecentFileItem, RightSidebarSpec,
-    SegmentedIconItemSpec, SessionExtraActionSpec, SidebarGroupSpec, SidebarPanelTab, SplashSpec, StudioChoiceSpec,
-    StudioChromeMetrics, SwatchEntrySpec, SwatchesPanelSpec, TOOLBAR_POPOVER_GAP_PX, TOOLBAR_POPOVER_MARGIN_PX,
-    TabContextLabels, ToolItemSpec, ToolRailSpec, ToolSectionSpec, ToolSlotSpec, build_layer_row_context_menu,
-    build_tab_context_menu, compute_toolbar_popover_origin, format_hex_rgb, hsv_to_rgb, parse_hex_color, rgb_to_hsv,
-    truncate_filename_preserving_ext, truncate_path_middle,
+    PathRowSpec, PathsPanelSpec, PopupPaletteSlotSpec, PopupPaletteSpec, PresetCardSpec, PresetCategoryChipSpec,
+    RecentFileItem, RightSidebarSpec, SegmentedIconItemSpec, SessionExtraActionSpec, SidebarGroupSpec, SidebarPanelTab,
+    SplashSpec, StudioChoiceSpec, StudioChromeMetrics, SwatchEntrySpec, SwatchesPanelSpec, TOOLBAR_POPOVER_GAP_PX,
+    TOOLBAR_POPOVER_MARGIN_PX, TabContextLabels, ToolItemSpec, ToolRailSpec, ToolSectionSpec, ToolSlotSpec,
+    build_layer_row_context_menu, build_tab_context_menu, compute_toolbar_popover_origin, format_hex_rgb, hsv_to_rgb,
+    parse_hex_color, rgb_to_hsv, truncate_filename_preserving_ext, truncate_path_middle,
 };
 pub use studio_dialog::{
     STUDIO_COMPACT_BREAKPOINT_W, STUDIO_MEDIUM_BREAKPOINT_W, STUDIO_MIN_CANVAS_W, StudioDialogChromeLabels,

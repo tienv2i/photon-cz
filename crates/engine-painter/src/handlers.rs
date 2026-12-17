@@ -1021,6 +1021,46 @@ pub fn handle_view_canvas_only(session: &mut Session, args: &Value) -> Result<Va
     Ok(json!({ "canvas_only": ws.canvas_only }))
 }
 
+pub fn handle_view_popup_palette(session: &mut Session, args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    ws.popup_palette_open = match args.get("open").and_then(Value::as_bool) {
+        Some(v) => v,
+        None => !ws.popup_palette_open,
+    };
+    Ok(json!({ "open": ws.popup_palette_open }))
+}
+
+pub fn handle_palette_toggle_favorite(session: &mut Session, args: &Value) -> Result<Value> {
+    let id = args.get("id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| {
+        EngineError::InvalidParams {
+            command: "painter.palette.toggleFavorite".to_string(),
+            message: "missing `id`".to_string(),
+        }
+    })?;
+    let ws = session.slot_mut::<PainterState>()?;
+    if !ws.brush_presets.iter().any(|p| p.id == id) {
+        return Err(EngineError::Failed(format!("unknown brush preset `{id}`")));
+    }
+    if ws.favorite_brush_ids.is_empty() {
+        ws.favorite_brush_ids = ws.brush_presets.iter().take(8).map(|p| p.id.clone()).collect();
+    }
+    let added = if let Some(pos) = ws.favorite_brush_ids.iter().position(|x| x == id) {
+        ws.favorite_brush_ids.remove(pos);
+        false
+    } else {
+        if ws.favorite_brush_ids.len() >= 10 {
+            ws.favorite_brush_ids.pop();
+        }
+        ws.favorite_brush_ids.push(id.to_string());
+        true
+    };
+    Ok(json!({
+        "id": id,
+        "favorite": added,
+        "favorites": ws.favorite_brush_ids,
+    }))
+}
+
 pub fn handle_view_toggle_sidebar(session: &mut Session, _args: &Value) -> Result<Value> {
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     docs.right_sidebar_open = !docs.right_sidebar_open;

@@ -23,6 +23,7 @@ pub(crate) mod menu_pin;
 pub mod new_document;
 pub mod overlay_tooltip;
 pub mod pill;
+pub mod popup_palette;
 pub mod scrubber;
 pub mod sidebar_panels;
 pub mod studio;
@@ -67,6 +68,7 @@ pub use layers_panel::{LayerThumbMap, mask_thumb_key};
 pub use new_document::{NewDocDraftInputs, new_document_dialog_card, new_document_dialog_overlay};
 pub use overlay_tooltip::overlay_safe_tooltip;
 pub use pill::{action_icon_button, floating_pill_bar, vector_icon_widget};
+pub use popup_palette::{popup_palette_origin, popup_palette_overlay};
 pub use studio::{
     StudioEvent, context_menu_overlay, menubar_dropdown_overlay, splash_workspace_screen, tab_context_menu_overlay,
     themed_document_tab_bar, themed_document_tab_bar_with_tooltips, themed_menubar, themed_options_bar,

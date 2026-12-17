@@ -217,6 +217,9 @@ pub fn handle_stroke_begin(session: &mut Session, args: &Value) -> Result<Value>
         let ws = session.slot_mut::<PainterState>()?;
         let p = resolve_brush_params(ws, args);
         let t = if p.erase { PainterTool::Eraser } else { PainterTool::Brush };
+        if !p.erase {
+            crate::color_picker::model::remember_recent(&mut ws.recent_colors, p.color);
+        }
         (p, t, is_quick_mask_brush(ws, args))
     };
     if let Some(mode) = session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.color_mode) {
@@ -405,6 +408,9 @@ pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value>
         let ws = session.slot_mut::<PainterState>()?;
         let p = resolve_brush_params(ws, args);
         let t = if p.erase { PainterTool::Eraser } else { PainterTool::Brush };
+        if !p.erase {
+            crate::color_picker::model::remember_recent(&mut ws.recent_colors, p.color);
+        }
         (p, t, is_quick_mask_brush(ws, args))
     };
     if let Some(mode) = session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.color_mode) {
