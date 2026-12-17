@@ -601,6 +601,10 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
         .clip(true)
         .style(move |_| container::Style { background: Some(Background::Color(bg)), ..container::Style::default() });
 
+    if snap.canvas_only {
+        return canvas_box.into();
+    }
+
     let info_bar = container(
         row![
             text(footer_hint).size(11.0).color(tokens.text_muted),

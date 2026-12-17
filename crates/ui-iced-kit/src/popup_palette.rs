@@ -16,7 +16,7 @@ use crate::studio::StudioEvent;
 use crate::theme::{ThemeTokens, to_iced_color};
 
 const PALETTE_W: f32 = 344.0;
-const PALETTE_EST_H: f32 = 276.0;
+const PALETTE_EST_H: f32 = 332.0;
 const PALETTE_MARGIN: f32 = 8.0;
 
 const QUICK_SWATCHES: [Rgba8; 12] = [
@@ -136,21 +136,32 @@ fn build_header<'a>(tokens: ThemeTokens, spec: &'a PopupPaletteSpec) -> Element<
 
 fn build_favorite_slots<'a>(tokens: ThemeTokens, spec: &'a PopupPaletteSpec) -> Element<'a, StudioEvent> {
     let mut rows = column![].spacing(4).width(Length::Fill);
-    for chunk in spec.slots.chunks(4) {
+    for chunk in spec.slots.chunks(2) {
         let mut r = row![].spacing(4).width(Length::Fill);
         for slot in chunk {
             let active = slot.active;
-            let label = format!("{} ({:.0})", slot.name, slot.size_px);
+            let short_name: String = if slot.name.chars().count() > 16 {
+                format!("{}…", slot.name.chars().take(15).collect::<String>())
+            } else {
+                slot.name.clone()
+            };
+            let label = format!("{short_name} ({:.0})", slot.size_px);
             let id = slot.id.clone();
             let btn = button(
-                text(label)
-                    .size(11.0)
-                    .color(if active { tokens.text } else { tokens.text_muted })
-                    .wrapping(text::Wrapping::None),
+                container(
+                    text(label)
+                        .size(11.0)
+                        .color(if active { tokens.text } else { tokens.text_muted })
+                        .wrapping(text::Wrapping::None),
+                )
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_y(Alignment::Center)
+                .clip(true),
             )
             .width(Length::FillPortion(1))
             .height(Length::Fixed(24.0))
-            .padding([2, 6])
+            .padding([0, 7])
             .style(move |_, status| {
                 let bg = if active {
                     to_iced_color(tokens.raw.surface_selected)
@@ -176,6 +187,9 @@ fn build_favorite_slots<'a>(tokens: ThemeTokens, spec: &'a PopupPaletteSpec) -> 
                 params: json!({ "id": id }),
             });
             r = r.push(btn);
+        }
+        if chunk.len() == 1 {
+            r = r.push(space().width(Length::FillPortion(1)));
         }
         rows = rows.push(r);
     }
