@@ -376,6 +376,63 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_menu_save_stub,
             false,
         ),
+        cmd_schema(
+            "painter.doc.autosave",
+            "Auto-Save Recovery Snapshots",
+            "Write lossless `.pcz` recovery snapshots for all dirty documents",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "dir": { "type": "string" }
+                }
+            }),
+            always_enabled,
+            crate::autosave::handle_doc_autosave,
+            false,
+        ),
+        cmd_schema(
+            "painter.doc.listRecovery",
+            "List Recovery Snapshots",
+            "List available `.pcz` crash-recovery snapshots",
+            json!({
+                "type": "object",
+                "properties": { "dir": { "type": "string" } }
+            }),
+            always_enabled,
+            crate::autosave::handle_doc_list_recovery,
+            false,
+        ),
+        cmd_schema(
+            "painter.doc.recover",
+            "Recover Auto-Saved Documents",
+            "Restore one or all `.pcz` crash-recovery snapshots as open documents",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "dir": { "type": "string" }
+                }
+            }),
+            always_enabled,
+            crate::autosave::handle_doc_recover,
+            false,
+        ),
+        cmd_schema(
+            "painter.doc.discardRecovery",
+            "Discard Recovery Snapshots",
+            "Delete one or all `.pcz` crash-recovery snapshots",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "dir": { "type": "string" }
+                }
+            }),
+            always_enabled,
+            crate::autosave::handle_doc_discard_recovery,
+            false,
+        ),
         cmd(
             "painter.menu.placeholder",
             "Menu Action",

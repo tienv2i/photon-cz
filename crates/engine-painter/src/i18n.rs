@@ -230,6 +230,7 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.menu.file.clear_recent", "Clear Recent Files", "Xóa tệp gần đây"),
     ("painter.menu.file.close", "Close", "Đóng tài liệu"),
     ("painter.menu.file.save", "Save", "Lưu"),
+    ("painter.menu.file.save_as", "Save As…", "Lưu thành…"),
     ("painter.menu.file.export", "Export As…", "Xuất ra tệp…"),
     ("painter.menu.file.home", "Home", "Trang chủ"),
     ("painter.menu.edit", "Edit", "Chỉnh sửa"),

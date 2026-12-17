@@ -129,11 +129,11 @@ pub fn handle_doc_export(session: &mut Session, args: &Value) -> Result<Value> {
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     slot.record_recent(Path::new(&report.path));
     if let Some(doc) = slot.active_doc_mut()
-        && (report.format == "ora" || mark_saved)
+        && (matches!(report.format.as_str(), "pcz" | "ora") || mark_saved)
     {
-        if report.format == "ora" || doc.file_path.is_none() {
+        if matches!(report.format.as_str(), "pcz" | "ora") || doc.file_path.is_none() {
             doc.file_path = Some(report.path.clone());
-            if doc.title.starts_with("Untitled")
+            if (doc.title.starts_with("Untitled") || report.format == "pcz")
                 && let Some(stem) = Path::new(&report.path).file_name().and_then(|n| n.to_str())
             {
                 doc.title = stem.to_string();
@@ -141,6 +141,7 @@ pub fn handle_doc_export(session: &mut Session, args: &Value) -> Result<Value> {
         }
         if !(report.format == "ora" && crate::io::ora_export_is_lossy(doc)) {
             doc.dirty = false;
+            crate::autosave::clear_autosave_for_doc(doc.id);
         }
     }
     Ok(json!({
@@ -1195,12 +1196,13 @@ pub fn handle_menu_save_stub(session: &mut Session, _args: &Value) -> Result<Val
     };
     let Some(existing_path) = doc.file_path.clone() else {
         return Err(EngineError::Failed(
-            "document has no file path yet; use File > Export (.ora / .png) or `painter.doc.export`".to_string(),
+            "document has no file path yet; use File > Save As (.pcz) or `painter.doc.export`".to_string(),
         ));
     };
     let report = save_document_to_path(doc, Path::new(&existing_path), 92)?;
     if !(report.format == "ora" && crate::io::ora_export_is_lossy(doc)) {
         doc.dirty = false;
+        crate::autosave::clear_autosave_for_doc(doc.id);
     }
     docs.record_recent(Path::new(&report.path));
     Ok(json!({ "path": report.path, "bytes_written": report.bytes_written }))
