@@ -1433,11 +1433,11 @@ pub fn handle_dialog_about(session: &mut Session, _args: &Value) -> Result<Value
         "ui.dialog.open",
         json!({
             "kind": "painter.about",
-            "title": "About PhotonCZ Painter",
+            "title": "About Photon Painter",
             "title_key": "painter.cmd.about",
             "confirm_command": "ui.dialog.cancel",
             "fields": {
-                "app": "PhotonCZ Painter",
+                "app": "Photon Painter",
                 "version": env!("CARGO_PKG_VERSION"),
                 "backend": "iced + wgpu (shared L0-L5 studio core)",
                 "reference": "Based on photocraft v0.24.2"

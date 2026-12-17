@@ -45,8 +45,8 @@ pub const TABLE: &[(&str, Class)] = &[
     ("system-dialog", Class::Layer(5)),
     ("ui-iced-kit", Class::Layer(5)),
     ("ui-iced-painter", Class::Layer(6)),
-    ("cli", Class::ExemptNoGui),
-    ("photoncz-painter", Class::ExemptUi),
+    ("photon-painter-cli", Class::ExemptNoGui),
+    ("photon-painter", Class::ExemptUi),
     ("xtask", Class::ExemptNoGui),
 ];
 
@@ -173,8 +173,8 @@ mod tests {
                 "photon-cz-ui-iced-painter",
                 &[("photon-cz-engine", true), ("photon-cz-ui-iced-kit", true), ("iced", false)],
             ),
-            c("photon-cz-cli", &[("photon-cz-automation", true), ("photon-cz-mcp", true)]),
-            c("photoncz-painter", &[("photon-cz-ui-iced-painter", true)]),
+            c("photon-painter-cli", &[("photon-cz-automation", true), ("photon-cz-mcp", true)]),
+            c("photon-painter", &[("photon-cz-ui-iced-painter", true)]),
         ];
         assert!(check(&graph).is_empty());
     }
@@ -184,7 +184,7 @@ mod tests {
         let v = check(&[
             c("photon-cz-engine-core", &[("iced", false)]),
             c("photon-cz-engine-painter", &[("winit", false)]),
-            c("photon-cz-cli", &[("iced", false)]),
+            c("photon-painter-cli", &[("iced", false)]),
             c("xtask", &[("iced", false)]),
             c("photon-cz-ui-kit", &[("photon-cz-ui-iced-kit", true)]),
         ]);

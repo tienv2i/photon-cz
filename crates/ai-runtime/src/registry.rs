@@ -135,22 +135,32 @@ pub fn find_model(id: &str) -> Option<&'static AiModelSpec> {
 
 /// Resolves the default user data directory for downloaded AI models.
 pub fn default_models_dir() -> PathBuf {
-    if let Ok(custom) = std::env::var("PHOTON_CZ_MODELS_DIR")
-        && !custom.trim().is_empty()
-    {
-        return PathBuf::from(custom);
+    for var in ["PHOTON_PAINTER_MODELS_DIR", "PHOTON_CZ_MODELS_DIR"] {
+        if let Ok(custom) = std::env::var(var)
+            && !custom.trim().is_empty()
+        {
+            return PathBuf::from(custom);
+        }
     }
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
+    let base = if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
         && !xdg.trim().is_empty()
     {
-        return PathBuf::from(xdg).join("photon-cz").join("models");
-    }
-    if let Ok(home) = std::env::var("HOME")
+        PathBuf::from(xdg)
+    } else if let Ok(home) = std::env::var("HOME")
         && !home.trim().is_empty()
     {
-        return PathBuf::from(home).join(".local").join("share").join("photon-cz").join("models");
+        PathBuf::from(home).join(".local").join("share")
+    } else {
+        std::env::temp_dir()
+    };
+    let primary = base.join("photon-painter").join("models");
+    if !primary.exists() {
+        let legacy = base.join("photon-cz").join("models");
+        if legacy.exists() {
+            return legacy;
+        }
     }
-    std::env::temp_dir().join("photon-cz").join("models")
+    primary
 }
 
 /// Resolves the default directory for dynamically loaded `libonnxruntime` binaries.

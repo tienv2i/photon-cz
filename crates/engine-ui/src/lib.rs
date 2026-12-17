@@ -697,7 +697,7 @@ impl Default for UiState {
     fn default() -> Self {
         let mut panels = BTreeMap::new();
         panels.insert("debug_log".to_string(), true);
-        let windows = vec![LogicalWindow { id: 1, kind: "main".to_string(), title: "photon-cz".to_string() }];
+        let windows = vec![LogicalWindow { id: 1, kind: "main".to_string(), title: "Photon Painter".to_string() }];
         let mut state = Self {
             theme: UiThemeMode::System,
             appearance: UiAppearance::default(),
@@ -772,7 +772,7 @@ fn default_controls() -> BTreeMap<String, ControlSpec> {
             "New Sync Window",
             "ui.window.open_mirror",
             "ui.window.open",
-            json!({ "kind": "mirror", "title": "photon-cz (Sync View)" }),
+            json!({ "kind": "mirror", "title": "Photon Painter (Sync View)" }),
         ),
         ctrl("debug.toggle", "Debug Log", "ui.debug.toggle", "ui.panel.toggle", json!({ "panel": "debug_log" })),
     ];

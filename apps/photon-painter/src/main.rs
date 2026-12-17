@@ -1,4 +1,4 @@
-//! `iced` + `wgpu` desktop shell entry point for `PhotonCZ Painter`.
+//! `iced` + `wgpu` desktop shell entry point for `Photon Painter`.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -6,7 +6,7 @@ use std::time::Instant;
 use clap::Parser;
 
 #[derive(Parser)]
-#[command(name = "photoncz-painter", about = "PhotonCZ Painter (iced+wgpu)")]
+#[command(name = "photon-painter", about = "Photon Painter (iced+wgpu)")]
 struct Args {
     /// Optional image or project path to open on startup
     file: Option<PathBuf>,

@@ -1,4 +1,4 @@
-//! Headless CLI entry point (`photon-cz-cli`) — zero GUI.
+//! Headless CLI entry point (`photon-painter-cli`) — zero GUI.
 
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
@@ -18,7 +18,7 @@ enum Profile {
 }
 
 #[derive(Parser)]
-#[command(name = "photon-cz-cli", about = "Headless command-driven engine CLI for photon-cz Painter")]
+#[command(name = "photon-painter-cli", about = "Headless command-driven engine CLI for Photon Painter")]
 struct Cli {
     /// Engine profile to run when running standalone (`painter`)
     #[arg(long, value_enum, default_value_t = Profile::Painter, global = true)]
@@ -214,7 +214,7 @@ mod tests {
     fn cli_commands_and_batch_work_without_gui() -> Result<(), Box<dyn std::error::Error>> {
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let code = run(["photon-cz-cli", "commands"], Cursor::new(b""), &mut out, &mut err);
+        let code = run(["photon-painter-cli", "commands"], Cursor::new(b""), &mut out, &mut err);
         assert_eq!(code, 0);
         let specs: Value = serde_json::from_slice(&out)?;
         assert!(specs.as_array().is_some_and(|a| !a.is_empty()));
@@ -228,7 +228,7 @@ mod tests {
         ]"#;
         let mut batch_out = Vec::new();
         let mut batch_err = Vec::new();
-        let code = run(["photon-cz-cli", "batch", "-"], Cursor::new(&script[..]), &mut batch_out, &mut batch_err);
+        let code = run(["photon-painter-cli", "batch", "-"], Cursor::new(&script[..]), &mut batch_out, &mut batch_err);
         assert_eq!(code, 0);
         let outputs: Value = serde_json::from_slice(&batch_out)?;
         assert_eq!(outputs[4]["data"]["values"]["mode"], serde_json::json!("headless"));

@@ -41,10 +41,10 @@ impl CommandInvocation {
         Self { id: id.into(), params }
     }
 
-    /// Formats this invocation as a reproducible `photon-cz-cli run` command.
+    /// Formats this invocation as a reproducible `photon-painter-cli run` command.
     pub fn to_cli_string(&self) -> String {
         let json = serde_json::to_string(&self.params).unwrap_or_else(|_| "{}".to_string());
-        format!("photon-cz-cli run {} --params '{}'", self.id, json)
+        format!("photon-painter-cli run {} --params '{}'", self.id, json)
     }
 }
 

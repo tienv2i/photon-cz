@@ -2856,17 +2856,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "photon-cz-cli"
-version = "1.2.0-beta.1"
-dependencies = [
- "clap",
- "photon-cz-automation",
- "photon-cz-engine",
- "photon-cz-mcp",
- "serde_json",
-]
-
-[[package]]
 name = "photon-cz-codecs"
 version = "1.2.0-beta.1"
 dependencies = [
@@ -2982,11 +2971,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "photoncz-painter"
+name = "photon-painter"
 version = "1.2.0-beta.1"
 dependencies = [
  "clap",
  "photon-cz-ui-iced-painter",
+]
+
+[[package]]
+name = "photon-painter-cli"
+version = "1.2.0-beta.1"
+dependencies = [
+ "clap",
+ "photon-cz-automation",
+ "photon-cz-engine",
+ "photon-cz-mcp",
+ "serde_json",
 ]
 
 [[package]]

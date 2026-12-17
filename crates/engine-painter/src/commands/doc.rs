@@ -454,8 +454,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         ),
         cmd(
             "painter.dialog.about",
-            "About PhotonCZ Painter",
-            "Open About PhotonCZ Painter info dialog",
+            "About Photon Painter",
+            "Open About Photon Painter info dialog",
             always_enabled,
             handlers::handle_dialog_about,
             false,

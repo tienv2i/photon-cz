@@ -289,7 +289,7 @@ impl Default for PainterSnapshot {
             gradient_popover_spec: photon_cz_ui_kit::GradientPopoverSpec::default(),
             active_toolbar_popover: None,
             splash: SplashSpec {
-                app_title: "PhotonCZ Painter".to_string(),
+                app_title: "Photon Painter".to_string(),
                 version_label: format!("v{}", env!("CARGO_PKG_VERSION")),
                 app_tooltip: String::new(),
                 new_doc_label: "New Document".to_string(),

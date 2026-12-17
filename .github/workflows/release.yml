@@ -104,24 +104,24 @@ jobs:
       - name: Build release binaries
         run: |
           cargo build --release --locked \
-            -p photoncz-painter \
-            -p photon-cz-cli
+            -p photon-painter \
+            -p photon-painter-cli
 
       - name: Stage stripped binaries and tarball
         shell: bash
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
-          STAGE="photon-cz-${TAG}-x86_64-unknown-linux-gnu"
+          STAGE="photon-painter-${TAG}-x86_64-unknown-linux-gnu"
           mkdir -p "bin-stage" "dist/${STAGE}/icons"
           for bin in \
-            photoncz-painter \
-            photon-cz-cli; do
+            photon-painter \
+            photon-painter-cli; do
             cp "target/release/${bin}" "bin-stage/${bin}"
             strip "bin-stage/${bin}" || true
             chmod 0755 "bin-stage/${bin}"
             cp "bin-stage/${bin}" "dist/${STAGE}/${bin}"
           done
-          cp assets/icons/photoncz-painter.svg "dist/${STAGE}/icons/"
+          cp assets/icons/photon-painter.svg "dist/${STAGE}/icons/"
           cp README.md "dist/${STAGE}/"
           tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
           rm -rf "dist/${STAGE}"

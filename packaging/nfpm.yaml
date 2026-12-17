@@ -1,4 +1,4 @@
-name: photon-cz
+name: photon-painter
 arch: amd64
 platform: linux
 version: "${VERSION}"
@@ -8,27 +8,27 @@ section: graphics
 priority: optional
 maintainer: "tienv2i <tienv2i@gmail.com>"
 description: |
-  PhotonCZ Painter — GPU-accelerated layered painting studio (`iced + wgpu`) and headless CLI / MCP server.
-homepage: "https://github.com/tienv2i/photon-cz"
+  Photon Painter — GPU-accelerated layered painting studio (`iced + wgpu`) and headless CLI / MCP server.
+homepage: "https://github.com/tienv2i/photon-painter"
 license: "MIT OR Apache-2.0"
 
 contents:
-  - src: "bin-stage/photoncz-painter"
-    dst: /usr/bin/photoncz-painter
+  - src: "bin-stage/photon-painter"
+    dst: /usr/bin/photon-painter
     file_info:
       mode: 0755
-  - src: "bin-stage/photon-cz-cli"
-    dst: /usr/bin/photon-cz-cli
+  - src: "bin-stage/photon-painter-cli"
+    dst: /usr/bin/photon-painter-cli
     file_info:
       mode: 0755
-  - src: packaging/desktop/photoncz-painter.desktop
-    dst: /usr/share/applications/photoncz-painter.desktop
-  - src: assets/icons/photoncz-painter.svg
-    dst: /usr/share/icons/hicolor/scalable/apps/photoncz-painter.svg
-  - src: assets/icons/photoncz-painter.png
-    dst: /usr/share/icons/hicolor/128x128/apps/photoncz-painter.png
+  - src: packaging/desktop/photon-painter.desktop
+    dst: /usr/share/applications/photon-painter.desktop
+  - src: assets/icons/photon-painter.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/photon-painter.svg
+  - src: assets/icons/photon-painter.png
+    dst: /usr/share/icons/hicolor/128x128/apps/photon-painter.png
   - src: README.md
-    dst: /usr/share/doc/photon-cz/README.md
+    dst: /usr/share/doc/photon-painter/README.md
 
 overrides:
   deb:

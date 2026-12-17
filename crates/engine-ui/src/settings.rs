@@ -131,27 +131,34 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
-    /// Resolves the default user config file path (`$XDG_CONFIG_HOME/photon-cz/settings.json`).
+    /// Resolves the default user config file path (`$XDG_CONFIG_HOME/photon-painter/settings.json`).
     pub fn default_path() -> Option<PathBuf> {
-        if let Ok(custom) = std::env::var("PHOTON_CZ_SETTINGS")
-            && !custom.trim().is_empty()
-        {
-            return Some(PathBuf::from(custom));
+        for var in ["PHOTON_PAINTER_SETTINGS", "PHOTON_CZ_SETTINGS"] {
+            if let Ok(custom) = std::env::var(var)
+                && !custom.trim().is_empty()
+            {
+                return Some(PathBuf::from(custom));
+            }
         }
-        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+        let base = if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
             && !xdg.trim().is_empty()
         {
-            return Some(PathBuf::from(xdg).join("photon-cz/settings.json"));
-        }
-        if let Ok(home) = std::env::var("HOME")
+            PathBuf::from(xdg)
+        } else if let Ok(home) = std::env::var("HOME")
             && !home.trim().is_empty()
         {
-            return Some(PathBuf::from(home).join(".config/photon-cz/settings.json"));
+            PathBuf::from(home).join(".config")
+        } else {
+            PathBuf::from(std::env::var("APPDATA").ok().filter(|v| !v.trim().is_empty())?)
+        };
+        let primary = base.join("photon-painter/settings.json");
+        if !primary.exists() {
+            let legacy = base.join("photon-cz/settings.json");
+            if legacy.exists() {
+                return Some(legacy);
+            }
         }
-        std::env::var("APPDATA")
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .map(|a| PathBuf::from(a).join("photon-cz/settings.json"))
+        Some(primary)
     }
 
     /// Reads settings from `path`, returning defaults if missing or malformed.

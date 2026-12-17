@@ -976,27 +976,34 @@ impl Default for PainterHistoryStore {
 }
 
 impl PainterHistoryStore {
-    /// Resolves the default persistence path (`$XDG_CONFIG_HOME/photon-cz/painter_history.json`).
+    /// Resolves the default persistence path (`$XDG_CONFIG_HOME/photon-painter/painter_history.json`).
     pub fn default_path() -> Option<PathBuf> {
-        if let Ok(custom) = std::env::var("PHOTON_CZ_PAINTER_HISTORY")
-            && !custom.trim().is_empty()
-        {
-            return Some(PathBuf::from(custom));
+        for var in ["PHOTON_PAINTER_HISTORY", "PHOTON_CZ_PAINTER_HISTORY"] {
+            if let Ok(custom) = std::env::var(var)
+                && !custom.trim().is_empty()
+            {
+                return Some(PathBuf::from(custom));
+            }
         }
-        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+        let base = if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
             && !xdg.trim().is_empty()
         {
-            return Some(PathBuf::from(xdg).join("photon-cz/painter_history.json"));
-        }
-        if let Ok(home) = std::env::var("HOME")
+            PathBuf::from(xdg)
+        } else if let Ok(home) = std::env::var("HOME")
             && !home.trim().is_empty()
         {
-            return Some(PathBuf::from(home).join(".config/photon-cz/painter_history.json"));
+            PathBuf::from(home).join(".config")
+        } else {
+            PathBuf::from(std::env::var("APPDATA").ok().filter(|v| !v.trim().is_empty())?)
+        };
+        let primary = base.join("photon-painter/painter_history.json");
+        if !primary.exists() {
+            let legacy = base.join("photon-cz/painter_history.json");
+            if legacy.exists() {
+                return Some(legacy);
+            }
         }
-        std::env::var("APPDATA")
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .map(|a| PathBuf::from(a).join("photon-cz/painter_history.json"))
+        Some(primary)
     }
 
     /// Loads persisted history from `path`, gracefully falling back to empty on missing/corrupt files.

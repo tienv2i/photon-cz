@@ -75,9 +75,9 @@ EOF
 }
 
 build_appimage \
-  "PhotonCZ-Painter" \
-  "photoncz-painter" \
-  "packaging/desktop/photoncz-painter.desktop" \
-  "photoncz-painter" \
-  "assets/icons/photoncz-painter.png" \
-  "assets/icons/photoncz-painter.svg"
+  "Photon-Painter" \
+  "photon-painter" \
+  "packaging/desktop/photon-painter.desktop" \
+  "photon-painter" \
+  "assets/icons/photon-painter.png" \
+  "assets/icons/photon-painter.svg"

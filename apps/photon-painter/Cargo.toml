@@ -1,5 +1,5 @@
 [package]
-name = "photoncz-painter"
+name = "photon-painter"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,4 +1,4 @@
-//! Static zero-IO EN/VI translations for `photoncz-painter` chrome, menus, tools & sidebar (`L2`).
+//! Static zero-IO EN/VI translations for `photon-painter` chrome, menus, tools & sidebar (`L2`).
 
 pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.props.canvas", "Canvas", "Khung vẽ"),
@@ -143,11 +143,11 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.select.mode", "Selection Mode", "Chế độ vùng chọn"),
     ("painter.select.tools", "Selection Tools", "Công cụ vùng chọn"),
     // Splash / Home Screen (aligned with photon-painter)
-    ("painter.app.title", "PhotonCZ Painter", "PhotonCZ Painter"),
+    ("painter.app.title", "Photon Painter", "Photon Painter"),
     (
         "painter.splash.subtitle",
-        "Fast native raster & layer studio built on PhotonCZ Engine (iced + wgpu)",
-        "Studio vẽ ảnh đa lớp hiệu năng cao trên nền Engine Core (iced + wgpu)",
+        "Fast native raster & layer studio built on Photon Engine (iced + wgpu)",
+        "Studio vẽ ảnh đa lớp hiệu năng cao trên nền Photon Engine (iced + wgpu)",
     ),
     ("painter.splash.new", "New Document…", "Tạo tài liệu mới…"),
     ("painter.splash.new_doc", "New Document", "Tài liệu mới"),
@@ -562,7 +562,7 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.menu.window.tools", "Tools", "Công cụ vẽ"),
     ("painter.menu.window.docs", "Open Documents", "Tài liệu đang mở"),
     ("painter.menu.help", "Help", "Trợ giúp"),
-    ("painter.menu.help.about", "About PhotonCZ Painter", "Giới thiệu PhotonCZ Painter"),
+    ("painter.menu.help.about", "About Photon Painter", "Giới thiệu Photon Painter"),
     ("painter.rail.columns_tip", "Toggle 1 / 2 Tool Columns", "Đổi thanh công cụ 1 / 2 cột"),
     ("painter.panel.color", "Color", "Màu sắc"),
     ("painter.panel.swatches", "Swatches", "Bảng mẫu"),
@@ -601,7 +601,7 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.cmd.toggle_tools", "Tools", "Thanh công cụ"),
     ("painter.cmd.toggle_options", "Options", "Thanh tùy chọn"),
     ("painter.cmd.toggle_sidebar", "Right Dock Panels", "Bảng bên phải"),
-    ("painter.cmd.about", "About PhotonCZ Painter", "Giới thiệu PhotonCZ Painter"),
+    ("painter.cmd.about", "About Photon Painter", "Giới thiệu Photon Painter"),
     // Tools
     ("painter.tool.move", "Move Tool", "Công cụ Di chuyển"),
     ("painter.tool.marquee", "Rectangular Marquee", "Chọn vùng chữ nhật"),

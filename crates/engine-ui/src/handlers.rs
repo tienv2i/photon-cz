@@ -479,7 +479,7 @@ pub(crate) fn cmd_window_open(s: &mut Session, params: &Value) -> Result<Value> 
     let ui = s.slot_mut::<UiState>()?;
     let id = ui.fresh_id();
     let kind = p.kind.unwrap_or_else(|| "mirror".to_string());
-    let title = p.title.unwrap_or_else(|| format!("photon-cz ({kind})"));
+    let title = p.title.unwrap_or_else(|| format!("Photon Painter ({kind})"));
     let win = LogicalWindow { id, kind, title };
     ui.windows.push(win.clone());
     ui.bump_revision();

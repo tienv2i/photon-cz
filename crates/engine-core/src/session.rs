@@ -302,7 +302,7 @@ impl Session {
         let cli_equivalent = cmd.to_cli_string();
         if self.stderr_logging {
             let status = error.as_deref().unwrap_or("ok");
-            eprintln!("[photon-cz][#{seq}] source={source:?} cmd={} ({duration_us}us) -> {status}", cmd.id);
+            eprintln!("[photon-painter][#{seq}] source={source:?} cmd={} ({duration_us}us) -> {status}", cmd.id);
         }
         if self.debug_logs.len() >= MAX_DEBUG_LOGS {
             let _ = self.debug_logs.pop_front();

@@ -51,7 +51,7 @@ use crate::snapshot::PainterSnapshot;
 
 pub type SharedSession = Arc<Mutex<Session>>;
 
-/// Entry point called by `apps/photoncz-painter` to launch the maximized Studio window.
+/// Entry point called by `apps/photon-painter` to launch the maximized Studio window.
 pub fn run_gui(control_port: u16, initial_file: Option<PathBuf>, start_time: Instant) -> photon_cz_engine::Result<()> {
     let _ = start_time;
     let mut session = Session::painter_desktop();
@@ -64,7 +64,7 @@ pub fn run_gui(control_port: u16, initial_file: Option<PathBuf>, start_time: Ins
         .map_err(|e| EngineError::Failed(format!("painter GUI runtime failed: {e}")))
 }
 
-/// Boots the maximized `photoncz-painter` Studio window.
+/// Boots the maximized `photon-painter` Studio window.
 pub fn run_painter_gui(session: SharedSession, control_port: u16, init_dims: [f32; 2]) -> iced::Result {
     let chrome = detect_window_chrome_config();
     let custom_titlebar = chrome.custom_titlebar;
@@ -95,7 +95,7 @@ pub fn run_painter_gui(session: SharedSession, control_port: u16, init_dims: [f3
         icon: app_window_icon(AppIconKind::Painter),
         #[cfg(target_os = "linux")]
         platform_specific: window::settings::PlatformSpecific {
-            application_id: "photoncz-painter".to_string(),
+            application_id: "photon-painter".to_string(),
             ..window::settings::PlatformSpecific::default()
         },
         ..window::Settings::default()

@@ -90,9 +90,9 @@ EOF
 }
 
 build_flatpak \
-  "io.github.tienv2i.PhotonCZ.Painter" \
-  "PhotonCZ-Painter" \
-  "photoncz-painter" \
-  "packaging/desktop/photoncz-painter.desktop" \
-  "assets/icons/photoncz-painter.png" \
-  "assets/icons/photoncz-painter.svg"
+  "io.github.tienv2i.PhotonPainter" \
+  "Photon-Painter" \
+  "photon-painter" \
+  "packaging/desktop/photon-painter.desktop" \
+  "assets/icons/photon-painter.png" \
+  "assets/icons/photon-painter.svg"

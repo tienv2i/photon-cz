@@ -106,7 +106,7 @@ pub const fn ui_font(family: photon_cz_engine_ui::UiFontFamily) -> Font {
 }
 
 /// Embedded 128×128 PNG application icon for `PhotonCZ Painter`.
-pub const APP_ICON_PAINTER_PNG: &[u8] = include_bytes!("../../../assets/icons/photoncz-painter.png");
+pub const APP_ICON_PAINTER_PNG: &[u8] = include_bytes!("../../../assets/icons/photon-painter.png");
 
 /// Built-in PhotonCZ desktop application icon variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

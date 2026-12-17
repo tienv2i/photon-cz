@@ -317,7 +317,7 @@ fn disk_cache_path(path: &Path, bucket_px: u32) -> Option<PathBuf> {
         hash ^= u64::from(*b);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-    Some(base.join("photon-cz/thumbs").join(format!("{hash:016x}_{bucket_px}.raw")))
+    Some(base.join("photon-painter/thumbs").join(format!("{hash:016x}_{bucket_px}.raw")))
 }
 
 fn read_disk_thumb_cache(path: &Path, bucket_px: u32) -> Option<(u32, u32, Vec<u8>)> {

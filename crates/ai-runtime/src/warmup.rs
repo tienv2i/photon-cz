@@ -312,7 +312,7 @@ fn ensure_ort_initialized(runtime_dir: &Path) -> Result<(Environment, String), S
             for path in &candidates {
                 if path.is_file()
                     && let Ok(builder) = ort::init_from(path)
-                    && let Ok(env) = builder.with_name("photon-cz").build()
+                    && let Ok(env) = builder.with_name("photon-painter").build()
                 {
                     return Ok((env, "CPU".to_string()));
                 }
@@ -326,7 +326,7 @@ fn ensure_ort_initialized(runtime_dir: &Path) -> Result<(Environment, String), S
             };
             match ort::init_from(default_lib)
                 .map_err(|e| e.to_string())
-                .and_then(|b| b.with_name("photon-cz").build().map_err(|e| e.to_string()))
+                .and_then(|b| b.with_name("photon-painter").build().map_err(|e| e.to_string()))
             {
                 Ok(env) => Ok((env, "CPU".to_string())),
                 Err(e) => Err(format!(
