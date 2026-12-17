@@ -1065,6 +1065,8 @@ pub struct PainterState {
     pub show_tool_rail: bool,
     pub show_options_bar: bool,
     pub show_right_sidebar: bool,
+    #[serde(default)]
+    pub canvas_only: bool,
     pub splash_visible: bool,
     pub brush_size: f32,
     pub brush_opacity: f32,
@@ -1446,6 +1448,7 @@ impl Default for PainterState {
             show_tool_rail: true,
             show_options_bar: true,
             show_right_sidebar: true,
+            canvas_only: false,
             splash_visible: true,
             brush_size: 24.0,
             brush_opacity: 100.0,

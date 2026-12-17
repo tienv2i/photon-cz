@@ -434,6 +434,56 @@ impl PainterApp {
         true
     }
 
+    fn try_press_symmetry_center(&mut self, btn: mouse::Button, ev: StagePointerEvent) -> bool {
+        if btn != mouse::Button::Left || !self.snapshot.symmetry_visible || self.snapshot.symmetry_locked {
+            return false;
+        }
+        let Some(center) = self.snapshot.symmetry_center_doc else {
+            return false;
+        };
+        let Some(doc) = self.snapshot.active_doc.as_ref() else {
+            return false;
+        };
+        let zoom = doc.zoom_override.unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size)).max(0.05);
+        let grab_r = (12.0 / f64::from(zoom)).clamp(6.0, 48.0);
+        if (ev.doc_pos[0] - center[0]).hypot(ev.doc_pos[1] - center[1]) <= grab_r {
+            self.dragging_symmetry_center = true;
+            return true;
+        }
+        false
+    }
+
+    fn step_symmetry_center_drag(&mut self, doc_pos: [f64; 2]) {
+        let Some(doc_summary) = self.snapshot.active_doc.as_ref() else {
+            return;
+        };
+        let w = f64::from(doc_summary.width.max(1));
+        let h = f64::from(doc_summary.height.max(1));
+        let clamped = [doc_pos[0].clamp(0.0, w), doc_pos[1].clamp(0.0, h)];
+        let size =
+            photon_painter_engine::painter::geom::PixelSize::new(doc_summary.width.max(1), doc_summary.height.max(1));
+        let lines = photon_painter_engine::painter::symmetry::symmetry_axis_segments_uv(
+            doc_summary.symmetry_mode,
+            clamped,
+            size,
+        );
+        self.snapshot.symmetry_center_doc = Some(clamped);
+        self.snapshot.symmetry_center_uv = Some([(clamped[0] / w) as f32, (clamped[1] / h) as f32]);
+        self.snapshot.symmetry_lines_uv = lines;
+    }
+
+    fn try_step_symmetry_or_transform_drag(&mut self, doc_pos: [f64; 2]) -> bool {
+        if self.dragging_symmetry_center {
+            self.step_symmetry_center_drag(doc_pos);
+            return true;
+        }
+        if let Some(drag) = self.transform_drag {
+            self.step_transform_drag(drag, doc_pos);
+            return true;
+        }
+        false
+    }
+
     fn try_press_existing_guide(&mut self, btn: mouse::Button, ev: StagePointerEvent) -> bool {
         if btn != mouse::Button::Left || self.snapshot.active_tool != PainterTool::Move || !self.snapshot.show_guides {
             return false;
@@ -477,6 +527,7 @@ impl PainterApp {
             || self.try_begin_nav_gesture(btn, ev)
             || self.try_press_ruler(btn, ev)
             || self.try_press_existing_guide(btn, ev)
+            || self.try_press_symmetry_center(btn, ev)
         {
             return Task::none();
         }
@@ -911,8 +962,7 @@ impl PainterApp {
                 return Task::none();
             }
         }
-        if let Some(drag) = self.transform_drag {
-            self.step_transform_drag(drag, ev.doc_pos);
+        if self.try_step_symmetry_or_transform_drag(ev.doc_pos) {
             return Task::none();
         }
         if self.painting {
@@ -1826,6 +1876,19 @@ impl PainterApp {
         self.eyedropping = false;
         if let Some(br) = self.resizing_brush.take() {
             self.finish_brush_resize(br);
+            return Task::none();
+        }
+        if btn == mouse::Button::Left && self.dragging_symmetry_center {
+            self.dragging_symmetry_center = false;
+            if let Some([cx, cy]) = self.snapshot.symmetry_center_doc {
+                self.exec(
+                    "canvas.symmetry.commit",
+                    CommandInvocation::new(
+                        "painter.symmetry.set",
+                        serde_json::json!({ "center_x": cx, "center_y": cy }),
+                    ),
+                );
+            }
             return Task::none();
         }
         if btn == mouse::Button::Left && self.finish_blend_widget_drag() {

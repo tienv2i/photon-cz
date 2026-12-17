@@ -551,6 +551,7 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.menu.view.fit", "Fit on Screen", "Vừa màn hình"),
     ("painter.menu.view.actual", "Actual Size (100%)", "Kích thước thực (100%)"),
     ("painter.menu.view.screen_mode", "Cycle Screen Mode", "Đổi chế độ màn hình"),
+    ("painter.menu.view.canvas_only", "Canvas-Only Mode", "Chỉ hiện khung vẽ"),
     ("painter.menu.window", "Window", "Cửa sổ"),
     ("painter.menu.window.tool_columns", "2-Column Tool Rail", "Thanh công cụ 2 cột"),
     ("painter.menu.window.layers", "Right Dock Panels", "Bảng bên phải"),
@@ -1033,6 +1034,8 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.symmetry.radial", "Radial", "Xuyên tâm"),
     ("painter.symmetry.radial_6", "Radial (6)", "Xuyên tâm (6)"),
     ("painter.symmetry.radial_8", "Radial (8)", "Xuyên tâm (8)"),
+    ("painter.symmetry.lock", "Lock Symmetry Axis", "Khóa trục đối xứng"),
+    ("painter.symmetry.visible", "Show Symmetry Guides", "Hiện trục đối xứng"),
     ("painter.symmetry.reset_center", "Reset Center", "Đặt lại tâm"),
     // PhotoCraft Layers Panel & Krita Canvas View Controls
     ("painter.layers.new_vector_tip", "New Vector Layer", "Tạo lớp vector mới"),

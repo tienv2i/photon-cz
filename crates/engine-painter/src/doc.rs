@@ -305,6 +305,10 @@ pub struct PainterDocument {
     pub symmetry_mode: SymmetryMode,
     #[serde(default)]
     pub symmetry_center: Option<[f64; 2]>,
+    #[serde(default)]
+    pub symmetry_locked: bool,
+    #[serde(default = "default_symmetry_visible")]
+    pub symmetry_visible: bool,
     next_layer_id: u64,
     #[serde(default)]
     next_path_id: u64,
@@ -316,6 +320,10 @@ pub struct PainterDocument {
 
 const fn default_next_alpha_id() -> u64 {
     1
+}
+
+const fn default_symmetry_visible() -> bool {
+    true
 }
 
 impl PainterDocument {
@@ -369,6 +377,8 @@ impl PainterDocument {
             guides_locked: false,
             symmetry_mode: SymmetryMode::Off,
             symmetry_center: None,
+            symmetry_locked: false,
+            symmetry_visible: true,
             next_layer_id: 2,
             next_path_id: 1,
             next_guide_id: 1,
@@ -440,6 +450,8 @@ impl PainterDocument {
             guides_locked: false,
             symmetry_mode: SymmetryMode::Off,
             symmetry_center: None,
+            symmetry_locked: false,
+            symmetry_visible: true,
             next_layer_id: next_id.max(1),
             next_path_id: 1,
             next_guide_id: 1,

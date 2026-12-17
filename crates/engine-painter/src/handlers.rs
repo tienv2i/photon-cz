@@ -1012,6 +1012,15 @@ pub fn handle_cycle_screen_mode(session: &mut Session, _args: &Value) -> Result<
     Ok(json!({ "screen_mode": format!("{:?}", ws.screen_mode) }))
 }
 
+pub fn handle_view_canvas_only(session: &mut Session, args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    ws.canvas_only = match args.get("enabled").and_then(Value::as_bool) {
+        Some(v) => v,
+        None => !ws.canvas_only,
+    };
+    Ok(json!({ "canvas_only": ws.canvas_only }))
+}
+
 pub fn handle_view_toggle_sidebar(session: &mut Session, _args: &Value) -> Result<Value> {
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     docs.right_sidebar_open = !docs.right_sidebar_open;

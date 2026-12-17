@@ -130,58 +130,63 @@ pub fn view<'a>(
     } else {
         canvas_stage(tokens, snap, gpu)
     };
-    // Match photon-painter & photocraft layout: MenuBar -> Options Toolbar -> [ToolRail | (TabBar / Canvas) | Sidebar].
-    // Non-reflowing overlay handles both Docked flyouts and Floating Right Sidebar over `center_pane`.
-    let center_pane = column![tab_bar, center_surface].width(Length::Fill).height(Length::Fill);
-    let center_with_overlay = photon_painter_ui_iced_kit::right_sidebar_overlay(
-        tokens,
-        center_pane.into(),
-        &snap.right_sidebar,
-        layer_thumbs,
-        channel_thumbs,
-        window_size,
-        PainterMsg::Studio,
-    );
-    let center_with_overlay = match snap.right_sidebar.active_flyout_id.as_deref() {
-        Some(id)
-            if id == photon_painter_ui_kit::BRUSH_SETTINGS_FLYOUT_ID
-                || id == photon_painter_ui_kit::BRUSHES_FLYOUT_ID =>
-        {
-            let tab = if id == photon_painter_ui_kit::BRUSHES_FLYOUT_ID {
-                photon_painter_ui_kit::BrushPanelTab::Presets
-            } else {
-                photon_painter_ui_kit::BrushPanelTab::Settings
-            };
-            photon_painter_ui_iced_kit::floating_brush_panel_overlay(
-                tokens,
-                center_with_overlay,
-                &snap.brushes_panel,
-                tab,
-                snap.brush_panel_section,
-                window_size,
-                PainterMsg::Studio,
-            )
-        }
-        _ => center_with_overlay,
-    };
-    let main_row = if snap.right_sidebar.floating {
-        row![tool_rail, center_with_overlay].height(Length::Fill).width(Length::Fill)
+    let mut root = if snap.canvas_only && !snap.splash_open {
+        column![center_surface].width(Length::Fill).height(Length::Fill)
     } else {
-        row![tool_rail, center_with_overlay, right_dock].height(Length::Fill).width(Length::Fill)
+        // Match photon-painter & photocraft layout: MenuBar -> Options Toolbar -> [ToolRail | (TabBar / Canvas) | Sidebar].
+        // Non-reflowing overlay handles both Docked flyouts and Floating Right Sidebar over `center_pane`.
+        let center_pane = column![tab_bar, center_surface].width(Length::Fill).height(Length::Fill);
+        let center_with_overlay = photon_painter_ui_iced_kit::right_sidebar_overlay(
+            tokens,
+            center_pane.into(),
+            &snap.right_sidebar,
+            layer_thumbs,
+            channel_thumbs,
+            window_size,
+            PainterMsg::Studio,
+        );
+        let center_with_overlay = match snap.right_sidebar.active_flyout_id.as_deref() {
+            Some(id)
+                if id == photon_painter_ui_kit::BRUSH_SETTINGS_FLYOUT_ID
+                    || id == photon_painter_ui_kit::BRUSHES_FLYOUT_ID =>
+            {
+                let tab = if id == photon_painter_ui_kit::BRUSHES_FLYOUT_ID {
+                    photon_painter_ui_kit::BrushPanelTab::Presets
+                } else {
+                    photon_painter_ui_kit::BrushPanelTab::Settings
+                };
+                photon_painter_ui_iced_kit::floating_brush_panel_overlay(
+                    tokens,
+                    center_with_overlay,
+                    &snap.brushes_panel,
+                    tab,
+                    snap.brush_panel_section,
+                    window_size,
+                    PainterMsg::Studio,
+                )
+            }
+            _ => center_with_overlay,
+        };
+        let main_row = if snap.right_sidebar.floating {
+            row![tool_rail, center_with_overlay].height(Length::Fill).width(Length::Fill)
+        } else {
+            row![tool_rail, center_with_overlay, right_dock].height(Length::Fill).width(Length::Fill)
+        };
+        let body = column![options_bar, main_row].width(Length::Fill).height(Length::Fill);
+        let mut r = column![menu_bar, body].width(Length::Fill).height(Length::Fill);
+        if let Some(msg) = snap.status_message.as_deref()
+            && !msg.is_empty()
+        {
+            let status_footer =
+                container(row![text(msg.to_string()).size(11.0).color(tokens.text_muted), space::horizontal()])
+                    .padding([4, 10])
+                    .width(Length::Fill)
+                    .style(move |_| tokens.toolbar_style());
+            r = r.push(divider(tokens)).push(status_footer);
+        }
+        r
     };
-    let body = column![options_bar, main_row].width(Length::Fill).height(Length::Fill);
-
-    let mut root = column![menu_bar, body].width(Length::Fill).height(Length::Fill);
-    if let Some(msg) = snap.status_message.as_deref()
-        && !msg.is_empty()
-    {
-        let status_footer =
-            container(row![text(msg.to_string()).size(11.0).color(tokens.text_muted), space::horizontal()])
-                .padding([4, 10])
-                .width(Length::Fill)
-                .style(move |_| tokens.toolbar_style());
-        root = root.push(divider(tokens)).push(status_footer);
-    }
+    let _ = &mut root;
 
     let base_with_tab_menu: Element<'a, PainterMsg> = if let Some((_, anchor)) = snap.tab_context_menu {
         studio::tab_context_menu_overlay(

@@ -820,6 +820,16 @@ pub fn handle_symmetry_set(session: &mut Session, args: &Value) -> Result<Value>
             doc.symmetry_center = Some([cx.unwrap_or(cur[0]), cy.unwrap_or(cur[1])]);
         }
     }
+    if let Some(v) = args.get("locked").and_then(Value::as_bool) {
+        doc.symmetry_locked = v;
+    } else if args.get("toggle_lock").and_then(Value::as_bool).unwrap_or(false) {
+        doc.symmetry_locked = !doc.symmetry_locked;
+    }
+    if let Some(v) = args.get("visible").and_then(Value::as_bool) {
+        doc.symmetry_visible = v;
+    } else if args.get("toggle_visible").and_then(Value::as_bool).unwrap_or(false) {
+        doc.symmetry_visible = !doc.symmetry_visible;
+    }
     let center = doc.symmetry_center_px();
     let segments = match doc.symmetry_mode {
         SymmetryMode::Radial { segments } => Some(segments),
@@ -829,6 +839,8 @@ pub fn handle_symmetry_set(session: &mut Session, args: &Value) -> Result<Value>
         "mode": doc.symmetry_mode.id(),
         "segments": segments,
         "center": center,
+        "locked": doc.symmetry_locked,
+        "visible": doc.symmetry_visible,
     }))
 }
 

@@ -52,6 +52,8 @@ pub struct ActiveDocSummary {
     pub can_break_apart_vector: bool,
     pub can_rasterize: bool,
     pub symmetry_mode: SymmetryMode,
+    pub symmetry_locked: bool,
+    pub symmetry_visible: bool,
     /// Active Text layer's id and color, so Type options can open the picker on it.
     pub active_text: Option<ActiveTextSummary>,
     /// Active Vector layer's id and fill/stroke colors, so vector toolbars can live-recolor it.
@@ -199,6 +201,10 @@ pub struct PainterSnapshot {
     pub brush_cursor: Option<BrushCursorSpec>,
     pub symmetry_lines_uv: Vec<([f32; 2], [f32; 2])>,
     pub symmetry_center_uv: Option<[f32; 2]>,
+    pub symmetry_center_doc: Option<[f64; 2]>,
+    pub symmetry_locked: bool,
+    pub symmetry_visible: bool,
+    pub canvas_only: bool,
     pub stabilizer_tether: Option<([f32; 2], [f32; 2], f32)>,
     pub inline_text: Option<InlineTextOverlaySpec>,
     pub inline_text_body: Option<String>,
@@ -382,6 +388,10 @@ impl Default for PainterSnapshot {
             brush_cursor: None,
             symmetry_lines_uv: Vec::new(),
             symmetry_center_uv: None,
+            symmetry_center_doc: None,
+            symmetry_locked: false,
+            symmetry_visible: true,
+            canvas_only: false,
             stabilizer_tether: None,
             inline_text: None,
             inline_text_body: None,
@@ -558,6 +568,8 @@ impl PainterSnapshot {
                     )
                 ),
                 symmetry_mode: doc.symmetry_mode,
+                symmetry_locked: doc.symmetry_locked,
+                symmetry_visible: doc.symmetry_visible,
                 active_text,
                 active_vector,
             }
@@ -653,6 +665,7 @@ impl PainterSnapshot {
                 tool_rail_two_columns: ws.tool_rail_two_columns,
                 quick_mask: ws.quick_mask,
                 show_rulers: ws.show_rulers,
+                canvas_only: ws.canvas_only,
                 show_guides: ws.show_guides,
                 show_selection_edges: ws.show_selection_edges,
                 selection_op: ws.selection_op,
@@ -771,20 +784,24 @@ impl PainterSnapshot {
             (None, None)
         };
         let brush_cursor = build_brush_cursor_spec(ws, doc_visible, transform_overlay.is_some());
-        let (symmetry_lines_uv, symmetry_center_uv) = if doc_visible
-            && let Some(d) = docs.active_doc()
-            && d.symmetry_mode.is_active()
-        {
-            let center = d.symmetry_center_px();
-            let lines = symmetry_axis_segments_uv(d.symmetry_mode, center, d.size);
-            let c_uv = [
-                (center[0] / f64::from(d.size.width.max(1))) as f32,
-                (center[1] / f64::from(d.size.height.max(1))) as f32,
-            ];
-            (lines, Some(c_uv))
-        } else {
-            (Vec::new(), None)
-        };
+        let (symmetry_lines_uv, symmetry_center_uv, symmetry_center_doc, symmetry_locked, symmetry_visible) =
+            if doc_visible && let Some(d) = docs.active_doc() {
+                let locked = d.symmetry_locked;
+                let visible = d.symmetry_visible;
+                if d.symmetry_mode.is_active() && visible {
+                    let center = d.symmetry_center_px();
+                    let lines = symmetry_axis_segments_uv(d.symmetry_mode, center, d.size);
+                    let c_uv = [
+                        (center[0] / f64::from(d.size.width.max(1))) as f32,
+                        (center[1] / f64::from(d.size.height.max(1))) as f32,
+                    ];
+                    (lines, Some(c_uv), Some(center), locked, visible)
+                } else {
+                    (Vec::new(), None, None, locked, visible)
+                }
+            } else {
+                (Vec::new(), None, None, false, true)
+            };
         let (inline_text, inline_text_body) = if doc_visible {
             match (active_doc.as_ref(), ws.active_inline_text.as_ref()) {
                 (Some(d), Some(sess)) if sess.doc_id == d.id => (
@@ -1034,6 +1051,10 @@ impl PainterSnapshot {
             brush_cursor,
             symmetry_lines_uv,
             symmetry_center_uv,
+            symmetry_center_doc,
+            symmetry_locked,
+            symmetry_visible,
+            canvas_only: ws.canvas_only,
             stabilizer_tether: if doc_visible { active_stabilizer_tether_uv(ws, docs.active_doc()) } else { None },
             inline_text,
             inline_text_body,

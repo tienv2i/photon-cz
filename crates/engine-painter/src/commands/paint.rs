@@ -175,7 +175,11 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "cycle": { "type": "boolean" },
                     "center_x": { "type": "number" },
                     "center_y": { "type": "number" },
-                    "reset_center": { "type": "boolean" }
+                    "reset_center": { "type": "boolean" },
+                    "locked": { "type": "boolean" },
+                    "toggle_lock": { "type": "boolean" },
+                    "visible": { "type": "boolean" },
+                    "toggle_visible": { "type": "boolean" }
                 }
             }),
             has_active_doc,

@@ -265,6 +265,20 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_cycle_screen_mode,
             false,
         ),
+        cmd_schema(
+            "painter.view.canvasOnly",
+            "Canvas-Only Mode",
+            "Toggle distraction-free canvas-only workspace (Krita Tab mode)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "enabled": { "type": "boolean" }
+                }
+            }),
+            always_enabled,
+            handlers::handle_view_canvas_only,
+            false,
+        ),
         cmd(
             "painter.view.toggleSidebar",
             "Toggle Sidebar",

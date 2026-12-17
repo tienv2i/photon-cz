@@ -1229,6 +1229,26 @@ fn build_brush_options(
         });
     }
     if sym.is_active() {
+        let sym_visible = doc.is_none_or(|d| d.symmetry_visible);
+        let sym_locked = doc.is_some_and(|d| d.symmetry_locked);
+        controls.push(OptionControlSpec::IconAction {
+            id: "brush.symmetry_visible".to_string(),
+            icon: if sym_visible { IconId::Eye } else { IconId::EyeOff },
+            tooltip: tr("painter.symmetry.visible"),
+            command_id: "painter.symmetry.set".to_string(),
+            params: json!({ "toggle_visible": true }),
+            active: sym_visible,
+            enabled: has_doc,
+        });
+        controls.push(OptionControlSpec::IconAction {
+            id: "brush.symmetry_lock".to_string(),
+            icon: IconId::Lock,
+            tooltip: tr("painter.symmetry.lock"),
+            command_id: "painter.symmetry.set".to_string(),
+            params: json!({ "toggle_lock": true }),
+            active: sym_locked,
+            enabled: has_doc,
+        });
         controls.push(OptionControlSpec::IconAction {
             id: "brush.symmetry_reset".to_string(),
             icon: IconId::ResetColors,

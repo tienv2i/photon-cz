@@ -52,6 +52,7 @@ pub struct MenuEnableFlags {
     pub tool_rail_two_columns: bool,
     pub quick_mask: bool,
     pub show_rulers: bool,
+    pub canvas_only: bool,
     pub show_guides: bool,
     pub show_selection_edges: bool,
     pub selection_op: photon_painter_engine::SelectOp,
@@ -1419,6 +1420,15 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         ],
                     },
                     MenuNode::Separator,
+                    MenuBarModel::check(
+                        "view.canvas_only",
+                        tr("painter.menu.view.canvas_only"),
+                        "Tab",
+                        "painter.view.canvasOnly",
+                        json!({}),
+                        true,
+                        flags.canvas_only,
+                    ),
                     act(
                         "view.screen_mode",
                         "painter.menu.view.screen_mode",

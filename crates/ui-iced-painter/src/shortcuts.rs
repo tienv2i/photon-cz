@@ -61,7 +61,7 @@ impl PainterApp {
                 );
             }
         } else if !modifiers.alt() && !modifiers.shift() {
-            self.exec("key.tab", CommandInvocation::new("painter.view.toggleSidebar", serde_json::json!({})));
+            self.exec("key.tab", CommandInvocation::new("painter.view.canvasOnly", serde_json::json!({})));
         }
         Task::none()
     }
@@ -242,6 +242,18 @@ impl PainterApp {
                         return Task::none();
                     }
                     if self.cancel_gradient_drag_box() || self.cancel_gradient_widget_drag() {
+                        return Task::none();
+                    }
+                    if self.snapshot.canvas_only
+                        && self.snapshot.transform_overlay.is_none()
+                        && self.snapshot.pen_knots.is_empty()
+                        && self.lasso_draft.points.is_empty()
+                        && !self.magnetic_lasso.is_active()
+                    {
+                        self.exec(
+                            "key.esc.canvas_only",
+                            CommandInvocation::new("painter.view.canvasOnly", serde_json::json!({ "enabled": false })),
+                        );
                         return Task::none();
                     }
                     self.handle_escape_shortcut();
