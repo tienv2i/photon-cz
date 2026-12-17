@@ -69,6 +69,7 @@ pub mod path_multi_ops;
 #[cfg(test)]
 mod path_multi_ops_tests;
 pub mod path_topology_ops;
+pub mod pcz;
 pub mod pdf;
 #[cfg(test)]
 mod pen_curve_tests;

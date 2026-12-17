@@ -48,10 +48,13 @@ pub struct ExportDocumentReport {
     pub warnings: Vec<String>,
 }
 
-/// Imports an `.ora`, `.psd`, `.svg` multi-layer archive/file or any raster image supported by `photon-painter-codecs`.
+/// Imports a `.pcz`, `.ora`, `.psd`, `.svg` multi-layer archive/file or any raster image supported by `photon-painter-codecs`.
 pub fn open_document_from_path(path: &Path, doc_id: u64) -> Result<ImportDocumentReport> {
     if !path.is_file() {
         return Err(EngineError::Failed(format!("file not found: `{}`", path.display())));
+    }
+    if crate::pcz::is_pcz_file(path)? {
+        return crate::pcz::open_pcz_file(path, doc_id);
     }
     if is_ora_file(path)? {
         return open_ora_file(path, doc_id);
@@ -65,11 +68,14 @@ pub fn open_document_from_path(path: &Path, doc_id: u64) -> Result<ImportDocumen
     open_flat_raster_file(path, doc_id)
 }
 
-/// Exports `doc` as OpenRaster `.ora`, `.psd`, `.svg` (layers preserved), `.pdf`, or flat raster images.
+/// Exports `doc` as native lossless `.pcz`, OpenRaster `.ora`, `.psd`, `.svg`, `.pdf`, or flat raster images.
 pub fn save_document_to_path(doc: &PainterDocument, path: &Path, quality: u8) -> Result<ExportDocumentReport> {
     let ext =
         path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_else(|| "png".to_string());
 
+    if ext == "pcz" {
+        return crate::pcz::write_pcz_file(doc, path);
+    }
     if ext == "ora" {
         return write_ora_file(doc, path);
     }
