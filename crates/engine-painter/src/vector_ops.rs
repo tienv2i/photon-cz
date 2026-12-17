@@ -109,9 +109,23 @@ pub fn can_combine_vector_layers(doc: &PainterDocument) -> bool {
     collect_target_vector_ids(doc).len() >= 2
 }
 
-/// Returns true if `painter.path.breakApart` can split the active vector layer (>=2 subpaths).
+fn resolve_break_apart_target_id(doc: &PainterDocument) -> Option<u64> {
+    let active = doc.active_layer()?;
+    if active.locked {
+        return None;
+    }
+    match &active.kind {
+        LayerKind::Vector(v) if v.path.subpaths.len() >= 2 => Some(active.id),
+        LayerKind::Group { children, vector_layer: true, .. } => children.iter().rev().find_map(|c| {
+            (!c.locked && matches!(&c.kind, LayerKind::Vector(v) if v.path.subpaths.len() >= 2)).then_some(c.id)
+        }),
+        _ => None,
+    }
+}
+
+/// Returns true if `painter.path.breakApart` can split the active vector object (>=2 subpaths).
 pub fn can_break_apart_vector(doc: &PainterDocument) -> bool {
-    doc.active_layer().is_some_and(|l| matches!(&l.kind, LayerKind::Vector(v) if v.path.subpaths.len() >= 2))
+    resolve_break_apart_target_id(doc).is_some()
 }
 
 pub fn handle_path_set_fill_rule(session: &mut Session, args: &Value) -> Result<Value> {
@@ -293,7 +307,8 @@ pub fn handle_path_combine_layers(session: &mut Session, _args: &Value) -> Resul
 pub fn handle_path_break_apart(session: &mut Session, _args: &Value) -> Result<Value> {
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+    let lid = resolve_break_apart_target_id(doc)
+        .ok_or_else(|| EngineError::Failed("vector layer must have at least 2 subpaths to break apart".to_string()))?;
     let bounds = PixelRect::from_size(doc.size);
     let (base_name, fill_color, stroke, brush_stroke, fill_rule, subpaths) = {
         let layer = doc.layer(lid).ok_or_else(|| EngineError::Failed("active layer not found".to_string()))?;
@@ -324,6 +339,7 @@ pub fn handle_path_break_apart(session: &mut Session, _args: &Value) -> Result<V
         return Err(EngineError::Failed("active layer not found in layer tree".to_string()));
     }
     doc.active_layer_id = Some(last_id);
+    doc.move_layer_selection = vec![last_id];
     doc.touch();
     Ok(json!({ "count": created_count, "active_layer_id": last_id }))
 }

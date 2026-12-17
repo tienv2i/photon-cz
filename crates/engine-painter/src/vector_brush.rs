@@ -691,4 +691,93 @@ mod tests {
             session.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc()).map(|d| d.layers.len());
         assert_eq!(top_after_text, Some(3), "Text on Raster creates a new Vector Layer container");
     }
+
+    #[test]
+    fn raster_paint_blocked_on_vector_layer_but_mask_paint_and_break_apart_work() {
+        use photon_painter_engine_core::CommandInvocation;
+
+        let mut install = photon_painter_engine_core::Install::new();
+        photon_painter_engine_ui::register(&mut install);
+        crate::register(&mut install);
+        let mut session = photon_painter_engine_core::Session::from_install(install);
+        assert!(
+            session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 }))).is_ok()
+        );
+        let added = session.execute(CommandInvocation::new("painter.layer.addVector", json!({ "name": "Ink" })));
+        let vec_id = added.ok().and_then(|v| v.data.get("layer_id").and_then(Value::as_u64));
+        assert!(vec_id.is_some());
+
+        // Raster brush and fill on Vector Layer container must be rejected without creating a new layer.
+        assert!(
+            session.execute(CommandInvocation::new("painter.stroke.begin", json!({ "x": 20.0, "y": 20.0 }))).is_err()
+        );
+        assert!(session.execute(CommandInvocation::new("painter.tool.fill", json!({ "x": 20.0, "y": 20.0 }))).is_err());
+        assert_eq!(
+            session.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc()).map(|d| d.layers.len()),
+            Some(2)
+        );
+
+        // Adding a Layer Mask on the Vector Layer allows painting onto the mask.
+        assert!(session.execute(CommandInvocation::new("painter.mask.add", json!({ "mode": "reveal" }))).is_ok());
+        assert!(
+            session.execute(CommandInvocation::new("painter.stroke.begin", json!({ "x": 20.0, "y": 20.0 }))).is_ok()
+        );
+        assert!(session.execute(CommandInvocation::new("painter.stroke.end", json!({}))).is_ok());
+
+        // Switch back to content, draw 2 grouped VectorBrush strokes, then Break Apart inside the Vector Layer.
+        assert!(
+            session
+                .execute(CommandInvocation::new("painter.layer.select", json!({ "id": vec_id, "target": "content" })))
+                .is_ok()
+        );
+        assert!(
+            session
+                .execute(CommandInvocation::new(
+                    "painter.vectorBrush.commit",
+                    json!({ "points": [[10.0, 10.0, 1.0], [60.0, 20.0, 1.0]] }),
+                ))
+                .is_ok()
+        );
+        assert!(
+            session
+                .execute(CommandInvocation::new(
+                    "painter.vectorBrush.commit",
+                    json!({ "points": [[10.0, 60.0, 1.0], [60.0, 80.0, 1.0]] }),
+                ))
+                .is_ok()
+        );
+        // Raster brush on child vector object is also blocked.
+        assert!(
+            session.execute(CommandInvocation::new("painter.stroke.begin", json!({ "x": 20.0, "y": 20.0 }))).is_err()
+        );
+
+        // Select parent Vector Layer container and Break Apart splits the grouped brush strokes into 2 child objects.
+        assert!(session.execute(CommandInvocation::new("painter.layer.select", json!({ "id": vec_id }))).is_ok());
+        let split = session.execute(CommandInvocation::new("painter.path.breakApart", json!({})));
+        assert!(split.is_ok(), "breakApart failed: {split:?}");
+        assert_eq!(split.ok().and_then(|v| v.data.get("count").and_then(Value::as_u64)), Some(2));
+        let children_after = session
+            .slot::<PainterDocumentSlot>()
+            .ok()
+            .and_then(|d| d.active_doc())
+            .and_then(|d| d.layers.get(1))
+            .and_then(|l| match &l.kind {
+                LayerKind::Group { children, vector_layer: true, .. } => Some(children.len()),
+                _ => None,
+            });
+        assert_eq!(children_after, Some(2));
+
+        // Undo collapses back to 1 grouped brush child inside the Vector Layer.
+        assert!(session.execute(CommandInvocation::new("engine.history.undo", json!({}))).is_ok());
+        let children_undone = session
+            .slot::<PainterDocumentSlot>()
+            .ok()
+            .and_then(|d| d.active_doc())
+            .and_then(|d| d.layers.get(1))
+            .and_then(|l| match &l.kind {
+                LayerKind::Group { children, vector_layer: true, .. } => Some(children.len()),
+                _ => None,
+            });
+        assert_eq!(children_undone, Some(1));
+    }
 }

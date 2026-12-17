@@ -108,9 +108,19 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.path.breakApart",
             "Break Apart Compound Path",
-            "Split a multi-subpath vector layer into individual vector layers",
+            "Split a multi-subpath vector layer into individual vector objects",
             json!({ "type": "object", "properties": {} }),
-            has_active_vector_layer,
+            |session| {
+                let Some(doc) = session.slot::<crate::doc::PainterDocumentSlot>().ok().and_then(|s| s.active_doc())
+                else {
+                    return Err("no active document".to_string());
+                };
+                if crate::vector_ops::can_break_apart_vector(doc) {
+                    Ok(())
+                } else {
+                    Err("active vector object must have at least 2 subpaths".to_string())
+                }
+            },
             crate::vector_ops::handle_path_break_apart,
             true,
         ),
