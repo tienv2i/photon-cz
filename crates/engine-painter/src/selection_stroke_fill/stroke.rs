@@ -92,5 +92,5 @@ pub(super) fn extract_contour_loops(mask: &SelectionMask, size: PixelSize) -> Ve
 }
 
 fn point([x, y]: Coord) -> StrokePoint {
-    StrokePoint { x: f64::from(x), y: f64::from(y), pressure: 1.0, pressure_present: false }
+    StrokePoint::from_mouse(f64::from(x), f64::from(y))
 }

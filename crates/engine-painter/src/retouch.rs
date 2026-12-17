@@ -437,6 +437,8 @@ fn lerp_stroke_point(a: &StrokePoint, b: &StrokePoint, t: f64) -> StrokePoint {
         y: a.y + (b.y - a.y) * t,
         pressure: a.pressure + (b.pressure - a.pressure) * tf,
         pressure_present: a.pressure_present || b.pressure_present,
+        tilt_x: a.tilt_x + (b.tilt_x - a.tilt_x) * tf,
+        tilt_y: a.tilt_y + (b.tilt_y - a.tilt_y) * tf,
     }
 }
 

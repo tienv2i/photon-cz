@@ -50,7 +50,7 @@ pub(crate) fn end(session: &mut Session, mut stroke: SelectionBrushStroke) -> Re
     let mut dirty = PixelRect::EMPTY;
     let closed = !stroke.subtract && closes(&stroke.path, stroke.brush.params.size);
     if closed && let Some(&[x, y]) = stroke.path.first() {
-        dirty = stroke.brush.push_points_to_coverage(&[StrokePoint { x, y, pressure: 1.0, pressure_present: false }]);
+        dirty = stroke.brush.push_points_to_coverage(&[StrokePoint::from_mouse(x, y)]);
     }
     dirty = dirty.union(&stroke.brush.finish_coverage());
     let shape = closed.then(|| SelectionMask::polygon(&stroke.path, stroke.brush.doc_size));

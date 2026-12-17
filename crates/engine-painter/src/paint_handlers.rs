@@ -35,11 +35,15 @@ fn parse_point_value(v: &Value, cmd: &str) -> Result<StrokePoint> {
     let x = coord("x", 0).ok_or_else(|| invalid(cmd, "missing numeric `x`"))?;
     let y = coord("y", 1).ok_or_else(|| invalid(cmd, "missing numeric `y`"))?;
     let pressure_val = coord("pressure", 2);
+    let tilt_x = v.get("tilt_x").and_then(Value::as_f64).map_or(0.0, |t| (t as f32).clamp(-1.0, 1.0));
+    let tilt_y = v.get("tilt_y").and_then(Value::as_f64).map_or(0.0, |t| (t as f32).clamp(-1.0, 1.0));
     Ok(StrokePoint {
         x,
         y,
         pressure: pressure_val.map_or(1.0, |p| (p as f32).clamp(0.0, 1.0)),
         pressure_present: pressure_val.is_some(),
+        tilt_x,
+        tilt_y,
     })
 }
 
@@ -178,6 +182,13 @@ pub(crate) fn resolve_brush_params(ws: &mut PainterState, args: &Value) -> Brush
             .get("taper_opacity")
             .and_then(Value::as_bool)
             .unwrap_or(ws.brush_taper_enabled && ws.brush_taper_opacity),
+        pressure_curve_gamma: args
+            .get("pressure_curve_gamma")
+            .and_then(Value::as_f64)
+            .map_or(ws.brush_pressure_curve_gamma, |v| (v as f32).clamp(0.25, 4.0)),
+        pressure_size: args.get("pressure_size").and_then(Value::as_bool).unwrap_or(ws.brush_pressure_size),
+        pressure_opacity: args.get("pressure_opacity").and_then(Value::as_bool).unwrap_or(ws.brush_pressure_opacity),
+        tilt_angle: args.get("tilt_angle").and_then(Value::as_bool).unwrap_or(ws.brush_tilt_angle),
         seed,
     }
     .clamped()
@@ -602,6 +613,18 @@ fn apply_brush_dynamics_args(ws: &mut PainterState, args: &Value) {
     if let Some(fg_bg_j) = args.get("fg_bg_jitter").and_then(Value::as_f64) {
         ws.brush_fg_bg_jitter = (fg_bg_j as f32).clamp(0.0, 100.0);
     }
+    if let Some(gamma) = args.get("pressure_curve_gamma").and_then(Value::as_f64) {
+        ws.brush_pressure_curve_gamma = (gamma as f32).clamp(0.25, 4.0);
+    }
+    if let Some(v) = args.get("pressure_size").and_then(Value::as_bool) {
+        ws.brush_pressure_size = v;
+    }
+    if let Some(v) = args.get("pressure_opacity").and_then(Value::as_bool) {
+        ws.brush_pressure_opacity = v;
+    }
+    if let Some(v) = args.get("tilt_angle").and_then(Value::as_bool) {
+        ws.brush_tilt_angle = v;
+    }
 }
 
 fn apply_taper_args(ws: &mut PainterState, args: &Value) -> Result<()> {
@@ -757,6 +780,10 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
         "taper_end": ws.brush_taper_end,
         "taper_tip_size": ws.brush_taper_tip_size,
         "taper_opacity": ws.brush_taper_opacity,
+        "pressure_curve_gamma": ws.brush_pressure_curve_gamma,
+        "pressure_size": ws.brush_pressure_size,
+        "pressure_opacity": ws.brush_pressure_opacity,
+        "tilt_angle": ws.brush_tilt_angle,
         "fg_color": [ws.fg_color.r, ws.fg_color.g, ws.fg_color.b, ws.fg_color.a],
     });
     let sync_vector_brush = (ws.active_tool == PainterTool::VectorBrush).then(|| resolve_brush_params(ws, &json!({})));

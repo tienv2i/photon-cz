@@ -156,7 +156,11 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "taper_start": { "type": "number", "minimum": 0.0, "maximum": 200.0 },
                     "taper_end": { "type": "number", "minimum": 0.0, "maximum": 200.0 },
                     "taper_tip_size": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-                    "taper_opacity": { "type": "boolean" }
+                    "taper_opacity": { "type": "boolean" },
+                    "pressure_curve_gamma": { "type": "number", "minimum": 0.25, "maximum": 4.0 },
+                    "pressure_size": { "type": "boolean" },
+                    "pressure_opacity": { "type": "boolean" },
+                    "tilt_angle": { "type": "boolean" }
                 }
             }),
             always_enabled,

@@ -185,6 +185,8 @@ impl StrokeStabilizer {
             y: self.current.y + (raw.y - self.current.y) * alpha,
             pressure: self.current.pressure + (raw.pressure - self.current.pressure) * alpha_f32,
             pressure_present: self.current.pressure_present || raw.pressure_present,
+            tilt_x: self.current.tilt_x + (raw.tilt_x - self.current.tilt_x) * alpha_f32,
+            tilt_y: self.current.tilt_y + (raw.tilt_y - self.current.tilt_y) * alpha_f32,
         };
         vec![self.current]
     }
@@ -214,6 +216,8 @@ impl StrokeStabilizer {
                 y: self.current.y + dy * pull,
                 pressure: raw.pressure,
                 pressure_present: raw.pressure_present,
+                tilt_x: raw.tilt_x,
+                tilt_y: raw.tilt_y,
             }
         } else {
             raw
@@ -232,6 +236,8 @@ impl StrokeStabilizer {
         let mut sx = 0.0_f64;
         let mut sy = 0.0_f64;
         let mut sp = 0.0_f64;
+        let mut stx = 0.0_f64;
+        let mut sty = 0.0_f64;
         let mut any_pressure = self.current.pressure_present;
         for (i, pt) in self.queue.iter().enumerate() {
             let age = (n - 1.0) - (i as f64);
@@ -240,6 +246,8 @@ impl StrokeStabilizer {
             sx += pt.x * w;
             sy += pt.y * w;
             sp += f64::from(pt.pressure) * w;
+            stx += f64::from(pt.tilt_x) * w;
+            sty += f64::from(pt.tilt_y) * w;
             any_pressure |= pt.pressure_present;
         }
         if w_sum > 0.0 {
@@ -248,6 +256,8 @@ impl StrokeStabilizer {
                 y: sy / w_sum,
                 pressure: (sp / w_sum) as f32,
                 pressure_present: any_pressure,
+                tilt_x: (stx / w_sum) as f32,
+                tilt_y: (sty / w_sum) as f32,
             };
         }
         vec![self.current]

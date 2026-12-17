@@ -211,6 +211,8 @@ pub fn sample_subpath_with_width(
             y: k.anchor[1],
             pressure: k.width_scale.clamp(MIN_WIDTH_SCALE, MAX_WIDTH_SCALE),
             pressure_present: true,
+            tilt_x: 0.0,
+            tilt_y: 0.0,
         }];
     }
 
@@ -266,6 +268,8 @@ pub fn sample_subpath_with_width(
                 y,
                 pressure: (base_w * taper).clamp(MIN_WIDTH_SCALE, MAX_WIDTH_SCALE),
                 pressure_present: true,
+                tilt_x: 0.0,
+                tilt_y: 0.0,
             }
         })
         .collect()

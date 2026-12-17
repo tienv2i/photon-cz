@@ -779,6 +779,10 @@ fn default_stabilizer_delay() -> f32 {
     crate::stabilizer::DEFAULT_STABILIZER_DELAY
 }
 
+fn default_pressure_gamma() -> f32 {
+    1.0
+}
+
 impl BrushPreset {
     /// Applies this preset's parameters onto `ws` (optionally preserving `ws.brush_size`).
     pub fn apply_to_state(&self, ws: &mut PainterState, keep_size: bool) {
@@ -1133,6 +1137,14 @@ pub struct PainterState {
     pub brush_transfer_enabled: bool,
     #[serde(default = "default_true")]
     pub brush_smoothing_enabled: bool,
+    #[serde(default = "default_pressure_gamma")]
+    pub brush_pressure_curve_gamma: f32,
+    #[serde(default = "default_true")]
+    pub brush_pressure_size: bool,
+    #[serde(default)]
+    pub brush_pressure_opacity: bool,
+    #[serde(default = "default_true")]
+    pub brush_tilt_angle: bool,
     pub fg_color: Rgba8,
     pub bg_color: Rgba8,
     pub picker_hue_deg: f32,
@@ -1508,6 +1520,10 @@ impl Default for PainterState {
             brush_color_dynamics_enabled: true,
             brush_transfer_enabled: true,
             brush_smoothing_enabled: true,
+            brush_pressure_curve_gamma: 1.0,
+            brush_pressure_size: true,
+            brush_pressure_opacity: false,
+            brush_tilt_angle: true,
             fg_color: Rgba8::rgb(24, 24, 28),
             bg_color: Rgba8::rgb(255, 255, 255),
             picker_hue_deg: 240.0,

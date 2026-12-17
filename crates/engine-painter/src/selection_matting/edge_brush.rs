@@ -47,8 +47,7 @@ impl EdgeBrush {
 pub(super) fn brush_coverage(points: &[[f64; 2]], diameter: f32, size: PixelSize) -> (ActiveStrokeSession, PixelRect) {
     let params = BrushParams { size: diameter.clamp(1.0, 1000.0), ..BrushParams::default() };
     let mut stroke = ActiveStrokeSession::begin(0, 0, PainterTool::Brush, params, size, None);
-    let points: Vec<_> =
-        points.iter().map(|&[x, y]| StrokePoint { x, y, pressure: 1.0, pressure_present: false }).collect();
+    let points: Vec<_> = points.iter().map(|&[x, y]| StrokePoint::from_mouse(x, y)).collect();
     let bounds = stroke.push_points_to_coverage(&points).union(&stroke.finish_coverage());
     (stroke, bounds)
 }

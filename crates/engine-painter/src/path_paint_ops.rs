@@ -185,7 +185,7 @@ fn sample_subpath_points(pts: &[(f64, f64)], closed: bool, step_px: f64, simulat
             } else {
                 1.0
             };
-            StrokePoint { x, y, pressure, pressure_present: simulate_pressure }
+            StrokePoint { x, y, pressure, pressure_present: simulate_pressure, tilt_x: 0.0, tilt_y: 0.0 }
         })
         .collect()
 }

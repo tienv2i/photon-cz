@@ -34,6 +34,12 @@ pub struct StrokePoint {
     pub pressure: f32,
     #[serde(default)]
     pub pressure_present: bool,
+    /// Normalized stylus X tilt in `-1.0..=1.0` (`0.0` = upright).
+    #[serde(default)]
+    pub tilt_x: f32,
+    /// Normalized stylus Y tilt in `-1.0..=1.0` (`0.0` = upright).
+    #[serde(default)]
+    pub tilt_y: f32,
 }
 
 fn default_pressure() -> f32 {
@@ -42,8 +48,26 @@ fn default_pressure() -> f32 {
 
 impl StrokePoint {
     pub fn from_mouse(x: f64, y: f64) -> Self {
-        Self { x, y, pressure: 1.0, pressure_present: false }
+        Self { x, y, pressure: 1.0, pressure_present: false, tilt_x: 0.0, tilt_y: 0.0 }
     }
+
+    pub fn from_stylus(x: f64, y: f64, pressure: f32, tilt_x: f32, tilt_y: f32) -> Self {
+        Self {
+            x,
+            y,
+            pressure: pressure.clamp(0.0, 1.0),
+            pressure_present: true,
+            tilt_x: tilt_x.clamp(-1.0, 1.0),
+            tilt_y: tilt_y.clamp(-1.0, 1.0),
+        }
+    }
+}
+
+/// Evaluates the Krita-style stylus pressure response curve (`gamma < 1` = Soft, `1` = Linear, `> 1` = Firm).
+pub fn eval_pressure_curve(raw_pressure: f32, gamma: f32) -> f32 {
+    let p = if raw_pressure.is_finite() { raw_pressure.clamp(0.0, 1.0) } else { 1.0 };
+    let g = if gamma.is_finite() { gamma.clamp(0.25, 4.0) } else { 1.0 };
+    p.powf(g).clamp(0.0, 1.0)
 }
 
 /// Procedural brush tip geometry.
@@ -207,6 +231,14 @@ pub struct BrushParams {
     pub taper_tip_size: f32,
     #[serde(default)]
     pub taper_opacity: bool,
+    #[serde(default = "default_pressure_gamma")]
+    pub pressure_curve_gamma: f32,
+    #[serde(default = "default_true_flag")]
+    pub pressure_size: bool,
+    #[serde(default)]
+    pub pressure_opacity: bool,
+    #[serde(default = "default_true_flag")]
+    pub tilt_angle: bool,
     #[serde(default = "default_seed")]
     pub seed: u64,
 }
@@ -225,6 +257,14 @@ fn default_bg_color() -> Rgba8 {
 
 fn default_catch_up() -> bool {
     true
+}
+
+fn default_true_flag() -> bool {
+    true
+}
+
+fn default_pressure_gamma() -> f32 {
+    1.0
 }
 
 fn default_stabilizer_distance() -> f32 {
@@ -280,6 +320,10 @@ impl Default for BrushParams {
             taper_end: 0.0,
             taper_tip_size: crate::taper::DEFAULT_TIP_SIZE,
             taper_opacity: false,
+            pressure_curve_gamma: 1.0,
+            pressure_size: true,
+            pressure_opacity: false,
+            tilt_angle: true,
             seed: DEFAULT_BRUSH_SEED,
         }
     }
@@ -330,6 +374,14 @@ impl BrushParams {
             taper_end: clamp_taper(self.taper_end, 0.0),
             taper_tip_size: clamp_taper(self.taper_tip_size, crate::taper::DEFAULT_TIP_SIZE).min(1.0),
             taper_opacity: self.taper_opacity,
+            pressure_curve_gamma: if self.pressure_curve_gamma.is_finite() {
+                self.pressure_curve_gamma.clamp(0.25, 4.0)
+            } else {
+                1.0
+            },
+            pressure_size: self.pressure_size,
+            pressure_opacity: self.pressure_opacity,
+            tilt_angle: self.tilt_angle,
             seed: self.seed,
         }
     }
@@ -455,6 +507,8 @@ fn lerp_point(a: &StrokePoint, b: &StrokePoint, t: f64) -> StrokePoint {
         y: a.y + (b.y - a.y) * t,
         pressure: a.pressure + (b.pressure - a.pressure) * tf,
         pressure_present: a.pressure_present || b.pressure_present,
+        tilt_x: a.tilt_x + (b.tilt_x - a.tilt_x) * tf,
+        tilt_y: a.tilt_y + (b.tilt_y - a.tilt_y) * tf,
     }
 }
 
@@ -825,7 +879,16 @@ impl ActiveStrokeSession {
         };
         self.last_dab_pos = Some([pt.x, pt.y]);
 
-        let press_scale = if pt.pressure_present { 0.25 + 0.75 * pt.pressure.clamp(0.0, 1.0) } else { 1.0 };
+        let curved_p = eval_pressure_curve(pt.pressure, self.params.pressure_curve_gamma);
+        let press_scale = if pt.pressure_present && self.params.pressure_size { 0.25 + 0.75 * curved_p } else { 1.0 };
+        let press_opacity =
+            if pt.pressure_present && self.params.pressure_opacity { 0.10 + 0.90 * curved_p } else { 1.0 };
+        let tilt_mag = pt.tilt_x.hypot(pt.tilt_y).clamp(0.0, 1.0);
+        let (tilt_deg, tilt_round_mul) = if self.params.tilt_angle && tilt_mag > 0.05 {
+            (pt.tilt_y.atan2(pt.tilt_x).to_degrees(), (1.0 - 0.55 * tilt_mag).clamp(0.25, 1.0))
+        } else {
+            (0.0, 1.0)
+        };
         let count = self.params.scatter_count.clamp(1, 16);
         let start_scale = crate::taper::start_scale(arc_len, self.params.taper_start, self.params.taper_tip_size);
         let track_tail = self.params.taper_end > 0.0;
@@ -848,7 +911,7 @@ impl ActiveStrokeSession {
             } else {
                 1.0
             };
-            let base_angle = self.params.angle_deg + dir_deg;
+            let base_angle = self.params.angle_deg + dir_deg + tilt_deg;
             let angle_deg = if self.params.angle_jitter > 0.0 {
                 base_angle + (self.params.angle_jitter / 100.0) * (self.rng.next_f32() * 360.0 - 180.0)
             } else {
@@ -864,8 +927,8 @@ impl ActiveStrokeSession {
             };
 
             let radius = (self.params.size * 0.5 * press_scale * size_jit).max(0.5);
-            let roundness = (self.params.roundness * round_jit).clamp(0.1, 1.0);
-            let flow = (self.params.flow * op_jit).clamp(0.01, 1.0);
+            let roundness = (self.params.roundness * round_jit * tilt_round_mul).clamp(0.1, 1.0);
+            let flow = (self.params.flow * op_jit * press_opacity).clamp(0.01, 1.0);
             let instances = transform_dab(self.symmetry_mode, self.symmetry_center, sx, sy, angle_deg);
             for inst in instances {
                 self.dab_count = self.dab_count.saturating_add(1);

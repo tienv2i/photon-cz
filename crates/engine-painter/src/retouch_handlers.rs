@@ -47,11 +47,15 @@ fn parse_point_value(v: &Value, cmd: &str) -> Result<StrokePoint> {
     let x = v.get("x").and_then(Value::as_f64).ok_or_else(|| invalid(cmd, "missing numeric `x`"))?;
     let y = v.get("y").and_then(Value::as_f64).ok_or_else(|| invalid(cmd, "missing numeric `y`"))?;
     let pressure_val = v.get("pressure").and_then(Value::as_f64);
+    let tilt_x = v.get("tilt_x").and_then(Value::as_f64).map_or(0.0, |t| (t as f32).clamp(-1.0, 1.0));
+    let tilt_y = v.get("tilt_y").and_then(Value::as_f64).map_or(0.0, |t| (t as f32).clamp(-1.0, 1.0));
     Ok(StrokePoint {
         x,
         y,
         pressure: pressure_val.map_or(1.0, |p| (p as f32).clamp(0.0, 1.0)),
         pressure_present: pressure_val.is_some(),
+        tilt_x,
+        tilt_y,
     })
 }
 
