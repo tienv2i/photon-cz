@@ -1206,3 +1206,42 @@ pub fn handle_layer_rasterize(session: &mut Session, args: &Value) -> Result<Val
     doc.touch();
     Ok(json!({ "layer_id": id, "kind": "Raster" }))
 }
+
+/// Converts the active (or specified) `Text` layer into an editable cubic Bézier `Vector` layer (undoable).
+pub fn handle_text_to_path(session: &mut Session, args: &Value) -> Result<Value> {
+    let explicit_id = args.get("layer").or_else(|| args.get("layer_id")).and_then(Value::as_u64);
+    let (doc_id, rev, dirty, lid, subpath_count, knot_count) = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let system_loaded = slot.fonts.system_loaded;
+        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let lid =
+            explicit_id.or(doc.active_layer_id).ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+        let bounds = PixelRect::from_size(doc.size);
+        let dpi = doc.dpi;
+        let layer = doc.layer_mut(lid).ok_or_else(|| EngineError::Failed(format!("layer {lid} not found")))?;
+        if layer.locked {
+            return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+        }
+        let LayerKind::Text(ref text_data) = layer.kind else {
+            return Err(EngineError::Failed(format!("layer `{}` is not a text layer", layer.name)));
+        };
+        let path = crate::text::text_to_vector_path(text_data, dpi, system_loaded);
+        if path.subpaths.is_empty() {
+            return Err(EngineError::Failed("text layer has no convertible glyph outlines".to_string()));
+        }
+        let subpath_count = path.subpaths.len();
+        let knot_count: usize = path.subpaths.iter().map(|s| s.knots.len()).sum();
+        let vec_data = VectorLayerData::new(path, Some(text_data.color), None, bounds);
+        let dirty = vec_data.tight_bounds(bounds);
+        layer.kind = LayerKind::Vector(vec_data);
+        doc.touch();
+        (doc.id, doc.revision, dirty, lid, subpath_count, knot_count)
+    };
+    session.slot_mut::<PainterState>()?.record_dirty(doc_id, rev, dirty);
+    Ok(json!({
+        "layer_id": lid,
+        "kind": "Vector",
+        "subpath_count": subpath_count,
+        "knot_count": knot_count,
+    }))
+}

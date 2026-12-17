@@ -49,6 +49,7 @@ pub struct ActiveDocSummary {
     pub editing_mask: bool,
     pub has_vector_layer: bool,
     pub has_live_shape: bool,
+    pub can_boolean_vector: bool,
     pub can_break_apart_vector: bool,
     pub can_rasterize: bool,
     pub symmetry_mode: SymmetryMode,
@@ -575,6 +576,7 @@ impl PainterSnapshot {
                 editing_mask: doc.is_editing_mask(),
                 has_vector_layer: matches!(active_kind, Some(LayerKind::Vector(_))),
                 has_live_shape: matches!(active_kind, Some(LayerKind::Vector(d)) if d.live_shape.is_some()),
+                can_boolean_vector: photon_painter_engine::painter::can_boolean_vectors(doc),
                 can_break_apart_vector: photon_painter_engine::painter::can_break_apart_vector(doc),
                 can_rasterize: matches!(
                     active_kind,
@@ -652,6 +654,7 @@ impl PainterSnapshot {
                 has_clipboard: ws.clipboard.is_some(),
                 has_recent: !docs.recent_files.is_empty(),
                 has_vector_layer,
+                has_text_layer: doc_visible && active_doc.as_ref().is_some_and(|d| d.active_text.is_some()),
                 can_boolean_vector,
                 has_blend_layer,
                 can_replace_blend_spine,

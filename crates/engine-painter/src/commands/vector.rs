@@ -692,6 +692,20 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             vector_handlers::handle_text_create,
             true,
         ),
+        cmd_schema(
+            "painter.text.toPath",
+            "Convert Text to Path",
+            "Convert the active Text layer into an editable cubic Bézier Vector layer",
+            json!({
+                "type": "object",
+                "properties": {
+                    "layer": { "type": "integer", "minimum": 1 }
+                }
+            }),
+            has_active_doc,
+            vector_handlers::handle_text_to_path,
+            true,
+        ),
         cmd(
             "painter.dialog.type",
             "Type Tool Dialog",

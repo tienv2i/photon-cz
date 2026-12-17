@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use ttf_parser::{Face, OutlineBuilder};
 
 use crate::geom::PixelRect;
+use crate::shapes::{VectorKnot, VectorPath, VectorSubpath};
 use crate::surface::TiledSurface;
 use crate::vector::{FillRule, PathOp, Rasterizer, flatten_cubic};
 
@@ -283,5 +284,209 @@ impl OutlineBuilder for GlyphOutlineCollector {
 
     fn close(&mut self) {
         self.flush_contour();
+    }
+}
+
+/// Converts [`TextLayerData`] glyph outlines into a lossless cubic Bézier [`VectorPath`].
+pub fn text_to_vector_path(data: &TextLayerData, dpi: u16, system_fonts_loaded: bool) -> VectorPath {
+    if data.body.is_empty() {
+        return VectorPath::default();
+    }
+    let (sys_bytes, face_idx) = resolve_font_data(&data.family, system_fonts_loaded);
+    let font_slice: &[u8] = sys_bytes.as_deref().map_or(BUNDLED_NOTO_SANS, Vec::as_slice);
+    let Ok(face) = Face::parse(font_slice, face_idx).or_else(|_| Face::parse(BUNDLED_NOTO_SANS, 0)) else {
+        return VectorPath::default();
+    };
+
+    let px_per_em = f64::from(data.size_pt.clamp(4.0, 600.0)) * (f64::from(dpi.max(1)) / 72.0);
+    let upem = f64::from(face.units_per_em().max(1));
+    let scale = px_per_em / upem;
+    let ascent = f64::from(face.ascender()) * scale;
+    let descent = f64::from(-face.descender()) * scale;
+    let gap = f64::from(face.line_gap().max(0)) * scale;
+    let line_height = (ascent + descent + gap).max(px_per_em * 1.15) * f64::from(data.line_height_mul.clamp(0.5, 4.0));
+
+    let tracking = f64::from(data.tracking.clamp(-50.0, 200.0));
+    let lines: Vec<&str> = data.body.split('\n').collect();
+    let widths: Vec<f64> = lines.iter().map(|line| measure_line_width(&face, line, scale, tracking)).collect();
+
+    let mut subpaths = Vec::new();
+    for (line_idx, (line, &line_w)) in lines.iter().zip(widths.iter()).enumerate() {
+        let mut pen_x = match data.align {
+            TextAlign::Left => data.origin[0],
+            TextAlign::Center => data.origin[0] - line_w * 0.5,
+            TextAlign::Right => data.origin[0] - line_w,
+        };
+        let baseline_y = data.origin[1] + ascent + (line_idx as f64) * line_height;
+        let visible_chars: Vec<char> = line.chars().filter(|&ch| ch != '\r').collect();
+        let last_idx = visible_chars.len().saturating_sub(1);
+        for (char_idx, ch) in visible_chars.into_iter().enumerate() {
+            let gid = face.glyph_index(ch).or_else(|| face.glyph_index('?'));
+            if let Some(id) = gid {
+                let mut builder = GlyphVectorPathBuilder::new(pen_x, baseline_y, scale);
+                let _ = face.outline_glyph(id, &mut builder);
+                subpaths.extend(builder.finish());
+                let adv = face.glyph_hor_advance(id).unwrap_or(face.units_per_em() / 2);
+                pen_x += f64::from(adv) * scale;
+            } else {
+                pen_x += px_per_em * 0.5;
+            }
+            if char_idx < last_idx {
+                pen_x += tracking;
+            }
+        }
+    }
+    VectorPath { subpaths, fill_rule: FillRule::NonZero, inverted: false }
+}
+
+type CubicSeg = ([f64; 2], [f64; 2], [f64; 2], [f64; 2]);
+
+struct GlyphVectorPathBuilder {
+    origin_x: f64,
+    baseline_y: f64,
+    scale: f64,
+    start: [f64; 2],
+    last: [f64; 2],
+    segs: Vec<CubicSeg>,
+    subpaths: Vec<VectorSubpath>,
+}
+
+impl GlyphVectorPathBuilder {
+    fn new(origin_x: f64, baseline_y: f64, scale: f64) -> Self {
+        Self {
+            origin_x,
+            baseline_y,
+            scale,
+            start: [origin_x, baseline_y],
+            last: [origin_x, baseline_y],
+            segs: Vec::new(),
+            subpaths: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn map_pt(&self, x: f32, y: f32) -> [f64; 2] {
+        [self.origin_x + f64::from(x) * self.scale, self.baseline_y - f64::from(y) * self.scale]
+    }
+
+    fn flush_contour(&mut self) {
+        if self.segs.is_empty() {
+            return;
+        }
+        if (self.last[0] - self.start[0]).hypot(self.last[1] - self.start[1]) > 1e-4 {
+            self.segs.push((self.last, self.last, self.start, self.start));
+        }
+        let n = self.segs.len();
+        if n >= 2 {
+            let mut knots = Vec::with_capacity(n);
+            for i in 0..n {
+                let prev = (i + n - 1) % n;
+                knots.push(VectorKnot {
+                    anchor: self.segs[i].0,
+                    in_ctrl: self.segs[prev].2,
+                    out_ctrl: self.segs[i].1,
+                    smooth: false,
+                    symmetric: false,
+                    width_scale: 1.0,
+                });
+            }
+            self.subpaths.push(VectorSubpath { knots, closed: true, op: PathOp::Combine });
+        }
+        self.segs.clear();
+    }
+
+    fn finish(mut self) -> Vec<VectorSubpath> {
+        self.flush_contour();
+        self.subpaths
+    }
+}
+
+impl OutlineBuilder for GlyphVectorPathBuilder {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.flush_contour();
+        let p = self.map_pt(x, y);
+        self.start = p;
+        self.last = p;
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        let p = self.map_pt(x, y);
+        if (p[0] - self.last[0]).hypot(p[1] - self.last[1]) > 1e-5 {
+            self.segs.push((self.last, self.last, p, p));
+            self.last = p;
+        }
+    }
+
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        let p0 = self.last;
+        let q = self.map_pt(cx, cy);
+        let p1 = self.map_pt(x, y);
+        let c1 = [p0[0] + (2.0 / 3.0) * (q[0] - p0[0]), p0[1] + (2.0 / 3.0) * (q[1] - p0[1])];
+        let c2 = [p1[0] + (2.0 / 3.0) * (q[0] - p1[0]), p1[1] + (2.0 / 3.0) * (q[1] - p1[1])];
+        self.segs.push((p0, c1, c2, p1));
+        self.last = p1;
+    }
+
+    fn curve_to(&mut self, cx1: f32, cy1: f32, cx2: f32, cy2: f32, x: f32, y: f32) {
+        let p0 = self.last;
+        let c1 = self.map_pt(cx1, cy1);
+        let c2 = self.map_pt(cx2, cy2);
+        let p1 = self.map_pt(x, y);
+        self.segs.push((p0, c1, c2, p1));
+        self.last = p1;
+    }
+
+    fn close(&mut self) {
+        self.flush_contour();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use photon_painter_engine_core::{CommandInvocation, EngineError, Install, Result, Session};
+    use serde_json::json;
+
+    use crate::doc::{LayerKind, PainterDocumentSlot};
+
+    #[test]
+    fn text_to_path_converts_glyphs_to_vector_knots_and_preserves_vector_layer() -> Result<()> {
+        let mut install = Install::new();
+        photon_painter_engine_ui::register(&mut install);
+        crate::register(&mut install);
+        let mut session = Session::from_install(install);
+
+        session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 240, "height": 120 })))?;
+        let created = session.execute(CommandInvocation::new(
+            "painter.text.create",
+            json!({ "body": "AB", "x": 20.0, "y": 24.0, "size_pt": 36.0, "color": [30, 80, 220, 255] }),
+        ))?;
+        let text_lid =
+            created.data["layer_id"].as_u64().ok_or_else(|| EngineError::Failed("missing text layer_id".into()))?;
+
+        let converted = session.execute(CommandInvocation::new("painter.text.toPath", json!({})))?;
+        assert_eq!(converted.data["layer_id"], json!(text_lid));
+        assert!(converted.data["subpath_count"].as_u64().is_some_and(|n| n >= 3));
+        assert!(converted.data["knot_count"].as_u64().is_some_and(|n| n >= 10));
+
+        {
+            let slot = session.slot::<PainterDocumentSlot>()?;
+            let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no doc".into()))?;
+            // Must remain nested inside its parent Vector Layer container
+            assert!(doc.is_inside_vector_layer(text_lid));
+            let layer = doc.layer(text_lid).ok_or_else(|| EngineError::Failed("missing layer".into()))?;
+            let LayerKind::Vector(v) = &layer.kind else {
+                return Err(EngineError::Failed("expected LayerKind::Vector after text.toPath".into()));
+            };
+            assert_eq!(v.fill_color, Some(photon_painter_engine_ui::Rgba8::rgb(30, 80, 220)));
+            assert!(!v.cache.is_empty());
+        }
+
+        // Undo restores editable Text layer
+        session.undo()?;
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no doc".into()))?;
+        let layer = doc.layer(text_lid).ok_or_else(|| EngineError::Failed("missing layer".into()))?;
+        assert!(matches!(layer.kind, LayerKind::Text(_)));
+        Ok(())
     }
 }

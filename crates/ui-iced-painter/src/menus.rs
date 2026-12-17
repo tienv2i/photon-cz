@@ -25,6 +25,7 @@ pub struct MenuEnableFlags {
     pub has_clipboard: bool,
     pub has_recent: bool,
     pub has_vector_layer: bool,
+    pub has_text_layer: bool,
     pub can_boolean_vector: bool,
     pub has_blend_layer: bool,
     pub can_replace_blend_spine: bool,
@@ -1827,6 +1828,14 @@ fn build_path_menu(tr: &dyn Fn(&str) -> String, has_doc: bool, flags: &MenuEnabl
                 "painter.shape.convertToPath",
                 json!({}),
                 has_vec,
+            ),
+            act(
+                "path.text_to_path",
+                "painter.text.to_path",
+                "",
+                "painter.text.toPath",
+                json!({}),
+                has_doc && flags.has_text_layer,
             ),
             act(
                 "path.stroke_to_path",

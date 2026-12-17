@@ -226,9 +226,11 @@ pub(crate) fn build_options_bar(
         }
         PainterTool::PathSelect => {
             let vec_ready = has_doc && has_vector;
+            let can_bool = has_doc && doc.is_some_and(|d| d.can_boolean_vector);
+            let active_vec = doc.and_then(|d| d.active_vector);
             let live_cmd = if vec_ready { "painter.shape.updateLive" } else { "painter.shape.set" };
             let stroke_val = if ws.shape_stroke_enabled { ws.shape_stroke_width } else { 0.0 };
-            vec![
+            let mut controls = vec![
                 path_select_scope_dropdown("path.select_scope", ws.path_select_all_layers, tr),
                 OptionControlSpec::Divider,
                 OptionControlSpec::IconAction {
@@ -240,7 +242,20 @@ pub(crate) fn build_options_bar(
                     active: ws.shape_fill_enabled,
                     enabled: true,
                 },
-                vector_color_picker_btn("path.fill_color", true, ws, doc.and_then(|d| d.active_vector), tr),
+                vector_color_picker_btn("path.fill_color", true, ws, active_vec, tr),
+                OptionControlSpec::IconAction {
+                    id: "path.fill_gradient".to_string(),
+                    icon: IconId::GradientLinear,
+                    tooltip: tr("painter.shape.gradient_fill"),
+                    command_id: "painter.shape.setGradient".to_string(),
+                    params: json!({
+                        "target": "fill",
+                        "enabled": !active_vec.is_some_and(|v| v.has_fill_gradient),
+                        "kind": "linear"
+                    }),
+                    active: active_vec.is_some_and(|v| v.has_fill_gradient),
+                    enabled: vec_ready,
+                },
                 OptionControlSpec::IconAction {
                     id: "path.stroke_toggle".to_string(),
                     icon: IconId::Paths,
@@ -250,7 +265,7 @@ pub(crate) fn build_options_bar(
                     active: ws.shape_stroke_enabled,
                     enabled: true,
                 },
-                vector_color_picker_btn("path.stroke_color", false, ws, doc.and_then(|d| d.active_vector), tr),
+                vector_color_picker_btn("path.stroke_color", false, ws, active_vec, tr),
                 OptionControlSpec::IconAction {
                     id: "path.swap_fill_stroke".to_string(),
                     icon: IconId::Swap,
@@ -271,6 +286,46 @@ pub(crate) fn build_options_bar(
                 ),
                 OptionControlSpec::Divider,
                 path_op_dropdown("path.op", ws.shape_path_op, tr),
+                OptionControlSpec::Divider,
+            ];
+            let bool_ops = [
+                ("combine", IconId::SelectAdd, "painter.menu.path.union"),
+                ("subtract", IconId::SelectSubtract, "painter.menu.path.subtract"),
+                ("intersect", IconId::SelectIntersect, "painter.menu.path.intersect"),
+                ("exclude", IconId::SelectReplace, "painter.menu.path.exclude"),
+            ];
+            for (op, icon, tip_key) in bool_ops {
+                controls.push(OptionControlSpec::IconAction {
+                    id: format!("path.bool.{op}"),
+                    icon,
+                    tooltip: tr(tip_key),
+                    command_id: "painter.path.boolean".to_string(),
+                    params: json!({ "op": op }),
+                    active: false,
+                    enabled: can_bool,
+                });
+            }
+            controls.push(OptionControlSpec::Divider);
+            let align_ops = [
+                ("left", IconId::AlignLeft, "painter.move.align.left"),
+                ("center_x", IconId::AlignCenterH, "painter.move.align.center_x"),
+                ("right", IconId::AlignRight, "painter.move.align.right"),
+                ("top", IconId::AlignTop, "painter.move.align.top"),
+                ("center_y", IconId::AlignCenterV, "painter.move.align.center_y"),
+                ("bottom", IconId::AlignBottom, "painter.move.align.bottom"),
+            ];
+            for (mode, icon, tip_key) in align_ops {
+                controls.push(OptionControlSpec::IconAction {
+                    id: format!("path.align.{mode}"),
+                    icon,
+                    tooltip: tr(tip_key),
+                    command_id: "painter.layer.align".to_string(),
+                    params: json!({ "mode": mode }),
+                    active: false,
+                    enabled: has_doc,
+                });
+            }
+            controls.extend([
                 OptionControlSpec::Divider,
                 OptionControlSpec::IconAction {
                     id: "path.stroke_brush".to_string(),
@@ -308,7 +363,8 @@ pub(crate) fn build_options_bar(
                     active: false,
                     enabled: has_doc && can_rasterize,
                 },
-            ]
+            ]);
+            controls
         }
         PainterTool::Blend => {
             vec![
@@ -2593,6 +2649,15 @@ pub(crate) fn build_type_options(
         params: json!({}),
         active: false,
         enabled: has_doc,
+    });
+    controls.push(OptionControlSpec::IconAction {
+        id: "type.to_path".to_string(),
+        icon: IconId::ConvertPoint,
+        tooltip: tr("painter.text.to_path"),
+        command_id: "painter.text.toPath".to_string(),
+        params: json!({}),
+        active: false,
+        enabled: has_doc && active_text.is_some(),
     });
     controls.push(OptionControlSpec::Action {
         id: "type.rasterize".to_string(),
