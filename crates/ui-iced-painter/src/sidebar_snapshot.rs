@@ -944,6 +944,48 @@ fn build_properties_controls(doc: Option<&PainterDocument>, tr: &dyn Fn(&str) ->
                     "highlights",
                 ));
             }
+            AdjustmentData::GaussianBlur { radius } => {
+                controls.push(prop_slider(
+                    "prop.adj.blur_radius",
+                    tr("painter.filter.radius"),
+                    format!("{radius:.1} px"),
+                    *radius,
+                    (0.0, 64.0, 0.5),
+                    "painter.layer.updateAdjustment",
+                    "radius",
+                ));
+            }
+            AdjustmentData::Sharpen { amount, radius } => {
+                controls.push(prop_slider(
+                    "prop.adj.sharpen_amount",
+                    tr("painter.filter.amount"),
+                    format!("{amount:.0}%"),
+                    *amount,
+                    (0.0, 300.0, 5.0),
+                    "painter.layer.updateAdjustment",
+                    "amount",
+                ));
+                controls.push(prop_slider(
+                    "prop.adj.sharpen_radius",
+                    tr("painter.filter.radius"),
+                    format!("{radius:.1} px"),
+                    *radius,
+                    (0.2, 16.0, 0.2),
+                    "painter.layer.updateAdjustment",
+                    "radius",
+                ));
+            }
+            AdjustmentData::Pixelate { cell_size } => {
+                controls.push(prop_slider(
+                    "prop.adj.pixelate_cell",
+                    tr("painter.filter.cell_size"),
+                    format!("{cell_size} px"),
+                    *cell_size as f32,
+                    (2.0, 128.0, 1.0),
+                    "painter.layer.updateAdjustment",
+                    "cell_size",
+                ));
+            }
             AdjustmentData::Invert => {
                 controls.push(OptionControlSpec::Label { text: tr("painter.menu.image.adj_invert") });
             }

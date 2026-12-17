@@ -262,7 +262,29 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             json!({
                 "type": "object",
                 "properties": {
-                    "kind": { "type": "string", "enum": ["brightness_contrast", "levels", "hue_saturation", "curves", "invert"] },
+                    "kind": {
+                        "type": "string",
+                        "enum": [
+                            "brightness_contrast",
+                            "levels",
+                            "hue_saturation",
+                            "curves",
+                            "vibrance",
+                            "exposure",
+                            "color_balance",
+                            "posterize",
+                            "threshold",
+                            "black_and_white",
+                            "photo_filter",
+                            "gradient_map",
+                            "channel_mixer",
+                            "shadows_highlights",
+                            "gaussian_blur",
+                            "sharpen",
+                            "pixelate",
+                            "invert"
+                        ]
+                    },
                     "name": { "type": "string" }
                 },
                 "required": ["kind"]

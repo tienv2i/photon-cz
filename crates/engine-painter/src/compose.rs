@@ -441,6 +441,13 @@ fn composite_adjustment_region(
     ctx: RegionCtx<'_>,
     backdrop: &mut [u8],
 ) {
+    if matches!(
+        adj,
+        AdjustmentData::GaussianBlur { .. } | AdjustmentData::Sharpen { .. } | AdjustmentData::Pixelate { .. }
+    ) {
+        composite_spatial_filter_region(adj, mode, opacity, mask, ctx, backdrop);
+        return;
+    }
     let compiled = adj.compile();
     for wy in ctx.region.y0..ctx.region.y1 {
         let row = ctx.backdrop_row_base(wy);
@@ -462,6 +469,203 @@ fn composite_adjustment_region(
             backdrop[di..di + 4].copy_from_slice(&blended);
         }
     }
+}
+
+fn eval_spatial_filter_region(adj: &AdjustmentData, ctx: RegionCtx<'_>, backdrop: &[u8]) -> Option<Vec<u8>> {
+    let rw = ctx.region.width() as usize;
+    let rh = ctx.region.height() as usize;
+    if rw == 0 || rh == 0 {
+        return None;
+    }
+    match *adj {
+        AdjustmentData::GaussianBlur { radius } if radius > 0.05 => {
+            Some(blur_backdrop_region(ctx, backdrop, radius.clamp(0.1, 64.0)))
+        }
+        AdjustmentData::Sharpen { amount, radius } if amount > 0.05 => {
+            Some(sharpen_backdrop_region(ctx, backdrop, amount.clamp(0.0, 300.0) / 100.0, radius.clamp(0.2, 16.0)))
+        }
+        AdjustmentData::Pixelate { cell_size } => {
+            Some(pixelate_backdrop_region(ctx, backdrop, cell_size.clamp(2, 128)))
+        }
+        _ => None,
+    }
+}
+
+fn composite_spatial_filter_region(
+    adj: &AdjustmentData,
+    mode: BlendMode,
+    opacity: f32,
+    mask: Option<&LayerMask>,
+    ctx: RegionCtx<'_>,
+    backdrop: &mut [u8],
+) {
+    let Some(filtered) = eval_spatial_filter_region(adj, ctx, backdrop) else {
+        return;
+    };
+    let rw = ctx.region.width() as usize;
+    let keep_dst_alpha = matches!(adj, AdjustmentData::Sharpen { .. });
+    for wy in ctx.region.y0..ctx.region.y1 {
+        let ly = (wy - ctx.region.y0) as usize;
+        let row = ctx.backdrop_row_base(wy);
+        for wx in ctx.region.x0..ctx.region.x1 {
+            let lx = (wx - ctx.region.x0) as usize;
+            let di = (row + (wx - ctx.dst_x0) as usize) * 4;
+            let oi = (ly * rw + lx) * 4;
+            let dst = [backdrop[di], backdrop[di + 1], backdrop[di + 2], backdrop[di + 3]];
+            let src = [filtered[oi], filtered[oi + 1], filtered[oi + 2], filtered[oi + 3]];
+            if dst[3] == 0 && src[3] == 0 {
+                continue;
+            }
+            let ma = mask.map_or(255u8, |m| m.effective_alpha(wx, wy));
+            let ca = ctx.clip_at(wx, wy);
+            if ma == 0 || ca == 0 {
+                continue;
+            }
+            let eff_op = opacity * (f32::from(ma) / 255.0) * (f32::from(ca) / 255.0);
+            let mut blended = composite_u8(mode, dst, src, eff_op, wx as u32, wy as u32);
+            if keep_dst_alpha {
+                blended[3] = dst[3];
+            }
+            backdrop[di..di + 4].copy_from_slice(&blended);
+        }
+    }
+}
+
+fn sharpen_backdrop_region(ctx: RegionCtx<'_>, backdrop: &[u8], amount: f32, radius: f32) -> Vec<u8> {
+    let rw = ctx.region.width() as usize;
+    let rh = ctx.region.height() as usize;
+    let blurred = blur_backdrop_region(ctx, backdrop, radius);
+    let mut out = vec![0u8; rw * rh * 4];
+    for ly in 0..rh {
+        let wy = ctx.region.y0 + ly as i32;
+        let row = ctx.backdrop_row_base(wy);
+        for lx in 0..rw {
+            let wx = ctx.region.x0 + lx as i32;
+            let di = (row + (wx - ctx.dst_x0) as usize) * 4;
+            let oi = (ly * rw + lx) * 4;
+            for c in 0..3 {
+                let s = f32::from(backdrop[di + c]);
+                let b = f32::from(blurred[oi + c]);
+                out[oi + c] = (s + (s - b) * amount).round().clamp(0.0, 255.0) as u8;
+            }
+            out[oi + 3] = backdrop[di + 3];
+        }
+    }
+    out
+}
+
+fn pixelate_backdrop_region(ctx: RegionCtx<'_>, backdrop: &[u8], cell_size: u32) -> Vec<u8> {
+    let rw = ctx.region.width() as usize;
+    let rh = ctx.region.height() as usize;
+    let cell = cell_size as i32;
+    let bd_w = ctx.dst_stride as i32;
+    let bd_h = (backdrop.len() / 4).checked_div(ctx.dst_stride).unwrap_or(0) as i32;
+    let mut out = vec![0u8; rw * rh * 4];
+    for ly in 0..rh {
+        let wy = ctx.region.y0 + ly as i32;
+        let sy = ((wy.div_euclid(cell) * cell + cell / 2) - ctx.dst_y0).clamp(0, (bd_h - 1).max(0)) as usize;
+        for lx in 0..rw {
+            let wx = ctx.region.x0 + lx as i32;
+            let sx = ((wx.div_euclid(cell) * cell + cell / 2) - ctx.dst_x0).clamp(0, (bd_w - 1).max(0)) as usize;
+            let si = (sy * ctx.dst_stride + sx) * 4;
+            let oi = (ly * rw + lx) * 4;
+            if si + 4 <= backdrop.len() {
+                out[oi..oi + 4].copy_from_slice(&backdrop[si..si + 4]);
+            }
+        }
+    }
+    out
+}
+
+fn build_gaussian_kernel_1d(radius: f32) -> (Vec<f32>, usize) {
+    let sigma = (radius * 0.5).max(0.35);
+    let k_half = (sigma * 2.5).ceil().clamp(1.0, 48.0) as usize;
+    let mut kernel = Vec::with_capacity(k_half * 2 + 1);
+    let mut k_sum = 0.0f32;
+    for i in -(k_half as i32)..=(k_half as i32) {
+        let w = (-(i as f32 * i as f32) / (2.0 * sigma * sigma)).exp();
+        kernel.push(w);
+        k_sum += w;
+    }
+    for w in &mut kernel {
+        *w /= k_sum;
+    }
+    (kernel, k_half)
+}
+
+fn blur_backdrop_region(ctx: RegionCtx<'_>, backdrop: &[u8], radius: f32) -> Vec<u8> {
+    let rw = ctx.region.width() as usize;
+    let rh = ctx.region.height() as usize;
+    let pad = (radius * 2.5).ceil().clamp(1.0, 64.0) as i32;
+    let bd_w = ctx.dst_stride as i32;
+    let bd_h = (backdrop.len() / 4).checked_div(ctx.dst_stride).unwrap_or(0) as i32;
+    let x0 = (ctx.region.x0 - pad).max(ctx.dst_x0);
+    let y0 = (ctx.region.y0 - pad).max(ctx.dst_y0);
+    let x1 = (ctx.region.x1 + pad).min(ctx.dst_x0 + bd_w);
+    let y1 = (ctx.region.y1 + pad).min(ctx.dst_y0 + bd_h);
+    let pw = (x1 - x0).max(0) as usize;
+    let ph = (y1 - y0).max(0) as usize;
+    if pw == 0 || ph == 0 {
+        return vec![0u8; rw * rh * 4];
+    }
+
+    let mut src = vec![0.0f32; pw * ph * 4];
+    for py in 0..ph {
+        let row = ctx.backdrop_row_base(y0 + py as i32);
+        for px in 0..pw {
+            let di = (row + (x0 + px as i32 - ctx.dst_x0) as usize) * 4;
+            let si = (py * pw + px) * 4;
+            let a = f32::from(backdrop[di + 3]) / 255.0;
+            src[si] = f32::from(backdrop[di]) * a;
+            src[si + 1] = f32::from(backdrop[di + 1]) * a;
+            src[si + 2] = f32::from(backdrop[di + 2]) * a;
+            src[si + 3] = a * 255.0;
+        }
+    }
+
+    let (kernel, k_half) = build_gaussian_kernel_1d(radius);
+    let mut tmp = vec![0.0f32; pw * ph * 4];
+    for py in 0..ph {
+        for px in 0..pw {
+            let mut acc = [0.0f32; 4];
+            for (ki, &kw) in kernel.iter().enumerate() {
+                let sx = (px as i32 + ki as i32 - k_half as i32).clamp(0, (pw - 1) as i32) as usize;
+                let si = (py * pw + sx) * 4;
+                for c in 0..4 {
+                    acc[c] += src[si + c] * kw;
+                }
+            }
+            let ti = (py * pw + px) * 4;
+            tmp[ti..ti + 4].copy_from_slice(&acc);
+        }
+    }
+
+    let off_x = (ctx.region.x0 - x0) as usize;
+    let off_y = (ctx.region.y0 - y0) as usize;
+    let mut out = vec![0u8; rw * rh * 4];
+    for ly in 0..rh {
+        let py = off_y + ly;
+        for lx in 0..rw {
+            let px = off_x + lx;
+            let mut acc = [0.0f32; 4];
+            for (ki, &kw) in kernel.iter().enumerate() {
+                let sy = (py as i32 + ki as i32 - k_half as i32).clamp(0, (ph - 1) as i32) as usize;
+                let ti = (sy * pw + px) * 4;
+                for c in 0..4 {
+                    acc[c] += tmp[ti + c] * kw;
+                }
+            }
+            let oi = (ly * rw + lx) * 4;
+            let a = (acc[3] / 255.0).clamp(0.0, 1.0);
+            if a > 1e-4 {
+                out[oi] = (acc[0] / a).round().clamp(0.0, 255.0) as u8;
+                out[oi + 1] = (acc[1] / a).round().clamp(0.0, 255.0) as u8;
+                out[oi + 2] = (acc[2] / a).round().clamp(0.0, 255.0) as u8;
+                out[oi + 3] = acc[3].round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
 }
 
 fn composite_layer_with_effects(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop: &mut [u8]) {
@@ -1218,5 +1422,36 @@ mod tests {
         assert_eq!(super::sample_document_pixel(&doc, 10, 10), px(10, 10));
         assert_eq!(super::sample_document_pixel(&doc, 46, 10), px(46, 10));
         assert_eq!(super::sample_document_pixel(&doc, 30, 10), px(30, 10));
+    }
+
+    #[test]
+    fn non_destructive_spatial_filter_layers_blur_and_pixelate() {
+        let mut doc =
+            PainterDocument::new(1, "FilterLayers", PixelSize::new(32, 32), 72, Rgba8::rgba(255, 255, 255, 255));
+        doc.background_rgba = [255, 255, 255, 255];
+        doc.layers.clear();
+
+        let red = TiledSurface::solid_rect(PixelRect { x0: 8, y0: 8, x1: 24, y1: 24 }, Rgba8::rgba(220, 20, 20, 255));
+        doc.layers.push(LayerNode::new(1, "Red", LayerKind::Raster(red)));
+        let base_flat = flatten_document(&doc);
+
+        doc.layers.push(LayerNode::new(
+            2,
+            "Blur",
+            LayerKind::Adjustment(super::AdjustmentData::GaussianBlur { radius: 4.0 }),
+        ));
+        let blurred = flatten_document(&doc);
+        let edge_idx = (16 * 32 + 7) * 4;
+        assert!(blurred[edge_idx + 1] < 245, "gaussian blur filter layer must soften crisp edge");
+
+        doc.layers[1].visible = false;
+        assert_eq!(flatten_document(&doc), base_flat);
+
+        doc.layers[1] =
+            LayerNode::new(2, "Pixelate", LayerKind::Adjustment(super::AdjustmentData::Pixelate { cell_size: 8 }));
+        let pix = flatten_document(&doc);
+        let p0 = &pix[(8 * 32 + 8) * 4..(8 * 32 + 8) * 4 + 4];
+        let p1 = &pix[(15 * 32 + 15) * 4..(15 * 32 + 15) * 4 + 4];
+        assert_eq!(p0, p1);
     }
 }

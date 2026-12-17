@@ -105,6 +105,19 @@ pub enum AdjustmentData {
         shadows: f32,
         highlights: f32,
     },
+    /// Non-destructive Krita-style Gaussian Blur filter layer.
+    GaussianBlur {
+        radius: f32,
+    },
+    /// Non-destructive Krita-style Unsharp Mask / Sharpen filter layer.
+    Sharpen {
+        amount: f32,
+        radius: f32,
+    },
+    /// Non-destructive Krita-style Pixelate / Mosaic filter layer.
+    Pixelate {
+        cell_size: u32,
+    },
     Invert,
 }
 
@@ -174,6 +187,9 @@ impl AdjustmentData {
                 monochrome: false,
             }),
             "shadows_highlights" => Some(Self::ShadowsHighlights { shadows: 35.0, highlights: 0.0 }),
+            "gaussian_blur" | "blur" => Some(Self::GaussianBlur { radius: 4.0 }),
+            "sharpen" | "unsharp_mask" => Some(Self::Sharpen { amount: 100.0, radius: 2.0 }),
+            "pixelate" | "mosaic" => Some(Self::Pixelate { cell_size: 12 }),
             "invert" => Some(Self::Invert),
             _ => None,
         }
@@ -195,6 +211,9 @@ impl AdjustmentData {
             Self::GradientMap { .. } => "gradient_map",
             Self::ChannelMixer { .. } => "channel_mixer",
             Self::ShadowsHighlights { .. } => "shadows_highlights",
+            Self::GaussianBlur { .. } => "gaussian_blur",
+            Self::Sharpen { .. } => "sharpen",
+            Self::Pixelate { .. } => "pixelate",
             Self::Invert => "invert",
         }
     }
@@ -215,6 +234,9 @@ impl AdjustmentData {
             Self::GradientMap { .. } => "Gradient Map",
             Self::ChannelMixer { .. } => "Channel Mixer",
             Self::ShadowsHighlights { .. } => "Shadows/Highlights",
+            Self::GaussianBlur { .. } => "Gaussian Blur",
+            Self::Sharpen { .. } => "Sharpen",
+            Self::Pixelate { .. } => "Pixelate",
             Self::Invert => "Invert",
         }
     }
@@ -294,7 +316,10 @@ impl AdjustmentData {
             | Self::PhotoFilter { .. }
             | Self::GradientMap { .. }
             | Self::ChannelMixer { .. }
-            | Self::ShadowsHighlights { .. } => self.patch_extended_from_json(args),
+            | Self::ShadowsHighlights { .. }
+            | Self::GaussianBlur { .. }
+            | Self::Sharpen { .. }
+            | Self::Pixelate { .. } => self.patch_extended_from_json(args),
             Self::Invert => {}
         }
     }
@@ -353,6 +378,18 @@ impl AdjustmentData {
             Self::ShadowsHighlights { shadows, highlights } => {
                 patch_f("shadows", 0.0, 100.0, shadows);
                 patch_f("highlights", 0.0, 100.0, highlights);
+            }
+            Self::GaussianBlur { radius } => {
+                patch_f("radius", 0.0, 64.0, radius);
+            }
+            Self::Sharpen { amount, radius } => {
+                patch_f("amount", 0.0, 300.0, amount);
+                patch_f("radius", 0.2, 16.0, radius);
+            }
+            Self::Pixelate { cell_size } => {
+                if let Some(v) = args.get("cell_size").and_then(Value::as_f64) {
+                    *cell_size = (v.round() as u32).clamp(2, 128);
+                }
             }
             _ => {}
         }
@@ -452,6 +489,7 @@ impl AdjustmentData {
             Self::ShadowsHighlights { shadows, highlights } => {
                 CompiledAdjustment::ShadowsHighlights { shadows: *shadows, highlights: *highlights }
             }
+            Self::GaussianBlur { .. } | Self::Sharpen { .. } | Self::Pixelate { .. } => CompiledAdjustment::Identity,
             Self::Invert => {
                 let mut lut = [0u8; 256];
                 for (i, slot) in lut.iter_mut().enumerate() {
@@ -476,6 +514,7 @@ pub enum CompiledAdjustment {
     GradientMap { shadow_color: [u8; 3], highlight_color: [u8; 3], reverse: bool },
     ChannelMixer(crate::adjustments_pack::ChannelMixerParams),
     ShadowsHighlights { shadows: f32, highlights: f32 },
+    Identity,
 }
 
 impl CompiledAdjustment {
@@ -483,6 +522,7 @@ impl CompiledAdjustment {
     pub fn eval_pixel(&self, px: [u8; 4]) -> [u8; 4] {
         match self {
             Self::Lut(lut) => [lut[px[0] as usize], lut[px[1] as usize], lut[px[2] as usize], px[3]],
+            Self::Identity => px,
             Self::LutRgb(luts) => [luts[0][px[0] as usize], luts[1][px[1] as usize], luts[2][px[2] as usize], px[3]],
             Self::Hsl { h_shift, s_delta, l_delta } => {
                 let (mut h, mut s, mut l) = rgb_to_hsl(px[0], px[1], px[2]);
