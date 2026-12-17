@@ -239,6 +239,12 @@ pub struct BrushParams {
     pub pressure_opacity: bool,
     #[serde(default = "default_true_flag")]
     pub tilt_angle: bool,
+    /// Krita-style Color Smudge / Wet Mixing length (`0.0..=100.0`; `0.0` disables smudge).
+    #[serde(default)]
+    pub smudge_length: f32,
+    /// Krita-style foreground color mix rate during smudge (`0.0..=100.0`; `0.0` = pure blender).
+    #[serde(default = "default_smudge_color_rate")]
+    pub smudge_color_rate: f32,
     #[serde(default = "default_seed")]
     pub seed: u64,
 }
@@ -265,6 +271,10 @@ fn default_true_flag() -> bool {
 
 fn default_pressure_gamma() -> f32 {
     1.0
+}
+
+fn default_smudge_color_rate() -> f32 {
+    50.0
 }
 
 fn default_stabilizer_distance() -> f32 {
@@ -324,6 +334,8 @@ impl Default for BrushParams {
             pressure_size: true,
             pressure_opacity: false,
             tilt_angle: true,
+            smudge_length: 0.0,
+            smudge_color_rate: 50.0,
             seed: DEFAULT_BRUSH_SEED,
         }
     }
@@ -382,6 +394,12 @@ impl BrushParams {
             pressure_size: self.pressure_size,
             pressure_opacity: self.pressure_opacity,
             tilt_angle: self.tilt_angle,
+            smudge_length: if self.smudge_length.is_finite() { self.smudge_length.clamp(0.0, 100.0) } else { 0.0 },
+            smudge_color_rate: if self.smudge_color_rate.is_finite() {
+                self.smudge_color_rate.clamp(0.0, 100.0)
+            } else {
+                50.0
+            },
             seed: self.seed,
         }
     }
@@ -701,6 +719,7 @@ pub struct ActiveStrokeSession {
     tail_dabs: VecDeque<RecordedDab>,
     committed_coverage: CoverageBuffer,
     coverage: CoverageBuffer,
+    smudge_carry: Option<[f32; 4]>,
     pre_tiles: BTreeMap<(i32, i32), Option<Arc<Vec<u8>>>>,
     pub dab_count: u64,
     pub dirty_bounds: PixelRect,
@@ -752,6 +771,7 @@ impl ActiveStrokeSession {
             tail_dabs: VecDeque::new(),
             committed_coverage: CoverageBuffer::default(),
             coverage: CoverageBuffer::default(),
+            smudge_carry: None,
             pre_tiles: BTreeMap::new(),
             dab_count: 0,
             dirty_bounds: PixelRect::EMPTY,
@@ -820,6 +840,17 @@ impl ActiveStrokeSession {
 
     /// Stamps `points` (filtered by [`StrokeStabilizer`]) into coverage buffer and composites only touched tiles onto `target`.
     pub fn push_points(&mut self, points: &[StrokePoint], target: &mut TiledSurface) -> PixelRect {
+        if self.params.smudge_length > 0.0 && !self.params.erase {
+            let mut step_dirty = PixelRect::EMPTY;
+            for &raw in points {
+                let smoothed = self.stabilizer.push(raw);
+                step_dirty = step_dirty.union(&self.push_smudge_stabilized(&smoothed, target));
+            }
+            if !step_dirty.is_empty() {
+                self.dirty_bounds = self.dirty_bounds.union(&step_dirty);
+            }
+            return step_dirty;
+        }
         let step_dirty = self.push_points_to_coverage(points);
         if !step_dirty.is_empty() {
             self.composite_rect(target, step_dirty);
@@ -829,11 +860,162 @@ impl ActiveStrokeSession {
 
     /// Flushes any remaining stabilizer catch-up segment at stroke end and composites touched tiles.
     pub fn finish(&mut self, target: &mut TiledSurface) -> PixelRect {
+        if self.params.smudge_length > 0.0 && !self.params.erase {
+            let tail = self.stabilizer.finish();
+            let step_dirty = self.push_smudge_stabilized(&tail, target);
+            if !step_dirty.is_empty() {
+                self.dirty_bounds = self.dirty_bounds.union(&step_dirty);
+            }
+            return step_dirty;
+        }
         let step_dirty = self.finish_coverage();
         if !step_dirty.is_empty() {
             self.composite_rect(target, step_dirty);
         }
         step_dirty
+    }
+
+    fn push_smudge_stabilized(&mut self, points: &[StrokePoint], target: &mut TiledSurface) -> PixelRect {
+        let mut step_dirty = PixelRect::EMPTY;
+        for &pt in points {
+            for dab in self.walker.push(pt) {
+                step_dirty = step_dirty.union(&self.stamp_smudge_dab(dab, target));
+            }
+        }
+        step_dirty
+    }
+
+    fn stamp_smudge_dab(&mut self, pt: StrokePoint, target: &mut TiledSurface) -> PixelRect {
+        let curved_p = eval_pressure_curve(pt.pressure, self.params.pressure_curve_gamma);
+        let press_scale = if pt.pressure_present && self.params.pressure_size { 0.25 + 0.75 * curved_p } else { 1.0 };
+        let press_op = if pt.pressure_present && self.params.pressure_opacity { 0.10 + 0.90 * curved_p } else { 1.0 };
+        let radius = (self.params.size * 0.5 * press_scale).max(1.0);
+        let sampled = sample_dab_average_rgba(target, pt.x, pt.y, radius * 0.55, self.doc_size);
+        let fg = [
+            f32::from(self.params.color.r),
+            f32::from(self.params.color.g),
+            f32::from(self.params.color.b),
+            f32::from(self.params.color.a),
+        ];
+        let smudge_keep = (self.params.smudge_length / 100.0).clamp(0.05, 0.98);
+        let carry = match self.smudge_carry {
+            None => {
+                if sampled[3] > 1.0 {
+                    sampled
+                } else {
+                    fg
+                }
+            }
+            Some(prev) => {
+                if sampled[3] > 1.0 {
+                    [
+                        prev[0] * smudge_keep + sampled[0] * (1.0 - smudge_keep),
+                        prev[1] * smudge_keep + sampled[1] * (1.0 - smudge_keep),
+                        prev[2] * smudge_keep + sampled[2] * (1.0 - smudge_keep),
+                        prev[3] * smudge_keep + sampled[3] * (1.0 - smudge_keep),
+                    ]
+                } else {
+                    prev
+                }
+            }
+        };
+        self.smudge_carry = Some(carry);
+        let rate = (self.params.smudge_color_rate / 100.0).clamp(0.0, 1.0);
+        let mixed = Rgba8::rgba(
+            (carry[0] * (1.0 - rate) + fg[0] * rate).round().clamp(0.0, 255.0) as u8,
+            (carry[1] * (1.0 - rate) + fg[1] * rate).round().clamp(0.0, 255.0) as u8,
+            (carry[2] * (1.0 - rate) + fg[2] * rate).round().clamp(0.0, 255.0) as u8,
+            (carry[3] * (1.0 - rate) + fg[3] * rate).round().clamp(0.0, 255.0) as u8,
+        );
+        let strength = (self.params.opacity * self.params.flow * press_op).clamp(0.01, 1.0);
+        let instances = transform_dab(self.symmetry_mode, self.symmetry_center, pt.x, pt.y, self.params.angle_deg);
+        let mut rect = PixelRect::EMPTY;
+        for inst in instances {
+            self.dab_count = self.dab_count.saturating_add(1);
+            let dab_rect = self.blend_smudge_instance(target, inst.x, inst.y, radius, mixed, strength);
+            rect = rect.union(&dab_rect);
+        }
+        rect
+    }
+
+    fn blend_smudge_instance(
+        &mut self,
+        target: &mut TiledSurface,
+        cx: f64,
+        cy: f64,
+        radius: f32,
+        color: Rgba8,
+        strength: f32,
+    ) -> PixelRect {
+        let r = f64::from(radius);
+        let x0 = (cx - r).floor().max(0.0) as i32;
+        let y0 = (cy - r).floor().max(0.0) as i32;
+        let x1 = (cx + r).ceil().min(f64::from(self.doc_size.width)) as i32;
+        let y1 = (cy + r).ceil().min(f64::from(self.doc_size.height)) as i32;
+        if x0 >= x1 || y0 >= y1 {
+            return PixelRect::EMPTY;
+        }
+        let dirty = PixelRect::new(x0, y0, x1, y1);
+        let side = TILE_SIZE as i32;
+        let tx0 = x0.div_euclid(side);
+        let ty0 = y0.div_euclid(side);
+        let tx1 = (x1 - 1).div_euclid(side);
+        let ty1 = (y1 - 1).div_euclid(side);
+        let hardness = self.params.hardness.clamp(0.0, 1.0);
+        let src_px = [color.r, color.g, color.b, color.a];
+        let blend = self.params.blend_mode.to_layer_blend();
+
+        for ty in ty0..=ty1 {
+            for tx in tx0..=tx1 {
+                self.pre_tiles.entry((tx, ty)).or_insert_with(|| target.tile(tx, ty).cloned());
+                let tile_left = tx * side;
+                let tile_top = ty * side;
+                let ix0 = x0.max(tile_left);
+                let iy0 = y0.max(tile_top);
+                let ix1 = x1.min(tile_left + side);
+                let iy1 = y1.min(tile_top + side);
+                let mut buf = target.tile(tx, ty).map_or_else(|| vec![0u8; TILE_BYTES], |t| (**t).clone());
+                for py in iy0..iy1 {
+                    let dy = (f64::from(py) + 0.5 - cy) / r;
+                    for px in ix0..ix1 {
+                        let dx = (f64::from(px) + 0.5 - cx) / r;
+                        let d = (dx * dx + dy * dy).sqrt() as f32;
+                        if d >= 1.0 {
+                            continue;
+                        }
+                        let falloff = if hardness >= 0.999 || d <= hardness {
+                            1.0
+                        } else {
+                            let t = ((d - hardness) / (1.0 - hardness)).clamp(0.0, 1.0);
+                            (1.0 - t * t) * (1.0 - t * t)
+                        };
+                        let sel = self.selection.as_ref().map_or(1.0, |s| s.coverage_at(px, py));
+                        let alpha = (falloff * strength * sel).clamp(0.0, 1.0);
+                        if alpha <= 0.001 {
+                            continue;
+                        }
+                        let off = (((py - tile_top) * side + (px - tile_left)) as usize) * 4;
+                        let dst = [buf[off], buf[off + 1], buf[off + 2], buf[off + 3]];
+                        let mut out = composite_u8(blend, dst, src_px, alpha, px as u32, py as u32);
+                        if self.lock_alpha {
+                            out[3] = dst[3];
+                        }
+                        if !self.channel_mask.r {
+                            out[0] = dst[0];
+                        }
+                        if !self.channel_mask.g {
+                            out[1] = dst[1];
+                        }
+                        if !self.channel_mask.b {
+                            out[2] = dst[2];
+                        }
+                        buf[off..off + 4].copy_from_slice(&out);
+                    }
+                }
+                target.set_tile(tx, ty, Some(Arc::new(buf)));
+            }
+        }
+        dirty
     }
 
     fn push_stabilized(&mut self, points: &[StrokePoint]) -> PixelRect {
@@ -1036,6 +1218,47 @@ impl ActiveStrokeSession {
             }
         }
     }
+}
+
+/// Samples average RGBA under a circular dab (`9`-point tile-bounded probe, O(1) cost).
+fn sample_dab_average_rgba(target: &TiledSurface, cx: f64, cy: f64, radius: f32, doc_size: PixelSize) -> [f32; 4] {
+    const OFFSETS: [[f64; 2]; 9] = [
+        [0.0, 0.0],
+        [1.0, 0.0],
+        [-1.0, 0.0],
+        [0.0, 1.0],
+        [0.0, -1.0],
+        [0.707, 0.707],
+        [-0.707, 0.707],
+        [0.707, -0.707],
+        [-0.707, -0.707],
+    ];
+    let r = f64::from(radius.max(0.5));
+    let side = TILE_SIZE as i32;
+    let max_x = doc_size.width as i32 - 1;
+    let max_y = doc_size.height as i32 - 1;
+    if max_x < 0 || max_y < 0 {
+        return [0.0; 4];
+    }
+    let mut sum = [0.0_f32; 4];
+    let mut count = 0.0_f32;
+    for [ox, oy] in OFFSETS {
+        let px = (cx + ox * r).round().clamp(0.0, f64::from(max_x)) as i32;
+        let py = (cy + oy * r).round().clamp(0.0, f64::from(max_y)) as i32;
+        let tx = px.div_euclid(side);
+        let ty = py.div_euclid(side);
+        let lx = px.rem_euclid(side);
+        let ly = py.rem_euclid(side);
+        if let Some(tile) = target.tile(tx, ty) {
+            let off = ((ly * side + lx) as usize) * 4;
+            sum[0] += f32::from(tile[off]);
+            sum[1] += f32::from(tile[off + 1]);
+            sum[2] += f32::from(tile[off + 2]);
+            sum[3] += f32::from(tile[off + 3]);
+        }
+        count += 1.0;
+    }
+    if count > 0.0 { [sum[0] / count, sum[1] / count, sum[2] / count, sum[3] / count] } else { [0.0; 4] }
 }
 
 #[derive(Clone, Copy)]

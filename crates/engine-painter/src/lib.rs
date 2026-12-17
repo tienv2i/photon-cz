@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 //! Domain module `L2` (`photon-painter-engine-painter`, `0%` GUI): documents, compositor, OpenRaster/image I/O, tools, and lazy font catalog.
 
 pub mod adjustment_layer;

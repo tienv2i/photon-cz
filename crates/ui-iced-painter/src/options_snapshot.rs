@@ -1139,6 +1139,15 @@ fn build_brush_options(
             106.0,
             "flow",
         ),
+        brush_scrubber(
+            "brush.smudge",
+            tr("painter.options.smudge"),
+            format!("{:.0}%", ws.brush_smudge_length),
+            ws.brush_smudge_length,
+            (0.0, 100.0, 1.0),
+            116.0,
+            "smudge_length",
+        ),
         OptionControlSpec::Dropdown {
             id: "brush.stabilizer_mode".to_string(),
             selected: ws.brush_stabilizer_mode.id().to_string(),

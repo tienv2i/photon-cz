@@ -160,7 +160,9 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "pressure_curve_gamma": { "type": "number", "minimum": 0.25, "maximum": 4.0 },
                     "pressure_size": { "type": "boolean" },
                     "pressure_opacity": { "type": "boolean" },
-                    "tilt_angle": { "type": "boolean" }
+                    "tilt_angle": { "type": "boolean" },
+                    "smudge_length": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+                    "smudge_color_rate": { "type": "number", "minimum": 0.0, "maximum": 100.0 }
                 }
             }),
             always_enabled,

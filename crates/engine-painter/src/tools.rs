@@ -764,6 +764,10 @@ pub struct BrushPreset {
     #[serde(default)]
     pub taper_opacity: bool,
     #[serde(default)]
+    pub smudge_length: f32,
+    #[serde(default = "default_smudge_color_rate")]
+    pub smudge_color_rate: f32,
+    #[serde(default)]
     pub builtin: bool,
 }
 
@@ -781,6 +785,10 @@ fn default_stabilizer_delay() -> f32 {
 
 fn default_pressure_gamma() -> f32 {
     1.0
+}
+
+fn default_smudge_color_rate() -> f32 {
+    50.0
 }
 
 impl BrushPreset {
@@ -812,6 +820,8 @@ impl BrushPreset {
         ws.brush_taper_end = self.taper_end;
         ws.brush_taper_tip_size = self.taper_tip_size;
         ws.brush_taper_opacity = self.taper_opacity;
+        ws.brush_smudge_length = self.smudge_length;
+        ws.brush_smudge_color_rate = self.smudge_color_rate;
         ws.active_brush_preset_id = Some(self.id.clone());
     }
 
@@ -844,6 +854,8 @@ impl BrushPreset {
             taper_end: ws.brush_taper_end,
             taper_tip_size: ws.brush_taper_tip_size,
             taper_opacity: ws.brush_taper_opacity,
+            smudge_length: ws.brush_smudge_length,
+            smudge_color_rate: ws.brush_smudge_color_rate,
             builtin,
         }
     }
@@ -920,6 +932,8 @@ pub fn default_brush_presets() -> Vec<BrushPreset> {
                     taper_end: 0.0,
                     taper_tip_size: crate::taper::DEFAULT_TIP_SIZE,
                     taper_opacity: false,
+                    smudge_length: 0.0,
+                    smudge_color_rate: 50.0,
                     builtin: true,
                 }
             },
@@ -954,6 +968,70 @@ pub fn default_brush_presets() -> Vec<BrushPreset> {
         taper_end: 48.0,
         taper_tip_size: crate::taper::DEFAULT_TIP_SIZE,
         taper_opacity: false,
+        smudge_length: 0.0,
+        smudge_color_rate: 50.0,
+        builtin: true,
+    });
+    presets.push(BrushPreset {
+        id: "wet_oil_smudge".to_string(),
+        name: "Wet Oil Smudge".to_string(),
+        size: 36.0,
+        hardness: 45.0,
+        opacity: 95.0,
+        flow: 75.0,
+        spacing: 0.08,
+        tip_shape: BrushTipShape::Round,
+        blend_mode: BrushBlendMode::Normal,
+        angle_deg: 0.0,
+        roundness: 1.0,
+        smoothing: 15.0,
+        catch_up: true,
+        scatter: 0.0,
+        scatter_count: 1,
+        size_jitter: 0.0,
+        opacity_jitter: 0.0,
+        angle_jitter: 0.0,
+        roundness_jitter: 0.0,
+        follow_direction: false,
+        hue_jitter: 0.0,
+        fg_bg_jitter: 0.0,
+        taper_start: 0.0,
+        taper_end: 0.0,
+        taper_tip_size: crate::taper::DEFAULT_TIP_SIZE,
+        taper_opacity: false,
+        smudge_length: 72.0,
+        smudge_color_rate: 45.0,
+        builtin: true,
+    });
+    presets.push(BrushPreset {
+        id: "soft_blender".to_string(),
+        name: "Soft Blender".to_string(),
+        size: 48.0,
+        hardness: 20.0,
+        opacity: 85.0,
+        flow: 65.0,
+        spacing: 0.08,
+        tip_shape: BrushTipShape::Round,
+        blend_mode: BrushBlendMode::Normal,
+        angle_deg: 0.0,
+        roundness: 1.0,
+        smoothing: 20.0,
+        catch_up: true,
+        scatter: 0.0,
+        scatter_count: 1,
+        size_jitter: 0.0,
+        opacity_jitter: 0.0,
+        angle_jitter: 0.0,
+        roundness_jitter: 0.0,
+        follow_direction: false,
+        hue_jitter: 0.0,
+        fg_bg_jitter: 0.0,
+        taper_start: 0.0,
+        taper_end: 0.0,
+        taper_tip_size: crate::taper::DEFAULT_TIP_SIZE,
+        taper_opacity: false,
+        smudge_length: 85.0,
+        smudge_color_rate: 0.0,
         builtin: true,
     });
     presets
@@ -1145,6 +1223,10 @@ pub struct PainterState {
     pub brush_pressure_opacity: bool,
     #[serde(default = "default_true")]
     pub brush_tilt_angle: bool,
+    #[serde(default)]
+    pub brush_smudge_length: f32,
+    #[serde(default = "default_smudge_color_rate")]
+    pub brush_smudge_color_rate: f32,
     pub fg_color: Rgba8,
     pub bg_color: Rgba8,
     pub picker_hue_deg: f32,
@@ -1524,6 +1606,8 @@ impl Default for PainterState {
             brush_pressure_size: true,
             brush_pressure_opacity: false,
             brush_tilt_angle: true,
+            brush_smudge_length: 0.0,
+            brush_smudge_color_rate: 50.0,
             fg_color: Rgba8::rgb(24, 24, 28),
             bg_color: Rgba8::rgb(255, 255, 255),
             picker_hue_deg: 240.0,

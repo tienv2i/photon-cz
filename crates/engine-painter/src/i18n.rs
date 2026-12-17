@@ -1027,6 +1027,8 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.menu.window.paths", "Paths", "Đường dẫn (Paths)"),
     ("painter.menu.window.navigator", "Navigator", "Điều hướng"),
     ("painter.options.smoothing", "Smooth", "Làm mượt"),
+    ("painter.options.smudge", "Smudge", "Trộn màu"),
+    ("painter.options.smudge_rate", "Mix Rate", "Tỷ lệ màu"),
     ("painter.stabilizer.mode", "Stabilizer", "Ổn định nét"),
     ("painter.stabilizer.none", "None", "Tắt"),
     ("painter.stabilizer.basic", "Basic", "Cơ bản"),

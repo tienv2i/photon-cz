@@ -189,6 +189,14 @@ pub(crate) fn resolve_brush_params(ws: &mut PainterState, args: &Value) -> Brush
         pressure_size: args.get("pressure_size").and_then(Value::as_bool).unwrap_or(ws.brush_pressure_size),
         pressure_opacity: args.get("pressure_opacity").and_then(Value::as_bool).unwrap_or(ws.brush_pressure_opacity),
         tilt_angle: args.get("tilt_angle").and_then(Value::as_bool).unwrap_or(ws.brush_tilt_angle),
+        smudge_length: args
+            .get("smudge_length")
+            .and_then(Value::as_f64)
+            .map_or(ws.brush_smudge_length, |v| (v as f32).clamp(0.0, 100.0)),
+        smudge_color_rate: args
+            .get("smudge_color_rate")
+            .and_then(Value::as_f64)
+            .map_or(ws.brush_smudge_color_rate, |v| (v as f32).clamp(0.0, 100.0)),
         seed,
     }
     .clamped()
@@ -625,6 +633,12 @@ fn apply_brush_dynamics_args(ws: &mut PainterState, args: &Value) {
     if let Some(v) = args.get("tilt_angle").and_then(Value::as_bool) {
         ws.brush_tilt_angle = v;
     }
+    if let Some(v) = args.get("smudge_length").and_then(Value::as_f64) {
+        ws.brush_smudge_length = (v as f32).clamp(0.0, 100.0);
+    }
+    if let Some(v) = args.get("smudge_color_rate").and_then(Value::as_f64) {
+        ws.brush_smudge_color_rate = (v as f32).clamp(0.0, 100.0);
+    }
 }
 
 fn apply_taper_args(ws: &mut PainterState, args: &Value) -> Result<()> {
@@ -784,6 +798,8 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
         "pressure_size": ws.brush_pressure_size,
         "pressure_opacity": ws.brush_pressure_opacity,
         "tilt_angle": ws.brush_tilt_angle,
+        "smudge_length": ws.brush_smudge_length,
+        "smudge_color_rate": ws.brush_smudge_color_rate,
         "fg_color": [ws.fg_color.r, ws.fg_color.g, ws.fg_color.b, ws.fg_color.a],
     });
     let sync_vector_brush = (ws.active_tool == PainterTool::VectorBrush).then(|| resolve_brush_params(ws, &json!({})));
