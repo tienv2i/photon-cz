@@ -771,6 +771,14 @@ fn default_taper_tip_size() -> f32 {
     crate::taper::DEFAULT_TIP_SIZE
 }
 
+fn default_stabilizer_distance() -> f32 {
+    crate::stabilizer::DEFAULT_STABILIZER_DISTANCE
+}
+
+fn default_stabilizer_delay() -> f32 {
+    crate::stabilizer::DEFAULT_STABILIZER_DELAY
+}
+
 impl BrushPreset {
     /// Applies this preset's parameters onto `ws` (optionally preserving `ws.brush_size`).
     pub fn apply_to_state(&self, ws: &mut PainterState, keep_size: bool) {
@@ -1068,7 +1076,13 @@ pub struct PainterState {
     #[serde(default)]
     pub brush_blend_mode: BrushBlendMode,
     #[serde(default)]
+    pub brush_stabilizer_mode: crate::stabilizer::StabilizerMode,
+    #[serde(default)]
     pub brush_smoothing: f32,
+    #[serde(default = "default_stabilizer_distance")]
+    pub brush_stabilizer_distance: f32,
+    #[serde(default = "default_stabilizer_delay")]
+    pub brush_stabilizer_delay: f32,
     #[serde(default = "default_true")]
     pub brush_catch_up: bool,
     #[serde(default)]
@@ -1440,7 +1454,10 @@ impl Default for PainterState {
             brush_spacing: 0.05,
             brush_tip_shape: BrushTipShape::Round,
             brush_blend_mode: BrushBlendMode::Normal,
+            brush_stabilizer_mode: crate::stabilizer::StabilizerMode::Basic,
             brush_smoothing: 0.0,
+            brush_stabilizer_distance: crate::stabilizer::DEFAULT_STABILIZER_DISTANCE,
+            brush_stabilizer_delay: crate::stabilizer::DEFAULT_STABILIZER_DELAY,
             brush_catch_up: true,
             brush_angle_deg: 0.0,
             brush_roundness: default_brush_roundness(),

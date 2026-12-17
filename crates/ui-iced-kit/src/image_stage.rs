@@ -564,6 +564,8 @@ pub struct StageOverlay {
     pub symmetry_lines_uv: Vec<([f32; 2], [f32; 2])>,
     /// Optional symmetry axis center marker in normalized image UVs `[u, v]`.
     pub symmetry_center_uv: Option<[f32; 2]>,
+    /// Live stabilizer tether `(smoothed_tip_uv, raw_cursor_uv, delay_radius_px)` during active strokes.
+    pub stabilizer_tether: Option<([f32; 2], [f32; 2], f32)>,
     /// Show top & left pixel rulers along canvas viewport edges (`Ctrl+R`).
     pub show_rulers: bool,
     /// Show alignment guide lines over the canvas.
@@ -1334,9 +1336,7 @@ fn draw_stage_overlay<Renderer>(
         if overlay.show_guides && !overlay.guides.is_empty() {
             draw_guides(renderer, &m, overlay, bounds, clip);
         }
-        if !overlay.symmetry_lines_uv.is_empty() {
-            draw_symmetry_axes(renderer, &m, &overlay.symmetry_lines_uv, overlay.symmetry_center_uv);
-        }
+        draw_symmetry_and_stabilizer_overlays(renderer, &m, overlay, stage);
         if let Some(warp) = &overlay.warp_overlay {
             draw_warp_overlay(renderer, &m, warp, border_col);
         } else if let Some(tbox) = &overlay.transform_box {
@@ -1713,6 +1713,21 @@ fn draw_warp_overlay<Renderer: CoreRenderer>(
     }
 }
 
+fn draw_symmetry_and_stabilizer_overlays<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    m: &UvMap,
+    overlay: &StageOverlay,
+    stage: &ImageStage,
+) {
+    if !overlay.symmetry_lines_uv.is_empty() {
+        draw_symmetry_axes(renderer, m, &overlay.symmetry_lines_uv, overlay.symmetry_center_uv);
+    }
+    if let Some((tip_uv, raw_uv, delay_px)) = overlay.stabilizer_tether {
+        let px_per_doc = stage.draw_w / (overlay.doc_width.max(1) as f32);
+        draw_stabilizer_tether(renderer, m, tip_uv, raw_uv, delay_px, px_per_doc);
+    }
+}
+
 fn draw_symmetry_axes<Renderer: CoreRenderer>(
     renderer: &mut Renderer,
     m: &UvMap,
@@ -1749,6 +1764,50 @@ fn draw_symmetry_axes<Renderer: CoreRenderer>(
             },
             axis_col,
         );
+    }
+}
+
+fn draw_stabilizer_tether<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    m: &UvMap,
+    tip_uv: [f32; 2],
+    raw_uv: [f32; 2],
+    delay_px: f32,
+    px_per_doc: f32,
+) {
+    let (tx, ty) = m.map(tip_uv);
+    let (rx, ry) = m.map(raw_uv);
+    let dark = Color::from_rgba8(14, 18, 26, 0.72);
+    let accent = Color::from_rgba8(120, 210, 255, 0.92);
+
+    // Draw deadzone delay circle around smoothed tip when Weighted delay > 0.
+    let delay_r = delay_px * px_per_doc;
+    if delay_r >= 2.5 {
+        let steps = ((std::f32::consts::TAU * delay_r) / 3.5).ceil().clamp(24.0, 96.0) as usize;
+        for i in 0..steps {
+            let a = std::f32::consts::TAU * (i as f32) / (steps as f32);
+            let px = tx + delay_r * a.cos();
+            let py = ty + delay_r * a.sin();
+            dot(renderer, px, py, 2.0, dark);
+            if i % 2 == 0 {
+                dot(renderer, px, py, 1.1, Color::from_rgba8(240, 248, 255, 0.78));
+            }
+        }
+    }
+
+    // Draw tether string from smoothed brush tip to raw pointer.
+    let dist = (rx - tx).hypot(ry - ty);
+    if dist >= 1.5 {
+        let steps = (dist / 2.2).ceil().clamp(2.0, 128.0) as usize;
+        for i in 0..=steps {
+            let t = (i as f32) / (steps as f32);
+            let px = tx + (rx - tx) * t;
+            let py = ty + (ry - ty) * t;
+            dot(renderer, px, py, 2.0, dark);
+            dot(renderer, px, py, 1.1, accent);
+        }
+        dot(renderer, tx, ty, 3.2, dark);
+        dot(renderer, tx, ty, 2.0, accent);
     }
 }
 

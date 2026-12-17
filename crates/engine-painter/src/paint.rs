@@ -12,7 +12,10 @@ use crate::compose::{composite_u8, sample_document_pixel};
 use crate::doc::PainterDocument;
 use crate::geom::{PixelRect, PixelSize};
 use crate::selection::SelectionMask;
-use crate::stabilizer::StrokeStabilizer;
+use crate::stabilizer::{
+    DEFAULT_STABILIZER_DELAY, DEFAULT_STABILIZER_DISTANCE, MAX_STABILIZER_DELAY, MAX_STABILIZER_DISTANCE,
+    MIN_STABILIZER_DISTANCE, StabilizerMode, StrokeStabilizer,
+};
 use crate::surface::{TILE_BYTES, TILE_SIZE, TiledSurface};
 use crate::symmetry::{SymmetryMode, transform_dab};
 use crate::tools::PainterTool;
@@ -187,7 +190,13 @@ pub struct BrushParams {
     #[serde(default = "default_bg_color")]
     pub bg_color: Rgba8,
     #[serde(default)]
+    pub stabilizer_mode: StabilizerMode,
+    #[serde(default)]
     pub smoothing: f32,
+    #[serde(default = "default_stabilizer_distance")]
+    pub stabilizer_distance: f32,
+    #[serde(default = "default_stabilizer_delay")]
+    pub stabilizer_delay: f32,
     #[serde(default = "default_catch_up")]
     pub catch_up: bool,
     #[serde(default)]
@@ -216,6 +225,14 @@ fn default_bg_color() -> Rgba8 {
 
 fn default_catch_up() -> bool {
     true
+}
+
+fn default_stabilizer_distance() -> f32 {
+    DEFAULT_STABILIZER_DISTANCE
+}
+
+fn default_stabilizer_delay() -> f32 {
+    DEFAULT_STABILIZER_DELAY
 }
 
 fn default_taper_tip_size() -> f32 {
@@ -254,7 +271,10 @@ impl Default for BrushParams {
             hue_jitter: 0.0,
             fg_bg_jitter: 0.0,
             bg_color: Rgba8::rgb(255, 255, 255),
+            stabilizer_mode: StabilizerMode::Basic,
             smoothing: 0.0,
+            stabilizer_distance: DEFAULT_STABILIZER_DISTANCE,
+            stabilizer_delay: DEFAULT_STABILIZER_DELAY,
             catch_up: true,
             taper_start: 0.0,
             taper_end: 0.0,
@@ -293,7 +313,18 @@ impl BrushParams {
             hue_jitter: if self.hue_jitter.is_finite() { self.hue_jitter.clamp(0.0, 100.0) } else { 0.0 },
             fg_bg_jitter: if self.fg_bg_jitter.is_finite() { self.fg_bg_jitter.clamp(0.0, 100.0) } else { 0.0 },
             bg_color: self.bg_color,
+            stabilizer_mode: self.stabilizer_mode,
             smoothing: if self.smoothing.is_finite() { self.smoothing.clamp(0.0, 100.0) } else { 0.0 },
+            stabilizer_distance: if self.stabilizer_distance.is_finite() {
+                self.stabilizer_distance.clamp(MIN_STABILIZER_DISTANCE, MAX_STABILIZER_DISTANCE)
+            } else {
+                DEFAULT_STABILIZER_DISTANCE
+            },
+            stabilizer_delay: if self.stabilizer_delay.is_finite() {
+                self.stabilizer_delay.clamp(0.0, MAX_STABILIZER_DELAY)
+            } else {
+                DEFAULT_STABILIZER_DELAY
+            },
             catch_up: self.catch_up,
             taper_start: clamp_taper(self.taper_start, 0.0),
             taper_end: clamp_taper(self.taper_end, 0.0),
@@ -653,7 +684,13 @@ impl ActiveStrokeSession {
             symmetry_mode: SymmetryMode::Off,
             symmetry_center: [f64::from(doc_size.width) * 0.5, f64::from(doc_size.height) * 0.5],
             selection,
-            stabilizer: StrokeStabilizer::new(params.smoothing, params.catch_up),
+            stabilizer: StrokeStabilizer::with_config(
+                params.stabilizer_mode,
+                params.smoothing,
+                params.stabilizer_distance,
+                params.stabilizer_delay,
+                params.catch_up,
+            ),
             walker: DabWalker::new(step),
             rng,
             last_dab_pos: None,
@@ -672,6 +709,11 @@ impl ActiveStrokeSession {
         self.params.size = size.clamp(1.0, 1000.0);
         self.params.hardness = hardness.clamp(0.0, 100.0);
         self.walker.step_px = (f64::from(self.params.size) * f64::from(self.params.spacing)).max(0.5);
+    }
+
+    /// Returns live stabilizer tether `(tip_doc_xy, raw_doc_xy, delay_radius_px)` for canvas overlay.
+    pub fn stabilizer_tether(&self) -> Option<([f64; 2], [f64; 2], f32)> {
+        self.stabilizer.tether_overlay()
     }
 
     /// Configures symmetry mode and center axis for this stroke session.

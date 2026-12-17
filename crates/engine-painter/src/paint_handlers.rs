@@ -137,10 +137,27 @@ pub(crate) fn resolve_brush_params(ws: &mut PainterState, args: &Value) -> Brush
             .and_then(Value::as_f64)
             .map_or(if ws.brush_color_dynamics_enabled { ws.brush_fg_bg_jitter } else { 0.0 }, |v| v as f32),
         bg_color: args.get("bg_color").and_then(parse_rgba).unwrap_or(ws.bg_color),
+        stabilizer_mode: args
+            .get("stabilizer_mode")
+            .and_then(Value::as_str)
+            .and_then(crate::stabilizer::StabilizerMode::from_id)
+            .unwrap_or(if ws.brush_smoothing_enabled {
+                ws.brush_stabilizer_mode
+            } else {
+                crate::stabilizer::StabilizerMode::None
+            }),
         smoothing: args
             .get("smoothing")
             .and_then(Value::as_f64)
             .map_or(if ws.brush_smoothing_enabled { ws.brush_smoothing } else { 0.0 }, |v| v as f32),
+        stabilizer_distance: args
+            .get("stabilizer_distance")
+            .and_then(Value::as_f64)
+            .map_or(ws.brush_stabilizer_distance, |v| v as f32),
+        stabilizer_delay: args
+            .get("stabilizer_delay")
+            .and_then(Value::as_f64)
+            .map_or(ws.brush_stabilizer_delay, |v| v as f32),
         catch_up: args
             .get("catch_up")
             .and_then(Value::as_bool)
@@ -528,8 +545,20 @@ pub fn handle_tool_eyedrop(session: &mut Session, args: &Value) -> Result<Value>
 }
 
 fn apply_brush_dynamics_args(ws: &mut PainterState, args: &Value) {
+    if let Some(mode) =
+        args.get("stabilizer_mode").and_then(Value::as_str).and_then(crate::stabilizer::StabilizerMode::from_id)
+    {
+        ws.brush_stabilizer_mode = mode;
+    }
     if let Some(smoothing) = args.get("smoothing").and_then(Value::as_f64) {
         ws.brush_smoothing = (smoothing as f32).clamp(0.0, 100.0);
+    }
+    if let Some(dist) = args.get("stabilizer_distance").and_then(Value::as_f64) {
+        ws.brush_stabilizer_distance =
+            (dist as f32).clamp(crate::stabilizer::MIN_STABILIZER_DISTANCE, crate::stabilizer::MAX_STABILIZER_DISTANCE);
+    }
+    if let Some(delay) = args.get("stabilizer_delay").and_then(Value::as_f64) {
+        ws.brush_stabilizer_delay = (delay as f32).clamp(0.0, crate::stabilizer::MAX_STABILIZER_DELAY);
     }
     if let Some(catch_up) = args.get("catch_up").and_then(Value::as_bool) {
         ws.brush_catch_up = catch_up;
@@ -707,7 +736,10 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
         "spacing": ws.brush_spacing,
         "tip_shape": ws.brush_tip_shape.id(),
         "blend_mode": ws.brush_blend_mode.id(),
+        "stabilizer_mode": ws.brush_stabilizer_mode.id(),
         "smoothing": ws.brush_smoothing,
+        "stabilizer_distance": ws.brush_stabilizer_distance,
+        "stabilizer_delay": ws.brush_stabilizer_delay,
         "catch_up": ws.brush_catch_up,
         "angle_deg": ws.brush_angle_deg,
         "roundness": ws.brush_roundness,

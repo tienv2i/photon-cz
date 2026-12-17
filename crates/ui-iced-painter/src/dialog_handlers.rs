@@ -584,6 +584,9 @@ impl PainterApp {
             let rev_after =
                 guard.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc().map(|doc| doc.revision));
             rev_changed = rev_before != rev_after || rev_after.is_none();
+            if let (Ok(ws), Ok(docs)) = (guard.slot::<PainterState>(), guard.slot::<PainterDocumentSlot>()) {
+                self.snapshot.stabilizer_tether = crate::snapshot::active_stabilizer_tether_uv(ws, docs.active_doc());
+            }
         }
         if rev_changed {
             crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);

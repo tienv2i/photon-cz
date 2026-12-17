@@ -199,6 +199,7 @@ pub struct PainterSnapshot {
     pub brush_cursor: Option<BrushCursorSpec>,
     pub symmetry_lines_uv: Vec<([f32; 2], [f32; 2])>,
     pub symmetry_center_uv: Option<[f32; 2]>,
+    pub stabilizer_tether: Option<([f32; 2], [f32; 2], f32)>,
     pub inline_text: Option<InlineTextOverlaySpec>,
     pub inline_text_body: Option<String>,
     pub show_rulers: bool,
@@ -381,6 +382,7 @@ impl Default for PainterSnapshot {
             brush_cursor: None,
             symmetry_lines_uv: Vec::new(),
             symmetry_center_uv: None,
+            stabilizer_tether: None,
             inline_text: None,
             inline_text_body: None,
             show_rulers: false,
@@ -1032,6 +1034,7 @@ impl PainterSnapshot {
             brush_cursor,
             symmetry_lines_uv,
             symmetry_center_uv,
+            stabilizer_tether: if doc_visible { active_stabilizer_tether_uv(ws, docs.active_doc()) } else { None },
             inline_text,
             inline_text_body,
             show_rulers: ws.show_rulers,
@@ -1051,7 +1054,30 @@ impl PainterSnapshot {
     pub fn window_title(&self) -> String {
         self.window_title.clone()
     }
+}
 
+/// Computes normalized image-UV stabilizer tether `(tip_uv, raw_uv, delay_px)` for the active stroke.
+pub(crate) fn active_stabilizer_tether_uv(
+    ws: &PainterState,
+    doc: Option<&photon_painter_engine::painter::doc::PainterDocument>,
+) -> Option<([f32; 2], [f32; 2], f32)> {
+    let doc = doc?;
+    let tether = ws
+        .active_stroke
+        .as_ref()
+        .filter(|s| s.doc_id == doc.id)
+        .and_then(|s| s.stabilizer_tether())
+        .or_else(|| ws.active_mask_stroke.as_ref().filter(|s| s.doc_id == doc.id).and_then(|s| s.stabilizer_tether()))
+        .or_else(|| {
+            ws.active_layer_mask_stroke.as_ref().filter(|s| s.doc_id == doc.id).and_then(|s| s.stabilizer_tether())
+        })?;
+    let w = f64::from(doc.size.width.max(1));
+    let h = f64::from(doc.size.height.max(1));
+    let (tip, raw, delay_px) = tether;
+    Some(([(tip[0] / w) as f32, (tip[1] / h) as f32], [(raw[0] / w) as f32, (raw[1] / h) as f32], delay_px))
+}
+
+impl PainterSnapshot {
     /// Mirrors L6-only toolbar popover UI state into the snapshot without a `Session` refresh.
     ///
     /// Keeps `<id>.preset` trigger `open` flags in sync with the active popover and pushes the live

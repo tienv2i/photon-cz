@@ -1139,15 +1139,60 @@ fn build_brush_options(
             106.0,
             "flow",
         ),
-        brush_scrubber(
-            "brush.smoothing",
-            tr("painter.options.smoothing"),
-            format!("{:.0}%", ws.brush_smoothing),
-            ws.brush_smoothing,
-            (0.0, 100.0, 1.0),
-            106.0,
-            "smoothing",
-        ),
+        OptionControlSpec::Dropdown {
+            id: "brush.stabilizer_mode".to_string(),
+            selected: ws.brush_stabilizer_mode.id().to_string(),
+            options: vec![
+                ("none".to_string(), tr("painter.stabilizer.none")),
+                ("basic".to_string(), tr("painter.stabilizer.basic")),
+                ("weighted".to_string(), tr("painter.stabilizer.weighted")),
+            ],
+            width: 108.0,
+            command_id: "painter.brush.set".to_string(),
+            param_key: "stabilizer_mode".to_string(),
+            tooltip: tr("painter.stabilizer.mode"),
+            enabled: true,
+        },
+    ]);
+    match ws.brush_stabilizer_mode {
+        photon_painter_engine::painter::stabilizer::StabilizerMode::None => {}
+        photon_painter_engine::painter::stabilizer::StabilizerMode::Basic => {
+            controls.push(brush_scrubber(
+                "brush.smoothing",
+                tr("painter.options.smoothing"),
+                format!("{:.0}%", ws.brush_smoothing),
+                ws.brush_smoothing,
+                (0.0, 100.0, 1.0),
+                106.0,
+                "smoothing",
+            ));
+        }
+        photon_painter_engine::painter::stabilizer::StabilizerMode::Weighted => {
+            controls.push(brush_scrubber(
+                "brush.stabilizer_distance",
+                tr("painter.stabilizer.distance"),
+                format!("{:.0} px", ws.brush_stabilizer_distance),
+                ws.brush_stabilizer_distance,
+                (
+                    photon_painter_engine::painter::stabilizer::MIN_STABILIZER_DISTANCE,
+                    photon_painter_engine::painter::stabilizer::MAX_STABILIZER_DISTANCE,
+                    1.0,
+                ),
+                128.0,
+                "stabilizer_distance",
+            ));
+            controls.push(brush_scrubber(
+                "brush.stabilizer_delay",
+                tr("painter.stabilizer.delay"),
+                format!("{:.0} px", ws.brush_stabilizer_delay),
+                ws.brush_stabilizer_delay,
+                (0.0, photon_painter_engine::painter::stabilizer::MAX_STABILIZER_DELAY, 1.0),
+                112.0,
+                "stabilizer_delay",
+            ));
+        }
+    }
+    controls.extend([
         OptionControlSpec::Divider,
         OptionControlSpec::Dropdown {
             id: "brush.symmetry".to_string(),

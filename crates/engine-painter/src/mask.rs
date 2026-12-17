@@ -563,6 +563,10 @@ impl ActiveLayerMaskStroke {
         self.stroke.update_live_size_hardness(size, hardness);
     }
 
+    pub fn stabilizer_tether(&self) -> Option<([f64; 2], [f64; 2], f32)> {
+        self.stroke.stabilizer_tether()
+    }
+
     pub fn new(
         doc_id: u64,
         layer_id: u64,
