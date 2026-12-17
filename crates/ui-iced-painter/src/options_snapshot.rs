@@ -2211,6 +2211,19 @@ pub(crate) fn build_shape_options(
         },
         vector_color_picker_btn("shape.fill_color", true, ws, active_vector, tr),
         OptionControlSpec::IconAction {
+            id: "shape.fill_gradient".to_string(),
+            icon: IconId::GradientLinear,
+            tooltip: tr("painter.shape.gradient_fill"),
+            command_id: "painter.shape.setGradient".to_string(),
+            params: json!({
+                "target": "fill",
+                "enabled": !active_vector.is_some_and(|v| v.has_fill_gradient),
+                "kind": "linear"
+            }),
+            active: active_vector.is_some_and(|v| v.has_fill_gradient),
+            enabled: has_doc && has_vector,
+        },
+        OptionControlSpec::IconAction {
             id: "shape.stroke_toggle".to_string(),
             icon: IconId::Paths,
             tooltip: tr("painter.shape.toggle_stroke"),

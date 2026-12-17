@@ -66,6 +66,8 @@ pub struct ActiveVectorSummary {
     pub layer_id: u64,
     pub fill_color: Option<Rgba8>,
     pub stroke_color: Option<Rgba8>,
+    pub has_fill_gradient: bool,
+    pub has_stroke_gradient: bool,
 }
 
 /// Projected Text layer color target for the Type options toolbar.
@@ -543,6 +545,8 @@ impl PainterSnapshot {
                     layer_id: layer.id,
                     fill_color: v.fill_color,
                     stroke_color: v.stroke.filter(|s| s.enabled).map(|s| s.color),
+                    has_fill_gradient: v.fill_gradient.is_some(),
+                    has_stroke_gradient: v.stroke_gradient.is_some(),
                 }),
                 _ => None,
             });

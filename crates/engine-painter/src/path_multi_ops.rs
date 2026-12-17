@@ -203,7 +203,9 @@ pub fn handle_path_hit_test(session: &mut Session, args: &Value) -> Result<Value
                 let spine_vec = crate::shapes::VectorLayerData {
                     path: active_path,
                     fill_color: None,
+                    fill_gradient: None,
                     stroke: None,
+                    stroke_gradient: None,
                     brush_stroke: None,
                     live_shape: None,
                     cache: crate::surface::TiledSurface::empty(),

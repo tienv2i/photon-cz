@@ -141,6 +141,7 @@ pub mod vector_boolean;
 mod vector_boolean_tests;
 pub mod vector_brush;
 pub mod vector_geom_ops;
+pub mod vector_gradient;
 pub mod vector_handlers;
 pub mod vector_hybrid_ops;
 pub mod vector_ops;

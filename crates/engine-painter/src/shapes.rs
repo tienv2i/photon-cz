@@ -11,6 +11,7 @@ use crate::stroke_style::{
 };
 use crate::surface::TiledSurface;
 use crate::vector::{FillRule, PathOp, Rasterizer, flatten_cubic, overlay_surface, stroke_polylines};
+use crate::vector_gradient::{VectorGradient, paint_proxy_coverage_with_gradient, render_coverage_with_gradient};
 
 /// Quarter-circle cubic Bézier handle factor (`4/3 * (sqrt(2) - 1)`).
 pub const KAPPA: f64 = 0.552_284_749_830_793_4;
@@ -284,6 +285,26 @@ impl VectorPath {
         }
         surf
     }
+
+    /// Tight geometric bounding box `[min_x, min_y, max_x, max_y]` of all knots/handles for `objectBoundingBox` gradients.
+    #[must_use]
+    pub fn object_bounds(&self) -> [f64; 4] {
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        for sub in &self.subpaths {
+            for k in &sub.knots {
+                for pt in [k.anchor, k.in_ctrl, k.out_ctrl] {
+                    min_x = min_x.min(pt[0]);
+                    min_y = min_y.min(pt[1]);
+                    max_x = max_x.max(pt[0]);
+                    max_y = max_y.max(pt[1]);
+                }
+            }
+        }
+        if !min_x.is_finite() { [0.0, 0.0, 1.0, 1.0] } else { [min_x, min_y, max_x, max_y] }
+    }
 }
 
 /// Vector contour stroke styling.
@@ -401,7 +422,11 @@ pub struct LiveBrushStroke {
 pub struct VectorLayerData {
     pub path: VectorPath,
     pub fill_color: Option<Rgba8>,
+    #[serde(default)]
+    pub fill_gradient: Option<Box<VectorGradient>>,
     pub stroke: Option<ShapeStroke>,
+    #[serde(default)]
+    pub stroke_gradient: Option<Box<VectorGradient>>,
     #[serde(default)]
     pub brush_stroke: Option<LiveBrushStroke>,
     #[serde(default)]
@@ -417,7 +442,9 @@ impl VectorLayerData {
         Self {
             path: VectorPath::default(),
             fill_color: None,
+            fill_gradient: None,
             stroke: None,
+            stroke_gradient: None,
             brush_stroke: None,
             live_shape: None,
             cache: TiledSurface::empty(),
@@ -430,8 +457,16 @@ impl VectorLayerData {
         stroke: Option<ShapeStroke>,
         doc_bounds: PixelRect,
     ) -> Self {
-        let mut data =
-            Self { path, fill_color, stroke, brush_stroke: None, live_shape: None, cache: TiledSurface::empty() };
+        let mut data = Self {
+            path,
+            fill_color,
+            fill_gradient: None,
+            stroke,
+            stroke_gradient: None,
+            brush_stroke: None,
+            live_shape: None,
+            cache: TiledSurface::empty(),
+        };
         data.rebuild_cache(doc_bounds);
         data
     }
@@ -443,7 +478,16 @@ impl VectorLayerData {
         live_shape: Option<LiveShapeSpec>,
         doc_bounds: PixelRect,
     ) -> Self {
-        let mut data = Self { path, fill_color, stroke, brush_stroke: None, live_shape, cache: TiledSurface::empty() };
+        let mut data = Self {
+            path,
+            fill_color,
+            fill_gradient: None,
+            stroke,
+            stroke_gradient: None,
+            brush_stroke: None,
+            live_shape,
+            cache: TiledSurface::empty(),
+        };
         data.rebuild_cache(doc_bounds);
         data
     }
@@ -552,7 +596,13 @@ impl VectorLayerData {
 
         let len = (pw as usize) * (ph as usize);
         let mut rgba = vec![0u8; len * 4];
-        if let Some(fill) = self.fill_color
+        let obj_bounds = self.path.object_bounds();
+        if let Some(grad) = &self.fill_gradient
+            && !scaled_path.subpaths.is_empty()
+        {
+            let cov = scaled_path.compile_fill_rasterizer(DEFAULT_FLATTEN_TOL).render(proxy_rect);
+            paint_proxy_coverage_with_gradient(&mut rgba, pw, bbox, scale, &cov, obj_bounds, grad, false);
+        } else if let Some(fill) = self.fill_color
             && fill.a > 0
             && !scaled_path.subpaths.is_empty()
         {
@@ -575,31 +625,35 @@ impl VectorLayerData {
         if let Some(stroke) = self.stroke
             && stroke.enabled
             && stroke.width > 0.0
-            && stroke.color.a > 0
+            && (self.stroke_gradient.is_some() || stroke.color.a > 0)
             && !scaled_path.subpaths.is_empty()
         {
             let sw = (f64::from(stroke.width) * inv).max(1.0);
             let cov = scaled_path.render_stroke_coverage(sw, stroke.style(), DEFAULT_FLATTEN_TOL, proxy_rect);
-            let sa_base = f32::from(stroke.color.a) / 255.0;
-            for (i, &a) in cov.iter().enumerate() {
-                if a <= 1e-4 {
-                    continue;
-                }
-                let sa = (sa_base * a.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-                let off = i * 4;
-                let da = f32::from(rgba[off + 3]) / 255.0;
-                let out_a = sa + da * (1.0 - sa);
-                if out_a > 1e-5 {
-                    let inv_a = 1.0 / out_a;
-                    rgba[off] = ((f32::from(stroke.color.r) * sa + f32::from(rgba[off]) * da * (1.0 - sa)) * inv_a)
-                        .round() as u8;
-                    rgba[off + 1] = ((f32::from(stroke.color.g) * sa + f32::from(rgba[off + 1]) * da * (1.0 - sa))
-                        * inv_a)
-                        .round() as u8;
-                    rgba[off + 2] = ((f32::from(stroke.color.b) * sa + f32::from(rgba[off + 2]) * da * (1.0 - sa))
-                        * inv_a)
-                        .round() as u8;
-                    rgba[off + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+            if let Some(grad) = &self.stroke_gradient {
+                paint_proxy_coverage_with_gradient(&mut rgba, pw, bbox, scale, &cov, obj_bounds, grad, true);
+            } else {
+                let sa_base = f32::from(stroke.color.a) / 255.0;
+                for (i, &a) in cov.iter().enumerate() {
+                    if a <= 1e-4 {
+                        continue;
+                    }
+                    let sa = (sa_base * a.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                    let off = i * 4;
+                    let da = f32::from(rgba[off + 3]) / 255.0;
+                    let out_a = sa + da * (1.0 - sa);
+                    if out_a > 1e-5 {
+                        let inv_a = 1.0 / out_a;
+                        rgba[off] = ((f32::from(stroke.color.r) * sa + f32::from(rgba[off]) * da * (1.0 - sa)) * inv_a)
+                            .round() as u8;
+                        rgba[off + 1] = ((f32::from(stroke.color.g) * sa + f32::from(rgba[off + 1]) * da * (1.0 - sa))
+                            * inv_a)
+                            .round() as u8;
+                        rgba[off + 2] = ((f32::from(stroke.color.b) * sa + f32::from(rgba[off + 2]) * da * (1.0 - sa))
+                            * inv_a)
+                            .round() as u8;
+                        rgba[off + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+                    }
                 }
             }
         }
@@ -641,7 +695,13 @@ impl VectorLayerData {
             self.cache = TiledSurface::empty();
             return;
         };
-        let mut out = if let Some(fill) = self.fill_color
+        let obj_bounds = self.path.object_bounds();
+        let mut out = if let Some(grad) = &self.fill_gradient
+            && !self.path.subpaths.is_empty()
+        {
+            let cov = self.path.compile_fill_rasterizer(DEFAULT_FLATTEN_TOL).render(render_bounds);
+            render_coverage_with_gradient(&cov, render_bounds, obj_bounds, grad)
+        } else if let Some(fill) = self.fill_color
             && fill.a > 0
             && !self.path.subpaths.is_empty()
         {
@@ -653,16 +713,26 @@ impl VectorLayerData {
         if let Some(stroke) = self.stroke
             && stroke.enabled
             && stroke.width > 0.0
-            && stroke.color.a > 0
+            && (self.stroke_gradient.is_some() || stroke.color.a > 0)
             && !self.path.subpaths.is_empty()
         {
-            let stroke_surf = self.path.render_stroke_to_surface(
-                f64::from(stroke.width),
-                stroke.style(),
-                DEFAULT_FLATTEN_TOL,
-                render_bounds,
-                stroke.color,
-            );
+            let stroke_surf = if let Some(grad) = &self.stroke_gradient {
+                let cov = self.path.render_stroke_coverage(
+                    f64::from(stroke.width),
+                    stroke.style(),
+                    DEFAULT_FLATTEN_TOL,
+                    render_bounds,
+                );
+                render_coverage_with_gradient(&cov, render_bounds, obj_bounds, grad)
+            } else {
+                self.path.render_stroke_to_surface(
+                    f64::from(stroke.width),
+                    stroke.style(),
+                    DEFAULT_FLATTEN_TOL,
+                    render_bounds,
+                    stroke.color,
+                )
+            };
             overlay_surface(&mut out, &stroke_surf, render_bounds);
         }
         if let Some(brush) = self.brush_stroke

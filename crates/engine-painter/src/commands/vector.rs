@@ -364,6 +364,37 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             true,
         ),
         cmd_schema(
+            "painter.shape.setGradient",
+            "Set Vector Gradient",
+            "Apply or clear a linear/radial gradient on the active Vector layer's fill or stroke",
+            json!({
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "enum": ["fill", "stroke"] },
+                    "enabled": { "type": "boolean" },
+                    "kind": { "type": "string", "enum": ["linear", "radial", "reflected", "angle", "diamond"] },
+                    "x0": { "type": "number" },
+                    "y0": { "type": "number" },
+                    "x1": { "type": "number" },
+                    "y1": { "type": "number" },
+                    "stops": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "pos": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                                "color": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 }, "minItems": 4, "maxItems": 4 }
+                            }
+                        }
+                    },
+                    "layer": { "type": "integer", "minimum": 1 }
+                }
+            }),
+            has_active_doc,
+            crate::path_paint_ops::handle_shape_set_gradient,
+            true,
+        ),
+        cmd_schema(
             "painter.path.strokeWithBrush",
             "Stroke Path with Brush",
             "Paint the active Vector layer or Work Path along its Bézier contour using the live Brush Engine",

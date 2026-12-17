@@ -67,8 +67,10 @@ pub fn handle_shape_recolor(session: &mut Session, args: &Value) -> Result<Value
                 {
                     let old_dirty = vector_data_dirty_rect(data, doc_size);
                     if target == "fill" {
+                        data.fill_gradient = None;
                         data.fill_color = if color.a > 0 { Some(color) } else { None };
                     } else {
+                        data.stroke_gradient = None;
                         let mut st = data.stroke.unwrap_or(ws_stroke_defaults);
                         st.color = color;
                         st.enabled = color.a > 0;
@@ -103,6 +105,75 @@ pub fn handle_shape_recolor(session: &mut Session, args: &Value) -> Result<Value
         None
     };
     Ok(json!({ "layer_id": layer_id, "target": target, "color": [color.r, color.g, color.b, color.a] }))
+}
+
+/// Applies or clears a linear/radial [`crate::vector_gradient::VectorGradient`] on a Vector layer's fill or stroke.
+pub fn handle_shape_set_gradient(session: &mut Session, args: &Value) -> Result<Value> {
+    let target = args.get("target").and_then(Value::as_str).unwrap_or("fill");
+    if target != "fill" && target != "stroke" {
+        return Err(invalid("painter.shape.setGradient", format!("unknown target `{target}`")));
+    }
+    let enabled = args.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+    let explicit_layer = args.get("layer").and_then(Value::as_u64);
+    let (fg, bg, ws_stroke_defaults) = {
+        let ws = session.slot::<PainterState>()?;
+        (
+            ws.fg_color,
+            ws.bg_color,
+            ShapeStroke {
+                enabled: true,
+                width: ws.shape_stroke_width.max(2.0),
+                color: ws.bg_color,
+                cap: ws.shape_stroke_cap,
+                join: ws.shape_stroke_join,
+                align: ws.shape_stroke_align,
+                dash: ws.shape_stroke_dash,
+                arrowhead: ws.shape_arrowhead,
+            },
+        )
+    };
+    let next_grad = enabled.then(|| Box::new(crate::vector_gradient::parse_vector_gradient_json(args, fg, bg)));
+
+    let updated = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
+        let lid =
+            explicit_layer.or(doc.active_layer_id).ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+        let doc_size = doc.size;
+        let bounds = PixelRect::from_size(doc_size);
+        let layer = doc.layer_mut(lid).ok_or_else(|| EngineError::Failed(format!("layer {lid} not found")))?;
+        if layer.locked {
+            return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+        }
+        let LayerKind::Vector(ref mut data) = layer.kind else {
+            return Err(EngineError::Failed(format!("layer `{}` is not a vector layer", layer.name)));
+        };
+        let old_dirty = vector_data_dirty_rect(data, doc_size);
+        if target == "fill" {
+            data.fill_gradient = next_grad;
+        } else {
+            data.stroke_gradient = next_grad;
+            if enabled {
+                let mut st = data.stroke.unwrap_or(ws_stroke_defaults);
+                st.enabled = true;
+                if st.width <= 0.0 {
+                    st.width = ws_stroke_defaults.width.max(2.0);
+                }
+                data.stroke = Some(st);
+            }
+        }
+        data.rebuild_cache(bounds);
+        let new_dirty = vector_data_dirty_rect(data, doc_size);
+        let dirty = match (old_dirty, new_dirty) {
+            (Some(a), Some(b)) => Some(a.union(&b)),
+            (a, b) => a.or(b),
+        };
+        let dirty = if doc.rebuild_ancestor_blends(lid) { Some(bounds) } else { dirty };
+        doc.touch();
+        (doc.id, doc.revision, dirty, lid)
+    };
+    session.slot_mut::<PainterState>()?.record_dirty(updated.0, updated.1, updated.2);
+    Ok(json!({ "layer_id": updated.3, "target": target, "enabled": enabled }))
 }
 
 fn resolve_source_path(doc: &PainterDocument, args: &Value) -> Result<VectorPath> {

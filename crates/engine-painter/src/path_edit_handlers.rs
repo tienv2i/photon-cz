@@ -130,7 +130,9 @@ pub(crate) fn active_vector_layer(session: &Session) -> Result<(u64, u64, Vector
             VectorLayerData {
                 path: blend.effective_spine(),
                 fill_color: None,
+                fill_gradient: None,
                 stroke: None,
+                stroke_gradient: None,
                 brush_stroke: None,
                 live_shape: None,
                 cache: crate::surface::TiledSurface::empty(),

@@ -434,6 +434,8 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.shape.op_label", "Path Op", "Phép Path"),
     ("painter.shape.stroke", "Stroke", "Viền"),
     ("painter.shape.toggle_fill", "Toggle Fill", "Bật/tắt tô màu"),
+    ("painter.shape.gradient_fill", "Toggle Gradient Fill (FG → BG)", "Bật/tắt tô chuyển sắc (FG → BG)"),
+    ("painter.shape.gradient_stroke", "Toggle Gradient Stroke (FG → BG)", "Bật/tắt viền chuyển sắc (FG → BG)"),
     ("painter.shape.toggle_stroke", "Toggle Stroke", "Bật/tắt viền"),
     ("painter.shape.fill_color", "Fill Color...", "Màu tô..."),
     ("painter.shape.stroke_color", "Stroke Color...", "Màu viền..."),

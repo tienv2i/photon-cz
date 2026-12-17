@@ -1,5 +1,6 @@
 //! Multi-layer `.svg` import & export preserving `Vector`, `Text`, `Raster`, `SolidFill`, and `Group` (`L2`, zero GUI).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use image::RgbaImage;
@@ -12,6 +13,7 @@ use roxmltree::Node;
 use crate::color::BlendMode;
 use crate::doc::{LayerKind, LayerNode, PainterDocument};
 use crate::geom::{PixelRect, PixelSize};
+use crate::gradient::{GradientKind, GradientStop};
 use crate::io::{ExportDocumentReport, ImportDocumentReport, write_bytes_atomic, xml_escape};
 use crate::shapes::{
     KAPPA, ShapeBuildSpec, ShapeKind, ShapeStroke, VectorKnot, VectorLayerData, VectorPath, VectorSubpath,
@@ -20,6 +22,7 @@ use crate::shapes::{
 use crate::surface::TiledSurface;
 use crate::text::{TextAlign, TextLayerData};
 use crate::vector::{FillRule, PathOp};
+use crate::vector_gradient::VectorGradient;
 
 const MAX_CANVAS_SIDE: u32 = 16_384;
 const MAX_SVG_NODES: usize = 16_384;
@@ -35,6 +38,15 @@ pub fn write_svg_file(doc: &PainterDocument, path: &Path) -> Result<ExportDocume
         doc.dpi
     ));
     let warnings = Vec::new();
+    let mut defs = String::new();
+    for layer in &doc.layers {
+        collect_svg_gradient_defs(layer, &mut defs);
+    }
+    if !defs.is_empty() {
+        svg.push_str("  <defs>\n");
+        svg.push_str(&defs);
+        svg.push_str("  </defs>\n");
+    }
     for layer in &doc.layers {
         write_svg_layer(layer, doc.size, doc.dpi, &mut svg, 2)?;
     }
@@ -93,9 +105,13 @@ fn write_svg_layer(layer: &LayerNode, canvas: PixelSize, dpi: u16, out: &mut Str
         }
         LayerKind::Vector(vec_data) => {
             let d = encode_vector_path_d(&vec_data.path);
-            let fill_attr = match vec_data.fill_color {
-                Some(c) => format!(" fill=\"{}\" fill-opacity=\"{:.4}\"", hex_rgb(c), f32::from(c.a) / 255.0),
-                None => " fill=\"none\"".to_string(),
+            let fill_attr = if vec_data.fill_gradient.is_some() {
+                format!(" fill=\"url(#grad-fill-layer-{})\"", layer.id)
+            } else {
+                match vec_data.fill_color {
+                    Some(c) => format!(" fill=\"{}\" fill-opacity=\"{:.4}\"", hex_rgb(c), f32::from(c.a) / 255.0),
+                    None => " fill=\"none\"".to_string(),
+                }
             };
             let rule_attr = if vec_data.path.fill_rule == FillRule::EvenOdd {
                 " fill-rule=\"evenodd\""
@@ -103,12 +119,18 @@ fn write_svg_layer(layer: &LayerNode, canvas: PixelSize, dpi: u16, out: &mut Str
                 " fill-rule=\"nonzero\""
             };
             let stroke_attr = match vec_data.stroke {
-                Some(st) if st.enabled && st.width > 0.0 => format!(
-                    " stroke=\"{}\" stroke-width=\"{:.3}\" stroke-opacity=\"{:.4}\"",
-                    hex_rgb(st.color),
-                    st.width,
-                    f32::from(st.color.a) / 255.0
-                ),
+                Some(st) if st.enabled && st.width > 0.0 => {
+                    if vec_data.stroke_gradient.is_some() {
+                        format!(" stroke=\"url(#grad-stroke-layer-{})\" stroke-width=\"{:.3}\"", layer.id, st.width)
+                    } else {
+                        format!(
+                            " stroke=\"{}\" stroke-width=\"{:.3}\" stroke-opacity=\"{:.4}\"",
+                            hex_rgb(st.color),
+                            st.width,
+                            f32::from(st.color.a) / 255.0
+                        )
+                    }
+                }
                 _ => " stroke=\"none\"".to_string(),
             };
             let ops_attr = if vec_data.path.subpaths.iter().any(|s| s.op != PathOp::Combine) {
@@ -295,7 +317,8 @@ pub fn open_svg_file(path: &Path, doc_id: u64) -> Result<ImportDocumentReport> {
 
     let size = PixelSize { width, height };
     let bounds = PixelRect::from_size(size);
-    let mut ctx = SvgImportCtx { next_id: 1, node_count: 0, bounds, dpi, warnings: Vec::new() };
+    let gradients = parse_svg_gradient_defs(root);
+    let mut ctx = SvgImportCtx { next_id: 1, node_count: 0, bounds, dpi, gradients, warnings: Vec::new() };
     let base_style = SvgInheritedStyle::default();
     let layers = ctx.parse_children(root, root_xform, &base_style)?;
     let layer_count = layers.len();
@@ -308,8 +331,10 @@ pub fn open_svg_file(path: &Path, doc_id: u64) -> Result<ImportDocumentReport> {
 #[derive(Clone)]
 struct SvgInheritedStyle {
     fill: Option<Rgba8>,
+    fill_gradient: Option<VectorGradient>,
     fill_opacity: f32,
     stroke: Option<Rgba8>,
+    stroke_gradient: Option<VectorGradient>,
     stroke_width: f32,
     stroke_opacity: f32,
     fill_rule: FillRule,
@@ -319,8 +344,10 @@ impl Default for SvgInheritedStyle {
     fn default() -> Self {
         Self {
             fill: Some(Rgba8::rgb(0, 0, 0)),
+            fill_gradient: None,
             fill_opacity: 1.0,
             stroke: None,
+            stroke_gradient: None,
             stroke_width: 1.0,
             stroke_opacity: 1.0,
             fill_rule: FillRule::NonZero,
@@ -333,6 +360,7 @@ struct SvgImportCtx {
     node_count: usize,
     bounds: PixelRect,
     dpi: u16,
+    gradients: BTreeMap<String, VectorGradient>,
     warnings: Vec<String>,
 }
 
@@ -375,7 +403,7 @@ impl SvgImportCtx {
 
         let local_xf = node.attribute("transform").map(parse_transform).unwrap_or(Affine::IDENTITY);
         let xf = parent_xf * local_xf;
-        let style = merge_style(node, inherited);
+        let style = merge_style(node, inherited, &self.gradients);
         let opacity = attr_or_style(node, "opacity").and_then(|s| s.parse::<f32>().ok()).unwrap_or(1.0).clamp(0.0, 1.0);
         let visible =
             attr_or_style(node, "display") != Some("none") && attr_or_style(node, "visibility") != Some("hidden");
@@ -587,17 +615,32 @@ impl SvgImportCtx {
             c
         });
         let xf_scale = affine_scale(xf);
-        let stroke = style.stroke.map(|mut c| {
-            c.a = (f32::from(c.a) * style.stroke_opacity).round().clamp(0.0, 255.0) as u8;
-            ShapeStroke {
-                enabled: style.stroke_width > 0.0,
-                width: (style.stroke_width * xf_scale as f32).max(0.5),
-                color: c,
-                ..ShapeStroke::default()
-            }
-        });
+        let stroke = style
+            .stroke
+            .map(|mut c| {
+                c.a = (f32::from(c.a) * style.stroke_opacity).round().clamp(0.0, 255.0) as u8;
+                ShapeStroke {
+                    enabled: style.stroke_width > 0.0,
+                    width: (style.stroke_width * xf_scale as f32).max(0.5),
+                    color: c,
+                    ..ShapeStroke::default()
+                }
+            })
+            .or_else(|| {
+                style.stroke_gradient.as_ref().map(|_| ShapeStroke {
+                    enabled: style.stroke_width > 0.0,
+                    width: (style.stroke_width * xf_scale as f32).max(0.5),
+                    color: Rgba8::rgb(0, 0, 0),
+                    ..ShapeStroke::default()
+                })
+            });
         let path = VectorPath { subpaths, fill_rule: style.fill_rule, inverted: false };
-        let data = VectorLayerData::new(path, fill_color, stroke, self.bounds);
+        let mut data = VectorLayerData::new(path, fill_color, stroke, self.bounds);
+        if style.fill_gradient.is_some() || style.stroke_gradient.is_some() {
+            data.fill_gradient = style.fill_gradient.clone().map(Box::new);
+            data.stroke_gradient = style.stroke_gradient.clone().map(Box::new);
+            data.rebuild_cache(self.bounds);
+        }
         let mut ln = LayerNode::new(id, name, LayerKind::Vector(data));
         ln.visible = visible;
         ln.locked = locked;
@@ -839,10 +882,22 @@ fn attr_or_style<'a>(node: Node<'a, 'a>, key: &str) -> Option<&'a str> {
     node.attribute(key).map(str::trim)
 }
 
-fn merge_style(node: Node<'_, '_>, parent: &SvgInheritedStyle) -> SvgInheritedStyle {
+fn merge_style(
+    node: Node<'_, '_>,
+    parent: &SvgInheritedStyle,
+    gradients: &BTreeMap<String, VectorGradient>,
+) -> SvgInheritedStyle {
     let mut s = parent.clone();
     if let Some(raw) = attr_or_style(node, "fill") {
-        s.fill = parse_svg_color(raw);
+        if let Some(grad_id) = parse_svg_url_ref(raw)
+            && let Some(grad) = gradients.get(grad_id)
+        {
+            s.fill = None;
+            s.fill_gradient = Some(grad.clone());
+        } else {
+            s.fill_gradient = None;
+            s.fill = parse_svg_color(raw);
+        }
     }
     if let Some(raw) = attr_or_style(node, "fill-opacity")
         && let Ok(v) = raw.parse::<f32>()
@@ -850,7 +905,15 @@ fn merge_style(node: Node<'_, '_>, parent: &SvgInheritedStyle) -> SvgInheritedSt
         s.fill_opacity = v.clamp(0.0, 1.0);
     }
     if let Some(raw) = attr_or_style(node, "stroke") {
-        s.stroke = parse_svg_color(raw);
+        if let Some(grad_id) = parse_svg_url_ref(raw)
+            && let Some(grad) = gradients.get(grad_id)
+        {
+            s.stroke = None;
+            s.stroke_gradient = Some(grad.clone());
+        } else {
+            s.stroke_gradient = None;
+            s.stroke = parse_svg_color(raw);
+        }
     }
     if let Some(raw) = attr_or_style(node, "stroke-width")
         && let Some(v) = parse_svg_length(raw)
@@ -1124,6 +1187,113 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
     (len == 0).then_some(out)
 }
 
+fn collect_svg_gradient_defs(layer: &LayerNode, out: &mut String) {
+    match &layer.kind {
+        LayerKind::Group { children, .. } => {
+            for child in children {
+                collect_svg_gradient_defs(child, out);
+            }
+        }
+        LayerKind::Vector(vec_data) => {
+            if let Some(grad) = &vec_data.fill_gradient {
+                write_svg_gradient_def(&format!("grad-fill-layer-{}", layer.id), grad, out);
+            }
+            if let Some(grad) = &vec_data.stroke_gradient {
+                write_svg_gradient_def(&format!("grad-stroke-layer-{}", layer.id), grad, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn write_svg_gradient_def(id: &str, grad: &VectorGradient, out: &mut String) {
+    let id_esc = xml_escape(id);
+    match grad.kind {
+        GradientKind::Radial => {
+            let r = ((grad.x1 - grad.x0).hypot(grad.y1 - grad.y0)).max(0.01);
+            out.push_str(&format!(
+                "    <radialGradient id=\"{id_esc}\" gradientUnits=\"objectBoundingBox\" cx=\"{:.4}\" cy=\"{:.4}\" r=\"{r:.4}\">\n",
+                grad.x0, grad.y0
+            ));
+        }
+        _ => {
+            out.push_str(&format!(
+                "    <linearGradient id=\"{id_esc}\" gradientUnits=\"objectBoundingBox\" x1=\"{:.4}\" y1=\"{:.4}\" x2=\"{:.4}\" y2=\"{:.4}\">\n",
+                grad.x0, grad.y0, grad.x1, grad.y1
+            ));
+        }
+    }
+    for stop in &grad.stops {
+        let c = stop.color.resolve(Rgba8::rgb(0, 0, 0), Rgba8::rgb(255, 255, 255));
+        out.push_str(&format!(
+            "      <stop offset=\"{:.2}%\" stop-color=\"{}\" stop-opacity=\"{:.4}\"/>\n",
+            stop.pos * 100.0,
+            hex_rgb(c),
+            f32::from(c.a) / 255.0
+        ));
+    }
+    if grad.kind == GradientKind::Radial {
+        out.push_str("    </radialGradient>\n");
+    } else {
+        out.push_str("    </linearGradient>\n");
+    }
+}
+
+fn parse_svg_url_ref(raw: &str) -> Option<&str> {
+    let t = raw.trim();
+    let inner = t.strip_prefix("url(")?.strip_suffix(')')?.trim();
+    let unquoted = inner.trim_matches(|c| c == '\'' || c == '"').trim();
+    unquoted.strip_prefix('#').filter(|s| !s.is_empty())
+}
+
+fn parse_svg_unit_float(raw: &str) -> Option<f32> {
+    let t = raw.trim();
+    if let Some(pct) = t.strip_suffix('%') {
+        pct.trim().parse::<f32>().ok().map(|v| v / 100.0)
+    } else {
+        t.parse::<f32>().ok()
+    }
+}
+
+fn parse_svg_gradient_defs(root: Node<'_, '_>) -> BTreeMap<String, VectorGradient> {
+    let mut map = BTreeMap::new();
+    for node in root.descendants().filter(Node::is_element) {
+        let tag = node.tag_name().name();
+        if tag != "linearGradient" && tag != "radialGradient" {
+            continue;
+        }
+        let Some(id) = node.attribute("id").map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let (kind, x0, y0, x1, y1) = if tag == "radialGradient" {
+            let cx = node.attribute("cx").and_then(parse_svg_unit_float).unwrap_or(0.5);
+            let cy = node.attribute("cy").and_then(parse_svg_unit_float).unwrap_or(0.5);
+            let r = node.attribute("r").and_then(parse_svg_unit_float).unwrap_or(0.5).max(0.01);
+            (GradientKind::Radial, cx, cy, cx + r, cy)
+        } else {
+            let x1 = node.attribute("x1").and_then(parse_svg_unit_float).unwrap_or(0.0);
+            let y1 = node.attribute("y1").and_then(parse_svg_unit_float).unwrap_or(0.0);
+            let x2 = node.attribute("x2").and_then(parse_svg_unit_float).unwrap_or(1.0);
+            let y2 = node.attribute("y2").and_then(parse_svg_unit_float).unwrap_or(0.0);
+            (GradientKind::Linear, x1, y1, x2, y2)
+        };
+        let mut stops = Vec::new();
+        for child in node.children().filter(|n| n.is_element() && n.tag_name().name() == "stop") {
+            let pos = child.attribute("offset").and_then(parse_svg_unit_float).unwrap_or(0.0).clamp(0.0, 1.0);
+            let mut c = attr_or_style(child, "stop-color").and_then(parse_svg_color).unwrap_or(Rgba8::rgb(0, 0, 0));
+            if let Some(op) = attr_or_style(child, "stop-opacity").and_then(|s| s.parse::<f32>().ok()) {
+                c.a = (f32::from(c.a) * op.clamp(0.0, 1.0)).round().clamp(0.0, 255.0) as u8;
+            }
+            stops.push(GradientStop::fixed(pos, c));
+        }
+        if stops.len() >= 2 {
+            stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+            map.insert(id.to_string(), VectorGradient { kind, x0, y0, x1, y1, stops });
+        }
+    }
+    map
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1211,6 +1381,61 @@ mod tests {
         };
         assert_eq!(rt.body, "Hi");
         assert!(!flatten_document(&reopened.document).is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn svg_round_trips_vector_gradient_defs() -> Result<()> {
+        let size = PixelSize { width: 80, height: 60 };
+        let mut doc = PainterDocument::new(1, "SVG Grad", size, 72, Rgba8::rgb(255, 255, 255));
+        let sub = build_shape_subpath(ShapeBuildSpec {
+            kind: ShapeKind::Rectangle,
+            x0: 8.0,
+            y0: 8.0,
+            x1: 72.0,
+            y1: 52.0,
+            corner_radius: 0.0,
+            corner_radii: None,
+            sides: 4,
+            star_ratio: 0.45,
+            op: PathOp::Combine,
+        });
+        let mut vec_layer = VectorLayerData::new(
+            VectorPath { subpaths: vec![sub], fill_rule: FillRule::NonZero, inverted: false },
+            None,
+            Some(ShapeStroke { enabled: true, width: 4.0, color: Rgba8::rgb(0, 0, 0), ..ShapeStroke::default() }),
+            PixelRect::from_size(size),
+        );
+        vec_layer.fill_gradient =
+            Some(Box::new(VectorGradient::linear(Rgba8::rgb(255, 40, 20), Rgba8::rgb(20, 80, 255))));
+        vec_layer.stroke_gradient =
+            Some(Box::new(VectorGradient::radial(Rgba8::rgb(255, 220, 0), Rgba8::rgb(40, 180, 60))));
+        vec_layer.rebuild_cache(PixelRect::from_size(size));
+        doc.layers.push(LayerNode::new(2, "Gradient Card", LayerKind::Vector(vec_layer)));
+
+        let dir = std::env::temp_dir().join(format!("photon_painter_svg_grad_test_{}", std::process::id()));
+        let svg_path = dir.join("grad.svg");
+        write_svg_file(&doc, &svg_path)?;
+        let raw_svg =
+            std::fs::read_to_string(&svg_path).map_err(|e| EngineError::Failed(format!("read svg failed: {e}")))?;
+        assert!(raw_svg.contains("<defs>"));
+        assert!(raw_svg.contains("<linearGradient"));
+        assert!(raw_svg.contains("<radialGradient"));
+        assert!(raw_svg.contains("fill=\"url(#grad-fill-layer-2)\""));
+        assert!(raw_svg.contains("stroke=\"url(#grad-stroke-layer-2)\""));
+
+        let reopened = open_svg_file(&svg_path, 9)?;
+        let LayerKind::Vector(rv) = &reopened.document.layers[1].kind else {
+            return Err(EngineError::Failed("expected Vector layer".to_string()));
+        };
+        let fg = rv.fill_gradient.as_ref().ok_or_else(|| EngineError::Failed("missing fill_gradient".into()))?;
+        let sg = rv.stroke_gradient.as_ref().ok_or_else(|| EngineError::Failed("missing stroke_gradient".into()))?;
+        assert_eq!(fg.kind, GradientKind::Linear);
+        assert_eq!(fg.stops.len(), 2);
+        assert_eq!(sg.kind, GradientKind::Radial);
+        assert_eq!(sg.stops.len(), 2);
 
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
