@@ -777,6 +777,15 @@ impl PainterApp {
         if modal_open {
             self.active_toolbar_popover = None;
         }
+        self.snapshot.recovery_banner = if self.recovery_count > 0
+            && let Ok(guard) = self.session.lock()
+            && let Ok(ui) = guard.slot::<photon_painter_engine::UiState>()
+        {
+            let tr = |k: &str| ui.i18n.tr(ui.locale, k);
+            crate::snapshot::RecoveryBannerSpec::for_count(self.recovery_count, &tr)
+        } else {
+            None
+        };
         self.sync_toolbar_popover_state();
         self.sync_liquify_ui_from_session();
         self.sync_camera_raw_ui_from_session();

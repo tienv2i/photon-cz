@@ -64,6 +64,7 @@ pub use image_stage::{
     StageTransformQuad, StageWarpGrid, TileQuad,
 };
 pub use inline_text::inline_text_editor_card;
+pub use kit::recovery_banner;
 pub use layers_panel::{LayerThumbMap, mask_thumb_key};
 pub use new_document::{NewDocDraftInputs, new_document_dialog_card, new_document_dialog_overlay};
 pub use overlay_tooltip::overlay_safe_tooltip;

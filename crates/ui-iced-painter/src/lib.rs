@@ -220,6 +220,7 @@ struct PainterApp {
     last_preset_click: Option<(String, Instant)>,
     last_layer_click: Option<(u64, Instant)>,
     active_screenshot_id: Option<u64>,
+    recovery_count: usize,
 }
 
 impl PainterApp {
@@ -235,7 +236,15 @@ impl PainterApp {
         chrome: WindowChromeConfig,
     ) -> (Self, Task<PainterMsg>) {
         let mut cache = None;
+        let recovery_count = query_startup_recovery_count(&session);
         let mut snapshot = sync_snapshot_with_cache(&session, &mut cache, None, None, None, None);
+        if recovery_count > 0
+            && let Ok(guard) = session.lock()
+            && let Ok(ui) = guard.slot::<photon_painter_engine::UiState>()
+        {
+            let tr = |k: &str| ui.i18n.tr(ui.locale, k);
+            snapshot.recovery_banner = crate::snapshot::RecoveryBannerSpec::for_count(recovery_count, &tr);
+        }
         snapshot.apply_toolbar_popover_ui(None, "", "");
         let app = Self {
             session,
@@ -345,6 +354,7 @@ impl PainterApp {
             last_preset_click: None,
             last_layer_click: None,
             active_screenshot_id: None,
+            recovery_count,
         };
         (app, Task::none())
     }
@@ -359,6 +369,45 @@ impl PainterApp {
 
     fn scale_factor(&self) -> f32 {
         resolve_ui_scale(self.snapshot.appearance.ui_scale, self.ui_scale_factor)
+    }
+
+    fn handle_autosave_tick(&mut self) {
+        if !self.painting
+            && !self.retouching
+            && !self.panning
+            && !self.rotating_view
+            && !self.moving_layer
+            && !self.moving_selection_float
+            && self.zooming_drag.is_none()
+            && self.resizing_brush.is_none()
+            && let Ok(mut guard) = self.session.lock()
+        {
+            let _ = guard.execute(CommandInvocation::new("painter.doc.autosave", serde_json::json!({})));
+        }
+    }
+
+    fn handle_recover_snapshots(&mut self) {
+        let count = self.recovery_count;
+        self.recovery_count = 0;
+        self.exec("autosave.recover", CommandInvocation::new("painter.doc.recover", serde_json::json!({})));
+        if let Ok(guard) = self.session.lock()
+            && let Ok(ui) = guard.slot::<photon_painter_engine::UiState>()
+        {
+            let msg = ui.i18n.tr(ui.locale, "painter.autosave.recovered").replace("{count}", &count.max(1).to_string());
+            self.status_message = Some(msg);
+        }
+        self.refresh_snapshot();
+    }
+
+    fn handle_discard_recovery(&mut self) {
+        self.recovery_count = 0;
+        self.exec("autosave.discard", CommandInvocation::new("painter.doc.discardRecovery", serde_json::json!({})));
+        if let Ok(guard) = self.session.lock()
+            && let Ok(ui) = guard.slot::<photon_painter_engine::UiState>()
+        {
+            self.status_message = Some(ui.i18n.tr(ui.locale, "painter.autosave.discarded"));
+        }
+        self.refresh_snapshot();
     }
 
     fn apply_screen_color_picked(&mut self, picked: Option<[u8; 4]>) {
@@ -399,6 +448,11 @@ impl PainterApp {
                     && !self.snapshot.selection_edges_uv.is_empty())
             {
                 Subscription::run(selection_tick_stream)
+            } else {
+                Subscription::none()
+            },
+            if self.snapshot.active_doc.as_ref().is_some_and(|d| d.dirty) {
+                Subscription::run(autosave_tick_stream)
             } else {
                 Subscription::none()
             },
@@ -760,6 +814,18 @@ impl PainterApp {
                 self.poll_async_previews();
                 Task::none()
             }
+            PainterMsg::AutosaveTick => {
+                self.handle_autosave_tick();
+                Task::none()
+            }
+            PainterMsg::RecoverSnapshots => {
+                self.handle_recover_snapshots();
+                Task::none()
+            }
+            PainterMsg::DiscardRecoverySnapshots => {
+                self.handle_discard_recovery();
+                Task::none()
+            }
             PainterMsg::PreviewReady => {
                 self.poll_async_previews();
                 Task::none()
@@ -1102,6 +1168,32 @@ fn selection_tick_stream() -> impl iced::futures::Stream<Item = PainterMsg> {
         }
     });
     receiver
+}
+
+fn autosave_tick_stream() -> impl iced::futures::Stream<Item = PainterMsg> {
+    let (mut sender, receiver) = iced::futures::channel::mpsc::channel(1);
+    let _ = std::thread::Builder::new().name("painter-autosave-tick".to_string()).spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            if let Err(err) = sender.try_send(PainterMsg::AutosaveTick)
+                && err.is_disconnected()
+            {
+                break;
+            }
+        }
+    });
+    receiver
+}
+
+fn query_startup_recovery_count(session: &SharedSession) -> usize {
+    let Ok(mut guard) = session.lock() else {
+        return 0;
+    };
+    guard
+        .execute(CommandInvocation::new("painter.doc.listRecovery", serde_json::json!({})))
+        .ok()
+        .and_then(|res| res.data["count"].as_u64())
+        .map_or(0, |n| n as usize)
 }
 
 struct PointerEventsRecipe {

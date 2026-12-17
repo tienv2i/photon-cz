@@ -968,3 +968,58 @@ fn dialog_tools<'a>(
     }
     buttons.into()
 }
+
+/// Compact, non-blocking startup crash-recovery banner (`Primary` Recover + `Ghost` Discard).
+pub fn recovery_banner<'a, M: Clone + 'a>(
+    tokens: ThemeTokens,
+    message: String,
+    recover_label: String,
+    discard_label: String,
+    on_recover: M,
+    on_discard: M,
+) -> Element<'a, M> {
+    let pad = ButtonSize::Compact.padding();
+    let recover_btn = button(
+        container(text(recover_label).size(ButtonSize::Compact.font_size(&tokens.raw)).wrapping(text::Wrapping::None))
+            .height(Length::Fill)
+            .align_y(Alignment::Center),
+    )
+    .height(Length::Fixed(ButtonSize::Compact.min_height()))
+    .padding([0, pad[0] as u16])
+    .style(move |_, st| tokens.button_style(st, ButtonVariant::Primary, false))
+    .on_press(on_recover);
+
+    let discard_btn = button(
+        container(text(discard_label).size(ButtonSize::Compact.font_size(&tokens.raw)).wrapping(text::Wrapping::None))
+            .height(Length::Fill)
+            .align_y(Alignment::Center),
+    )
+    .height(Length::Fixed(ButtonSize::Compact.min_height()))
+    .padding([0, pad[0] as u16])
+    .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
+    .on_press(on_discard);
+
+    let content = row![
+        vector_icon_widget(IconId::History, 14.0, tokens.accent),
+        text(message)
+            .size(tokens.raw.font_size_sm)
+            .color(tokens.text)
+            .wrapping(text::Wrapping::None)
+            .width(Length::Fill),
+        recover_btn,
+        discard_btn,
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+
+    container(content)
+        .padding([6, 12])
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(tokens.surface_alt)),
+            border: Border { color: tokens.accent, width: 1.0, radius: 0.0.into() },
+            ..Default::default()
+        })
+        .into()
+}

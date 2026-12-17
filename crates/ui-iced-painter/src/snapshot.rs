@@ -108,6 +108,30 @@ pub struct ColorPickerPreviewSpec {
     pub damage: [i32; 4],
 }
 
+/// View-model for the startup crash-recovery `.pcz` banner (`L6`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoveryBannerSpec {
+    pub count: usize,
+    pub message: String,
+    pub recover_label: String,
+    pub discard_label: String,
+}
+
+impl RecoveryBannerSpec {
+    /// Builds a localized banner spec when `count > 0`, or `None` when no snapshots exist.
+    pub fn for_count(count: usize, tr: &dyn Fn(&str) -> String) -> Option<Self> {
+        if count == 0 {
+            return None;
+        }
+        Some(Self {
+            count,
+            message: tr("painter.autosave.banner").replace("{count}", &count.to_string()),
+            recover_label: tr("painter.autosave.recover"),
+            discard_label: tr("painter.autosave.discard"),
+        })
+    }
+}
+
 /// Complete view-model rendered each frame by `PainterApp`.
 #[derive(Clone, Debug)]
 pub struct PainterSnapshot {
@@ -227,6 +251,7 @@ pub struct PainterSnapshot {
     pub move_show_transform_box_uv: Option<[f32; 4]>,
     pub fit_zoom_hint: f32,
     pub guides: Vec<StageGuide>,
+    pub recovery_banner: Option<RecoveryBannerSpec>,
 }
 
 impl Default for PainterSnapshot {
@@ -422,6 +447,7 @@ impl Default for PainterSnapshot {
             move_show_transform_box_uv: None,
             fit_zoom_hint: 1.0,
             guides: Vec::new(),
+            recovery_banner: None,
         }
     }
 }
@@ -1135,6 +1161,7 @@ impl PainterSnapshot {
             move_show_transform_box_uv,
             fit_zoom_hint: 1.0,
             guides,
+            recovery_banner: None,
         }
     }
 
@@ -1599,4 +1626,30 @@ pub(crate) fn project_vector_overlay(
         }
     }
     (knots, wires, hovered)
+}
+
+#[cfg(test)]
+mod recovery_banner_tests {
+    use super::RecoveryBannerSpec;
+    use photon_painter_engine::{Locale, Session, UiState};
+
+    #[test]
+    fn recovery_banner_renders_localized_en_and_vi_without_raw_keys() {
+        let session = Session::painter();
+        let Ok(ui) = session.slot::<UiState>() else {
+            return;
+        };
+        for locale in [Locale::En, Locale::Vi] {
+            let tr = |k: &str| ui.i18n.tr(locale, k);
+            assert!(RecoveryBannerSpec::for_count(0, &tr).is_none());
+            let spec = RecoveryBannerSpec::for_count(2, &tr);
+            assert!(spec.is_some());
+            if let Some(spec) = spec {
+                assert!(spec.message.contains('2'));
+                assert!(!spec.message.contains("painter."));
+                assert!(!spec.recover_label.is_empty() && !spec.recover_label.contains("painter."));
+                assert!(!spec.discard_label.is_empty() && !spec.discard_label.contains("painter."));
+            }
+        }
+    }
 }

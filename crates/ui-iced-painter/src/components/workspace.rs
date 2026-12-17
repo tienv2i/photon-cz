@@ -31,6 +31,9 @@ pub enum PainterMsg {
     KeyReleased { key: keyboard::Key, physical_key: keyboard::key::Physical, modifiers: keyboard::Modifiers },
     ModifiersChanged(keyboard::Modifiers),
     SelectionAnimationTick,
+    AutosaveTick,
+    RecoverSnapshots,
+    DiscardRecoverySnapshots,
     PreviewReady,
     WindowFocused(bool),
     StageResized(Size),
@@ -88,6 +91,26 @@ pub struct CanvasGpuView<'a> {
     pub brush_resize_anchor_stage: Option<[f32; 2]>,
     pub brush_resize_label: Option<String>,
     pub chrome: &'a photon_painter_ui_kit::WindowChromeConfig,
+}
+
+fn build_shell_column<'a>(
+    tokens: ThemeTokens,
+    menu_bar: Element<'a, PainterMsg>,
+    recovery_banner: Option<&'a crate::snapshot::RecoveryBannerSpec>,
+    body: Element<'a, PainterMsg>,
+) -> iced::widget::Column<'a, PainterMsg> {
+    let mut r = column![menu_bar].width(Length::Fill).height(Length::Fill);
+    if let Some(banner) = recovery_banner {
+        r = r.push(photon_painter_ui_iced_kit::recovery_banner(
+            tokens,
+            banner.message.clone(),
+            banner.recover_label.clone(),
+            banner.discard_label.clone(),
+            PainterMsg::RecoverSnapshots,
+            PainterMsg::DiscardRecoverySnapshots,
+        ));
+    }
+    r.push(body)
 }
 
 /// Renders the maximized Photoshop/PhotoCraft Studio workspace or centered Splash screen.
@@ -173,7 +196,7 @@ pub fn view<'a>(
             row![tool_rail, center_with_overlay, right_dock].height(Length::Fill).width(Length::Fill)
         };
         let body = column![options_bar, main_row].width(Length::Fill).height(Length::Fill);
-        let mut r = column![menu_bar, body].width(Length::Fill).height(Length::Fill);
+        let mut r = build_shell_column(tokens, menu_bar, snap.recovery_banner.as_ref(), body.into());
         if let Some(msg) = snap.status_message.as_deref()
             && !msg.is_empty()
         {
