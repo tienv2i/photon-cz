@@ -245,6 +245,7 @@ pub struct PainterSnapshot {
     pub show_rulers: bool,
     pub show_guides: bool,
     pub canvas_control_scheme: photon_painter_engine::CanvasControlScheme,
+    pub shortcut_overrides: std::collections::BTreeMap<String, String>,
     pub krita_canvas_mode: bool,
     pub has_floating_selection: bool,
     pub move_auto_select: bool,
@@ -441,6 +442,7 @@ impl Default for PainterSnapshot {
             show_rulers: false,
             show_guides: true,
             canvas_control_scheme: photon_painter_engine::CanvasControlScheme::Krita,
+            shortcut_overrides: std::collections::BTreeMap::new(),
             krita_canvas_mode: true,
             has_floating_selection: false,
             move_auto_select: true,
@@ -1157,6 +1159,7 @@ impl PainterSnapshot {
             show_rulers: ws.show_rulers,
             show_guides: ws.show_guides,
             canvas_control_scheme: ui.canvas_control_scheme,
+            shortcut_overrides: ui.shortcut_overrides.clone(),
             krita_canvas_mode: ui.krita_canvas_mode,
             has_floating_selection: doc_visible
                 && ws.active_float.as_ref().is_some_and(|f| Some(f.doc_id) == docs.active_id),

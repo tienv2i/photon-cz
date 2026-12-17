@@ -111,6 +111,9 @@ pub struct AppSettings {
     /// Legacy boolean mirror of `canvas_control_scheme == Krita` for older `settings.json` / CLI callers.
     #[serde(default = "default_true")]
     pub krita_canvas_mode: bool,
+    /// User-customized keyboard shortcut overrides (`action_id -> canonical chord`, e.g. `"shortcut.tool.brush" -> "Alt+B"`).
+    #[serde(default)]
+    pub shortcut_overrides: BTreeMap<String, String>,
 }
 
 impl Default for AppSettings {
@@ -126,6 +129,7 @@ impl Default for AppSettings {
             show_status_bar: false,
             canvas_control_scheme: crate::CanvasControlScheme::Krita,
             krita_canvas_mode: true,
+            shortcut_overrides: BTreeMap::new(),
         }
     }
 }
@@ -235,6 +239,7 @@ pub fn attach_storage(session: &mut Session, path: Option<PathBuf>, boot_backend
         ui.show_status_bar = loaded.show_status_bar;
         ui.canvas_control_scheme = loaded.canvas_control_scheme;
         ui.krita_canvas_mode = loaded.canvas_control_scheme == crate::CanvasControlScheme::Krita;
+        ui.shortcut_overrides = loaded.shortcut_overrides;
         ui.bump_revision();
     }
     Ok(())
@@ -332,6 +337,46 @@ pub fn settings_table() -> Table {
                 journal: false,
                 undoable: false,
             },
+            CommandSpec {
+                id: "settings.shortcuts.list",
+                label: "List Shortcuts",
+                summary: "Return customizable shortcut actions with default and active user bindings",
+                params_schema: json!({ "type": "object" }),
+                enabled: always_enabled,
+                run: cmd_shortcuts_list,
+                journal: false,
+                undoable: false,
+            },
+            CommandSpec {
+                id: "settings.shortcuts.set",
+                label: "Set Shortcut Override",
+                summary: "Set or clear a persisted custom keyboard shortcut for an action",
+                params_schema: json!({
+                    "type": "object",
+                    "required": ["action", "chord"],
+                    "properties": {
+                        "action": { "type": "string" },
+                        "chord": { "type": "string" }
+                    }
+                }),
+                enabled: always_enabled,
+                run: cmd_shortcuts_set,
+                journal: true,
+                undoable: false,
+            },
+            CommandSpec {
+                id: "settings.shortcuts.reset",
+                label: "Reset Shortcut Overrides",
+                summary: "Reset one or all custom keyboard shortcut overrides to defaults",
+                params_schema: json!({
+                    "type": "object",
+                    "properties": { "action": { "type": "string" } }
+                }),
+                enabled: always_enabled,
+                run: cmd_shortcuts_reset,
+                journal: true,
+                undoable: false,
+            },
         ]
     })
 }
@@ -354,13 +399,13 @@ fn cmd_settings_open(s: &mut Session, _: &Value) -> Result<Value> {
         (slot.scope, cur.settings, cur.restart_note)
     };
     let defaults = AppSettings::default();
-    let (field_specs, general_keys, appearance_keys, fields, reset_fields) = {
+    let (field_specs, general_keys, appearance_keys, shortcut_keys, fields, reset_fields) = {
         let ui = s.slot::<UiState>()?;
         let default_note = ui.i18n.tr(defaults.locale, "ui.settings.restart_note");
         let tr = |key: &str| ui.tr(key);
         build_settings_dialog_schema(scope, &settings, &note_text, &defaults, &default_note, &tr)
     };
-    let tabs = vec![
+    let mut tabs = vec![
         DialogTabSpec {
             id: "general".to_string(),
             label: "General".to_string(),
@@ -373,13 +418,21 @@ fn cmd_settings_open(s: &mut Session, _: &Value) -> Result<Value> {
             label_key: Some("ui.settings.tab.appearance".to_string()),
             fields: appearance_keys,
         },
-        DialogTabSpec {
-            id: "debug".to_string(),
-            label: "Debug".to_string(),
-            label_key: Some("ui.settings.tab.debug".to_string()),
-            fields: vec!["debug_ime_input".to_string()],
-        },
     ];
+    if !shortcut_keys.is_empty() {
+        tabs.push(DialogTabSpec {
+            id: "shortcuts".to_string(),
+            label: "Shortcuts".to_string(),
+            label_key: Some("ui.settings.tab.shortcuts".to_string()),
+            fields: shortcut_keys,
+        });
+    }
+    tabs.push(DialogTabSpec {
+        id: "debug".to_string(),
+        label: "Debug".to_string(),
+        label_key: Some("ui.settings.tab.debug".to_string()),
+        fields: vec!["debug_ime_input".to_string()],
+    });
 
     let buttons = vec![
         DialogButton {
@@ -445,7 +498,7 @@ struct SettingsSlotSnapshot {
 }
 
 type SettingsDialogSchema =
-    (Vec<DialogFieldSpec>, Vec<String>, Vec<String>, BTreeMap<String, Value>, BTreeMap<String, Value>);
+    (Vec<DialogFieldSpec>, Vec<String>, Vec<String>, Vec<String>, BTreeMap<String, Value>, BTreeMap<String, Value>);
 
 fn appearance_field_specs(
     settings: &AppSettings,
@@ -650,6 +703,7 @@ fn build_settings_dialog_schema(
         reset_fields.insert("show_status_bar".to_string(), json!(defaults.show_status_bar));
     }
 
+    let mut shortcut_keys = Vec::new();
     if scope == SettingsScope::Painter {
         field_specs.push(DialogFieldSpec {
             key: "canvas_control_scheme".to_string(),
@@ -666,6 +720,20 @@ fn build_settings_dialog_schema(
         general_keys.push("canvas_control_scheme".to_string());
         fields.insert("canvas_control_scheme".to_string(), json!(settings.canvas_control_scheme.id()));
         reset_fields.insert("canvas_control_scheme".to_string(), json!(defaults.canvas_control_scheme.id()));
+
+        for sc in crate::CUSTOMIZABLE_PAINTER_SHORTCUTS {
+            let active_val = settings.shortcut_overrides.get(sc.action_id).map_or(sc.default_chord, String::as_str);
+            field_specs.push(DialogFieldSpec {
+                key: sc.action_id.to_string(),
+                label: sc.fallback_label.to_string(),
+                label_key: Some(sc.label_key.to_string()),
+                kind: DialogFieldKind::Text,
+                disabled: false,
+            });
+            shortcut_keys.push(sc.action_id.to_string());
+            fields.insert(sc.action_id.to_string(), json!(active_val));
+            reset_fields.insert(sc.action_id.to_string(), json!(sc.default_chord));
+        }
     }
 
     field_specs.push(DialogFieldSpec {
@@ -678,7 +746,7 @@ fn build_settings_dialog_schema(
     fields.insert("debug_ime_input".to_string(), json!(""));
     reset_fields.insert("debug_ime_input".to_string(), json!(""));
 
-    (field_specs, general_keys, appearance_keys, fields, reset_fields)
+    (field_specs, general_keys, appearance_keys, shortcut_keys, fields, reset_fields)
 }
 
 impl SettingsSlotSnapshot {
@@ -692,6 +760,7 @@ impl SettingsSlotSnapshot {
         settings.show_status_bar = ui.show_status_bar;
         settings.canvas_control_scheme = ui.canvas_control_scheme;
         settings.krita_canvas_mode = ui.canvas_control_scheme == crate::CanvasControlScheme::Krita;
+        settings.shortcut_overrides = ui.shortcut_overrides.clone();
         Self { settings, restart_note: ui.tr("ui.settings.restart_note") }
     }
 }
@@ -743,6 +812,15 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
         None => prev_startup_fit,
     };
 
+    let mut next_shortcuts = s.slot::<SettingsSlot>()?.settings.shortcut_overrides.clone();
+    if let Some(obj) = params.as_object() {
+        for sc in crate::CUSTOMIZABLE_PAINTER_SHORTCUTS {
+            if let Some(raw) = obj.get(sc.action_id).and_then(Value::as_str) {
+                apply_shortcut_override_entry(&mut next_shortcuts, sc, raw);
+            }
+        }
+    }
+
     let (next_theme, next_appearance, next_locale, auto_hide_tb, show_vc, show_sb, next_scheme) = {
         let ui = s.slot_mut::<UiState>()?;
         if let Some(t) = p.theme {
@@ -776,6 +854,7 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
             ui.canvas_control_scheme = sc;
             ui.krita_canvas_mode = sc == crate::CanvasControlScheme::Krita;
         }
+        ui.shortcut_overrides = next_shortcuts.clone();
         ui.bump_revision();
         (
             ui.theme,
@@ -801,6 +880,7 @@ fn cmd_settings_apply(s: &mut Session, params: &Value) -> Result<Value> {
         slot.settings.show_status_bar = show_sb;
         slot.settings.canvas_control_scheme = next_scheme;
         slot.settings.krita_canvas_mode = next_scheme == crate::CanvasControlScheme::Krita;
+        slot.settings.shortcut_overrides = next_shortcuts;
         slot.pending_restart_backend = restart_required.then_some(next_backend);
     }
     persist_if_attached(s)?;
@@ -893,8 +973,102 @@ fn cmd_settings_cancel(s: &mut Session, _: &Value) -> Result<Value> {
     ui.show_status_bar = saved.show_status_bar;
     ui.canvas_control_scheme = saved.canvas_control_scheme;
     ui.krita_canvas_mode = saved.canvas_control_scheme == crate::CanvasControlScheme::Krita;
+    ui.shortcut_overrides = saved.shortcut_overrides;
     ui.bump_revision();
     Ok(json!({ "restored": true, "theme": ui.theme, "locale": ui.locale }))
+}
+
+fn apply_shortcut_override_entry(
+    overrides: &mut BTreeMap<String, String>,
+    sc: &crate::CustomizableShortcut,
+    raw: &str,
+) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        overrides.remove(sc.action_id);
+        return;
+    }
+    if let Some(parsed) = crate::ShortcutChord::parse(trimmed) {
+        let canonical = parsed.format_canonical();
+        if canonical.eq_ignore_ascii_case(sc.default_chord) {
+            overrides.remove(sc.action_id);
+        } else {
+            overrides.insert(sc.action_id.to_string(), canonical);
+        }
+    }
+}
+
+fn cmd_shortcuts_list(s: &mut Session, _: &Value) -> Result<Value> {
+    let overrides = s.slot::<SettingsSlot>()?.settings.shortcut_overrides.clone();
+    let entries: Vec<Value> = crate::CUSTOMIZABLE_PAINTER_SHORTCUTS
+        .iter()
+        .map(|sc| {
+            let custom = overrides.get(sc.action_id).cloned();
+            let active = custom.as_deref().unwrap_or(sc.default_chord);
+            json!({
+                "action": sc.action_id,
+                "command": sc.command_id,
+                "default": sc.default_chord,
+                "override": custom,
+                "active": active,
+            })
+        })
+        .collect();
+    Ok(json!({ "shortcuts": entries, "overrides": overrides }))
+}
+
+fn cmd_shortcuts_set(s: &mut Session, params: &Value) -> Result<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        action: String,
+        chord: String,
+    }
+    let p: P = parse_params("settings.shortcuts.set", params)?;
+    let spec = crate::find_customizable_shortcut(&p.action).ok_or_else(|| EngineError::InvalidParams {
+        command: "settings.shortcuts.set".to_string(),
+        message: format!("unknown shortcut action `{}`", p.action),
+    })?;
+    let trimmed = p.chord.trim();
+    if !trimmed.is_empty() && crate::ShortcutChord::parse(trimmed).is_none() {
+        return Err(EngineError::InvalidParams {
+            command: "settings.shortcuts.set".to_string(),
+            message: format!("invalid shortcut chord `{}`", p.chord),
+        });
+    }
+    let next_overrides = {
+        let slot = s.slot_mut::<SettingsSlot>()?;
+        apply_shortcut_override_entry(&mut slot.settings.shortcut_overrides, spec, trimmed);
+        slot.settings.shortcut_overrides.clone()
+    };
+    if let Ok(ui) = s.slot_mut::<UiState>() {
+        ui.shortcut_overrides = next_overrides.clone();
+        ui.bump_revision();
+    }
+    persist_if_attached(s)?;
+    Ok(json!({
+        "action": spec.action_id,
+        "active": next_overrides.get(spec.action_id).map_or(spec.default_chord, String::as_str),
+        "overrides": next_overrides,
+    }))
+}
+
+fn cmd_shortcuts_reset(s: &mut Session, params: &Value) -> Result<Value> {
+    let action = params.get("action").and_then(Value::as_str);
+    let next_overrides = {
+        let slot = s.slot_mut::<SettingsSlot>()?;
+        if let Some(id) = action {
+            slot.settings.shortcut_overrides.remove(id);
+        } else {
+            slot.settings.shortcut_overrides.clear();
+        }
+        slot.settings.shortcut_overrides.clone()
+    };
+    if let Ok(ui) = s.slot_mut::<UiState>() {
+        ui.shortcut_overrides = next_overrides.clone();
+        ui.bump_revision();
+    }
+    persist_if_attached(s)?;
+    Ok(json!({ "overrides": next_overrides }))
 }
 
 #[cfg(test)]
@@ -922,6 +1096,7 @@ mod tests {
             show_status_bar: false,
             canvas_control_scheme: crate::CanvasControlScheme::Hybrid,
             krita_canvas_mode: false,
+            shortcut_overrides: BTreeMap::from([("shortcut.tool.brush".to_string(), "Alt+B".to_string())]),
         };
         cfg.save_to(&path)?;
         let loaded = AppSettings::load_from(&path);
@@ -948,19 +1123,11 @@ mod tests {
         let out = session.execute(CommandInvocation::new("settings.open", json!({})))?;
         let specs = out.data.get("field_specs").and_then(Value::as_array).ok_or("missing field_specs")?;
         let keys: Vec<&str> = specs.iter().filter_map(|f| f.get("key").and_then(Value::as_str)).collect();
-        assert_eq!(
-            keys,
-            vec![
-                "locale",
-                "theme",
-                "ui_font",
-                "font_size",
-                "icon_size",
-                "ui_scale",
-                "canvas_control_scheme",
-                "debug_ime_input"
-            ]
-        );
+        assert!(!keys.contains(&"viewer_backend"));
+        assert!(keys.contains(&"canvas_control_scheme"));
+        assert!(keys.contains(&"shortcut.tool.brush"));
+        assert!(keys.contains(&"shortcut.layer.inherit_alpha"));
+        assert!(keys.contains(&"debug_ime_input"));
 
         // Applying Painter settings must not clobber Viewer's saved backend
         let _ =

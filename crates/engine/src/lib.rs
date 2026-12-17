@@ -39,9 +39,10 @@ pub use photon_painter_engine_ui::{
     AppSettings, ButtonVariant, CanvasControlScheme, ControlSpec, ControlStatus, DIALOG_TAB_FIELD_KEY,
     DebugScreenshotReport, DebugScreenshotRequest, DesignTokens, DialogButton, DialogButtonSlot, DialogFieldKind,
     DialogFieldSpec, DialogState, DialogTabSpec, I18nCatalog, IconId, Locale, LogicalWindow, Notice, Rgba8,
-    STUDIO_SPLIT_MAX, STUDIO_SPLIT_MIN, SettingsScope, SettingsSlot, StartupWindowFit, StudioDialogState,
-    StudioLeftMode, StudioSectionSpec, StudioToolItemSpec, StudioViewMode, UiAppearance, UiFontFamily, UiFontSize,
-    UiIconSize, UiScalePreference, UiState, UiThemeMode, ViewerBackend, attach_storage, set_settings_scope,
+    STUDIO_SPLIT_MAX, STUDIO_SPLIT_MIN, SettingsScope, SettingsSlot, ShortcutChord, StartupWindowFit,
+    StudioDialogState, StudioLeftMode, StudioSectionSpec, StudioToolItemSpec, StudioViewMode, UiAppearance,
+    UiFontFamily, UiFontSize, UiIconSize, UiScalePreference, UiState, UiThemeMode, ViewerBackend, attach_storage,
+    resolve_shortcut_override, set_settings_scope,
 };
 
 use photon_painter_engine_core::registry::{always_enabled, parse_params};

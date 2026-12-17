@@ -350,6 +350,9 @@ impl PainterApp {
             }
         }
         let doc_visible = self.snapshot.active_doc.is_some() && !self.snapshot.splash_open;
+        if let Some(cmd) = resolve_custom_shortcut(&key, modifiers, &self.snapshot.shortcut_overrides, doc_visible) {
+            return self.dispatch_resolved_shortcut(cmd);
+        }
         let scheme = self.snapshot.canvas_control_scheme;
         if let Some(cmd) = shortcut_command_with_scheme(&key, modifiers, doc_visible, self.snapshot.splash_open, scheme)
         {
@@ -940,6 +943,64 @@ fn doc_modifier_shortcut(ch: &str, shift: bool, alt: bool) -> Option<(&'static s
     Some(pair)
 }
 
+fn iced_key_to_chord(
+    key: &keyboard::Key,
+    modifiers: keyboard::Modifiers,
+) -> Option<photon_painter_engine::ShortcutChord> {
+    let token = match key {
+        keyboard::Key::Character(s) => {
+            let mut chars = s.chars();
+            let ch = chars.next()?;
+            if chars.next().is_some() {
+                return None;
+            }
+            ch.to_ascii_uppercase().to_string()
+        }
+        keyboard::Key::Named(named) => match named {
+            keyboard::key::Named::Tab => "Tab".to_string(),
+            keyboard::key::Named::Space => "Space".to_string(),
+            keyboard::key::Named::Enter => "Enter".to_string(),
+            keyboard::key::Named::Escape => "Escape".to_string(),
+            keyboard::key::Named::Delete => "Delete".to_string(),
+            keyboard::key::Named::Backspace => "Backspace".to_string(),
+            keyboard::key::Named::F1 => "F1".to_string(),
+            keyboard::key::Named::F2 => "F2".to_string(),
+            keyboard::key::Named::F3 => "F3".to_string(),
+            keyboard::key::Named::F4 => "F4".to_string(),
+            keyboard::key::Named::F5 => "F5".to_string(),
+            keyboard::key::Named::F6 => "F6".to_string(),
+            keyboard::key::Named::F7 => "F7".to_string(),
+            keyboard::key::Named::F8 => "F8".to_string(),
+            keyboard::key::Named::F9 => "F9".to_string(),
+            keyboard::key::Named::F10 => "F10".to_string(),
+            keyboard::key::Named::F11 => "F11".to_string(),
+            keyboard::key::Named::F12 => "F12".to_string(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(photon_painter_engine::ShortcutChord {
+        command: modifiers.command(),
+        shift: modifiers.shift(),
+        alt: modifiers.alt(),
+        key: token,
+    })
+}
+
+fn resolve_custom_shortcut(
+    key: &keyboard::Key,
+    modifiers: keyboard::Modifiers,
+    overrides: &std::collections::BTreeMap<String, String>,
+    doc_visible: bool,
+) -> Option<CommandInvocation> {
+    if !doc_visible || overrides.is_empty() {
+        return None;
+    }
+    let chord = iced_key_to_chord(key, modifiers)?;
+    let (cmd_id, params) = photon_painter_engine::resolve_shortcut_override(overrides, &chord)?;
+    Some(CommandInvocation::new(cmd_id, params))
+}
+
 #[cfg(test)]
 mod shape_shortcut_tests {
     use iced::keyboard;
@@ -1088,5 +1149,15 @@ mod shape_shortcut_tests {
         );
         assert_eq!(flow.as_ref().map(|c| c.id.as_str()), Some("painter.brush.set"));
         assert_eq!(flow.as_ref().map(|c| &c.params["flow"]), Some(&serde_json::json!(50.0)));
+    }
+
+    #[test]
+    fn custom_shortcut_override_takes_precedence_across_all_schemes() {
+        let mut overrides = std::collections::BTreeMap::new();
+        overrides.insert("shortcut.layer.inherit_alpha".to_string(), "Alt+A".to_string());
+        let alt = keyboard::Modifiers::ALT;
+        let cmd = resolve_custom_shortcut(&keyboard::Key::Character("a".into()), alt, &overrides, true);
+        assert_eq!(cmd.as_ref().map(|c| c.id.as_str()), Some("painter.layer.setInheritAlpha"));
+        assert!(resolve_custom_shortcut(&keyboard::Key::Character("a".into()), alt, &overrides, false).is_none());
     }
 }

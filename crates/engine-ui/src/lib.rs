@@ -8,6 +8,7 @@ pub mod appearance;
 mod handlers;
 pub mod i18n;
 pub mod settings;
+pub mod shortcuts;
 pub mod studio_dialog;
 pub mod tokens;
 
@@ -22,6 +23,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub use settings::{
     AppSettings, SettingsScope, SettingsSlot, StartupWindowFit, ViewerBackend, attach_storage, set_settings_scope,
+};
+pub use shortcuts::{
+    CUSTOMIZABLE_PAINTER_SHORTCUTS, CustomizableShortcut, ShortcutChord, find_customizable_shortcut,
+    resolve_shortcut_override,
 };
 pub use studio_dialog::{
     STUDIO_SPLIT_MAX, STUDIO_SPLIT_MIN, StudioDialogState, StudioLeftMode, StudioSectionSpec, StudioToolItemSpec,
@@ -575,6 +580,8 @@ pub struct UiState {
     pub canvas_control_scheme: CanvasControlScheme,
     #[serde(default = "default_true_flag")]
     pub krita_canvas_mode: bool,
+    #[serde(default)]
+    pub shortcut_overrides: BTreeMap<String, String>,
     pub revision: u64,
     next_id: u64,
 }
@@ -723,6 +730,7 @@ impl Default for UiState {
             show_status_bar: false,
             canvas_control_scheme: CanvasControlScheme::Krita,
             krita_canvas_mode: true,
+            shortcut_overrides: BTreeMap::new(),
             revision: 1,
             next_id: 2,
         };
