@@ -1118,6 +1118,7 @@ fn downsample_rgba_to_max_edge(mut rgba: Vec<u8>, mut w: u32, mut h: u32, max_ed
 
 fn layer_allowed_for_gpu_preview(layer: &LayerNode) -> bool {
     !layer.clip_to_below
+        && !layer.inherit_alpha
         && layer.blend == BlendMode::Normal
         && !layer.effects.has_any_enabled()
         && !matches!(layer.kind, LayerKind::SolidFill { .. } | LayerKind::GradientFill(_) | LayerKind::Adjustment(_))
@@ -1144,7 +1145,8 @@ fn check_layer_tree_for_gpu_preview(
         }
         if layer.id == layer_id {
             *found = true;
-            let next_clips = layers.get(idx + 1).is_some_and(|n| n.clip_to_below);
+            let next_clips = layers.get(idx + 1).is_some_and(|n| n.clip_to_below)
+                || layers[idx + 1..].iter().any(|n| n.visible && n.inherit_alpha);
             *valid = ancestor_ok && !next_clips && layer_allowed_for_gpu_preview(layer);
             continue;
         }
@@ -1152,9 +1154,11 @@ fn check_layer_tree_for_gpu_preview(
             let group_ok = ancestor_ok
                 && layer.visible
                 && !layer.clip_to_below
+                && !layer.inherit_alpha
                 && !layer.effects.has_any_enabled()
                 && matches!(layer.blend, BlendMode::Normal | BlendMode::PassThrough)
-                && !layers.get(idx + 1).is_some_and(|n| n.clip_to_below);
+                && !layers.get(idx + 1).is_some_and(|n| n.clip_to_below)
+                && !layers[idx + 1..].iter().any(|n| n.visible && n.inherit_alpha);
             check_layer_tree_for_gpu_preview(children, layer_id, group_ok, found, valid);
         }
     }

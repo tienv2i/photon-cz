@@ -144,6 +144,7 @@ pub const ALL_ICONS: &[IconId] = &[
     IconId::GradientAngle,
     IconId::GradientReflected,
     IconId::GradientDiamond,
+    IconId::AlphaInherit,
 ];
 
 /// Returns normalized `[0.0..1.0]` vector primitives describing `icon`.
@@ -979,6 +980,12 @@ fn studio_primitives(icon: IconId, w: f32) -> Vec<IconPrimitive> {
             IconPrimitive::Segment { a: [0.16, 0.82], b: [0.16, 0.18], width: 0.08 },
             IconPrimitive::TriangleFill { a: [0.50, 0.26], b: [0.74, 0.50], c: [0.26, 0.50] },
             IconPrimitive::TriangleFill { a: [0.50, 0.74], b: [0.74, 0.50], c: [0.26, 0.50] },
+        ],
+        IconId::AlphaInherit => vec![
+            // Krita-style alpha symbol (α): left loop + crossing right tails
+            IconPrimitive::CircleStroke { center: [0.39, 0.50], radius: 0.23, width: 0.10 },
+            IconPrimitive::Segment { a: [0.54, 0.34], b: [0.82, 0.72], width: 0.10 },
+            IconPrimitive::Segment { a: [0.54, 0.66], b: [0.82, 0.28], width: 0.10 },
         ],
         _ => vec![IconPrimitive::CircleStroke { center: [0.50, 0.50], radius: 0.26, width: w }],
     }

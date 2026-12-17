@@ -233,6 +233,20 @@ pub fn handle_layer_toggle_clipping_mask(session: &mut Session, args: &Value) ->
     Ok(json!({ "layer_id": lid, "clip_to_below": clipped }))
 }
 
+pub fn handle_layer_set_inherit_alpha(session: &mut Session, args: &Value) -> Result<Value> {
+    let explicit = args.get("enabled").and_then(Value::as_bool);
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
+    let lid = target_layer_id(doc, args)?;
+    let inherit_alpha = {
+        let layer = doc.layer_mut(lid).ok_or_else(|| EngineError::Failed(format!("layer {lid} not found")))?;
+        layer.inherit_alpha = explicit.unwrap_or(!layer.inherit_alpha);
+        layer.inherit_alpha
+    };
+    doc.touch();
+    Ok(json!({ "layer_id": lid, "inherit_alpha": inherit_alpha }))
+}
+
 // ── Layer Mask interactive stroke helpers (invoked by paint_handlers when editing a LayerMask) ──
 
 pub(crate) fn begin_alpha_channel_stroke(

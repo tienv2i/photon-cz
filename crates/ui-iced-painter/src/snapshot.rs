@@ -635,6 +635,7 @@ impl PainterSnapshot {
         let active_editing_mask =
             doc_visible && docs.active_doc().is_some_and(photon_painter_engine::PainterDocument::is_editing_mask);
         let active_clipped = active_layer_ref.is_some_and(|l| l.clip_to_below);
+        let active_inherit_alpha = active_layer_ref.is_some_and(|l| l.inherit_alpha);
         let active_has_effects = active_layer_ref.is_some_and(|l| l.effects.has_any_enabled());
         let active_locked = active_layer_ref.is_some_and(|l| l.locked);
         let active_lock_alpha = active_layer_ref.is_some_and(|l| l.lock_alpha);
@@ -696,6 +697,7 @@ impl PainterSnapshot {
                 active_mask_enabled,
                 active_editing_mask,
                 active_clipped,
+                active_inherit_alpha,
                 active_has_effects,
                 active_locked,
                 active_lock_alpha,

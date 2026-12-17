@@ -224,6 +224,17 @@ fn layers_lock_arrange_strip<'a>(
         ),
         &layers.lock_alpha_tooltip,
     );
+    let inherit_alpha_btn = with_tip(
+        tokens,
+        mini_icon_btn(
+            tokens,
+            IconId::AlphaInherit,
+            layers.active_inherit_alpha,
+            has_active,
+            StudioEvent::RunCommand { command_id: "painter.layer.setInheritAlpha".to_string(), params: json!({}) },
+        ),
+        &layers.inherit_alpha_tooltip,
+    );
     let lock_btn = with_tip(
         tokens,
         mini_icon_btn(
@@ -294,6 +305,7 @@ fn layers_lock_arrange_strip<'a>(
     row![
         text(layers.lock_label.clone()).size(10.0).color(tokens.text_muted).wrapping(text::Wrapping::None),
         lock_alpha_btn,
+        inherit_alpha_btn,
         lock_btn,
         space::horizontal(),
         up_btn,
@@ -456,7 +468,23 @@ fn layer_row_widget<'a>(
     };
     row_items = row_items.push(center_el);
 
-    // Status badges (Lock Alpha, Lock, fx)
+    // Status badges (Inherit Alpha, Lock Alpha, Lock, fx)
+    if item.inherit_alpha {
+        row_items = row_items.push(with_tip(
+            tokens,
+            mini_icon_btn(
+                tokens,
+                IconId::AlphaInherit,
+                true,
+                true,
+                StudioEvent::RunCommand {
+                    command_id: "painter.layer.setInheritAlpha".to_string(),
+                    params: json!({ "id": lid }),
+                },
+            ),
+            &layers.inherit_alpha_tooltip,
+        ));
+    }
     if item.lock_alpha {
         row_items = row_items.push(with_tip(
             tokens,

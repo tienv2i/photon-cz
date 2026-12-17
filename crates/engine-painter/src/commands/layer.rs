@@ -241,6 +241,21 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             true,
         ),
         cmd_schema(
+            "painter.layer.setInheritAlpha",
+            "Set Inherit Alpha",
+            "Toggle or set Krita-style Alpha Inheritance (α) to clip this layer to lower siblings in its group",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "enabled": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            mask_handlers::handle_layer_set_inherit_alpha,
+            true,
+        ),
+        cmd_schema(
             "painter.layer.addAdjustment",
             "Add Adjustment Layer",
             "Add a non-destructive adjustment layer (Brightness/Contrast, Levels, Hue/Saturation, Curves, Invert)",

@@ -697,6 +697,8 @@ pub struct LayerRowSpec {
     #[serde(default)]
     pub clip_to_below: bool,
     #[serde(default)]
+    pub inherit_alpha: bool,
+    #[serde(default)]
     pub is_clipping_base: bool,
     #[serde(default)]
     pub has_effects: bool,
@@ -766,6 +768,8 @@ pub struct LayersPanelSpec {
     #[serde(default)]
     pub lock_alpha_tooltip: String,
     #[serde(default)]
+    pub inherit_alpha_tooltip: String,
+    #[serde(default)]
     pub move_up_tooltip: String,
     #[serde(default)]
     pub move_down_tooltip: String,
@@ -785,6 +789,8 @@ pub struct LayersPanelSpec {
     pub active_locked: bool,
     #[serde(default)]
     pub active_lock_alpha: bool,
+    #[serde(default)]
+    pub active_inherit_alpha: bool,
     #[serde(default)]
     pub active_can_ungroup: bool,
     pub active_blend_label: String,
@@ -1909,6 +1915,7 @@ mod tests {
             mask_linked: true,
             editing_mask: false,
             clip_to_below: false,
+            inherit_alpha: false,
             is_clipping_base: false,
             has_effects: false,
             label_color: None,

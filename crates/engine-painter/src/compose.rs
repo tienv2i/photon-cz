@@ -153,6 +153,28 @@ pub fn sample_document_pixel(doc: &PainterDocument, x: i32, y: i32) -> [u8; 4] {
     dst
 }
 
+fn has_inherit_alpha_child(children: &[LayerNode]) -> bool {
+    children.iter().any(|c| c.visible && c.inherit_alpha)
+}
+
+fn extract_backdrop_alpha(ctx: RegionCtx<'_>, backdrop: &[u8]) -> Vec<u8> {
+    let rw = ctx.region.width() as usize;
+    let rh = ctx.region.height() as usize;
+    let mut out = vec![0u8; rw * rh];
+    for wy in ctx.region.y0..ctx.region.y1 {
+        let ly = (wy - ctx.region.y0) as usize;
+        let row = ctx.backdrop_row_base(wy);
+        for wx in ctx.region.x0..ctx.region.x1 {
+            let lx = (wx - ctx.region.x0) as usize;
+            let di = (row + (wx - ctx.dst_x0) as usize) * 4;
+            let a = backdrop[di + 3];
+            let ca = ctx.clip_at(wx, wy);
+            out[ly * rw + lx] = scale_u8_u8(a, ca);
+        }
+    }
+    out
+}
+
 fn sample_stack_pixel(layers: &[LayerNode], x: i32, y: i32, dst: &mut [u8; 4]) {
     let mut i = 0;
     while i < layers.len() {
@@ -165,12 +187,14 @@ fn sample_stack_pixel(layers: &[LayerNode], x: i32, y: i32, dst: &mut [u8; 4]) {
             i = end;
             continue;
         }
-        let base_alpha = sample_layer_pixel(layer, x, y, 255, dst);
+        let base_clip = if layer.inherit_alpha { dst[3] } else { 255 };
+        let base_alpha = sample_layer_pixel(layer, x, y, base_clip, dst);
         for clipped in &layers[i + 1..end] {
             if !clipped.visible || clipped.opacity <= 0.0 || base_alpha == 0 {
                 continue;
             }
-            let _ = sample_layer_pixel(clipped, x, y, base_alpha, dst);
+            let clip_a = if clipped.inherit_alpha { scale_u8_u8(base_alpha, dst[3]) } else { base_alpha };
+            let _ = sample_layer_pixel(clipped, x, y, clip_a, dst);
         }
         i = end;
     }
@@ -196,6 +220,7 @@ fn sample_layer_pixel(layer: &LayerNode, x: i32, y: i32, clip_a: u8, dst: &mut [
         }
         LayerKind::Group { children, pass_through, .. } => {
             if (*pass_through || layer.blend == BlendMode::PassThrough)
+                && !has_inherit_alpha_child(children)
                 && (opacity - 1.0).abs() < 1e-4
                 && layer.mask.is_none()
                 && clip_a == 255
@@ -276,17 +301,28 @@ fn composite_stack_region(layers: &[LayerNode], ctx: RegionCtx<'_>, backdrop: &m
             i = end;
             continue;
         }
+        let inherited = if base.inherit_alpha { Some(extract_backdrop_alpha(ctx, backdrop)) } else { None };
+        let base_ctx = match inherited.as_deref() {
+            Some(buf) => RegionCtx { clip_alpha: Some(buf), ..ctx },
+            None => ctx,
+        };
         if end == i + 1 {
-            composite_single_layer(base, ctx, backdrop);
+            composite_single_layer(base, base_ctx, backdrop);
         } else {
-            let base_alpha = compute_layer_region_alpha(base, ctx);
-            composite_single_layer(base, ctx, backdrop);
+            let base_alpha = compute_layer_region_alpha(base, base_ctx);
+            composite_single_layer(base, base_ctx, backdrop);
             let clipped_ctx = RegionCtx { clip_alpha: Some(&base_alpha), ..ctx };
             for child in &layers[i + 1..end] {
                 if !child.visible || child.opacity <= 0.0 {
                     continue;
                 }
-                composite_single_layer(child, clipped_ctx, backdrop);
+                if child.inherit_alpha {
+                    let child_inherited = extract_backdrop_alpha(clipped_ctx, backdrop);
+                    let child_ctx = RegionCtx { clip_alpha: Some(&child_inherited), ..ctx };
+                    composite_single_layer(child, child_ctx, backdrop);
+                } else {
+                    composite_single_layer(child, clipped_ctx, backdrop);
+                }
             }
         }
         i = end;
@@ -379,6 +415,7 @@ fn composite_single_layer(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop: &mut 
         }
         LayerKind::Group { children, pass_through, .. } => {
             if (*pass_through || layer.blend == BlendMode::PassThrough)
+                && !has_inherit_alpha_child(children)
                 && (opacity - 1.0).abs() < 1e-4
                 && mask.is_none()
                 && ctx.clip_alpha.is_none()
@@ -1134,5 +1171,52 @@ mod tests {
         }
 
         assert_eq!(tiled, full, "tile-by-tile group compositing must match full-document compositing pixel-for-pixel");
+    }
+
+    #[test]
+    fn krita_alpha_inheritance_clips_to_union_of_lower_group_siblings() {
+        let mut doc =
+            PainterDocument::new(1, "AlphaInherit", PixelSize::new(64, 64), 72, Rgba8::rgba(255, 255, 255, 255));
+        doc.background_rgba = [255, 255, 255, 255];
+        doc.layers.clear();
+
+        let left = TiledSurface::solid_rect(PixelRect { x0: 4, y0: 4, x1: 24, y1: 24 }, Rgba8::rgba(220, 40, 40, 255));
+        let right =
+            TiledSurface::solid_rect(PixelRect { x0: 36, y0: 4, x1: 56, y1: 24 }, Rgba8::rgba(40, 80, 220, 255));
+        let shade =
+            TiledSurface::solid_rect(PixelRect { x0: 0, y0: 0, x1: 64, y1: 64 }, Rgba8::rgba(250, 220, 40, 255));
+        let mut shade_layer = LayerNode::new(3, "Shade", LayerKind::Raster(shade));
+        shade_layer.inherit_alpha = true;
+
+        let group = LayerNode::new(
+            10,
+            "Character",
+            LayerKind::Group {
+                children: vec![
+                    LayerNode::new(1, "Left", LayerKind::Raster(left)),
+                    LayerNode::new(2, "Right", LayerKind::Raster(right)),
+                    shade_layer,
+                ],
+                pass_through: true,
+                vector_layer: false,
+            },
+        );
+        doc.layers.push(group);
+
+        let flat = flatten_document(&doc);
+        let px = |x: usize, y: usize| -> [u8; 4] {
+            let i = (y * 64 + x) * 4;
+            [flat[i], flat[i + 1], flat[i + 2], flat[i + 3]]
+        };
+        // Both lower siblings receive the yellow shading layer:
+        assert_eq!(px(10, 10), [250, 220, 40, 255]);
+        assert_eq!(px(46, 10), [250, 220, 40, 255]);
+        // Outside both siblings stays white document background (NOT yellow):
+        assert_eq!(px(30, 10), [255, 255, 255, 255]);
+        assert_eq!(px(10, 50), [255, 255, 255, 255]);
+        // Single-pixel sampler matches full compositor:
+        assert_eq!(super::sample_document_pixel(&doc, 10, 10), px(10, 10));
+        assert_eq!(super::sample_document_pixel(&doc, 46, 10), px(46, 10));
+        assert_eq!(super::sample_document_pixel(&doc, 30, 10), px(30, 10));
     }
 }

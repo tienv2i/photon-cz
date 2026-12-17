@@ -276,6 +276,7 @@ pub enum IconId {
     GradientAngle = 124,
     GradientReflected = 125,
     GradientDiamond = 126,
+    AlphaInherit = 127,
 }
 
 impl IconId {

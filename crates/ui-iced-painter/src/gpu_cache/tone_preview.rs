@@ -56,6 +56,7 @@ impl ToneProxyBackdrop {
         let layer = doc.layer(layer_id)?;
         if layer.blend != BlendMode::Normal
             || layer.clip_to_below
+            || layer.inherit_alpha
             || layer.mask.is_some()
             || layer.effects.has_any_enabled()
         {

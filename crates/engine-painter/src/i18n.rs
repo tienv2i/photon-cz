@@ -868,6 +868,12 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.menu.layer.mask.edit_mask", "Edit Layer Mask", "Sửa mặt nạ lớp"),
     ("painter.mask.density", "Mask Density", "Độ đậm mặt nạ"),
     ("painter.menu.layer.clipping_mask", "Clipping Mask", "Mặt nạ cắt (Clipping Mask)"),
+    ("painter.menu.layer.inherit_alpha", "Inherit Alpha (α)", "Kế thừa Alpha (α)"),
+    (
+        "painter.layers.inherit_alpha_tip",
+        "Inherit Alpha (Krita α): clip to lower siblings in group",
+        "Kế thừa Alpha (Krita α): cắt theo các lớp bên dưới trong nhóm",
+    ),
     ("painter.menu.layer.new_adjustment", "New Adjustment Layer", "Thêm lớp điều chỉnh"),
     ("painter.menu.layer.adj_curves", "Curves...", "Đường cong (Curves)..."),
     ("painter.menu.layer.style", "Layer Style...", "Hiệu ứng lớp (fx)..."),

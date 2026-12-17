@@ -222,6 +222,10 @@ pub struct LayerNode {
     pub mask: Option<LayerMask>,
     #[serde(default)]
     pub clip_to_below: bool,
+    /// Krita-style Alpha Inheritance (`α`): clip this layer's alpha to the accumulated alpha
+    /// of all lower sibling layers in the enclosing Group (or stack).
+    #[serde(default)]
+    pub inherit_alpha: bool,
     #[serde(default)]
     pub effects: LayerEffects,
     #[serde(default = "default_expanded")]
@@ -245,6 +249,7 @@ impl LayerNode {
             kind,
             mask: None,
             clip_to_below: false,
+            inherit_alpha: false,
             effects: LayerEffects::default(),
             expanded: true,
             label_color: LayerLabelColor::None,
