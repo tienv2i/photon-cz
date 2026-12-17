@@ -678,6 +678,10 @@ pub struct LayerRowSpec {
     pub lock_alpha: bool,
     #[serde(default)]
     pub is_group: bool,
+    #[serde(default)]
+    pub is_vector_layer: bool,
+    #[serde(default)]
+    pub child_count: u16,
     #[serde(default = "default_true_row")]
     pub expanded: bool,
     #[serde(default)]
@@ -1829,6 +1833,8 @@ mod tests {
             locked: false,
             lock_alpha: false,
             is_group: false,
+            is_vector_layer: false,
+            child_count: 0,
             expanded: true,
             depth: 0,
             has_mask: false,

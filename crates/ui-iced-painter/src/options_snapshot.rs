@@ -42,7 +42,7 @@ pub(crate) fn build_options_bar(
     let mut controls = match ws.active_tool {
         PainterTool::Move => build_move_options(ws, doc, tr),
         PainterTool::Brush | PainterTool::Eraser => build_brush_options(ws, doc, right_flyout, tr),
-        PainterTool::VectorBrush => build_vector_brush_options(ws, right_flyout, tr),
+        PainterTool::VectorBrush => build_vector_brush_options(ws, doc, right_flyout, tr),
         PainterTool::Width => build_width_tool_options(ws, tr),
         PainterTool::CloneStamp => build_clone_stamp_options(ws, retouch, tr),
         PainterTool::SpotHealing => build_spot_healing_options(ws, retouch, tr),
@@ -854,6 +854,7 @@ fn brush_scrubber(
 
 fn build_vector_brush_options(
     ws: &PainterState,
+    doc: Option<&ActiveDocSummary>,
     right_flyout: Option<&str>,
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<OptionControlSpec> {
@@ -948,6 +949,15 @@ fn build_vector_brush_options(
             params: json!({ "add_to_active": !ws.vector_brush_add_to_active }),
             checked: ws.vector_brush_add_to_active,
             enabled: true,
+        },
+        OptionControlSpec::IconAction {
+            id: "vbrush.break_apart".to_string(),
+            icon: IconId::Ungroup,
+            tooltip: tr("painter.menu.path.break_apart"),
+            command_id: "painter.path.breakApart".to_string(),
+            params: json!({}),
+            active: false,
+            enabled: doc.is_some_and(|d| d.can_break_apart_vector),
         },
         OptionControlSpec::Toggle {
             id: "vbrush.quick_shape".to_string(),

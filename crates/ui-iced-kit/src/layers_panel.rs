@@ -417,10 +417,15 @@ fn layer_row_widget<'a>(
             .into()
     } else {
         let name_fg = if item.visible { tokens.text } else { tokens.text_muted };
+        let display_name = if item.is_vector_layer && !item.expanded && item.child_count > 0 {
+            format!("{} ({})", item.name, item.child_count)
+        } else {
+            item.name.clone()
+        };
         let name_widget: Element<'a, StudioEvent> = if item.is_clipping_base {
             let line_col = name_fg;
             column![
-                text(item.name.clone()).size(tokens.raw.font_size_sm).color(name_fg).wrapping(text::Wrapping::None),
+                text(display_name).size(tokens.raw.font_size_sm).color(name_fg).wrapping(text::Wrapping::None),
                 container(space()).width(Length::Fill).height(Length::Fixed(1.0)).style(move |_| container::Style {
                     background: Some(Background::Color(line_col)),
                     ..container::Style::default()
@@ -429,7 +434,7 @@ fn layer_row_widget<'a>(
             .spacing(0)
             .into()
         } else {
-            text(item.name.clone()).size(tokens.raw.font_size_sm).color(name_fg).wrapping(text::Wrapping::None).into()
+            text(display_name).size(tokens.raw.font_size_sm).color(name_fg).wrapping(text::Wrapping::None).into()
         };
         let label_col = column![
             name_widget,

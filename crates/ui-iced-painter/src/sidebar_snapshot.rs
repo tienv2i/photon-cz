@@ -482,12 +482,19 @@ pub(crate) fn collect_layer_rows(
         let is_clipping_base = !l.clip_to_below && above.is_some_and(|a| a.clip_to_below);
         let is_active = Some(l.id) == active_id;
         let is_group = matches!(l.kind, LayerKind::Group { .. } | LayerKind::Blend(_));
+        let is_vector_layer = l.kind.is_vector_layer();
+        let child_count = match &l.kind {
+            LayerKind::Group { children, .. } => children.len().min(u16::MAX as usize) as u16,
+            LayerKind::Blend(b) => b.keys.len().min(u16::MAX as usize) as u16,
+            _ => 0,
+        };
         let kind_icon = match &l.kind {
             LayerKind::Raster(_) => IconId::Layers,
             LayerKind::Vector(_) => IconId::Shape,
             LayerKind::Blend(_) => IconId::Shape,
             LayerKind::Text(_) => IconId::Text,
-            LayerKind::Group { .. } => {
+            LayerKind::Group { vector_layer: true, .. } => IconId::Paths,
+            LayerKind::Group { vector_layer: false, .. } => {
                 if l.expanded {
                     IconId::FolderOpen
                 } else {
@@ -513,6 +520,8 @@ pub(crate) fn collect_layer_rows(
             locked: l.locked,
             lock_alpha: l.lock_alpha,
             is_group,
+            is_vector_layer,
+            child_count,
             expanded: l.expanded,
             depth: depth.min(255) as u8,
             has_mask: l.mask.is_some(),
@@ -525,7 +534,13 @@ pub(crate) fn collect_layer_rows(
             label_color: l.label_color.rgba(),
             fill_swatch,
             kind_icon,
-            can_rasterize: matches!(l.kind, LayerKind::Vector(_) | LayerKind::Blend(_) | LayerKind::Text(_)),
+            can_rasterize: matches!(
+                l.kind,
+                LayerKind::Vector(_)
+                    | LayerKind::Blend(_)
+                    | LayerKind::Text(_)
+                    | LayerKind::Group { vector_layer: true, .. }
+            ),
             can_merge_down: photon_painter_engine::painter::can_merge_down(doc, l.id),
         });
         match &l.kind {

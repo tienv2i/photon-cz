@@ -49,6 +49,7 @@ pub struct ActiveDocSummary {
     pub editing_mask: bool,
     pub has_vector_layer: bool,
     pub has_live_shape: bool,
+    pub can_break_apart_vector: bool,
     pub can_rasterize: bool,
     pub symmetry_mode: SymmetryMode,
     /// Active Text layer's id and color, so Type options can open the picker on it.
@@ -544,9 +545,15 @@ impl PainterSnapshot {
                 editing_mask: doc.is_editing_mask(),
                 has_vector_layer: matches!(active_kind, Some(LayerKind::Vector(_))),
                 has_live_shape: matches!(active_kind, Some(LayerKind::Vector(d)) if d.live_shape.is_some()),
+                can_break_apart_vector: photon_painter_engine::painter::can_break_apart_vector(doc),
                 can_rasterize: matches!(
                     active_kind,
-                    Some(LayerKind::Vector(_) | LayerKind::Text(_) | LayerKind::GradientFill(_))
+                    Some(
+                        LayerKind::Vector(_)
+                            | LayerKind::Text(_)
+                            | LayerKind::GradientFill(_)
+                            | LayerKind::Group { vector_layer: true, .. }
+                    )
                 ),
                 symmetry_mode: doc.symmetry_mode,
                 active_text,
