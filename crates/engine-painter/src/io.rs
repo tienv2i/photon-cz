@@ -300,7 +300,11 @@ impl OraReader<'_> {
                         iso != Some("isolate") && blend == BlendMode::Normal
                     };
                     let nested = self.parse_stack_children(child, explicit_isolation)?;
-                    let mut ln = LayerNode::new(id, raw_name, LayerKind::Group { children: nested, pass_through });
+                    let mut ln = LayerNode::new(
+                        id,
+                        raw_name,
+                        LayerKind::Group { children: nested, pass_through, vector_layer: false },
+                    );
                     ln.visible = visible;
                     ln.locked = locked;
                     ln.opacity = opacity;
@@ -513,7 +517,7 @@ fn write_stack_nodes(
         };
         let name_esc = xml_escape(&layer.name);
         match &layer.kind {
-            LayerKind::Group { children, pass_through } => {
+            LayerKind::Group { children, pass_through, .. } => {
                 let iso = if *pass_through || layer.blend == BlendMode::PassThrough { "auto" } else { "isolate" };
                 xml.push_str(&format!(
                     "{pad}<stack name=\"{name_esc}\" composite-op=\"{op}\" opacity=\"{:.4}\" visibility=\"{vis}\" isolation=\"{iso}\"{locked_attr}{clip_attr}{mask_attr}>\n",

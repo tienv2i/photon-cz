@@ -15,9 +15,9 @@
    - Đang ở **Vector Layer** (không bị lock) → thêm trực tiếp object mới làm child trên cùng trong chính Vector Layer đó.
    - Đang ở **object con bên trong Vector Layer** → thêm object mới làm sibling ngay phía trên object đang chọn trong **cùng Vector Layer cha** (trừ khi đang dùng `PathOp` Combine/Subtract/Intersect/Exclude hoặc công cụ sửa node/width thì tác động trực tiếp lên object đó).
    - Đang ở **Vector Layer bị lock** → từ chối chỉnh sửa (trả lỗi rõ ràng, không tạo layer ngoài ý muốn).
-3. **`Text` (`Type` tool) trên Vector Layer**:
+3. **`Text` (`Type` tool) thống nhất theo quy tắc Vector Layer**:
    - Đang ở **Vector Layer** (hoặc object con bên trong nó, không bị lock) → tạo mới `LayerKind::Text` object **trực tiếp bên trong chính Vector Layer đang active**, không tạo layer mới bên ngoài.
-   - Đang ở **Raster / ngoài Vector Layer** → tạo `LayerKind::Text` riêng như bình thường.
+   - Đang ở **Raster / ngoài Vector Layer** → tự tạo **1 Vector Layer mới** chứa `LayerKind::Text` object đó (giống hệt `Shape` / `Pen` / `VectorBrush`).
 4. **Không cho vẽ Raster lên Vector Layer**:
    - Khi đang active ở Vector Layer hoặc object con của nó mà dùng công cụ Raster (`Brush`, `Eraser`, `FillBucket`, `CloneStamp`, `SpotHealing`, `Blur`, `Dodge`) → chặn thao tác và báo thông báo nhẹ (không tự tạo Raster Layer mới; vẫn cho vẽ bình thường khi đang edit Layer Mask).
 5. **`VectorBrush` gom nét + có nút tách**:

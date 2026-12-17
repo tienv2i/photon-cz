@@ -236,7 +236,12 @@ pub fn group_layers(doc: &mut PainterDocument, ids: &[u64], name: Option<String>
 
     let group_id = doc.alloc_layer_id();
     let label = name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("Group {group_id}"));
-    let mut group = LayerNode::new(group_id, label, LayerKind::Group { children, pass_through: true });
+    let all_in_vector = !ordered_ids.is_empty() && ordered_ids.iter().all(|&id| doc.is_inside_vector_layer(id));
+    let mut group = LayerNode::new(
+        group_id,
+        label,
+        LayerKind::Group { children, pass_through: !all_in_vector, vector_layer: all_in_vector },
+    );
     group.blend = BlendMode::PassThrough;
 
     let dest_container =
@@ -420,6 +425,9 @@ fn move_layer_to_parent(
         if !matches!(dest_node.kind, LayerKind::Group { .. }) {
             return Err(format!("layer {gid} is not a group"));
         }
+        if dest_node.kind.is_vector_layer() && !target_node.kind.is_vector_child_allowed() {
+            return Err("only vector, text, or blend objects can be placed inside a Vector Layer".to_string());
+        }
     }
 
     let (src_parent, src_idx) =
@@ -512,7 +520,11 @@ pub fn set_layer_label_color(
 pub fn add_empty_group(doc: &mut PainterDocument, name: Option<String>) -> u64 {
     let group_id = doc.alloc_layer_id();
     let label = name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("Group {group_id}"));
-    let mut group = LayerNode::new(group_id, label, LayerKind::Group { children: Vec::new(), pass_through: true });
+    let mut group = LayerNode::new(
+        group_id,
+        label,
+        LayerKind::Group { children: Vec::new(), pass_through: true, vector_layer: false },
+    );
     group.blend = BlendMode::PassThrough;
     if let Some(active) = doc.active_layer_id
         && let Some((parent_id, idx)) = find_parent_and_index(&doc.layers, active)

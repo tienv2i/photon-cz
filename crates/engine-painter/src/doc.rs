@@ -98,20 +98,36 @@ pub enum LayerKind {
     Vector(VectorLayerData),
     Blend(Box<crate::blend_spec::BlendLayerData>),
     Text(TextLayerData),
-    Group { children: Vec<LayerNode>, pass_through: bool },
-    SolidFill { color: Rgba8 },
+    Group {
+        children: Vec<LayerNode>,
+        pass_through: bool,
+        #[serde(default)]
+        vector_layer: bool,
+    },
+    SolidFill {
+        color: Rgba8,
+    },
     GradientFill(GradientLayerData),
     Adjustment(AdjustmentData),
 }
 
 impl LayerKind {
+    pub const fn is_vector_layer(&self) -> bool {
+        matches!(self, Self::Group { vector_layer: true, .. })
+    }
+
+    pub const fn is_vector_child_allowed(&self) -> bool {
+        matches!(self, Self::Vector(_) | Self::Text(_) | Self::Blend(_) | Self::Group { vector_layer: true, .. })
+    }
+
     pub fn kind_name(&self) -> &'static str {
         match self {
             Self::Raster(_) => "Raster",
             Self::Vector(_) => "Vector",
             Self::Blend(_) => "Blend",
             Self::Text(_) => "Text",
-            Self::Group { .. } => "Group",
+            Self::Group { vector_layer: true, .. } => "Vector Layer",
+            Self::Group { vector_layer: false, .. } => "Group",
             Self::SolidFill { .. } => "Fill",
             Self::GradientFill(_) => "Gradient",
             Self::Adjustment(_) => "Adjustment",
@@ -485,16 +501,79 @@ impl PainterDocument {
         id
     }
 
-    /// Appends a new empty vector layer on top of the stack and selects it.
+    /// Appends a new empty group-like vector layer container on top of the stack and selects it.
     pub fn add_vector_layer(&mut self, name: Option<String>) -> u64 {
         let id = self.next_layer_id;
         self.next_layer_id = self.next_layer_id.saturating_add(1);
         let label = name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("Vector Layer {id}"));
-        self.layers.push(LayerNode::new(id, label, LayerKind::Vector(VectorLayerData::empty())));
+        let mut node = LayerNode::new(
+            id,
+            label,
+            LayerKind::Group { children: Vec::new(), pass_through: false, vector_layer: true },
+        );
+        node.expanded = false;
+        self.layers.push(node);
         self.active_layer_id = Some(id);
+        self.move_layer_selection = vec![id];
         self.edit_target = LayerEditTarget::Content;
         self.touch();
         id
+    }
+
+    /// Returns `true` when `id` is a Vector Layer container or a descendant inside one.
+    pub fn is_inside_vector_layer(&self, id: u64) -> bool {
+        find_vector_container_target(&self.layers, id, false).is_some()
+    }
+
+    /// Resolves where a new vector/text object should be inserted based on `active_layer_id`.
+    pub fn resolve_vector_insert_target(&self) -> Result<VectorInsertTarget, String> {
+        let Some(active_id) = self.active_layer_id else {
+            return Ok(VectorInsertTarget::CreateNew { insert_idx: self.layers.len() });
+        };
+        if let Some((container_id, insert_idx, locked)) = find_vector_container_target(&self.layers, active_id, false) {
+            if locked {
+                return Err("active vector layer is locked".to_string());
+            }
+            return Ok(VectorInsertTarget::Existing { container_id, insert_idx });
+        }
+        let insert_idx =
+            find_top_level_ancestor_index(&self.layers, active_id).map_or(self.layers.len(), |idx| idx + 1);
+        Ok(VectorInsertTarget::CreateNew { insert_idx })
+    }
+
+    /// Inserts a vector/text child object into the active Vector Layer, or creates a new Vector Layer container
+    /// wrapping `child` right above the active non-vector layer. Returns `(child_id, created_container_id)`.
+    pub fn insert_into_vector_layer(&mut self, child: LayerNode) -> Result<(u64, Option<u64>), String> {
+        let child_id = child.id;
+        let created_container = match self.resolve_vector_insert_target()? {
+            VectorInsertTarget::Existing { container_id, insert_idx } => {
+                let Some(container) = self.layer_mut(container_id) else {
+                    return Err(format!("vector layer {container_id} not found"));
+                };
+                let LayerKind::Group { children, .. } = &mut container.kind else {
+                    return Err(format!("layer {container_id} is not a vector layer"));
+                };
+                let at = insert_idx.min(children.len());
+                children.insert(at, child);
+                None
+            }
+            VectorInsertTarget::CreateNew { insert_idx } => {
+                let vid = self.alloc_layer_id();
+                let mut container = LayerNode::new(
+                    vid,
+                    format!("Vector Layer {vid}"),
+                    LayerKind::Group { children: vec![child], pass_through: false, vector_layer: true },
+                );
+                container.expanded = false;
+                let at = insert_idx.min(self.layers.len());
+                self.layers.insert(at, container);
+                Some(vid)
+            }
+        };
+        self.active_layer_id = Some(child_id);
+        self.move_layer_selection = vec![child_id];
+        self.edit_target = LayerEditTarget::Content;
+        Ok((child_id, created_container))
     }
 
     /// Appends a non-destructive adjustment layer (with an initial Reveal All mask) and selects it.
@@ -880,6 +959,52 @@ fn assign_missing_ids(layers: &[LayerNode], next_id: &mut u64) {
             _ => {}
         }
     }
+}
+
+/// Insertion destination resolved for new vector/text objects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VectorInsertTarget {
+    Existing { container_id: u64, insert_idx: usize },
+    CreateNew { insert_idx: usize },
+}
+
+fn find_vector_container_target(
+    layers: &[LayerNode],
+    target_id: u64,
+    ancestor_locked: bool,
+) -> Option<(u64, usize, bool)> {
+    for layer in layers {
+        let locked = ancestor_locked || layer.locked;
+        if layer.id == target_id {
+            if let LayerKind::Group { children, vector_layer: true, .. } = &layer.kind {
+                return Some((layer.id, children.len(), locked));
+            }
+            return None;
+        }
+        if let LayerKind::Group { children, vector_layer, .. } = &layer.kind {
+            if let Some(hit) = find_vector_container_target(children, target_id, locked) {
+                return Some(hit);
+            }
+            if *vector_layer && let Some(direct_idx) = children.iter().position(|c| subtree_has_id(c, target_id)) {
+                return Some((layer.id, direct_idx + 1, locked));
+            }
+        }
+    }
+    None
+}
+
+fn subtree_has_id(node: &LayerNode, id: u64) -> bool {
+    if node.id == id {
+        return true;
+    }
+    if let LayerKind::Group { children, .. } = &node.kind {
+        return children.iter().any(|c| subtree_has_id(c, id));
+    }
+    false
+}
+
+fn find_top_level_ancestor_index(layers: &[LayerNode], target_id: u64) -> Option<usize> {
+    layers.iter().position(|l| subtree_has_id(l, target_id))
 }
 
 fn find_layer(layers: &[LayerNode], id: u64) -> Option<&LayerNode> {

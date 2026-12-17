@@ -5,7 +5,7 @@ use photon_painter_engine_core::registry::Install;
 use photon_painter_engine_core::{CommandInvocation, Result, Session};
 use serde_json::json;
 
-use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
+use crate::doc::{LayerKind, PainterDocumentSlot};
 use crate::vector_boolean::{BOOLEAN_FLATTEN_TOL, signed_area, subpaths_to_polygons};
 use crate::vector_ops::{can_boolean_vectors, can_break_apart_vector, can_combine_vector_layers};
 
@@ -101,21 +101,13 @@ fn geometric_boolean_works_inside_layer_group_without_leaking_layers() -> Result
         "painter.shape.create",
         json!({ "kind": "rectangle", "x0": 24.0, "y0": 8.0, "x1": 56.0, "y1": 40.0, "fill_color": [0, 0, 200, 255], "new_layer": true }),
     ))?;
-    // Move both vector layers into a Group.
+    // Both shapes are already grouped inside the auto-created Vector Layer container.
     {
-        let slot = session.slot_mut::<PainterDocumentSlot>()?;
-        let doc =
-            slot.active_doc_mut().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
-        let v2 = doc.layers.pop().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no v2".into()))?;
-        let v1 = doc.layers.pop().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no v1".into()))?;
-        let active_id = v2.id;
-        let gid = doc.alloc_layer_id();
-        doc.layers.push(LayerNode::new(
-            gid,
-            "VecGroup",
-            LayerKind::Group { children: vec![v1, v2], pass_through: true },
-        ));
-        doc.active_layer_id = Some(active_id);
+        let slot = session.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
+        assert!(
+            matches!(doc.layers.get(1).map(|l| &l.kind), Some(LayerKind::Group { children, vector_layer: true, .. }) if children.len() == 2)
+        );
         assert!(can_boolean_vectors(doc));
         assert!(can_combine_vector_layers(doc));
         assert!(!can_break_apart_vector(doc));

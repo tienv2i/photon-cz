@@ -157,6 +157,13 @@ fn restore_inline_session(session: &mut Session, sess: ActiveInlineTextSession) 
     };
     if sess.is_new_layer {
         doc.remove_layer(sess.layer_id);
+        if let Some(vid) = sess.created_vector_layer_id
+            && doc
+                .layer(vid)
+                .is_some_and(|l| matches!(&l.kind, LayerKind::Group { children, .. } if children.is_empty()))
+        {
+            doc.remove_layer(vid);
+        }
         doc.active_layer_id = sess.original_active_layer_id;
     } else if let Some(layer) = doc.layer_mut(sess.layer_id) {
         if let Some(orig) = sess.original_data {
@@ -214,6 +221,7 @@ pub fn handle_inline_text_begin(session: &mut Session, args: &Value) -> Result<V
                 doc_id,
                 layer_id: lid,
                 is_new_layer: false,
+                created_vector_layer_id: None,
                 original_data: Some(orig_cloned),
                 original_layer_name: Some(orig_name),
                 original_active_layer_id: orig_active,
@@ -238,13 +246,15 @@ pub fn handle_inline_text_begin(session: &mut Session, args: &Value) -> Result<V
             draft.rebuild_cache(bounds, doc.dpi, system_loaded);
             let id = doc.alloc_layer_id();
             let name = layer_name_from_body(&draft.body);
-            doc.layers.push(LayerNode::new(id, name, LayerKind::Text(draft.clone())));
-            doc.active_layer_id = Some(id);
+            let (child_id, created_vid) = doc
+                .insert_into_vector_layer(LayerNode::new(id, name, LayerKind::Text(draft.clone())))
+                .map_err(EngineError::Failed)?;
             doc.touch();
             ActiveInlineTextSession {
                 doc_id,
-                layer_id: id,
+                layer_id: child_id,
                 is_new_layer: true,
+                created_vector_layer_id: created_vid,
                 original_data: None,
                 original_layer_name: None,
                 original_active_layer_id: orig_active,

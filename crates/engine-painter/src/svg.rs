@@ -64,7 +64,7 @@ fn write_svg_layer(layer: &LayerNode, canvas: PixelSize, dpi: u16, out: &mut Str
     let lock_attr = if layer.locked { " data-locked=\"true\"" } else { "" };
 
     match &layer.kind {
-        LayerKind::Group { children, pass_through } => {
+        LayerKind::Group { children, pass_through, .. } => {
             out.push_str(&format!(
                 "{pad}<g id=\"layer-{}\" data-name=\"{name_esc}\" data-pass-through=\"{pass_through}\"{op_attr}{lock_attr}{style}>\n",
                 layer.id
@@ -401,7 +401,7 @@ impl SvgImportCtx {
                 let children = self.parse_children(node, xf, &style)?;
                 let pass_through = node.attribute("data-pass-through").is_some_and(|v| v == "true")
                     || (blend == BlendMode::Normal && node.attribute("data-pass-through") != Some("false"));
-                let mut ln = LayerNode::new(id, name, LayerKind::Group { children, pass_through });
+                let mut ln = LayerNode::new(id, name, LayerKind::Group { children, pass_through, vector_layer: false });
                 ln.visible = visible;
                 ln.locked = locked;
                 ln.opacity = opacity;
@@ -1173,8 +1173,11 @@ mod tests {
         let mut card = LayerNode::new(3, "Rounded Card", LayerKind::Vector(vec_layer));
         card.blend = BlendMode::Multiply;
         let greeting = LayerNode::new(4, "Greeting", LayerKind::Text(text_data));
-        let mut artwork =
-            LayerNode::new(2, "Artwork", LayerKind::Group { pass_through: true, children: vec![card, greeting] });
+        let mut artwork = LayerNode::new(
+            2,
+            "Artwork",
+            LayerKind::Group { pass_through: true, children: vec![card, greeting], vector_layer: false },
+        );
         artwork.opacity = 0.9;
         artwork.blend = BlendMode::PassThrough;
         doc.layers.push(artwork);

@@ -35,18 +35,25 @@ fn text_color(session: &Session, layer_id: u64) -> Result<Rgba8> {
     }
 }
 
+fn find_text_color(layers: &[crate::doc::LayerNode]) -> Option<Rgba8> {
+    for layer in layers {
+        match &layer.kind {
+            LayerKind::Text(data) => return Some(data.color),
+            LayerKind::Group { children, .. } => {
+                if let Some(c) = find_text_color(children) {
+                    return Some(c);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn preview_color(session: &Session) -> Result<Rgba8> {
     let ws = session.slot::<PainterState>()?;
     let preview = ws.color_picker_preview.as_ref().ok_or_else(|| EngineError::Failed("no preview".into()))?;
-    preview
-        .doc
-        .layers
-        .iter()
-        .find_map(|layer| match &layer.kind {
-            LayerKind::Text(data) => Some(data.color),
-            _ => None,
-        })
-        .ok_or_else(|| EngineError::Failed("preview has no text layer".into()))
+    find_text_color(&preview.doc.layers).ok_or_else(|| EngineError::Failed("preview has no text layer".into()))
 }
 
 fn open_picker(session: &mut Session, layer_id: u64) -> Result<u64> {

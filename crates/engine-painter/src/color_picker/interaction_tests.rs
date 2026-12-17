@@ -103,6 +103,7 @@ fn a_deferred_switch_waits_for_the_release_and_a_type_edit_keeps_its_tool() -> R
             doc_id: 1,
             layer_id: 1,
             is_new_layer: false,
+            created_vector_layer_id: None,
             original_data: None,
             original_layer_name: None,
             original_active_layer_id: Some(1),

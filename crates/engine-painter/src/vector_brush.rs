@@ -358,19 +358,27 @@ pub fn handle_vector_brush_commit(session: &mut Session, args: &Value) -> Result
         let doc_size = doc.size;
         let bounds = PixelRect::from_size(doc_size);
 
-        let can_append = doc.active_layer_id.is_some_and(|lid| {
-            doc.layer(lid).is_some_and(|l| {
-                !l.locked
-                    && matches!(
-                        &l.kind,
-                        LayerKind::Vector(v)
-                            if v.path.subpaths.is_empty()
-                                || (add_to_active && v.brush_stroke.is_some() && v.live_shape.is_none())
-                    )
+        let append_target_id: Option<u64> = if add_to_active {
+            doc.active_layer_id.and_then(|aid| {
+                let layer = doc.layer(aid)?;
+                if layer.locked {
+                    return None;
+                }
+                match &layer.kind {
+                    LayerKind::Vector(v) if v.brush_stroke.is_some() && v.live_shape.is_none() => Some(aid),
+                    LayerKind::Group { children, vector_layer: true, .. } => children.last().and_then(|c| {
+                        (!c.locked
+                            && matches!(&c.kind, LayerKind::Vector(v) if v.brush_stroke.is_some() && v.live_shape.is_none()))
+                        .then_some(c.id)
+                    }),
+                    _ => None,
+                }
             })
-        });
+        } else {
+            None
+        };
 
-        let (lid, dirty) = if can_append && let Some(lid) = doc.active_layer_id {
+        let (lid, dirty) = if let Some(lid) = append_target_id {
             if let Some(layer) = doc.layer_mut(lid)
                 && let LayerKind::Vector(ref mut data) = layer.kind
             {
@@ -383,6 +391,8 @@ pub fn handle_vector_brush_commit(session: &mut Session, args: &Value) -> Result
                     (Some(a), Some(b)) => Some(a.union(&b)),
                     (a, b) => a.or(b),
                 };
+                doc.active_layer_id = Some(lid);
+                doc.move_layer_selection = vec![lid];
                 (lid, combined)
             } else {
                 return Err(EngineError::Failed("active vector layer missing".to_string()));
@@ -396,14 +406,9 @@ pub fn handle_vector_brush_commit(session: &mut Session, args: &Value) -> Result
             data.brush_stroke = Some(live_brush);
             data.rebuild_cache(bounds);
             let dirty = vector_data_dirty_rect(&data, doc_size);
-            let insert_idx = doc
-                .active_layer_id
-                .and_then(|aid| doc.layers.iter().position(|l| l.id == aid))
-                .map_or(doc.layers.len(), |idx| idx + 1);
-            doc.layers.insert(insert_idx, LayerNode::new(id, name, LayerKind::Vector(data)));
-            doc.active_layer_id = Some(id);
-            doc.move_layer_selection = vec![id];
-            (id, dirty)
+            let node = LayerNode::new(id, name, LayerKind::Vector(data));
+            let (child_id, _) = doc.insert_into_vector_layer(node).map_err(EngineError::Failed)?;
+            (child_id, dirty)
         };
         doc.touch();
         (doc.id, doc.revision, lid, dirty)
@@ -599,9 +604,9 @@ mod tests {
             .is_some_and(|l| {
                 Some(l.id) == vec_id
                     && l.name == "My Vector"
-                    && matches!(&l.kind, LayerKind::Vector(v) if v.path.subpaths.is_empty())
+                    && matches!(&l.kind, LayerKind::Group { children, vector_layer: true, .. } if children.is_empty())
             });
-        assert!(is_empty_vec, "expected active empty LayerKind::Vector");
+        assert!(is_empty_vec, "expected active empty Vector Layer container");
 
         // Undo & Redo
         assert!(session.execute(CommandInvocation::new("engine.history.undo", json!({}))).is_ok());
@@ -615,25 +620,75 @@ mod tests {
             Some(2)
         );
 
-        // Vector Brush stroke should populate the empty Vector layer in-place.
+        // Vector Brush stroke inserts into the active Vector Layer container without creating a new top-level layer.
         let brush_res = session.execute(CommandInvocation::new(
             "painter.vectorBrush.commit",
             json!({ "points": [[20.0, 20.0, 1.0], [100.0, 80.0, 1.0], [180.0, 40.0, 1.0]] }),
         ));
         assert!(brush_res.is_ok(), "vectorBrush.commit failed: {brush_res:?}");
         let brush_layer_id = brush_res.ok().and_then(|v| v.data.get("layer_id").and_then(Value::as_u64));
-        assert_eq!(brush_layer_id, vec_id, "vectorBrush should reuse active empty vector layer");
+        assert!(brush_layer_id.is_some() && brush_layer_id != vec_id);
 
-        // Another empty Vector layer + Shape should also populate in-place.
-        let added2 = session.execute(CommandInvocation::new("painter.layer.addVector", json!({})));
-        assert!(added2.is_ok(), "second painter.layer.addVector failed: {added2:?}");
-        let vec_id2 = added2.ok().and_then(|v| v.data.get("layer_id").and_then(Value::as_u64));
+        // A second Vector Brush stroke appends to the same brush object (grouped).
+        let brush_res2 = session.execute(CommandInvocation::new(
+            "painter.vectorBrush.commit",
+            json!({ "points": [[30.0, 90.0, 1.0], [120.0, 130.0, 1.0]] }),
+        ));
+        assert!(brush_res2.is_ok());
+        assert_eq!(brush_res2.ok().and_then(|v| v.data.get("layer_id").and_then(Value::as_u64)), brush_layer_id);
+
+        // Shape and Text created while inside the Vector Layer become sibling children inside the same Vector Layer.
         let shape_res = session.execute(CommandInvocation::new(
             "painter.shape.create",
             json!({ "x0": 20.0, "y0": 20.0, "x1": 120.0, "y1": 100.0 }),
         ));
-        assert!(shape_res.is_ok(), "painter.shape.create failed: {shape_res:?}");
-        let shape_layer_id = shape_res.ok().and_then(|v| v.data.get("layer_id").and_then(Value::as_u64));
-        assert_eq!(shape_layer_id, vec_id2, "shape.create should reuse active empty vector layer");
+        assert!(shape_res.is_ok(), "shape.create failed: {shape_res:?}");
+        let text_res = session
+            .execute(CommandInvocation::new("painter.text.create", json!({ "body": "Hello", "x": 30.0, "y": 40.0 })));
+        assert!(text_res.is_ok(), "text.create failed: {text_res:?}");
+
+        let (top_count, child_count) = session
+            .slot::<PainterDocumentSlot>()
+            .ok()
+            .and_then(|d| d.active_doc())
+            .map(|d| {
+                let kids = d
+                    .layers
+                    .get(1)
+                    .and_then(|l| match &l.kind {
+                        LayerKind::Group { children, vector_layer: true, .. } => Some(children.len()),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                (d.layers.len(), kids)
+            })
+            .unwrap_or((0, 0));
+        assert_eq!(top_count, 2, "all vector/text objects stay inside the active Vector Layer");
+        assert_eq!(child_count, 3, "expected [VectorBrush, Shape, Text] children");
+
+        // Dropping a Raster layer into a Vector Layer must be rejected.
+        let raster_id = session
+            .slot::<PainterDocumentSlot>()
+            .ok()
+            .and_then(|d| d.active_doc())
+            .map(|d| d.layers[0].id)
+            .unwrap_or(1);
+        let drop_res = session
+            .execute(CommandInvocation::new("painter.layer.reorder", json!({ "id": raster_id, "parent_id": vec_id })));
+        assert!(drop_res.is_err(), "raster layer must not be allowed inside a Vector Layer");
+
+        // Creating Text while on a Raster layer auto-creates a new Vector Layer container.
+        assert!(session.execute(CommandInvocation::new("painter.layer.select", json!({ "id": raster_id }))).is_ok());
+        assert!(
+            session
+                .execute(CommandInvocation::new(
+                    "painter.text.create",
+                    json!({ "body": "NewVec", "x": 10.0, "y": 10.0 })
+                ))
+                .is_ok()
+        );
+        let top_after_text =
+            session.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc()).map(|d| d.layers.len());
+        assert_eq!(top_after_text, Some(3), "Text on Raster creates a new Vector Layer container");
     }
 }

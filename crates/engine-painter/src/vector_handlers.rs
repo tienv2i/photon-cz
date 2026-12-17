@@ -507,20 +507,13 @@ fn upsert_vector_subpath(
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
         let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let bounds = PixelRect::from_size(doc.size);
-        if let Some(active_id) = doc.active_layer_id
+        if add_to_active
+            && let Some(active_id) = doc.active_layer_id
             && let Some(layer) = doc.layer_mut(active_id)
             && !layer.locked
             && let LayerKind::Vector(ref mut vec_data) = layer.kind
-            && (add_to_active || vec_data.path.subpaths.is_empty())
         {
-            let was_empty = vec_data.path.subpaths.is_empty();
-            if was_empty {
-                vec_data.fill_color = fill_color;
-                vec_data.stroke = stroke;
-                vec_data.live_shape = live_shape;
-            } else {
-                vec_data.live_shape = None;
-            }
+            vec_data.live_shape = None;
             let dirty = subpath_dirty_rect(&sub, vec_data.stroke, bounds);
             vec_data.path.subpaths.push(sub);
             vec_data.rebuild_cache(bounds);
@@ -532,10 +525,10 @@ fn upsert_vector_subpath(
             let id = doc.alloc_layer_id();
             let path = VectorPath { subpaths: vec![sub], fill_rule: FillRule::NonZero, inverted: false };
             let data = VectorLayerData::new_live(path, fill_color, stroke, live_shape, bounds);
-            doc.layers.push(LayerNode::new(id, format!("{layer_name} {id}"), LayerKind::Vector(data)));
-            doc.active_layer_id = Some(id);
+            let node = LayerNode::new(id, format!("{layer_name} {id}"), LayerKind::Vector(data));
+            let (child_id, _) = doc.insert_into_vector_layer(node).map_err(EngineError::Failed)?;
             doc.touch();
-            (doc.id, doc.revision, dirty, id, 1)
+            (doc.id, doc.revision, dirty, child_id, 1)
         }
     };
     session.slot_mut::<PainterState>()?.record_dirty(doc_id, rev, dirty);
@@ -1063,10 +1056,11 @@ pub fn handle_text_create(session: &mut Session, args: &Value) -> Result<Value> 
 
     let id = doc.alloc_layer_id();
     let snippet: String = body.lines().next().unwrap_or("Text").chars().take(18).collect();
-    doc.layers.push(LayerNode::new(id, snippet, LayerKind::Text(data)));
-    doc.active_layer_id = Some(id);
+    let (child_id, _) = doc
+        .insert_into_vector_layer(LayerNode::new(id, snippet, LayerKind::Text(data)))
+        .map_err(EngineError::Failed)?;
     doc.touch();
-    Ok(json!({ "layer_id": id, "family": family, "size_pt": size_pt, "x": x, "y": y }))
+    Ok(json!({ "layer_id": child_id, "family": family, "size_pt": size_pt, "x": x, "y": y }))
 }
 
 pub fn handle_dialog_type(session: &mut Session, args: &Value) -> Result<Value> {

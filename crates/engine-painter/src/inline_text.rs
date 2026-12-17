@@ -17,6 +17,7 @@ pub struct ActiveInlineTextSession {
     pub doc_id: u64,
     pub layer_id: u64,
     pub is_new_layer: bool,
+    pub created_vector_layer_id: Option<u64>,
     pub original_data: Option<TextLayerData>,
     pub original_layer_name: Option<String>,
     pub original_active_layer_id: Option<u64>,

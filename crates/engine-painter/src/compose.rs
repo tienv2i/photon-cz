@@ -194,7 +194,7 @@ fn sample_layer_pixel(layer: &LayerNode, x: i32, y: i32, clip_a: u8, dst: &mut [
             *dst = blended;
             ((f32::from(dst[3]) * eff_op).round().clamp(0.0, 255.0)) as u8
         }
-        LayerKind::Group { children, pass_through } => {
+        LayerKind::Group { children, pass_through, .. } => {
             if (*pass_through || layer.blend == BlendMode::PassThrough)
                 && (opacity - 1.0).abs() < 1e-4
                 && layer.mask.is_none()
@@ -377,7 +377,7 @@ fn composite_single_layer(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop: &mut 
         LayerKind::Adjustment(adj) => {
             composite_adjustment_region(adj, layer.blend, opacity, mask, ctx, backdrop);
         }
-        LayerKind::Group { children, pass_through } => {
+        LayerKind::Group { children, pass_through, .. } => {
             if (*pass_through || layer.blend == BlendMode::PassThrough)
                 && (opacity - 1.0).abs() < 1e-4
                 && mask.is_none()
@@ -1053,8 +1053,11 @@ mod tests {
         let mut nested_solid =
             LayerNode::new(4, "Nested Solid", LayerKind::SolidFill { color: Rgba8::rgba(80, 200, 100, 180) });
         nested_solid.opacity = 0.7;
-        let mut nested_group =
-            LayerNode::new(5, "Nested Group", LayerKind::Group { children: vec![nested_solid], pass_through: false });
+        let mut nested_group = LayerNode::new(
+            5,
+            "Nested Group",
+            LayerKind::Group { children: vec![nested_solid], pass_through: false, vector_layer: false },
+        );
         nested_group.opacity = 0.8;
 
         let mask_w = 240u32;
@@ -1070,7 +1073,11 @@ mod tests {
         let mut group = LayerNode::new(
             6,
             "Main Group",
-            LayerKind::Group { children: vec![child_a, child_b, nested_group], pass_through: false },
+            LayerKind::Group {
+                children: vec![child_a, child_b, nested_group],
+                pass_through: false,
+                vector_layer: false,
+            },
         );
         group.opacity = 0.65;
         group.blend = BlendMode::Normal;
@@ -1092,8 +1099,11 @@ mod tests {
         let fx_child_surface =
             TiledSurface::solid_rect(PixelRect { x0: 230, y0: 230, x1: 280, y1: 280 }, Rgba8::rgba(30, 180, 200, 255));
         let fx_child = LayerNode::new(8, "FX Child", LayerKind::Raster(fx_child_surface));
-        let mut fx_group =
-            LayerNode::new(9, "FX Group", LayerKind::Group { children: vec![fx_child], pass_through: false });
+        let mut fx_group = LayerNode::new(
+            9,
+            "FX Group",
+            LayerKind::Group { children: vec![fx_child], pass_through: false, vector_layer: false },
+        );
         fx_group.opacity = 0.85;
         fx_group.effects.drop_shadow.enabled = true;
         fx_group.effects.drop_shadow.distance = 4.0;

@@ -84,7 +84,7 @@ fn picker_preview_patches_the_canvas_and_cancel_leaves_no_trace() -> photon_pain
         let guard = app.session.lock().map_err(|_| photon_painter_engine::EngineError::Failed("lock".into()))?;
         let slot = guard.slot::<PainterDocumentSlot>()?;
         let doc = slot.active_doc().ok_or_else(|| photon_painter_engine::EngineError::Failed("no doc".into()))?;
-        let layer = doc.layers.iter().find_map(|layer| match &layer.kind {
+        let layer = doc.active_layer().and_then(|layer| match &layer.kind {
             LayerKind::Text(data) => Some((layer.id, data.color)),
             _ => None,
         });
@@ -124,8 +124,8 @@ fn picker_preview_patches_the_canvas_and_cancel_leaves_no_trace() -> photon_pain
         let slot = guard.slot::<PainterDocumentSlot>()?;
         let doc = slot.active_doc().ok_or_else(|| photon_painter_engine::EngineError::Failed("no doc".into()))?;
         assert_eq!(doc.revision, revision, "the preview never bumps the document revision");
-        let color = doc.layers.iter().find_map(|layer| match &layer.kind {
-            LayerKind::Text(data) if layer.id == layer_id => Some(data.color),
+        let color = doc.layer(layer_id).and_then(|layer| match &layer.kind {
+            LayerKind::Text(data) => Some(data.color),
             _ => None,
         });
         assert_eq!(color, Some(original), "the live text layer keeps its colour until OK");
@@ -138,8 +138,8 @@ fn picker_preview_patches_the_canvas_and_cancel_leaves_no_trace() -> photon_pain
         let guard = app.session.lock().map_err(|_| photon_painter_engine::EngineError::Failed("lock".into()))?;
         let slot = guard.slot::<PainterDocumentSlot>()?;
         let doc = slot.active_doc().ok_or_else(|| photon_painter_engine::EngineError::Failed("no doc".into()))?;
-        let color = doc.layers.iter().find_map(|layer| match &layer.kind {
-            LayerKind::Text(data) if layer.id == layer_id => Some(data.color),
+        let color = doc.layer(layer_id).and_then(|layer| match &layer.kind {
+            LayerKind::Text(data) => Some(data.color),
             _ => None,
         });
         assert_eq!(color, Some(original), "Cancel leaves no trace");

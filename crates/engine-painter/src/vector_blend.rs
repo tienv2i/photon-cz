@@ -343,7 +343,7 @@ pub fn handle_path_blend_expand(session: &mut Session, _args: &Value) -> Result<
     }
     let count = children.len();
     let group_id = doc.alloc_layer_id();
-    let group = LayerNode::new(group_id, name, LayerKind::Group { children, pass_through: true });
+    let group = LayerNode::new(group_id, name, LayerKind::Group { children, pass_through: true, vector_layer: false });
     if !replace_layer_in_tree_rec(&mut doc.layers, active_id, group) {
         return Err(EngineError::Failed("failed to replace blend with expanded group".to_string()));
     }

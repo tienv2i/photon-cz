@@ -478,7 +478,8 @@ fn parse_layer_section(
                 let effective_blend = div_blend.unwrap_or(rec.blend);
                 let pass_through = effective_blend == BlendMode::PassThrough;
                 if let Some(top_frame) = stack.last_mut() {
-                    let mut ln = LayerNode::new(id, rec.name, LayerKind::Group { children, pass_through });
+                    let mut ln =
+                        LayerNode::new(id, rec.name, LayerKind::Group { children, pass_through, vector_layer: false });
                     ln.visible = rec.visible;
                     ln.locked = rec.locked;
                     ln.opacity = rec.opacity;
@@ -1120,7 +1121,7 @@ fn flatten_layers_for_psd(layers: &[LayerNode], canvas: PixelSize, out: &mut Vec
         let op_u8 = (layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
         let psd_mask = build_flat_psd_mask(&layer.mask, canvas);
         match &layer.kind {
-            LayerKind::Group { children, pass_through } => {
+            LayerKind::Group { children, pass_through, .. } => {
                 out.push(FlatPsdRecord {
                     top: 0,
                     left: 0,
@@ -1670,7 +1671,7 @@ mod tests {
         let mut group_layer = LayerNode::new(
             2,
             "Nhóm Ánh Sáng",
-            LayerKind::Group { pass_through: true, children: vec![red_layer, blue_layer] },
+            LayerKind::Group { pass_through: true, children: vec![red_layer, blue_layer], vector_layer: false },
         );
         group_layer.locked = true;
         group_layer.opacity = 0.8;
@@ -1689,7 +1690,7 @@ mod tests {
         assert_eq!(reopened.document.layers[1].name, "Nhóm Ánh Sáng");
         assert!(reopened.document.layers[1].locked);
         assert_eq!(reopened.document.layers[1].blend, BlendMode::PassThrough);
-        let LayerKind::Group { children, pass_through } = &reopened.document.layers[1].kind else {
+        let LayerKind::Group { children, pass_through, .. } = &reopened.document.layers[1].kind else {
             return Err(EngineError::Failed("expected Group layer".to_string()));
         };
         assert!(*pass_through);

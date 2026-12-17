@@ -96,7 +96,7 @@ fn translate_kind_from_base(
             next.translate(dx, dy, crate::geom::PixelSize { width: bounds.width(), height: bounds.height() });
             LayerKind::GradientFill(next)
         }
-        LayerKind::Group { children, pass_through } => {
+        LayerKind::Group { children, pass_through, vector_layer } => {
             let next_children = children
                 .iter()
                 .map(|c| {
@@ -115,7 +115,7 @@ fn translate_kind_from_base(
                     cloned
                 })
                 .collect();
-            LayerKind::Group { children: next_children, pass_through: *pass_through }
+            LayerKind::Group { children: next_children, pass_through: *pass_through, vector_layer: *vector_layer }
         }
         LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) => base.clone(),
     }

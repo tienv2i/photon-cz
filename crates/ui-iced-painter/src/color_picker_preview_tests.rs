@@ -36,9 +36,8 @@ fn open_text_document(app: &mut PainterApp) -> Result<u64> {
     let guard = app.session.lock().map_err(|_| lock_error())?;
     let slot = guard.slot::<PainterDocumentSlot>()?;
     let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".into()))?;
-    doc.layers
-        .iter()
-        .find(|layer| matches!(layer.kind, LayerKind::Text(_)))
+    doc.active_layer()
+        .filter(|layer| matches!(layer.kind, LayerKind::Text(_)))
         .map(|layer| layer.id)
         .ok_or_else(|| EngineError::Failed("no text layer".into()))
 }
@@ -113,10 +112,9 @@ fn committing_the_type_picker_recolors_only_the_text_layer() -> Result<()> {
         let slot = guard.slot::<PainterDocumentSlot>()?;
         let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no doc".into()))?;
         let color = doc
-            .layers
-            .iter()
-            .find_map(|layer| match &layer.kind {
-                LayerKind::Text(data) if layer.id == layer_id => Some(data.color),
+            .layer(layer_id)
+            .and_then(|layer| match &layer.kind {
+                LayerKind::Text(data) => Some(data.color),
                 _ => None,
             })
             .ok_or_else(|| EngineError::Failed("no text layer".into()))?;
