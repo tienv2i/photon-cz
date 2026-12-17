@@ -1,4 +1,4 @@
-//! Shared domain-agnostic `iced` UI-Kit (`L5`) for `PhotonCZ Viewer (iced+wgpu)` and future `photon-cz-editor`.
+//! Shared domain-agnostic `iced` UI-Kit (`L5`) for `PhotonCZ Viewer (iced+wgpu)` and future `photon-painter-editor`.
 //!
 //! Provides unified [`ThemeTokens`], embedded `Noto Sans` font (zero system `fontdb`), [`ImageStage`],
 //! modal dialog chrome, floating capsule pill bar, and `ui-kit`-backed controls with zero Viewer/Editor coupling.
@@ -38,8 +38,8 @@ pub mod touch_gesture;
 use iced::futures::Stream;
 use iced::futures::sink::SinkExt;
 use iced::{Font, Subscription, stream};
-use photon_cz_engine_ui::ControlStatus;
-pub use photon_cz_ui_kit::{
+use photon_painter_engine_ui::ControlStatus;
+pub use photon_painter_ui_kit::{
     WindowChromeConfig, WindowChromeMetrics, detect_window_chrome_config, effective_ui_scale_multiplier,
     resolve_ui_scale,
 };
@@ -100,8 +100,8 @@ pub const BUNDLED_UI_FONTS: &[&[u8]] = &[NOTO_SANS_REGULAR, ADWAITA_SANS_REGULAR
 /// Default font configured on the `iced` runtime.
 pub const DEFAULT_FONT: Font = Font::with_name("Noto Sans");
 
-/// Maps a [`photon_cz_engine_ui::UiFontFamily`] to its bundled [`iced::Font`].
-pub const fn ui_font(family: photon_cz_engine_ui::UiFontFamily) -> Font {
+/// Maps a [`photon_painter_engine_ui::UiFontFamily`] to its bundled [`iced::Font`].
+pub const fn ui_font(family: photon_painter_engine_ui::UiFontFamily) -> Font {
     Font::with_name(family.family_name())
 }
 
@@ -119,7 +119,7 @@ pub fn app_window_icon(kind: AppIconKind) -> Option<iced::window::Icon> {
     let bytes = match kind {
         AppIconKind::Painter => APP_ICON_PAINTER_PNG,
     };
-    let (w, h, rgba) = photon_cz_codecs::decode_png_rgba8(bytes)?;
+    let (w, h, rgba) = photon_painter_codecs::decode_png_rgba8(bytes)?;
     iced::window::icon::from_rgba(rgba, w, h).ok()
 }
 
@@ -128,7 +128,7 @@ pub fn app_icon_handle(kind: AppIconKind) -> Option<iced::widget::image::Handle>
     let bytes = match kind {
         AppIconKind::Painter => APP_ICON_PAINTER_PNG,
     };
-    let (w, h, rgba) = photon_cz_codecs::decode_png_rgba8(bytes)?;
+    let (w, h, rgba) = photon_painter_codecs::decode_png_rgba8(bytes)?;
     Some(iced::widget::image::Handle::from_rgba(w, h, rgba))
 }
 
@@ -138,7 +138,7 @@ pub trait ControlLookup {
     fn is_ui_locked(&self) -> bool;
 }
 
-/// Generic intent events emitted by `photon-cz-ui-iced-kit` widgets for the host shell to dispatch.
+/// Generic intent events emitted by `photon-painter-ui-iced-kit` widgets for the host shell to dispatch.
 #[derive(Clone, Debug)]
 pub enum KitEvent {
     TriggerControl { window_id: u64, control_id: String },
@@ -176,9 +176,9 @@ impl DebugScreenshotOutcome {
     }
 }
 
-/// Captures the active `iced` GUI window framebuffer and saves it cleanly as PNG via `photon-cz-codecs`.
+/// Captures the active `iced` GUI window framebuffer and saves it cleanly as PNG via `photon-painter-codecs`.
 pub fn capture_window_screenshot_task<M: Send + 'static>(
-    req: photon_cz_engine_ui::DebugScreenshotRequest,
+    req: photon_painter_engine_ui::DebugScreenshotRequest,
     map: fn(DebugScreenshotOutcome) -> M,
 ) -> iced::Task<M> {
     iced::window::oldest()
@@ -190,7 +190,12 @@ pub fn capture_window_screenshot_task<M: Send + 'static>(
             let outcome = match shot_opt {
                 Some(shot) => {
                     let out_path = std::path::PathBuf::from(&req.path);
-                    match photon_cz_codecs::save_rgba8_png(&out_path, shot.size.width, shot.size.height, &shot.rgba) {
+                    match photon_painter_codecs::save_rgba8_png(
+                        &out_path,
+                        shot.size.width,
+                        shot.size.height,
+                        &shot.rgba,
+                    ) {
                         Ok(_) => DebugScreenshotOutcome {
                             id: req.id,
                             path: req.path.clone(),
@@ -228,7 +233,7 @@ pub fn capture_window_screenshot_task<M: Send + 'static>(
 /// Returns [`Subscription::none`] on X11/XWayland/Windows/macOS where the platform windowing backend
 /// already tracks live DPI scaling natively.
 pub fn system_font_scale_subscription() -> Subscription<f32> {
-    if !photon_cz_ui_kit::is_wayland_session() {
+    if !photon_painter_ui_kit::is_wayland_session() {
         return Subscription::none();
     }
     Subscription::run(wayland_font_scale_stream)
@@ -238,7 +243,7 @@ fn wayland_font_scale_stream() -> impl Stream<Item = f32> {
     stream::channel(8, async |mut output: iced::futures::channel::mpsc::Sender<f32>| {
         use iced::futures::StreamExt;
         let (tx, mut rx) = iced::futures::channel::mpsc::channel(8);
-        let Some(_watcher) = photon_cz_ui_kit::spawn_wayland_font_scale_watcher(move |scale| {
+        let Some(_watcher) = photon_painter_ui_kit::spawn_wayland_font_scale_watcher(move |scale| {
             let mut sender = tx.clone();
             let _ = sender.try_send(scale);
         }) else {

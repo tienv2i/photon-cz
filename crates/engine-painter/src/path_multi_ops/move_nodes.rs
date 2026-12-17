@@ -1,6 +1,6 @@
 //! Multi-anchor move: interactive GPU-overlay preview plus one undoable commit.
 
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::doc::{LayerKind, PainterDocumentSlot};

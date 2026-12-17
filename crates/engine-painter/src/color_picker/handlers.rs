@@ -4,8 +4,8 @@
 //! confirms (photocraft keeps FG/BG pickers dialog-local). All state lives in `UiState.dialogs` +
 //! `PainterState`, so CLI/MCP/headless clients get the same behavior.
 
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{DialogFieldKind, DialogFieldSpec, UiState};
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_ui::{DialogFieldKind, DialogFieldSpec, UiState};
 use serde_json::{Value, json};
 
 use crate::PainterDocumentSlot;

@@ -1363,7 +1363,7 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
 
 #[cfg(test)]
 mod tests {
-    use photon_cz_engine_ui::{I18nCatalog, Locale};
+    use photon_painter_engine_ui::{I18nCatalog, Locale};
 
     use super::PAINTER_TRANSLATIONS;
 

@@ -1,7 +1,7 @@
 //! Shape, Pen, Vector Path, Type tool & Layer Rasterize command handlers (`L2`, zero GUI).
 
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_ui::{
     ButtonVariant, DialogButton, DialogButtonSlot, DialogChoice, DialogFieldKind, DialogFieldSpec, Rgba8,
 };
 use serde_json::{Value, json};
@@ -497,7 +497,7 @@ fn subpath_dirty_rect(sub: &VectorSubpath, stroke: Option<ShapeStroke>, bounds: 
 fn upsert_vector_subpath(
     session: &mut Session,
     sub: VectorSubpath,
-    fill_color: Option<photon_cz_engine_ui::Rgba8>,
+    fill_color: Option<photon_painter_engine_ui::Rgba8>,
     stroke: Option<ShapeStroke>,
     live_shape: Option<LiveShapeSpec>,
     layer_name: &str,

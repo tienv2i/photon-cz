@@ -10,8 +10,8 @@
 //! - `painter.path.blend.reverseFrontToBack` (Reverse stacking Z-order of blend steps)
 //! - `painter.dialog.path.blend` (Open Blend Options / Make dialog)
 
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{DialogChoice, DialogFieldKind, DialogFieldSpec};
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_ui::{DialogChoice, DialogFieldKind, DialogFieldSpec};
 use serde_json::{Value, json};
 
 use crate::blend_eval::reverse_vector_path;

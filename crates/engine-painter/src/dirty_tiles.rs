@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use photon_cz_codecs::{DecodeBudget, build_mip_pyramid};
+use photon_painter_codecs::{DecodeBudget, build_mip_pyramid};
 
 use crate::compose::{CompositeOutput, build_document_composite, flatten_document_region};
 use crate::doc::PainterDocument;

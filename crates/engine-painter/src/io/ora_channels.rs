@@ -1,8 +1,8 @@
 use std::io::{self, Write};
 
 use image::{ImageEncoder, ImageFormat, ImageReader, Limits, codecs::png::PngEncoder};
-use photon_cz_engine_core::{EngineError, Result};
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_core::{EngineError, Result};
+use photon_painter_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 use zip::{ZipWriter, write::SimpleFileOptions};
 

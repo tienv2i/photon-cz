@@ -4,7 +4,7 @@
 //! display channel visibility while allowing strokes, fills, gradients, retouch,
 //! filters, and adjustments to restrict writes to targeted color channels or masks.
 
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 

@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use iced::widget::image::Handle;
 use iced::widget::{button, center, column, container, image, mouse_area, row, space, stack, text};
 use iced::{Alignment, Border, Color, Element, Length, Task, mouse, window};
-use photon_cz_engine_ui::IconId;
-use photon_cz_ui_kit::{
+use photon_painter_engine_ui::IconId;
+use photon_painter_ui_kit::{
     TitlebarDoubleClickAction, WindowChromeConfig, WindowChromeMetrics, WindowControlButton, WindowResizeEdge,
 };
 

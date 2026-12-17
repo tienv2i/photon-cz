@@ -1,4 +1,4 @@
-use photon_cz_engine_core::{Result, Session};
+use photon_painter_engine_core::{Result, Session};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -77,7 +77,7 @@ pub fn handle_select_options_set(session: &mut Session, args: &Value) -> Result<
     ws.object_lasso = opts.object_lasso.unwrap_or(ws.object_lasso);
     ws.object_show_all = opts.object_show_all.unwrap_or(ws.object_show_all);
     if let Some([r, g, b]) = opts.tint.or(preset) {
-        ws.selection_brush_tint = photon_cz_engine_ui::Rgba8::rgba(r, g, b, ws.selection_brush_tint.a);
+        ws.selection_brush_tint = photon_painter_engine_ui::Rgba8::rgba(r, g, b, ws.selection_brush_tint.a);
     }
     if let Some(alpha) = opts.tint_opacity {
         ws.selection_brush_tint.a = alpha.round().clamp(0.0, 255.0) as u8;

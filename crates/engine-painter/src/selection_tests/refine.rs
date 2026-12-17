@@ -1,4 +1,4 @@
-use photon_cz_engine_core::{CommandInvocation, Result, Session};
+use photon_painter_engine_core::{CommandInvocation, Result, Session};
 use serde_json::{Value, json};
 
 use super::{boot, unreachable_err};
@@ -13,7 +13,7 @@ fn edge_document(session: &mut Session) -> Result<()> {
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = docs.active_doc_mut().ok_or_else(unreachable_err)?;
     let layer_id = doc.active_layer_id.ok_or_else(unreachable_err)?;
-    let surface = doc.raster_surface_mut(layer_id).map_err(photon_cz_engine_core::EngineError::Failed)?;
+    let surface = doc.raster_surface_mut(layer_id).map_err(photon_painter_engine_core::EngineError::Failed)?;
     for y in 0..40 {
         for x in 0..48 {
             let pixel = if x < 22 {
@@ -120,7 +120,7 @@ fn refine_edge_brush_recovers_strands_beyond_initial_selection() -> Result<()> {
     run(&mut session, "painter.doc.new", json!({ "width": 92, "height": 48 }))?;
     let doc = session.slot_mut::<PainterDocumentSlot>()?.active_doc_mut().ok_or_else(unreachable_err)?;
     let id = doc.active_layer_id.ok_or_else(unreachable_err)?;
-    let surface = doc.raster_surface_mut(id).map_err(photon_cz_engine_core::EngineError::Failed)?;
+    let surface = doc.raster_surface_mut(id).map_err(photon_painter_engine_core::EngineError::Failed)?;
     for y in 0..48 {
         for x in 0..92 {
             let strand = x < 29 || ((39..54).contains(&x) && x % 4 == 0);

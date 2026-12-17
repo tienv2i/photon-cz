@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use photon_cz_engine_core::{EngineError, Result, Session};
-use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, Rgba8, UiState};
+use photon_painter_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, Rgba8, UiState};
 use serde_json::{Value, json};
 
 use crate::color_picker::convert;

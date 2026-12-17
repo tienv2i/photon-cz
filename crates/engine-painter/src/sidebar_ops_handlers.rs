@@ -5,8 +5,8 @@
 //! - `painter.guides.{add, remove, clear, toggleLock}`
 //! - `painter.view.{toggleRulers, toggleGuides, toggleSnap}`
 
-use photon_cz_engine_core::{EngineError, Result, Session};
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_ui::Rgba8;
 use serde_json::{Value, json};
 
 use crate::channels::ChannelTarget;

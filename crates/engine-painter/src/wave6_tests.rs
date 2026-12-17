@@ -1,8 +1,8 @@
 //! Headless `L2` tests for Wave 6: Layer Style Live Preview, Fill Opacity, Blend If,
 //! Inner Shadow, Inner Glow, Gradient Overlay, Bevel & Emboss, and 5 remaining Tier 1 Adjustments.
 
-use photon_cz_engine_core::registry::Install;
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_core::registry::Install;
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
 use serde_json::json;
 
 use crate::compose::flatten_document;
@@ -10,7 +10,7 @@ use crate::doc::PainterDocumentSlot;
 
 fn boot_painter() -> Session {
     let mut install = Install::new();
-    photon_cz_engine_ui::register(&mut install);
+    photon_painter_engine_ui::register(&mut install);
     crate::register(&mut install);
     Session::from_install(install)
 }

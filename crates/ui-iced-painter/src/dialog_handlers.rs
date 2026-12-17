@@ -4,13 +4,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use iced::{Point, Task};
-use photon_cz_engine::{
+use photon_painter_engine::{
     BlendMode, ClipboardBuffer, CommandInvocation, CommandSource, PainterDocumentSlot, PainterState, format_unit_dim,
     hash_rgba8_payload, unit_to_px,
 };
-use photon_cz_system_dialog::{SystemDialogKind, SystemDialogSpec, run_open_file_async, run_save_file_async};
-use photon_cz_ui_iced_kit::{KitEvent, NewDocDraftInputs, StudioEvent, ThemeTokens};
-use photon_cz_ui_kit::DialogMetrics;
+use photon_painter_system_dialog::{SystemDialogKind, SystemDialogSpec, run_open_file_async, run_save_file_async};
+use photon_painter_ui_iced_kit::{KitEvent, NewDocDraftInputs, StudioEvent, ThemeTokens};
+use photon_painter_ui_kit::DialogMetrics;
 
 use crate::PainterApp;
 use crate::components::workspace::PainterMsg;
@@ -242,7 +242,7 @@ impl PainterApp {
         value: &serde_json::Value,
         skip_preview: bool,
     ) -> Option<(bool, bool)> {
-        let is_live_dlg = |d: &photon_cz_engine::DialogState| {
+        let is_live_dlg = |d: &photon_painter_engine::DialogState| {
             d.preview_command.as_deref() == Some("painter.filter.preview")
                 || d.preview_command.as_deref() == Some("painter.effects.preview")
                 || d.preview_command.as_deref() == Some("painter.path.blend.preview")
@@ -254,7 +254,7 @@ impl PainterApp {
             let Ok(guard) = self.session.lock() else {
                 return None;
             };
-            let Ok(ui) = guard.slot::<photon_cz_engine::UiState>() else {
+            let Ok(ui) = guard.slot::<photon_painter_engine::UiState>() else {
                 return None;
             };
             let dlg = ui.dialogs.last().filter(|d| d.id == dialog_id && is_live_dlg(d))?;
@@ -283,8 +283,8 @@ impl PainterApp {
         );
         if let Ok(mut guard) = self.session.lock() {
             let _ = guard.execute(cmd);
-            if let Ok(ui) = guard.slot::<photon_cz_engine::UiState>() {
-                self.snapshot.ui_dialog = photon_cz_ui_kit::DialogViewModel::from_active(ui);
+            if let Ok(ui) = guard.slot::<photon_painter_engine::UiState>() {
+                self.snapshot.ui_dialog = photon_painter_ui_kit::DialogViewModel::from_active(ui);
                 self.snapshot.refine_controls = crate::snapshot::project_refine_controls(ui);
             }
         }
@@ -309,8 +309,8 @@ impl PainterApp {
         let cmd = CommandInvocation::new("ui.dialog.flushPreview", serde_json::json!({ "dialog_id": dialog_id }));
         if let Ok(mut guard) = self.session.lock() {
             let _ = guard.execute(cmd);
-            if let Ok(ui) = guard.slot::<photon_cz_engine::UiState>() {
-                self.snapshot.ui_dialog = photon_cz_ui_kit::DialogViewModel::from_active(ui);
+            if let Ok(ui) = guard.slot::<photon_painter_engine::UiState>() {
+                self.snapshot.ui_dialog = photon_painter_ui_kit::DialogViewModel::from_active(ui);
                 self.snapshot.refine_controls = crate::snapshot::project_refine_controls(ui);
             }
         }
@@ -390,7 +390,7 @@ impl PainterApp {
         let [cap_w, cap_h] = metrics.max_viewport_size(avail);
         let is_new_doc = self.snapshot.new_doc_dialog.is_some();
         let [default_w, default_h] = if is_new_doc {
-            photon_cz_ui_iced_kit::new_document::new_document_default_size(self.window_size)
+            photon_painter_ui_iced_kit::new_document::new_document_default_size(self.window_size)
         } else {
             [metrics.card_width.min(cap_w), 420.0_f32.min(cap_h)]
         };
@@ -502,7 +502,7 @@ impl PainterApp {
                 Ok(out) => {
                     self.status_message =
                         out.data.get("warning_key").and_then(serde_json::Value::as_str).and_then(|key| {
-                            guard.slot::<photon_cz_engine::UiState>().ok().map(|ui| ui.i18n.tr(ui.locale, key))
+                            guard.slot::<photon_painter_engine::UiState>().ok().map(|ui| ui.i18n.tr(ui.locale, key))
                         });
                     Some(out.data)
                 }
@@ -514,7 +514,7 @@ impl PainterApp {
                     ) && msg.contains("clipboard")
                     {
                         self.status_message = guard
-                            .slot::<photon_cz_engine::UiState>()
+                            .slot::<photon_painter_engine::UiState>()
                             .ok()
                             .map(|ui| ui.i18n.tr(ui.locale, "painter.clipboard.empty_notice"))
                             .or(Some(msg));
@@ -622,18 +622,18 @@ impl PainterApp {
                 }
                 if matches!(
                     self.snapshot.active_tool,
-                    photon_cz_engine::PainterTool::Zoom
-                        | photon_cz_engine::PainterTool::Hand
-                        | photon_cz_engine::PainterTool::RotateView
-                ) && let Ok(ws) = guard.slot::<photon_cz_engine::PainterState>()
+                    photon_painter_engine::PainterTool::Zoom
+                        | photon_painter_engine::PainterTool::Hand
+                        | photon_painter_engine::PainterTool::RotateView
+                ) && let Ok(ws) = guard.slot::<photon_painter_engine::PainterState>()
                 {
-                    let ui = guard.slot::<photon_cz_engine::UiState>().ok();
+                    let ui = guard.slot::<photon_painter_engine::UiState>().ok();
                     let tr = |k: &str| ui.map_or_else(|| k.to_string(), |u| u.i18n.tr(u.locale, k));
                     let default_retouch;
-                    let retouch = match guard.slot::<photon_cz_engine::painter::RetouchState>() {
+                    let retouch = match guard.slot::<photon_painter_engine::painter::RetouchState>() {
                         Ok(r) => r,
                         Err(_) => {
-                            default_retouch = photon_cz_engine::painter::RetouchState::default();
+                            default_retouch = photon_painter_engine::painter::RetouchState::default();
                             &default_retouch
                         }
                     };
@@ -661,7 +661,7 @@ impl PainterApp {
                 Err(err) => self.status_message = Some(err.to_string()),
             }
             if let (Ok(ws), Ok(docs)) =
-                (guard.slot::<photon_cz_engine::PainterState>(), guard.slot::<PainterDocumentSlot>())
+                (guard.slot::<photon_painter_engine::PainterState>(), guard.slot::<PainterDocumentSlot>())
                 && let (Some(mv), Some(doc)) = (ws.active_selection_move.as_ref(), docs.active_doc())
             {
                 info = Some((mv.last_ix, mv.last_iy, mv.start_bbox, doc.size, ws.snap_enabled && ws.show_guides));
@@ -699,7 +699,7 @@ impl PainterApp {
                 Err(err) => self.status_message = Some(err.to_string()),
             }
             if let (Ok(ws), Ok(docs)) =
-                (guard.slot::<photon_cz_engine::PainterState>(), guard.slot::<PainterDocumentSlot>())
+                (guard.slot::<photon_painter_engine::PainterState>(), guard.slot::<PainterDocumentSlot>())
                 && let Some(doc) = docs.active_doc()
             {
                 overlay = Some(crate::snapshot::project_vector_overlay(doc, ws));
@@ -729,7 +729,7 @@ impl PainterApp {
                 Err(err) => self.status_message = Some(err.to_string()),
             }
             if let (Ok(ws), Ok(docs)) =
-                (guard.slot::<photon_cz_engine::PainterState>(), guard.slot::<PainterDocumentSlot>())
+                (guard.slot::<photon_painter_engine::PainterState>(), guard.slot::<PainterDocumentSlot>())
             {
                 let active_id = docs.active_id;
                 pen_knots = Some(
@@ -780,8 +780,8 @@ impl PainterApp {
         self.sync_ai_studio_ui_from_session();
         if let Some(draft) = self.gradient_editor.as_ref()
             && let Ok(guard) = self.session.lock()
-            && let Ok(ws) = guard.slot::<photon_cz_engine::PainterState>()
-            && let Ok(ui) = guard.slot::<photon_cz_engine::UiState>()
+            && let Ok(ws) = guard.slot::<photon_painter_engine::PainterState>()
+            && let Ok(ui) = guard.slot::<photon_painter_engine::UiState>()
         {
             let tr = |k: &str| ui.i18n.tr(ui.locale, k);
             self.snapshot.gradient_editor = Some(draft.to_spec(ws, &tr));
@@ -811,7 +811,7 @@ impl PainterApp {
                 let avail = [self.window_size.width.max(200.0), self.window_size.height.max(160.0)];
                 let [cap_w, cap_h] = metrics.max_viewport_size(avail);
                 let card_size = if id == u64::MAX {
-                    photon_cz_ui_iced_kit::new_document::new_document_default_size(self.window_size)
+                    photon_painter_ui_iced_kit::new_document::new_document_default_size(self.window_size)
                 } else {
                     [metrics.card_width.min(cap_w), cap_h.min(440.0)]
                 };
@@ -827,8 +827,8 @@ impl PainterApp {
         }
         let next_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
         self.sync_object_finder(was_object_finder && prev_active == next_active, was_showing_all);
-        if self.snapshot.active_tool != photon_cz_engine::PainterTool::Lasso
-            || self.snapshot.lasso_mode != photon_cz_engine::LassoMode::Magnetic
+        if self.snapshot.active_tool != photon_painter_engine::PainterTool::Lasso
+            || self.snapshot.lasso_mode != photon_painter_engine::LassoMode::Magnetic
             || prev_active != next_active
         {
             self.magnetic_lasso = Default::default();
@@ -846,7 +846,10 @@ impl PainterApp {
             self.transform_drag = None;
             self.transform_interactive_cpu = false;
             if self.drag_box.is_some_and(|b| {
-                matches!(b.tool, photon_cz_engine::PainterTool::Move | photon_cz_engine::PainterTool::MarqueeRect)
+                matches!(
+                    b.tool,
+                    photon_painter_engine::PainterTool::Move | photon_painter_engine::PainterTool::MarqueeRect
+                )
             }) {
                 self.drag_box = None;
             }

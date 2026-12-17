@@ -2,8 +2,8 @@
 
 use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Border, Color, Element, Length};
-use photon_cz_engine_ui::{ButtonVariant, IconId};
-use photon_cz_ui_kit::GradientPopoverSpec;
+use photon_painter_engine_ui::{ButtonVariant, IconId};
+use photon_painter_ui_kit::GradientPopoverSpec;
 use serde_json::json;
 
 use crate::gradient_swatch::gradient_swatch_widget;

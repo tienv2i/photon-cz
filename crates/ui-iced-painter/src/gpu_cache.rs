@@ -5,19 +5,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use iced::widget::image::Handle;
-use photon_cz_engine::painter::RetouchState;
-use photon_cz_engine::painter::float_selection::FloatingSelection;
-use photon_cz_engine::painter::surface::TILE_SIZE;
-use photon_cz_engine::painter::transform::warp_src_point;
-use photon_cz_engine::painter::{GradientLayerData, PixelSize};
-use photon_cz_engine::{
+use photon_painter_engine::painter::RetouchState;
+use photon_painter_engine::painter::float_selection::FloatingSelection;
+use photon_painter_engine::painter::surface::TILE_SIZE;
+use photon_painter_engine::painter::transform::warp_src_point;
+use photon_painter_engine::painter::{GradientLayerData, PixelSize};
+use photon_painter_engine::{
     ActiveTransformSession, BlendMode, ChannelMask, ChannelTarget, CommandInvocation, DIRTY_TILE_SIZE,
     GradientToolMode, LayerKind, LayerMask, LayerNode, MipLevel, PainterDocument, PainterDocumentSlot, PainterState,
     PixelRect, RgbHistogram256, TiledSurface, TransformMatrix, TransformResample, TransformTarget, TransformTargetKind,
     UiState, alpha_display_signature, build_document_composite, compose_channel_display_pixel, flatten_slice,
     update_composite_dirty_tiles,
 };
-use photon_cz_ui_iced_kit::{
+use photon_painter_ui_iced_kit::{
     ActiveGpuPreview, LayerThumbMap, StageAnchorMarker, StageLayerQuad, StageTransformQuad, StageWarpGrid,
     mask_thumb_key,
 };
@@ -34,7 +34,7 @@ pub(crate) mod tone_preview;
 pub(crate) use tint::object_tint;
 #[cfg(test)]
 mod tests;
-use photon_cz_ui_iced_kit::image_stage::SparseMaskOverlay;
+use photon_painter_ui_iced_kit::image_stage::SparseMaskOverlay;
 
 pub(crate) const MAX_LIVE_PREVIEW_EDGE: u32 = 2048;
 
@@ -122,7 +122,7 @@ pub(crate) struct CachedGpuDocument {
     thumbs_dirty: bool,
 }
 
-fn maybe_run_color_picker_preview(guard: &mut photon_cz_engine::Session) {
+fn maybe_run_color_picker_preview(guard: &mut photon_painter_engine::Session) {
     let picker_open = guard
         .slot::<UiState>()
         .is_ok_and(|ui| ui.dialogs.iter().any(|d| d.kind == crate::color_picker_snapshot::PICKER_KIND));
@@ -145,7 +145,7 @@ fn ensure_cached_histogram<'a>(c: &'a mut CachedGpuDocument, doc: &PainterDocume
         } else if !c.flat_rgba.is_empty() {
             RgbHistogram256::from_rgba8(&c.flat_rgba)
         } else {
-            let rgba = photon_cz_engine::flatten_document(doc);
+            let rgba = photon_painter_engine::flatten_document(doc);
             RgbHistogram256::from_rgba8(&rgba)
         };
         c.histogram = Some((doc.id, doc.revision, hist));
@@ -155,7 +155,7 @@ fn ensure_cached_histogram<'a>(c: &'a mut CachedGpuDocument, doc: &PainterDocume
 
 fn sync_color_range_handles(
     c: &mut CachedGpuDocument,
-    preview: Option<&photon_cz_engine::painter::ColorRangePreview>,
+    preview: Option<&photon_painter_engine::painter::ColorRangePreview>,
     doc_id: u64,
 ) -> (Option<Handle>, Option<Handle>) {
     let Some(preview) = preview.filter(|p| p.doc_id == doc_id) else {
@@ -321,7 +321,7 @@ pub(crate) fn sync_snapshot_with_cache(
         .is_ok_and(|ui| ui.dialogs.last().is_some_and(|d| d.kind == "painter.select.colorRange"));
     let (cached_histogram, cached_color_range) = if let Some(c) = gpu_cache.as_mut() {
         if c.selection_tint.is_some()
-            && ws_state.is_none_or(|ws| ws.active_tool != photon_cz_engine::PainterTool::SelectionBrush)
+            && ws_state.is_none_or(|ws| ws.active_tool != photon_painter_engine::PainterTool::SelectionBrush)
         {
             (c.selection_outline, c.selection_edges_uv) = selection_preview(doc);
         }
@@ -399,7 +399,7 @@ pub(crate) fn sync_snapshot_with_cache(
 }
 
 fn refresh_options_bar_from_session(
-    guard: &photon_cz_engine::Session,
+    guard: &photon_painter_engine::Session,
     docs: &PainterDocumentSlot,
     ws: &PainterState,
     snap: &mut PainterSnapshot,
@@ -475,8 +475,9 @@ pub(crate) fn sync_stroke_canvas_only(
     if let Some(ws) = ws_state
         && let Some(mv) = active_move
     {
-        if ws.active_tool == photon_cz_engine::PainterTool::Move {
-            let box_uv = mv.last_bounds.map(|bounds| photon_cz_engine::painter::move_ops::layer_bounds_uv(doc, bounds));
+        if ws.active_tool == photon_painter_engine::PainterTool::Move {
+            let box_uv =
+                mv.last_bounds.map(|bounds| photon_painter_engine::painter::move_ops::layer_bounds_uv(doc, bounds));
             snap.move_selection_box_uv = box_uv;
             if ws.move_show_transform {
                 snap.move_show_transform_box_uv = box_uv;
@@ -570,7 +571,7 @@ pub(crate) fn sync_stroke_canvas_only(
         return;
     }
 
-    if ws_state.is_some_and(|ws| ws.active_tool == photon_cz_engine::PainterTool::SelectionBrush)
+    if ws_state.is_some_and(|ws| ws.active_tool == photon_painter_engine::PainterTool::SelectionBrush)
         && let Some(cache) = gpu_cache.as_mut().filter(|cache| cache.doc_id == doc.id)
         && cache.pixel_revision == doc.pixel_revision()
     {
@@ -932,7 +933,7 @@ fn build_layer_thumbs(doc: &PainterDocument) -> LayerThumbMap {
     map
 }
 
-fn sample_surface_thumb(surface: &photon_cz_engine::TiledSurface, doc_w: u32, doc_h: u32) -> Handle {
+fn sample_surface_thumb(surface: &photon_painter_engine::TiledSurface, doc_w: u32, doc_h: u32) -> Handle {
     const THUMB_SIDE: u32 = 24;
     let mut rgba = vec![0u8; (THUMB_SIDE * THUMB_SIDE * 4) as usize];
     for ty in 0..THUMB_SIDE {
@@ -1118,7 +1119,7 @@ pub(crate) fn can_gpu_move_preview(doc: &PainterDocument, layer_id: u64) -> bool
     let Some(idx) = can_gpu_layer_preview_base(doc, layer_id) else {
         return false;
     };
-    let bounds = photon_cz_engine::painter::selection_handlers::layer_content_bounds(&doc.layers[idx], false);
+    let bounds = photon_painter_engine::painter::selection_handlers::layer_content_bounds(&doc.layers[idx], false);
     bounds.is_none_or(|b| b.x0 >= 0 && b.y0 >= 0 && b.x1 <= doc.size.width as i32 && b.y1 <= doc.size.height as i32)
 }
 
@@ -1865,8 +1866,8 @@ pub(crate) fn sync_levels_clipping_gpu_overlay(
     session: &SharedSession,
     gpu_cache: &mut Option<CachedGpuDocument>,
     snap: &mut PainterSnapshot,
-    params: photon_cz_engine::painter::LevelsParams,
-    handle: photon_cz_ui_kit::LevelsHandle,
+    params: photon_painter_engine::painter::LevelsParams,
+    handle: photon_painter_ui_kit::LevelsHandle,
 ) -> bool {
     let Ok(guard) = session.lock() else {
         return false;
@@ -1926,7 +1927,7 @@ pub(crate) fn blend_checker_channel_region(
     if clipped.is_empty() || rgba.len() < expected || out.len() < expected {
         return;
     }
-    let size = photon_cz_engine::painter::PixelSize { width, height };
+    let size = photon_painter_engine::painter::PixelSize { width, height };
     let channel_display = requires_channel_display(doc);
     for y in clipped.y0..clipped.y1 {
         for x in clipped.x0..clipped.x1 {
@@ -1946,7 +1947,7 @@ fn requires_channel_display(doc: &PainterDocument) -> bool {
 
 fn display_pixel(
     doc: &PainterDocument,
-    size: photon_cz_engine::painter::PixelSize,
+    size: photon_painter_engine::painter::PixelSize,
     [x, y]: [i32; 2],
     rgba: [u8; 4],
     channel_display: bool,
@@ -2026,13 +2027,13 @@ pub(crate) fn sync_live_gradient_layer_preview(
     layer_id: u64,
     start: [f64; 2],
     end: [f64; 2],
-    stops_override: Option<&[photon_cz_engine::painter::GradientStop]>,
+    stops_override: Option<&[photon_painter_engine::painter::GradientStop]>,
 ) {
     let payload = session.lock().ok().and_then(|guard| {
         let docs = guard.slot::<PainterDocumentSlot>().ok()?;
         let doc = docs.active_doc()?;
         let layer = doc.layer(layer_id)?;
-        let photon_cz_engine::LayerKind::GradientFill(gd) = &layer.kind else {
+        let photon_painter_engine::LayerKind::GradientFill(gd) = &layer.kind else {
             return None;
         };
         let max_dim = doc.size.width.max(doc.size.height).max(1);
@@ -2059,7 +2060,7 @@ pub(crate) fn sync_live_gradient_layer_preview(
 }
 
 pub(crate) fn color_range_handles(
-    preview: Option<&photon_cz_engine::painter::ColorRangePreview>,
+    preview: Option<&photon_painter_engine::painter::ColorRangePreview>,
     doc_id: Option<u64>,
 ) -> (Option<Handle>, Option<Handle>) {
     let Some(preview) = preview.filter(|p| Some(p.doc_id) == doc_id) else { return (None, None) };

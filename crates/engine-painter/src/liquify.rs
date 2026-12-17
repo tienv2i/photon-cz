@@ -8,7 +8,7 @@
 //! - Full-res commit (`apply_liquify_surface`) operates on `256×256` tiles, skipping untouched tiles.
 //! - Interactive preview (`render_liquify_region_rgba8`) resamples only the dirty dab rect.
 
-use photon_cz_engine_ui::IconId;
+use photon_painter_engine_ui::IconId;
 use serde::{Deserialize, Serialize};
 
 use crate::dirty_tiles::DIRTY_TILE_SIZE;

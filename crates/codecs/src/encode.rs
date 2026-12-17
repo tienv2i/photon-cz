@@ -11,7 +11,7 @@ use image::codecs::tiff::TiffEncoder;
 use image::codecs::webp::WebPEncoder;
 use image::imageops::{rotate90, rotate180, rotate270};
 use image::{ExtendedColorType, ImageEncoder, RgbaImage};
-use photon_cz_engine_core::{EngineError, Result};
+use photon_painter_engine_core::{EngineError, Result};
 
 pub const EXPORT_FORMATS: &[&str] = &["png", "jpeg", "webp", "bmp", "tiff"];
 

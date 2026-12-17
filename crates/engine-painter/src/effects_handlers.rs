@@ -1,7 +1,7 @@
 //! Command handlers for non-destructive `LayerKind::Adjustment` and `LayerEffects` (`L2`, zero GUI).
 
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_ui::{
     ButtonVariant, DialogButton, DialogButtonSlot, DialogChoice, DialogFieldKind, DialogFieldSpec, DialogTabSpec, Rgba8,
 };
 use serde_json::{Map, Value, json};

@@ -34,12 +34,12 @@ use iced::futures::sink::SinkExt;
 use iced::{
     Element, Event, Length, Point, Size, Subscription, Task, Theme, event, keyboard, mouse, stream, widget, window,
 };
-use photon_cz_automation::LiveControlServer;
-use photon_cz_engine::{
+use photon_painter_automation::LiveControlServer;
+use photon_painter_engine::{
     CommandInvocation, CommandSource, EngineError, LassoMode, MarqueeMode, PainterTool, Session, resolve_startup_path,
 };
-use photon_cz_system_dialog::{SystemClipboard, SystemDialogKind, SystemDialogManager};
-use photon_cz_ui_iced_kit::{
+use photon_painter_system_dialog::{SystemClipboard, SystemDialogKind, SystemDialogManager};
+use photon_painter_ui_iced_kit::{
     ADWAITA_SANS_REGULAR, AppIconKind, DebugScreenshotOutcome, NOTO_SANS_REGULAR, NOTO_SERIF_REGULAR,
     NewDocDraftInputs, ThemeTokens, WindowChromeConfig, app_window_icon, capture_window_screenshot_task,
     detect_window_chrome_config, effective_ui_scale_multiplier, handle_window_chrome_event, resolve_ui_scale,
@@ -52,7 +52,11 @@ use crate::snapshot::PainterSnapshot;
 pub type SharedSession = Arc<Mutex<Session>>;
 
 /// Entry point called by `apps/photon-painter` to launch the maximized Studio window.
-pub fn run_gui(control_port: u16, initial_file: Option<PathBuf>, start_time: Instant) -> photon_cz_engine::Result<()> {
+pub fn run_gui(
+    control_port: u16,
+    initial_file: Option<PathBuf>,
+    start_time: Instant,
+) -> photon_painter_engine::Result<()> {
     let _ = start_time;
     let mut session = Session::painter_desktop();
     if let Some(path) = initial_file {
@@ -71,7 +75,7 @@ pub fn run_painter_gui(session: SharedSession, control_port: u16, init_dims: [f3
     let boot_font = session
         .lock()
         .ok()
-        .and_then(|g| g.slot::<photon_cz_engine::UiState>().ok().map(|u| u.appearance.font_family))
+        .and_then(|g| g.slot::<photon_painter_engine::UiState>().ok().map(|u| u.appearance.font_family))
         .unwrap_or_default();
     iced::application(
         move || PainterApp::boot_with_chrome(Arc::clone(&session), control_port, init_dims, chrome.clone()),
@@ -139,7 +143,7 @@ struct PainterApp {
     camera_raw_ui: Option<camera_raw_dialog::CameraRawUiState>,
     ai_studio_ui: Option<ai_studio_dialog::AiStudioUiState>,
     custom_curve_presets: Vec<tone_dialog_state::CustomCurvePreset>,
-    gradient_stop_picker: Option<(usize, photon_cz_engine::painter::StopColor, photon_cz_engine::Rgba8)>,
+    gradient_stop_picker: Option<(usize, photon_painter_engine::painter::StopColor, photon_painter_engine::Rgba8)>,
     gradient_canvas_drag: Option<gradient_canvas_drag::GradientCanvasDrag>,
     gradient_redraw_origin: Option<(u64, [f64; 2], [f64; 2])>,
     last_grad_stop_click: Option<(usize, Instant)>,
@@ -149,7 +153,7 @@ struct PainterApp {
     layer_filter_open: bool,
     layer_filter_query: String,
     bg_popup_open: bool,
-    brush_panel_section: photon_cz_ui_kit::BrushSettingsSection,
+    brush_panel_section: photon_painter_ui_kit::BrushSettingsSection,
     renaming_layer: Option<(u64, String)>,
     system_dialogs: SystemDialogManager,
     system_clipboard: SystemClipboard,
@@ -190,7 +194,7 @@ struct PainterApp {
     transform_drag: Option<input::TransformDragState>,
     transform_interactive_cpu: bool,
     dragging_guide: Option<GuideDragState>,
-    blend_widget_drag: Option<(photon_cz_engine::painter::BlendWidgetGeometry, &'static str, f64)>,
+    blend_widget_drag: Option<(photon_painter_engine::painter::BlendWidgetGeometry, &'static str, f64)>,
     drag_box: Option<input::selection::DragBox>,
     lasso_draft: input::selection::PointSelectDraft,
     magnetic_lasso: input::magnetic::MagneticLasso,
@@ -270,7 +274,7 @@ impl PainterApp {
             layer_filter_open: false,
             layer_filter_query: String::new(),
             bg_popup_open: false,
-            brush_panel_section: photon_cz_ui_kit::BrushSettingsSection::TipShape,
+            brush_panel_section: photon_painter_ui_kit::BrushSettingsSection::TipShape,
             renaming_layer: None,
             system_dialogs: SystemDialogManager::new(),
             #[cfg(test)]
@@ -433,7 +437,7 @@ impl PainterApp {
             Some(mouse::Interaction::Pointer)
         } else if self.eyedropping
             || (self.snapshot.active_tool == PainterTool::DirectSelect
-                && self.snapshot.path_edit_mode != photon_cz_engine::painter::PathEditSubMode::Select)
+                && self.snapshot.path_edit_mode != photon_painter_engine::painter::PathEditSubMode::Select)
         {
             Some(mouse::Interaction::Crosshair)
         } else if self.space_held {
@@ -502,7 +506,7 @@ impl PainterApp {
             let poly_src: &[[f64; 2]] = if !self.lasso_draft.points.is_empty() {
                 &self.lasso_draft.points
             } else if !self.quick_select_draft.points.is_empty()
-                && self.snapshot.wand_mode != photon_cz_engine::WandToolMode::MagicWand
+                && self.snapshot.wand_mode != photon_painter_engine::WandToolMode::MagicWand
             {
                 &self.quick_select_draft.points
             } else {
@@ -561,16 +565,16 @@ impl PainterApp {
                 let mut anchors: Vec<[f64; 2]> = self.snapshot.pen_knots.iter().map(|k| k.anchor).collect();
                 anchors.push(cursor);
                 let knots =
-                    photon_cz_engine::painter::curve_math::compute_curvature_knots(&anchors, close_hit.is_some());
+                    photon_painter_engine::painter::curve_math::compute_curvature_knots(&anchors, close_hit.is_some());
                 if let (Some(prev), Some(next)) = (knots.get(knots.len() - 2), knots.last()) {
-                    photon_cz_engine::painter::vector::flatten_cubic(
+                    photon_painter_engine::painter::vector::flatten_cubic(
                         [prev.anchor, prev.out_ctrl, next.in_ctrl, next.anchor],
                         1.5,
                         &mut rubber,
                     );
                 }
             } else {
-                photon_cz_engine::painter::vector::flatten_cubic(
+                photon_painter_engine::painter::vector::flatten_cubic(
                     [last.anchor, last.out_ctrl, target_in, target_anchor],
                     1.5,
                     &mut rubber,
@@ -631,7 +635,7 @@ impl PainterApp {
             preview_poly_uv,
             selection_phase: self.selection_phase,
             preview_poly_dashed: !self.quick_select_draft.points.is_empty()
-                && self.snapshot.wand_mode == photon_cz_engine::WandToolMode::QuickSelect,
+                && self.snapshot.wand_mode == photon_painter_engine::WandToolMode::QuickSelect,
             vector_lines_uv,
             vector_handle_arms_uv,
             vector_markers_uv,
@@ -643,7 +647,12 @@ impl PainterApp {
                 let horizontal = g.horizontal ^ self.modifiers.alt();
                 let pos_px =
                     self.last_doc_pointer.map_or(g.current_pos_px, |[dx, dy]| if horizontal { dy } else { dx });
-                photon_cz_ui_iced_kit::StageGuide { horizontal, pos_px: pos_px as f32, locked: false, snapped: true }
+                photon_painter_ui_iced_kit::StageGuide {
+                    horizontal,
+                    pos_px: pos_px as f32,
+                    locked: false,
+                    snapped: true,
+                }
             }),
             brush_resize_anchor_stage,
             brush_resize_label,
@@ -779,7 +788,7 @@ impl PainterApp {
                     .lock()
                     .ok()
                     .and_then(|g| {
-                        g.slot::<photon_cz_engine::PainterDocumentSlot>()
+                        g.slot::<photon_painter_engine::PainterDocumentSlot>()
                             .ok()
                             .map(|s| s.pending_unsaved.as_ref().is_some_and(|p| p.needs_save_dialog))
                     })
@@ -845,7 +854,7 @@ impl PainterApp {
                 let config = self.chrome.clone();
                 let now = Instant::now();
                 let pos = self.window_pointer;
-                let effective_ev = if matches!(ev, photon_cz_ui_iced_kit::WindowChromeEvent::DragTitlebar) {
+                let effective_ev = if matches!(ev, photon_painter_ui_iced_kit::WindowChromeEvent::DragTitlebar) {
                     let is_double = self.last_titlebar_click.is_some_and(|(prev, prev_pos)| {
                         let within_time = now.duration_since(prev) <= std::time::Duration::from_millis(350);
                         let within_dist = match (prev_pos, pos) {
@@ -856,19 +865,19 @@ impl PainterApp {
                     });
                     if is_double {
                         self.last_titlebar_click = None;
-                        photon_cz_ui_iced_kit::WindowChromeEvent::DoubleClickTitlebar
+                        photon_painter_ui_iced_kit::WindowChromeEvent::DoubleClickTitlebar
                     } else {
                         self.last_titlebar_click = Some((now, pos));
                         ev
                     }
                 } else {
-                    if matches!(ev, photon_cz_ui_iced_kit::WindowChromeEvent::DoubleClickTitlebar) {
+                    if matches!(ev, photon_painter_ui_iced_kit::WindowChromeEvent::DoubleClickTitlebar) {
                         self.last_titlebar_click = None;
                     }
                     ev
                 };
                 let mut last_click = None;
-                if matches!(effective_ev, photon_cz_ui_iced_kit::WindowChromeEvent::Close) {
+                if matches!(effective_ev, photon_painter_ui_iced_kit::WindowChromeEvent::Close) {
                     return window::oldest().then(|id_opt| {
                         id_opt.map_or_else(Task::none, |id| Task::done(PainterMsg::WindowCloseRequested(id)))
                     });
@@ -935,16 +944,15 @@ impl PainterApp {
     }
 
     fn poll_remove_bg_preview(&mut self) {
-        let (applied, progress_changed) = self
-            .session
-            .lock()
-            .ok()
-            .map_or((false, false), |mut session| photon_cz_engine::painter::poll_remove_bg_preview(&mut session));
+        let (applied, progress_changed) =
+            self.session.lock().ok().map_or((false, false), |mut session| {
+                photon_painter_engine::painter::poll_remove_bg_preview(&mut session)
+            });
         if progress_changed
             && let Ok(guard) = self.session.lock()
-            && let Ok(ui) = guard.slot::<photon_cz_engine::UiState>()
+            && let Ok(ui) = guard.slot::<photon_painter_engine::UiState>()
         {
-            self.snapshot.ui_dialog = photon_cz_ui_kit::DialogViewModel::from_active(ui);
+            self.snapshot.ui_dialog = photon_painter_ui_kit::DialogViewModel::from_active(ui);
         }
         if applied {
             crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
@@ -956,7 +964,7 @@ impl PainterApp {
             .session
             .lock()
             .ok()
-            .and_then(|mut session| photon_cz_engine::painter::poll_color_range_preview(&mut session));
+            .and_then(|mut session| photon_painter_engine::painter::poll_color_range_preview(&mut session));
         if let Some(preview) = preview {
             (self.snapshot.color_range_overlay, self.snapshot.color_range_thumbnail) =
                 crate::gpu_cache::color_range_handles(
@@ -971,7 +979,7 @@ impl PainterApp {
             .session
             .lock()
             .ok()
-            .and_then(|mut session| photon_cz_engine::painter::poll_refine_preview(&mut session));
+            .and_then(|mut session| photon_painter_engine::painter::poll_refine_preview(&mut session));
         if let Some(preview) = preview {
             self.snapshot.refine_image = crate::snapshot::RefineImage::from_preview(
                 &preview,
@@ -981,11 +989,10 @@ impl PainterApp {
     }
 
     fn maybe_start_debug_screenshot(&mut self) -> Task<PainterMsg> {
-        let req = self
-            .session
-            .lock()
-            .ok()
-            .and_then(|g| g.slot::<photon_cz_engine::UiState>().ok().and_then(|u| u.pending_screenshot.clone()));
+        let req =
+            self.session.lock().ok().and_then(|g| {
+                g.slot::<photon_painter_engine::UiState>().ok().and_then(|u| u.pending_screenshot.clone())
+            });
         if let Some(req) = req
             && self.active_screenshot_id != Some(req.id)
         {
@@ -1072,7 +1079,7 @@ fn filter_subscription_event(ev: Event, id: window::Id, pointer_bits: &AtomicU64
 fn preview_wakeup_stream() -> impl iced::futures::Stream<Item = PainterMsg> {
     let (sender, receiver) = iced::futures::channel::mpsc::channel(4);
     let tx = Arc::new(Mutex::new(sender));
-    photon_cz_engine::painter::preview_worker::register_preview_wake(Arc::new(move || {
+    photon_painter_engine::painter::preview_worker::register_preview_wake(Arc::new(move || {
         if let Ok(mut s) = tx.lock() {
             let _ = s.try_send(PainterMsg::PreviewReady);
         }
@@ -1163,8 +1170,8 @@ fn push_shape_preview_lines(
 ) {
     let corner_radii =
         if snapshot.shape_corners_linked { None } else { Some(snapshot.shape_corner_radii.map(f64::from)) };
-    let sub =
-        photon_cz_engine::painter::shapes::build_shape_subpath(photon_cz_engine::painter::shapes::ShapeBuildSpec {
+    let sub = photon_painter_engine::painter::shapes::build_shape_subpath(
+        photon_painter_engine::painter::shapes::ShapeBuildSpec {
             kind: snapshot.shape_kind,
             x0: a[0],
             y0: a[1],
@@ -1174,8 +1181,9 @@ fn push_shape_preview_lines(
             corner_radii,
             sides: snapshot.shape_sides,
             star_ratio: f64::from(snapshot.shape_star_inner_ratio),
-            op: photon_cz_engine::painter::vector::PathOp::Combine,
-        });
+            op: photon_painter_engine::painter::vector::PathOp::Combine,
+        },
+    );
     let (pts, closed) = sub.to_polyline(1.5);
     if pts.len() < 2 {
         return;
@@ -1218,7 +1226,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use iced::keyboard;
-    use photon_cz_engine::{
+    use photon_painter_engine::{
         CanvasControlScheme, CommandInvocation, CoreSession, LayerKind, PainterDocumentSlot, PainterState, PainterTool,
         painter_install,
     };
@@ -1227,21 +1235,21 @@ mod tests {
     use crate::PainterApp;
     use crate::shortcuts::shortcut_command;
     use crate::snapshot::PainterSnapshot;
-    use photon_cz_ui_iced_kit::StudioEvent;
+    use photon_painter_ui_iced_kit::StudioEvent;
 
     #[test]
-    fn multi_select_layers_bulk_ops_and_gpu_multi_move_preview_work() -> photon_cz_engine::Result<()> {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+    fn multi_select_layers_bulk_ops_and_gpu_multi_move_preview_work() -> photon_painter_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
         app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 })));
-        let active_id = |s: &Arc<Mutex<photon_cz_engine::Session>>| -> photon_cz_engine::Result<u64> {
-            let g = s.lock().map_err(|_| photon_cz_engine::EngineError::Failed("lock".into()))?;
+        let active_id = |s: &Arc<Mutex<photon_painter_engine::Session>>| -> photon_painter_engine::Result<u64> {
+            let g = s.lock().map_err(|_| photon_painter_engine::EngineError::Failed("lock".into()))?;
             g.slot::<PainterDocumentSlot>()?
                 .active_doc()
                 .and_then(|d| d.active_layer_id)
-                .ok_or_else(|| photon_cz_engine::EngineError::Failed("no active layer".into()))
+                .ok_or_else(|| photon_painter_engine::EngineError::Failed("no active layer".into()))
         };
-        let selected_count = |s: &Arc<Mutex<photon_cz_engine::Session>>| -> usize {
+        let selected_count = |s: &Arc<Mutex<photon_painter_engine::Session>>| -> usize {
             s.lock()
                 .ok()
                 .and_then(|g| {
@@ -1278,11 +1286,11 @@ mod tests {
         // Bulk opacity applies to both L2 and L3.
         app.exec("t.op", CommandInvocation::new("painter.layer.setOpacity", json!({ "opacity": 0.5 })));
         {
-            let guard = session.lock().map_err(|_| photon_cz_engine::EngineError::Failed("lock".into()))?;
+            let guard = session.lock().map_err(|_| photon_painter_engine::EngineError::Failed("lock".into()))?;
             let doc = guard
                 .slot::<PainterDocumentSlot>()?
                 .active_doc()
-                .ok_or_else(|| photon_cz_engine::EngineError::Failed("no doc".into()))?;
+                .ok_or_else(|| photon_painter_engine::EngineError::Failed("no doc".into()))?;
             assert!((doc.layer(l2).map_or(0.0, |l| l.opacity) - 0.5).abs() < 1e-4);
             assert!((doc.layer(l3).map_or(0.0, |l| l.opacity) - 0.5).abs() < 1e-4);
             assert!((doc.layer(l1).map_or(0.0, |l| l.opacity) - 1.0).abs() < 1e-4);
@@ -1334,8 +1342,8 @@ mod tests {
     }
 
     #[test]
-    fn dialog_slider_drag_debounces_preview_until_latest_tick() -> photon_cz_engine::Result<()> {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+    fn dialog_slider_drag_debounces_preview_until_latest_tick() -> photon_painter_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [800.0, 600.0]);
         app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })));
         app.exec("t.open", CommandInvocation::new("painter.dialog.gaussianBlur", json!({})));
@@ -1344,21 +1352,21 @@ mod tests {
             .ui_dialog
             .as_ref()
             .map(|d| d.id)
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected dialog open".into()))?;
+            .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected dialog open".into()))?;
         let rev_before = session
             .lock()
             .ok()
             .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_doc().map(|d| d.revision)));
 
         // Rapid slider drags update the field immediately without firing CPU preview yet.
-        let _ = app.handle_kit_event(photon_cz_ui_iced_kit::KitEvent::DialogFieldChanged {
+        let _ = app.handle_kit_event(photon_painter_ui_iced_kit::KitEvent::DialogFieldChanged {
             window_id: 1,
             dialog_id: dlg_id,
             field: "radius".to_string(),
             value: json!(2.0),
         });
         let seq1 = app.dialog_preview_debounce_seq;
-        let _ = app.handle_kit_event(photon_cz_ui_iced_kit::KitEvent::DialogFieldChanged {
+        let _ = app.handle_kit_event(photon_painter_ui_iced_kit::KitEvent::DialogFieldChanged {
             window_id: 1,
             dialog_id: dlg_id,
             field: "radius".to_string(),
@@ -1383,8 +1391,8 @@ mod tests {
     }
 
     #[test]
-    fn brightness_contrast_uses_zero_mutation_gpu_preview_without_cpu_debounce() -> photon_cz_engine::Result<()> {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+    fn brightness_contrast_uses_zero_mutation_gpu_preview_without_cpu_debounce() -> photon_painter_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [800.0, 600.0]);
         app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })));
         app.exec("t.open", CommandInvocation::new("painter.dialog.brightnessContrast", json!({})));
@@ -1393,13 +1401,13 @@ mod tests {
             .ui_dialog
             .as_ref()
             .map(|d| d.id)
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected dialog open".into()))?;
+            .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected dialog open".into()))?;
         let rev_before = session
             .lock()
             .ok()
             .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_doc().map(|d| d.revision)));
 
-        let _ = app.handle_kit_event(photon_cz_ui_iced_kit::KitEvent::DialogFieldChanged {
+        let _ = app.handle_kit_event(photon_painter_ui_iced_kit::KitEvent::DialogFieldChanged {
             window_id: 1,
             dialog_id: dlg_id,
             field: "brightness".to_string(),
@@ -1416,7 +1424,7 @@ mod tests {
             .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_doc().map(|d| d.revision)));
         assert_eq!(rev_before, rev_after, "GPU LUT proxy must not mutate document revision");
 
-        let _ = app.handle_kit_event(photon_cz_ui_iced_kit::KitEvent::DialogLivePreviewToggled {
+        let _ = app.handle_kit_event(photon_painter_ui_iced_kit::KitEvent::DialogLivePreviewToggled {
             window_id: 1,
             dialog_id: dlg_id,
             enabled: false,
@@ -1466,7 +1474,7 @@ mod tests {
         );
 
         // Losing window focus clears stuck modifiers and space_held.
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [800.0, 600.0]);
         app.modifiers = keyboard::Modifiers::ALT | keyboard::Modifiers::COMMAND;
         app.space_held = true;
@@ -1476,7 +1484,7 @@ mod tests {
     }
 
     #[test]
-    fn painter_snapshot_projects_startup_and_new_doc() -> photon_cz_engine::Result<()> {
+    fn painter_snapshot_projects_startup_and_new_doc() -> photon_painter_engine::Result<()> {
         let mut s = CoreSession::from_install(painter_install());
         let snap = PainterSnapshot::from_session(&s, None, None, None, None);
         assert!(snap.splash_open);
@@ -1500,7 +1508,7 @@ mod tests {
         let dlg = snap_modal
             .new_doc_dialog
             .as_ref()
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected new_doc_dialog to be Some".into()))?;
+            .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected new_doc_dialog to be Some".into()))?;
         assert_eq!(dlg.categories.len(), 7);
         assert!(!dlg.grid_cards.is_empty());
 
@@ -1523,14 +1531,14 @@ mod tests {
     }
 
     #[test]
-    fn color_picker_dialog_projects_models_channels_and_localized_labels() -> photon_cz_engine::Result<()> {
+    fn color_picker_dialog_projects_models_channels_and_localized_labels() -> photon_painter_engine::Result<()> {
         let mut s = CoreSession::from_install(painter_install());
         s.execute(CommandInvocation::new("painter.colorPicker.open", json!({ "target": "bg" })))?;
         let snap = PainterSnapshot::from_session(&s, None, None, None, None);
         let picker = snap
             .color_picker
             .as_ref()
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected color_picker".into()))?;
+            .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected color_picker".into()))?;
         assert!(picker.target_bg);
         assert!(picker.dialog_id > 0);
         assert_eq!(picker.models.len(), 5);
@@ -1543,13 +1551,13 @@ mod tests {
         assert!(picker.left_buttons.iter().any(|b| b.id == "add_swatch"));
         assert!(!picker.swatches.is_empty(), "the swatch library is shown in the picker");
         assert!(!picker.labels.swatches.contains("painter."));
-        for loc in [photon_cz_engine::Locale::En, photon_cz_engine::Locale::Vi] {
+        for loc in [photon_painter_engine::Locale::En, photon_painter_engine::Locale::Vi] {
             s.execute(CommandInvocation::new("ui.locale.set", json!({ "locale": loc })))?;
             let loc_snap = PainterSnapshot::from_session(&s, None, None, None, None);
             let p = loc_snap
                 .color_picker
                 .as_ref()
-                .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected localized picker".into()))?;
+                .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected localized picker".into()))?;
             assert!(!p.title.contains("painter."), "untranslated title: {}", p.title);
             assert!(p.models.iter().all(|m| !m.label.contains("painter.")));
             assert!(p.channels.iter().all(|c| !c.label.contains("painter.")));
@@ -1562,7 +1570,7 @@ mod tests {
 
     #[test]
     fn f6_and_menu_window_color_open_the_picker_dialog() {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec(
             "test.new",
@@ -1571,7 +1579,7 @@ mod tests {
         let window_menu = app.snapshot.menu_bar.menus.iter().find(|m| m.id == "window");
         let color_item = window_menu.and_then(|m| {
             m.items.iter().find_map(|i| match i {
-                photon_cz_ui_kit::MenuNode::Action { id, shortcut, command_id, .. } if id == "window.color" => {
+                photon_painter_ui_kit::MenuNode::Action { id, shortcut, command_id, .. } if id == "window.color" => {
                     Some((shortcut.clone(), command_id.clone()))
                 }
                 _ => None,
@@ -1587,16 +1595,16 @@ mod tests {
     }
 
     #[test]
-    fn picker_clicks_sample_into_the_dialog_and_enter_restores_the_tool() -> photon_cz_engine::Result<()> {
+    fn picker_clicks_sample_into_the_dialog_and_enter_restores_the_tool() -> photon_painter_engine::Result<()> {
         use iced::{Point, Size, mouse};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
-        let lock_error = || photon_cz_engine::EngineError::Failed("session lock poisoned".into());
-        let fg = || -> photon_cz_engine::Result<photon_cz_engine::Rgba8> {
+        let lock_error = || photon_painter_engine::EngineError::Failed("session lock poisoned".into());
+        let fg = || -> photon_painter_engine::Result<photon_painter_engine::Rgba8> {
             let guard = session.lock().map_err(|_| lock_error())?;
-            Ok(guard.slot::<photon_cz_engine::PainterState>()?.fg_color)
+            Ok(guard.slot::<photon_painter_engine::PainterState>()?.fg_color)
         };
         app.exec(
             "test.new",
@@ -1607,10 +1615,10 @@ mod tests {
             let docs = guard.slot_mut::<PainterDocumentSlot>()?;
             let doc = docs
                 .active_doc_mut()
-                .ok_or_else(|| photon_cz_engine::EngineError::Failed("no active document".into()))?;
+                .ok_or_else(|| photon_painter_engine::EngineError::Failed("no active document".into()))?;
             let layer_id =
-                doc.active_layer_id.ok_or_else(|| photon_cz_engine::EngineError::Failed("no layer".into()))?;
-            doc.raster_surface_mut(layer_id).map_err(photon_cz_engine::EngineError::Failed)?.write_pixel(
+                doc.active_layer_id.ok_or_else(|| photon_painter_engine::EngineError::Failed("no layer".into()))?;
+            doc.raster_surface_mut(layer_id).map_err(photon_painter_engine::EngineError::Failed)?.write_pixel(
                 10,
                 10,
                 [255, 0, 0, 255],
@@ -1630,8 +1638,8 @@ mod tests {
             .snapshot
             .color_picker
             .as_ref()
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected picker open".into()))?;
-        assert_eq!(picker.color, photon_cz_engine::Rgba8::rgb(255, 0, 0));
+            .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected picker open".into()))?;
+        assert_eq!(picker.color, photon_painter_engine::Rgba8::rgb(255, 0, 0));
         assert_eq!(fg()?, fg_before, "the click only samples into the dialog");
         let _ = app.handle_stage_pointer(StagePointerEvent {
             kind: StagePointerKind::Released(mouse::Button::Left),
@@ -1645,7 +1653,7 @@ mod tests {
             app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Enter), keyboard::Modifiers::empty());
         assert!(app.snapshot.color_picker.is_none());
         assert_eq!(app.snapshot.active_tool, PainterTool::Brush, "Enter commits and restores the tool");
-        assert_eq!(fg()?, photon_cz_engine::Rgba8::rgb(255, 0, 0));
+        assert_eq!(fg()?, photon_painter_engine::Rgba8::rgb(255, 0, 0));
 
         let _ = app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::F6), keyboard::Modifiers::empty());
         app.exec("test.set", CommandInvocation::new("painter.colorPicker.set", json!({ "hex": "#123456" })));
@@ -1653,7 +1661,7 @@ mod tests {
             app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::Escape), keyboard::Modifiers::empty());
         assert!(app.snapshot.color_picker.is_none());
         assert_eq!(app.snapshot.active_tool, PainterTool::Brush);
-        assert_eq!(fg()?, photon_cz_engine::Rgba8::rgb(255, 0, 0), "Escape cancels");
+        assert_eq!(fg()?, photon_painter_engine::Rgba8::rgb(255, 0, 0), "Escape cancels");
 
         let _ = app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::F6), keyboard::Modifiers::empty());
         app.exec("test.set", CommandInvocation::new("painter.colorPicker.set", json!({ "hex": "#123456" })));
@@ -1663,15 +1671,15 @@ mod tests {
             .snapshot
             .color_picker
             .as_ref()
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected picker open".into()))?;
-        assert_eq!(reset.color, photon_cz_engine::Rgba8::rgb(255, 0, 0));
+            .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected picker open".into()))?;
+        assert_eq!(reset.color, photon_painter_engine::Rgba8::rgb(255, 0, 0));
         Ok(())
     }
 
     #[test]
-    fn picker_swatch_child_and_warning_chips_work_from_the_ui() -> photon_cz_engine::Result<()> {
-        use photon_cz_engine::EngineError;
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+    fn picker_swatch_child_and_warning_chips_work_from_the_ui() -> photon_painter_engine::Result<()> {
+        use photon_painter_engine::EngineError;
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec("test.new", CommandInvocation::new("painter.doc.new", json!({ "width": 40, "height": 20 })));
         let _ = app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::F6), keyboard::Modifiers::empty());
@@ -1707,7 +1715,7 @@ mod tests {
         let count = session
             .lock()
             .map_err(|_| EngineError::Failed("session lock".into()))?
-            .slot::<photon_cz_engine::PainterState>()?
+            .slot::<photon_painter_engine::PainterState>()?
             .swatches
             .len();
         assert!(count > 24, "the new swatch was added: {count}");
@@ -1719,8 +1727,8 @@ mod tests {
     }
 
     #[test]
-    fn screen_color_picked_updates_open_color_picker_dialog_and_hex() -> photon_cz_engine::Result<()> {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+    fn screen_color_picked_updates_open_color_picker_dialog_and_hex() -> photon_painter_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
         app.exec("test.open", CommandInvocation::new("painter.colorPicker.open", json!({ "target": "fg" })));
         let _ = app.update(crate::components::workspace::PainterMsg::ScreenColorPicked(Some([0x12, 0xB4, 0x5A, 255])));
@@ -1728,17 +1736,17 @@ mod tests {
             .snapshot
             .color_picker
             .as_ref()
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected open color_picker".into()))?;
-        assert_eq!(picker.color, photon_cz_engine::Rgba8::rgba(0x12, 0xB4, 0x5A, 255));
+            .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected open color_picker".into()))?;
+        assert_eq!(picker.color, photon_painter_engine::Rgba8::rgba(0x12, 0xB4, 0x5A, 255));
         assert!(picker.hex.eq_ignore_ascii_case("12B45A") || picker.hex.eq_ignore_ascii_case("#12B45A"));
         Ok(())
     }
 
     #[test]
-    fn painter_snapshot_translations_resolve_in_en_and_vi() -> photon_cz_engine::Result<()> {
+    fn painter_snapshot_translations_resolve_in_en_and_vi() -> photon_painter_engine::Result<()> {
         let mut s = CoreSession::from_install(painter_install());
         // Verify EN/VI menu bar + dialog + panel translations resolve with zero fallback keys.
-        for loc in [photon_cz_engine::Locale::En, photon_cz_engine::Locale::Vi] {
+        for loc in [photon_painter_engine::Locale::En, photon_painter_engine::Locale::Vi] {
             s.execute(CommandInvocation::new("ui.locale.set", json!({ "locale": loc })))?;
             s.execute(CommandInvocation::new("painter.newDocDialog.open", json!({})))?;
             let loc_snap = PainterSnapshot::from_session(&s, None, None, None, None);
@@ -1747,7 +1755,7 @@ mod tests {
                 assert!(!m.label.contains("painter."), "untranslated menu: {}", m.label);
             }
             let dlg_loc = loc_snap.new_doc_dialog.as_ref().ok_or_else(|| {
-                photon_cz_engine::EngineError::Failed("expected new_doc_dialog in locale test".into())
+                photon_painter_engine::EngineError::Failed("expected new_doc_dialog in locale test".into())
             })?;
             assert!(!dlg_loc.title.contains("painter."));
             assert!(!dlg_loc.create_label.contains("painter."));
@@ -1756,7 +1764,7 @@ mod tests {
     }
 
     #[test]
-    fn modal_sync_home_masking_and_prefs_work() -> photon_cz_engine::Result<()> {
+    fn modal_sync_home_masking_and_prefs_work() -> photon_painter_engine::Result<()> {
         let mut s = CoreSession::from_install(painter_install());
         s.execute(CommandInvocation::new("painter.newDocDialog.open", json!({})))?;
 
@@ -1778,7 +1786,7 @@ mod tests {
         let home_snap = PainterSnapshot::from_session(&s, None, None, None, None);
         assert!(home_snap.splash_open);
         let close_item = home_snap.menu_bar.menus[0].items.iter().find_map(|n| match n {
-            photon_cz_ui_kit::MenuNode::Action { id, enabled, .. } if id == "file.close" => Some(*enabled),
+            photon_painter_ui_kit::MenuNode::Action { id, enabled, .. } if id == "file.close" => Some(*enabled),
             _ => None,
         });
         assert_eq!(close_item, Some(false));
@@ -1810,7 +1818,7 @@ mod tests {
 
     #[test]
     fn menu_hover_switch_and_toggle_behavior() {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session, 0, [1400.0, 900.0]);
 
         // Hovering a menu while closed must NOT open it.
@@ -1840,7 +1848,7 @@ mod tests {
 
     #[test]
     fn tab_context_menu_projects_right_click_actions_and_runs_close_cmds() {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session, 0, [1400.0, 900.0]);
         app.exec("t.new1", CommandInvocation::new("painter.doc.new", json!({ "title": "One" })));
         app.exec("t.new2", CommandInvocation::new("painter.doc.new", json!({ "title": "Two" })));
@@ -1859,7 +1867,7 @@ mod tests {
 
     #[test]
     fn file_open_from_menu_closes_menu_and_locks_ui_via_system_dialog() {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session, 0, [1400.0, 900.0]);
 
         let _ = app.handle_studio_event(StudioEvent::ToggleMenu("file".into()));
@@ -1879,9 +1887,9 @@ mod tests {
 
         // Completing the system dialog unlocks UI cleanly.
         let id = app.system_dialogs.active().map_or(0, |a| a.id);
-        let _ = app.update(crate::PainterMsg::SystemDialogFinished(photon_cz_system_dialog::SystemDialogResult {
+        let _ = app.update(crate::PainterMsg::SystemDialogFinished(photon_painter_system_dialog::SystemDialogResult {
             id,
-            kind: photon_cz_system_dialog::SystemDialogKind::OpenFile,
+            kind: photon_painter_system_dialog::SystemDialogKind::OpenFile,
             path: None,
         }));
         assert!(!app.snapshot.system_dialog_open);
@@ -1889,32 +1897,24 @@ mod tests {
 
     #[test]
     fn shape_pen_and_type_tool_project_options_and_dialogs() {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session, 0, [1400.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 400, "height": 300 })));
 
         app.exec("t.shape", CommandInvocation::new("painter.tool.select", json!({ "tool": "shape" })));
         assert!(
-            app.snapshot
-                .options_bar
-                .controls
-                .iter()
-                .any(|c| matches!(c, photon_cz_ui_kit::OptionControlSpec::Dropdown { id, .. } if id == "shape.kind"))
+            app.snapshot.options_bar.controls.iter().any(
+                |c| matches!(c, photon_painter_ui_kit::OptionControlSpec::Dropdown { id, .. } if id == "shape.kind")
+            )
         );
         assert!(
-            app.snapshot
-                .options_bar
-                .controls
-                .iter()
-                .any(|c| matches!(c, photon_cz_ui_kit::OptionControlSpec::Dropdown { id, .. } if id == "shape.op"))
+            app.snapshot.options_bar.controls.iter().any(
+                |c| matches!(c, photon_painter_ui_kit::OptionControlSpec::Dropdown { id, .. } if id == "shape.op")
+            )
         );
-        assert!(
-            app.snapshot
-                .options_bar
-                .controls
-                .iter()
-                .any(|c| matches!(c, photon_cz_ui_kit::OptionControlSpec::Scrubber { id, .. } if id == "shape.stroke"))
-        );
+        assert!(app.snapshot.options_bar.controls.iter().any(
+            |c| matches!(c, photon_painter_ui_kit::OptionControlSpec::Scrubber { id, .. } if id == "shape.stroke")
+        ));
 
         app.exec(
             "t.mkshape",
@@ -1930,7 +1930,7 @@ mod tests {
 
     #[test]
     fn gradient_path_select_and_brushes_panel_project_to_studio_ui() {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session, 0, [1400.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 200, "height": 200 })));
 
@@ -1945,7 +1945,7 @@ mod tests {
         assert!(brushes_tab.is_some_and(|b| b.presets.len() >= 10));
 
         let _ = app.handle_studio_event(StudioEvent::SelectBrushPreset("fine_ink".into()));
-        assert_eq!(app.snapshot.active_tool, photon_cz_engine::PainterTool::Brush);
+        assert_eq!(app.snapshot.active_tool, photon_painter_engine::PainterTool::Brush);
         let _ = app.handle_studio_event(StudioEvent::AddBrushPreset);
         let custom_count = app
             .snapshot
@@ -1970,7 +1970,7 @@ mod tests {
         // Gradient tool projects gradient options in OptionsBarSpec (segmented style icons + swatch trigger).
         app.exec("t.grad", CommandInvocation::new("painter.tool.select", json!({ "tool": "gradient" })));
         assert!(app.snapshot.options_bar.controls.iter().any(
-            |c| matches!(c, photon_cz_ui_kit::OptionControlSpec::SegmentedIcons { id, .. } if id == "grad.styles")
+            |c| matches!(c, photon_painter_ui_kit::OptionControlSpec::SegmentedIcons { id, .. } if id == "grad.styles")
         ));
 
         // PathSelect tool projects vector knots & wireframe segments onto PainterSnapshot when a Vector layer is active.
@@ -1985,7 +1985,7 @@ mod tests {
 
     #[test]
     fn brush_settings_projects_two_tabs_menu_toolbar_and_taper() {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session, 0, [1200.0, 800.0]);
         app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
         app.exec(
@@ -2025,7 +2025,7 @@ mod tests {
 
         let window_item = app.snapshot.menu_bar.find_menu("window").and_then(|m| {
             m.items.iter().find_map(|node| match node {
-                photon_cz_ui_kit::MenuNode::Action { id, label, command_id, params, .. }
+                photon_painter_ui_kit::MenuNode::Action { id, label, command_id, params, .. }
                     if id == "window.brush_settings" =>
                 {
                     Some((
@@ -2044,7 +2044,7 @@ mod tests {
         }));
 
         let toolbar_target = app.snapshot.options_bar.controls.iter().find_map(|c| match c {
-            photon_cz_ui_kit::OptionControlSpec::IconAction { id, params, .. } if id == "brush.settings" => {
+            photon_painter_ui_kit::OptionControlSpec::IconAction { id, params, .. } if id == "brush.settings" => {
                 params.get("id").and_then(|v| v.as_str()).map(str::to_string)
             }
             _ => None,
@@ -2053,8 +2053,8 @@ mod tests {
     }
 
     #[test]
-    fn hd_canvas_brush_patches_only_dirty_tiles_and_selection_uses_vector_edges() -> photon_cz_engine::Result<()> {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+    fn hd_canvas_brush_patches_only_dirty_tiles_and_selection_uses_vector_edges() -> photon_painter_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session, 0, [1400.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 1920, "height": 1080 })));
 
@@ -2063,7 +2063,7 @@ mod tests {
             let cache = app
                 .gpu_cache
                 .as_ref()
-                .ok_or_else(|| photon_cz_engine::EngineError::Failed("missing gpu_cache".into()))?;
+                .ok_or_else(|| photon_painter_engine::EngineError::Failed("missing gpu_cache".into()))?;
             assert_eq!(cache.tile_handles.len(), 40);
             (cache.overview.id(), cache.tile_handles[&(0, 0, 0)].2.id(), cache.tile_handles[&(0, 7, 4)].2.id())
         };
@@ -2076,7 +2076,7 @@ mod tests {
             let cache = app
                 .gpu_cache
                 .as_ref()
-                .ok_or_else(|| photon_cz_engine::EngineError::Failed("missing gpu_cache".into()))?;
+                .ok_or_else(|| photon_painter_engine::EngineError::Failed("missing gpu_cache".into()))?;
             assert_eq!(cache.overview.id(), ov_id_before);
             assert_ne!(cache.tile_handles[&(0, 0, 0)].2.id(), tile_00_before);
             assert_eq!(cache.tile_handles[&(0, 7, 4)].2.id(), tile_74_before);
@@ -2098,10 +2098,10 @@ mod tests {
     #[test]
     fn wave2b_tools_options_quick_mask_retouch_and_rotate_view() {
         use iced::{Point, Size, keyboard, mouse};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
-        use photon_cz_ui_kit::OptionControlSpec;
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_kit::OptionControlSpec;
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session, 0, [1400.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 200, "height": 100 })));
 
@@ -2142,7 +2142,7 @@ mod tests {
             app.session
                 .lock()
                 .ok()
-                .and_then(|g| g.slot::<photon_cz_engine::PainterState>().ok().map(|w| w.quick_select_tolerance)),
+                .and_then(|g| g.slot::<photon_painter_engine::PainterState>().ok().map(|w| w.quick_select_tolerance)),
             Some(48)
         );
 
@@ -2207,18 +2207,18 @@ mod tests {
         let select_menu = app.snapshot.menu_bar.menus.iter().find(|m| m.id == "select");
         assert!(select_menu.is_some_and(|m| m.items.iter().any(|n| matches!(
             n,
-            photon_cz_ui_kit::MenuNode::Submenu { id, children, .. } if id == "select.modify" && children.len() == 5
+            photon_painter_ui_kit::MenuNode::Submenu { id, children, .. } if id == "select.modify" && children.len() == 5
         ))));
         let view_menu = app.snapshot.menu_bar.menus.iter().find(|m| m.id == "view");
         assert!(view_menu.is_some_and(|m| m.items.iter().any(|n| matches!(
             n,
-            photon_cz_ui_kit::MenuNode::Action { id, .. } if id == "view.rotate_reset"
+            photon_painter_ui_kit::MenuNode::Action { id, .. } if id == "view.rotate_reset"
         ))));
     }
 
     #[test]
     fn photocraft_layers_panel_context_menu_filter_rename_and_blend() {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
         app.exec("t.new", CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })));
         app.exec("t.add", CommandInvocation::new("painter.layer.add", json!({ "name": "Sketch" })));
@@ -2241,7 +2241,7 @@ mod tests {
         assert!(app.snapshot.layer_context_menu.is_some());
         assert!(app.snapshot.layer_context_items.iter().any(|n| matches!(
             n,
-            photon_cz_ui_kit::MenuNode::Submenu { id, children, .. } if id == "layer.ctx.label_color" && children.len() == 8
+            photon_painter_ui_kit::MenuNode::Submenu { id, children, .. } if id == "layer.ctx.label_color" && children.len() == 8
         )));
 
         // Inline rename commits cleanly
@@ -2278,9 +2278,9 @@ mod tests {
     #[test]
     fn krita_canvas_gestures_space_pan_ctrl_zoom_shift_rotate_and_brush_resize() {
         use iced::{Point, Size, keyboard, mouse};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
         app.exec("t.new", CommandInvocation::new("painter.doc.new", json!({ "width": 200, "height": 100 })));
         app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
@@ -2310,7 +2310,7 @@ mod tests {
         let start_brush_pc = session
             .lock()
             .ok()
-            .and_then(|g| g.slot::<photon_cz_engine::PainterState>().ok().map(|w| w.brush_size))
+            .and_then(|g| g.slot::<photon_painter_engine::PainterState>().ok().map(|w| w.brush_size))
             .unwrap_or(0.0);
         app.modifiers = keyboard::Modifiers::SHIFT;
         let _ = app.handle_stage_pointer(StagePointerEvent {
@@ -2335,7 +2335,7 @@ mod tests {
         let after_brush_pc = session
             .lock()
             .ok()
-            .and_then(|g| g.slot::<photon_cz_engine::PainterState>().ok().map(|w| w.brush_size))
+            .and_then(|g| g.slot::<photon_painter_engine::PainterState>().ok().map(|w| w.brush_size))
             .unwrap_or(0.0);
         assert!((after_brush_pc - start_brush_pc).abs() < 1e-3);
 
@@ -2390,13 +2390,13 @@ mod tests {
         app.space_held = false;
         let pan = app.snapshot.active_doc.as_ref().map_or([0.0, 0.0], |d| d.pan);
         assert!((pan[0] - 60.0).abs() < 1e-2 && (pan[1] - 30.0).abs() < 1e-2);
-        assert_eq!(app.snapshot.active_tool, photon_cz_engine::PainterTool::Brush);
+        assert_eq!(app.snapshot.active_tool, photon_painter_engine::PainterTool::Brush);
 
         // 2. Shift + Left-drag with Brush resizes brush interactively
         let start_brush = session
             .lock()
             .ok()
-            .and_then(|g| g.slot::<photon_cz_engine::PainterState>().ok().map(|w| w.brush_size))
+            .and_then(|g| g.slot::<photon_painter_engine::PainterState>().ok().map(|w| w.brush_size))
             .unwrap_or(0.0);
         app.modifiers = keyboard::Modifiers::SHIFT;
         let _ = app.handle_stage_pointer(StagePointerEvent {
@@ -2421,7 +2421,7 @@ mod tests {
         let next_brush = session
             .lock()
             .ok()
-            .and_then(|g| g.slot::<photon_cz_engine::PainterState>().ok().map(|w| w.brush_size))
+            .and_then(|g| g.slot::<photon_painter_engine::PainterState>().ok().map(|w| w.brush_size))
             .unwrap_or(0.0);
         assert!(next_brush > start_brush + 10.0, "expected brush size to grow: {start_brush} -> {next_brush}");
 
@@ -2451,7 +2451,7 @@ mod tests {
 
     #[test]
     fn snapshot_i18n_has_no_unresolved_keys_in_en_or_vi() {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
         app.exec(
             "test.new",
@@ -2518,7 +2518,7 @@ mod tests {
 
     #[test]
     fn wave4_tool_rail_flyouts_swatches_icons_and_shortcuts() {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
 
         let find_slot = |snap: &PainterSnapshot, id: &str| {
@@ -2552,7 +2552,7 @@ mod tests {
         });
         assert_eq!(app.snapshot.open_tool_flyout_id, None);
         assert_eq!(app.snapshot.active_tool, PainterTool::Blur);
-        assert_eq!(app.snapshot.options_bar.active_tool_icon, photon_cz_engine::IconId::Smudge);
+        assert_eq!(app.snapshot.options_bar.active_tool_icon, photon_painter_engine::IconId::Smudge);
 
         let _ = app.handle_studio_event(StudioEvent::ToggleToolFlyout(Some("marquee_rect".to_string())));
         assert!(app.snapshot.open_tool_flyout_id.is_some());
@@ -2572,9 +2572,9 @@ mod tests {
     #[test]
     fn move_tool_click_without_drag_creates_no_undo_and_slow_drag_accumulates() {
         use iced::{Point, Size, mouse};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec(
             "test.new",
@@ -2633,9 +2633,9 @@ mod tests {
     #[test]
     fn move_phase2_selection_float_outline_drag_cmd_temp_move_and_nudge() {
         use iced::{Point, Size, mouse};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec(
             "test.new",
@@ -2672,21 +2672,21 @@ mod tests {
         });
         assert!(!app.moving_selection_outline);
         let sel_bounds = session.lock().ok().and_then(|g| {
-            g.slot::<photon_cz_engine::PainterDocumentSlot>()
+            g.slot::<photon_painter_engine::PainterDocumentSlot>()
                 .ok()
                 .and_then(|d| d.active_doc().and_then(|doc| doc.selection.as_ref().and_then(|s| s.bounds())))
         });
-        assert_eq!(sel_bounds, Some(photon_cz_engine::PixelRect::new(18, 8, 34, 24)));
+        assert_eq!(sel_bounds, Some(photon_painter_engine::PixelRect::new(18, 8, 34, 24)));
 
         // 2. Shift+ArrowDown on Marquee nudges selection outline by +10 px.
         let _ =
             app.handle_key_shortcut(keyboard::Key::Named(keyboard::key::Named::ArrowDown), keyboard::Modifiers::SHIFT);
         let sel_bounds2 = session.lock().ok().and_then(|g| {
-            g.slot::<photon_cz_engine::PainterDocumentSlot>()
+            g.slot::<photon_painter_engine::PainterDocumentSlot>()
                 .ok()
                 .and_then(|d| d.active_doc().and_then(|doc| doc.selection.as_ref().and_then(|s| s.bounds())))
         });
-        assert_eq!(sel_bounds2, Some(photon_cz_engine::PixelRect::new(18, 18, 34, 34)));
+        assert_eq!(sel_bounds2, Some(photon_painter_engine::PixelRect::new(18, 18, 34, 34)));
 
         // 3. Ctrl/Cmd + Drag from Brush tool temporarily floats & moves selected pixels (PhotoCraft mode).
         app.exec(
@@ -2727,9 +2727,9 @@ mod tests {
     #[test]
     fn deferred_outline_drag_offsets_ants_without_rebuilding_contours() {
         use iced::{Point, Size, mouse};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec(
             "test.new",
@@ -2763,11 +2763,11 @@ mod tests {
         assert!((app.snapshot.selection_offset_uv[0] - 20.0 / 128.0).abs() < 1e-6);
         assert_eq!(app.snapshot.selection_offset_uv[1], 0.0);
         let mid_bounds = session.lock().ok().and_then(|g| {
-            g.slot::<photon_cz_engine::PainterDocumentSlot>()
+            g.slot::<photon_painter_engine::PainterDocumentSlot>()
                 .ok()
                 .and_then(|d| d.active_doc().and_then(|doc| doc.selection.as_ref().and_then(|s| s.bounds())))
         });
-        assert_eq!(mid_bounds, Some(photon_cz_engine::PixelRect::new(8, 8, 40, 40)));
+        assert_eq!(mid_bounds, Some(photon_painter_engine::PixelRect::new(8, 8, 40, 40)));
 
         let _ = app.handle_stage_pointer(StagePointerEvent {
             kind: StagePointerKind::Released(mouse::Button::Left),
@@ -2779,20 +2779,20 @@ mod tests {
         assert_eq!(app.snapshot.selection_offset_uv, [0.0, 0.0]);
         assert_eq!(session.lock().ok().map_or(0, |s| s.history_entries().len()), history + 1);
         let final_bounds = session.lock().ok().and_then(|g| {
-            g.slot::<photon_cz_engine::PainterDocumentSlot>()
+            g.slot::<photon_painter_engine::PainterDocumentSlot>()
                 .ok()
                 .and_then(|d| d.active_doc().and_then(|doc| doc.selection.as_ref().and_then(|s| s.bounds())))
         });
-        assert_eq!(final_bounds, Some(photon_cz_engine::PixelRect::new(28, 8, 60, 40)));
+        assert_eq!(final_bounds, Some(photon_painter_engine::PixelRect::new(28, 8, 60, 40)));
     }
 
     #[test]
     fn deferred_float_drag_uses_gpu_preview_and_materializes_on_drop() {
         use iced::{Point, Size, mouse};
-        use photon_cz_engine::LayerKind;
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_engine::LayerKind;
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec(
             "test.new",
@@ -2840,7 +2840,7 @@ mod tests {
         assert_eq!(app.gpu_cache.as_ref().and_then(|c| c.move_preview.as_ref()).map(|p| p.offset_px), Some([14, 4]));
         // CPU layer pixels stay at the original location until the float is dropped.
         let pixel_at_orig = session.lock().ok().and_then(|g| {
-            g.slot::<photon_cz_engine::PainterDocumentSlot>().ok().and_then(|d| {
+            g.slot::<photon_painter_engine::PainterDocumentSlot>().ok().and_then(|d| {
                 d.active_doc().and_then(|doc| {
                     doc.active_layer().and_then(|l| match &l.kind {
                         LayerKind::Raster(s) => Some(s.read_pixel(10, 10)),
@@ -2865,7 +2865,7 @@ mod tests {
         app.exec("test.drop", CommandInvocation::new("painter.select.drop", serde_json::json!({})));
         assert!(app.gpu_cache.as_ref().is_none_or(|c| c.move_preview.is_none()));
         let pixels = session.lock().ok().and_then(|g| {
-            g.slot::<photon_cz_engine::PainterDocumentSlot>().ok().and_then(|d| {
+            g.slot::<photon_painter_engine::PainterDocumentSlot>().ok().and_then(|d| {
                 d.active_doc().and_then(|doc| {
                     doc.active_layer().and_then(|l| match &l.kind {
                         LayerKind::Raster(s) => Some((s.read_pixel(10, 10), s.read_pixel(24, 20))),
@@ -2876,19 +2876,19 @@ mod tests {
         });
         assert_eq!(pixels, Some(([0, 0, 0, 0], [255, 255, 255, 255])));
         let sel_bounds = session.lock().ok().and_then(|g| {
-            g.slot::<photon_cz_engine::PainterDocumentSlot>()
+            g.slot::<photon_painter_engine::PainterDocumentSlot>()
                 .ok()
                 .and_then(|d| d.active_doc().and_then(|doc| doc.selection.as_ref().and_then(|s| s.bounds())))
         });
-        assert_eq!(sel_bounds, Some(photon_cz_engine::PixelRect::new(22, 12, 38, 28)));
+        assert_eq!(sel_bounds, Some(photon_painter_engine::PixelRect::new(22, 12, 38, 28)));
     }
 
     #[test]
     fn move_float_remains_live_across_releases_until_enter() {
         use iced::{Point, Size, keyboard, mouse};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         for (id, params) in [
             ("painter.doc.new", serde_json::json!({ "width": 64, "height": 64 })),
@@ -2921,7 +2921,7 @@ mod tests {
             .lock()
             .ok()
             .and_then(|s| {
-                s.slot::<photon_cz_engine::PainterDocumentSlot>().ok()?.active_doc()?.selection.as_ref()?.bounds()
+                s.slot::<photon_painter_engine::PainterDocumentSlot>().ok()?.active_doc()?.selection.as_ref()?.bounds()
             })
             .map(|bounds| bounds.x0);
         assert_eq!(selection_x, Some(23));
@@ -2930,9 +2930,9 @@ mod tests {
     #[test]
     fn move_transform_handle_enters_and_updates_free_transform() {
         use iced::{Point, Size, mouse};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session, 0, [1000.0, 800.0]);
         for (id, params) in [
             ("painter.doc.new", serde_json::json!({ "width": 256, "height": 256, "transparent": true })),
@@ -2967,9 +2967,9 @@ mod tests {
     #[test]
     fn move_phase3_options_bar_shift_constrain_and_alt_duplicate() {
         use iced::{Point, Size, mouse};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec(
             "test.new",
@@ -3023,7 +3023,7 @@ mod tests {
 
     #[test]
     fn channels_phase1_display_decouples_from_export_and_renders_solo_grayscale() {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session.clone(), 0, [1400.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 16, "height": 16 })));
         app.exec(
@@ -3042,7 +3042,7 @@ mod tests {
 
     #[test]
     fn channels_phase3_dynamic_rows_thumbs_ctrl_click_load_menu_and_shortcuts() {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session.clone(), 0, [1400.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })));
         app.exec("m.add", CommandInvocation::new("painter.mask.add", json!({ "mode": "reveal_all" })));
@@ -3116,10 +3116,10 @@ mod tests {
     #[test]
     fn move_gpu_preview_defers_cpu_tiles_until_release_and_commits_exact_delta() {
         use iced::{Point, Size, mouse};
-        use photon_cz_engine::LayerKind;
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_engine::LayerKind;
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })));
         app.exec("l.add", CommandInvocation::new("painter.layer.add", json!({ "name": "Dot" })));
@@ -3187,11 +3187,11 @@ mod tests {
     #[test]
     fn move_and_transform_options_bars_comply_with_ui_guidelines_and_fit_handles_work() {
         use iced::{Point, Size, mouse};
-        use photon_cz_engine::IconId;
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
-        use photon_cz_ui_kit::OptionControlSpec;
+        use photon_painter_engine::IconId;
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_kit::OptionControlSpec;
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 4000, "height": 4000 })));
         app.exec("t.move", CommandInvocation::new("painter.tool.select", json!({ "tool": "move" })));
@@ -3271,10 +3271,10 @@ mod tests {
     #[test]
     fn gpu_transform_preview_runs_deferred_during_drag_and_flushes_on_release() {
         use iced::{Point, Size, mouse};
-        use photon_cz_engine::PainterState;
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_engine::PainterState;
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 })));
         app.exec(
@@ -3337,11 +3337,11 @@ mod tests {
     #[test]
     fn warp_mode_options_gpu_grid_and_handle_drag_work_in_en_and_vi() {
         use iced::{Point, Size, mouse};
-        use photon_cz_engine::{PainterState, WarpStyle};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
-        use photon_cz_ui_kit::OptionControlSpec;
+        use photon_painter_engine::{PainterState, WarpStyle};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_kit::OptionControlSpec;
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 })));
         app.exec(
@@ -3429,10 +3429,10 @@ mod tests {
 
     #[test]
     fn unsaved_dialog_guards_dirty_tab_close_and_completes_save_as_flow() {
-        use photon_cz_system_dialog::{SystemDialogKind, SystemDialogResult};
-        use photon_cz_ui_iced_kit::KitEvent;
+        use photon_painter_system_dialog::{SystemDialogKind, SystemDialogResult};
+        use photon_painter_ui_iced_kit::KitEvent;
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })));
         app.exec("l.add", CommandInvocation::new("painter.layer.add", json!({ "name": "Edit" })));
@@ -3442,7 +3442,7 @@ mod tests {
         // Close dirty tab -> Unsaved Changes modal opens; Cancel leaves document intact.
         let _ = app.handle_studio_event(StudioEvent::CloseDocTab(doc_id));
         let open_kind = session.lock().ok().and_then(|g| {
-            g.slot::<photon_cz_engine::UiState>().ok().and_then(|u| u.dialogs.last().map(|d| d.kind.clone()))
+            g.slot::<photon_painter_engine::UiState>().ok().and_then(|u| u.dialogs.last().map(|d| d.kind.clone()))
         });
         assert_eq!(open_kind.as_deref(), Some("painter.unsaved"));
         let dlg_id = app.snapshot.ui_dialog.as_ref().map(|d| d.id).unwrap_or(0);
@@ -3488,8 +3488,8 @@ mod tests {
 
     fn fill_active_test_rect(
         session: &crate::SharedSession,
-        rect: photon_cz_engine::PixelRect,
-        color: photon_cz_engine::Rgba8,
+        rect: photon_painter_engine::PixelRect,
+        color: photon_painter_engine::Rgba8,
     ) {
         if let Ok(mut guard) = session.lock()
             && let Ok(docs) = guard.slot_mut::<PainterDocumentSlot>()
@@ -3497,7 +3497,8 @@ mod tests {
             && let Some(lid) = doc.active_layer_id
             && let Some(layer) = doc.layer_mut(lid)
         {
-            layer.kind = photon_cz_engine::LayerKind::Raster(photon_cz_engine::TiledSurface::solid_rect(rect, color));
+            layer.kind =
+                photon_painter_engine::LayerKind::Raster(photon_painter_engine::TiledSurface::solid_rect(rect, color));
             doc.touch();
         }
     }
@@ -3505,11 +3506,11 @@ mod tests {
     #[test]
     fn raster_selection_gpu_transform_preview_and_live_options_work_on_1083x1452() {
         use iced::{Point, Size, mouse};
-        use photon_cz_engine::{LayerKind, PainterState, PixelRect, Rgba8, TransformTargetKind};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
-        use photon_cz_ui_kit::OptionControlSpec;
+        use photon_painter_engine::{LayerKind, PainterState, PixelRect, Rgba8, TransformTargetKind};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_kit::OptionControlSpec;
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 1083, "height": 1452 })));
         fill_active_test_rect(&session, PixelRect::new(0, 0, 1083, 1452), Rgba8::rgb(40, 120, 210));
@@ -3587,10 +3588,10 @@ mod tests {
     #[test]
     fn large_4k_plus_image_uses_2k_proxy_for_gpu_transform_preview() {
         use iced::{Point, Size, mouse};
-        use photon_cz_engine::{PainterState, PixelRect, Rgba8};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_engine::{PainterState, PixelRect, Rgba8};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 5000, "height": 4000 })));
         fill_active_test_rect(&session, PixelRect::new(0, 0, 5000, 4000), Rgba8::rgb(20, 180, 90));
@@ -3636,10 +3637,10 @@ mod tests {
     #[test]
     fn masked_layer_gpu_transform_preview_bakes_linked_mask() {
         use iced::{Point, Size, mouse};
-        use photon_cz_engine::{PixelRect, Rgba8};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_engine::{PixelRect, Rgba8};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 })));
         fill_active_test_rect(&session, PixelRect::new(0, 0, 128, 128), Rgba8::rgb(220, 60, 60));
@@ -3682,11 +3683,11 @@ mod tests {
     #[test]
     fn live_toggle_wireframe_mode_and_scrubber_preview_commit_work() {
         use iced::{Point, Size, mouse};
-        use photon_cz_engine::{PainterState, PixelRect, Rgba8};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
-        use photon_cz_ui_kit::OptionControlSpec;
+        use photon_painter_engine::{PainterState, PixelRect, Rgba8};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_kit::OptionControlSpec;
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 })));
         fill_active_test_rect(&session, PixelRect::new(20, 20, 100, 100), Rgba8::rgb(80, 160, 240));
@@ -3767,11 +3768,11 @@ mod tests {
     #[test]
     fn alt_right_drag_resizes_brush_and_hardness_without_opening_brush_picker() {
         use iced::{Point, Size, keyboard, mouse};
-        use photon_cz_engine::PainterState;
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
-        use photon_cz_ui_kit::OptionControlSpec;
+        use photon_painter_engine::PainterState;
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_kit::OptionControlSpec;
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 800, "height": 600 })));
         app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
@@ -3853,11 +3854,11 @@ mod tests {
     #[test]
     fn krita_shift_left_drag_anchors_resize_overlay_and_updates_options_bar() {
         use iced::{Point, Size, keyboard, mouse};
-        use photon_cz_engine::PainterState;
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
-        use photon_cz_ui_kit::OptionControlSpec;
+        use photon_painter_engine::PainterState;
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_kit::OptionControlSpec;
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 800, "height": 600 })));
         app.exec("t.krita", CommandInvocation::new("settings.apply", json!({ "krita_canvas_mode": true })));
@@ -3907,7 +3908,7 @@ mod tests {
 
         use iced::{Event, Point, mouse, window};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 200, "height": 200 })));
         let tab_id = app.snapshot.doc_tabs.tabs[0].id;
@@ -3960,9 +3961,9 @@ mod tests {
     #[test]
     fn pen_tool_click_drag_produces_curved_overlay_and_commits() {
         use iced::{Point, Size, mouse};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 200, "height": 200 })));
         app.exec("t.pen", CommandInvocation::new("painter.tool.select", json!({ "tool": "pen" })));
@@ -4024,7 +4025,7 @@ mod tests {
             let doc = docs.active_doc()?;
             let layer = doc.active_layer()?;
             match &layer.kind {
-                photon_cz_engine::LayerKind::Vector(v) => Some(v.path.subpaths[0].knots[0].out_ctrl),
+                photon_painter_engine::LayerKind::Vector(v) => Some(v.path.subpaths[0].knots[0].out_ctrl),
                 _ => None,
             }
         });
@@ -4034,10 +4035,10 @@ mod tests {
     #[test]
     fn pen_open_path_finish_double_click_and_scheme_modifiers_work() {
         use iced::{Point, Size, mouse};
-        use photon_cz_engine::CanvasControlScheme;
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_engine::CanvasControlScheme;
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 240, "height": 240 })));
         app.exec("t.pen", CommandInvocation::new("painter.tool.select", json!({ "tool": "pen" })));
@@ -4061,7 +4062,7 @@ mod tests {
             let doc = docs.active_doc()?;
             let layer = doc.active_layer()?;
             match &layer.kind {
-                photon_cz_engine::LayerKind::Vector(v) => {
+                photon_painter_engine::LayerKind::Vector(v) => {
                     Some((v.path.subpaths.first()?.closed, v.stroke.is_some_and(|s| s.enabled), v.fill_color.is_some()))
                 }
                 _ => None,
@@ -4094,8 +4095,8 @@ mod tests {
             .controls
             .iter()
             .filter_map(|c| match c {
-                photon_cz_ui_kit::OptionControlSpec::IconAction { id, .. }
-                | photon_cz_ui_kit::OptionControlSpec::Scrubber { id, .. } => Some(id.as_str()),
+                photon_painter_ui_kit::OptionControlSpec::IconAction { id, .. }
+                | photon_painter_ui_kit::OptionControlSpec::Scrubber { id, .. } => Some(id.as_str()),
                 _ => None,
             })
             .collect();
@@ -4119,10 +4120,10 @@ mod tests {
     #[test]
     fn canvas_control_schemes_separate_photoshop_krita_and_hybrid() {
         use iced::{Point, Size, keyboard, mouse};
-        use photon_cz_engine::{CanvasControlScheme, PainterState};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_engine::{CanvasControlScheme, PainterState};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 400, "height": 400 })));
         app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
@@ -4217,10 +4218,10 @@ mod tests {
     #[test]
     fn toolrail_all_tools_options_bar_i18n_and_scheme_parity() {
         use iced::keyboard;
-        use photon_cz_engine::{CanvasControlScheme, Locale, PainterTool, UiState};
-        use photon_cz_ui_kit::OptionControlSpec;
+        use photon_painter_engine::{CanvasControlScheme, Locale, PainterTool, UiState};
+        use photon_painter_ui_kit::OptionControlSpec;
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session.clone(), 0, [1400.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 256, "height": 256 })));
 
@@ -4342,8 +4343,8 @@ mod tests {
         let mode_after = session
             .lock()
             .ok()
-            .and_then(|g| g.slot::<photon_cz_engine::painter::RetouchState>().ok().map(|r| r.dodge_mode));
-        assert_eq!(mode_after, Some(photon_cz_engine::painter::ToneMode::Burn));
+            .and_then(|g| g.slot::<photon_painter_engine::painter::RetouchState>().ok().map(|r| r.dodge_mode));
+        assert_eq!(mode_after, Some(photon_painter_engine::painter::ToneMode::Burn));
 
         // ToolRail Marquee shortcut reflects CanvasControlScheme ("" in Krita, "M" in Photoshop/Hybrid).
         for (scheme, expected_sc) in [
@@ -4370,9 +4371,9 @@ mod tests {
     }
 
     #[test]
-    fn brush_toolbar_uses_preset_popover_trigger_and_keeps_every_control() -> photon_cz_engine::Result<()> {
-        use photon_cz_engine::EngineError;
-        use photon_cz_ui_kit::OptionControlSpec;
+    fn brush_toolbar_uses_preset_popover_trigger_and_keeps_every_control() -> photon_painter_engine::Result<()> {
+        use photon_painter_engine::EngineError;
+        use photon_painter_ui_kit::OptionControlSpec;
 
         let control_ids = |app: &PainterApp| -> Vec<String> {
             app.snapshot
@@ -4396,7 +4397,7 @@ mod tests {
                 .collect()
         };
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session, 0, [1440.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 320, "height": 240 })));
         app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
@@ -4475,14 +4476,14 @@ mod tests {
 
     #[test]
     fn brush_preset_popover_toggle_filter_and_auto_dismiss_paths() {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session, 0, [1440.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 320, "height": 240 })));
         app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
 
         let open_flag = |app: &PainterApp| -> Option<bool> {
             app.snapshot.options_bar.controls.iter().find_map(|c| match c {
-                photon_cz_ui_kit::OptionControlSpec::PopoverTrigger { id, open, .. } if id == "brush.preset" => {
+                photon_painter_ui_kit::OptionControlSpec::PopoverTrigger { id, open, .. } if id == "brush.preset" => {
                     Some(*open)
                 }
                 _ => None,
@@ -4567,10 +4568,10 @@ mod tests {
     }
 
     #[test]
-    fn brush_popover_spec_is_i18n_complete_in_en_and_vi() -> photon_cz_engine::Result<()> {
-        use photon_cz_engine::{EngineError, Locale, UiState};
+    fn brush_popover_spec_is_i18n_complete_in_en_and_vi() -> photon_painter_engine::Result<()> {
+        use photon_painter_engine::{EngineError, Locale, UiState};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session.clone(), 0, [1200.0, 800.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 128, "height": 128 })));
         app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
@@ -4595,7 +4596,9 @@ mod tests {
                 assert!(!value.starts_with("painter."), "raw i18n key `{value}` in `{field}` for locale {locale:?}");
             }
             let trigger_tooltip = app.snapshot.options_bar.controls.iter().find_map(|c| match c {
-                photon_cz_ui_kit::OptionControlSpec::PopoverTrigger { id, tooltip, .. } if id == "brush.preset" => {
+                photon_painter_ui_kit::OptionControlSpec::PopoverTrigger { id, tooltip, .. }
+                    if id == "brush.preset" =>
+                {
                     Some(tooltip)
                 }
                 _ => None,
@@ -4609,8 +4612,8 @@ mod tests {
         Ok(())
     }
 
-    fn path_select_app() -> (Arc<Mutex<photon_cz_engine::Session>>, PainterApp) {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+    fn path_select_app() -> (Arc<Mutex<photon_painter_engine::Session>>, PainterApp) {
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);
         app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 240, "height": 240 })));
         app.exec("t.path", CommandInvocation::new("painter.tool.select", json!({ "tool": "path_select" })));
@@ -4627,7 +4630,7 @@ mod tests {
     #[test]
     fn path_select_marquee_selects_multiple_nodes_and_arrow_nudges_them() {
         use iced::{Point, Size, mouse};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
         let (session, mut app) = path_select_app();
         app.exec("t.direct", CommandInvocation::new("painter.tool.select", json!({ "tool": "direct_select" })));
@@ -4658,7 +4661,7 @@ mod tests {
     #[test]
     fn path_select_segment_bend_previews_without_refresh_and_commits() {
         use iced::{Point, Size, mouse};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
         let (session, mut app) = path_select_app();
         app.exec("t.direct", CommandInvocation::new("painter.tool.select", json!({ "tool": "direct_select" })));
@@ -4694,7 +4697,7 @@ mod tests {
     #[test]
     fn path_select_node_gestures_respect_all_three_schemes() {
         use iced::{Point, Size, mouse};
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
         for scheme in CanvasControlScheme::ALL {
             let (session, mut app) = path_select_app();
@@ -4732,9 +4735,9 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_shortcuts_and_new_doc_dual_modes_work_across_all_schemes() -> photon_cz_engine::Result<()> {
-        use photon_cz_engine::EngineError;
-        use photon_cz_ui_iced_kit::StudioEvent;
+    fn clipboard_shortcuts_and_new_doc_dual_modes_work_across_all_schemes() -> photon_painter_engine::Result<()> {
+        use photon_painter_engine::EngineError;
+        use photon_painter_ui_iced_kit::StudioEvent;
 
         use crate::shortcuts;
 
@@ -4760,7 +4763,7 @@ mod tests {
             assert_eq!(paste_in_place.as_ref().map(|c| c.id.as_str()), Some("painter.edit.pasteInPlace"));
         }
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
         let rgba = [10u8, 200, 150, 255].repeat(24); // 6x4 image
         app.exec(
@@ -4770,9 +4773,9 @@ mod tests {
         app.exec("t.new_doc.open", CommandInvocation::new("painter.newDocDialog.open", json!({})));
 
         // Both En and Vi expose localized clipboard card + footer button with zero raw i18n keys.
-        for locale in [photon_cz_engine::Locale::En, photon_cz_engine::Locale::Vi] {
+        for locale in [photon_painter_engine::Locale::En, photon_painter_engine::Locale::Vi] {
             if let Ok(mut g) = session.lock() {
-                g.slot_mut::<photon_cz_engine::UiState>()?.locale = locale;
+                g.slot_mut::<photon_painter_engine::UiState>()?.locale = locale;
             }
             app.refresh_snapshot();
             let dlg = app
@@ -4805,15 +4808,15 @@ mod tests {
     }
 
     #[test]
-    fn gradient_options_toolbar_swatch_segmented_styles_and_preset_popover_work() -> photon_cz_engine::Result<()> {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+    fn gradient_options_toolbar_swatch_segmented_styles_and_preset_popover_work() -> photon_painter_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [640.0, 420.0]);
         app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })));
         app.exec("t.grad", CommandInvocation::new("painter.tool.select", json!({ "tool": "gradient" })));
 
         // Verify GradientSwatchTrigger and 5-icon SegmentedIcons exist on Gradient options bar.
         let has_swatch = app.snapshot.options_bar.controls.iter().any(|c| {
-            matches!(c, photon_cz_ui_kit::OptionControlSpec::GradientSwatchTrigger { id, stops, .. } if id == "grad.preset" && stops.len() >= 2)
+            matches!(c, photon_painter_ui_kit::OptionControlSpec::GradientSwatchTrigger { id, stops, .. } if id == "grad.preset" && stops.len() >= 2)
         });
         assert!(has_swatch, "expected grad.preset GradientSwatchTrigger on Gradient toolbar");
         let style_count = app
@@ -4822,7 +4825,7 @@ mod tests {
             .controls
             .iter()
             .find_map(|c| match c {
-                photon_cz_ui_kit::OptionControlSpec::SegmentedIcons { id, items } if id == "grad.styles" => {
+                photon_painter_ui_kit::OptionControlSpec::SegmentedIcons { id, items } if id == "grad.styles" => {
                     Some(items.len())
                 }
                 _ => None,
@@ -4843,9 +4846,9 @@ mod tests {
         assert!(!app.snapshot.gradient_popover_spec.presets.is_empty());
 
         // Verify En + Vi popover strings contain zero raw keys.
-        for locale in [photon_cz_engine::Locale::En, photon_cz_engine::Locale::Vi] {
+        for locale in [photon_painter_engine::Locale::En, photon_painter_engine::Locale::Vi] {
             if let Ok(mut g) = session.lock() {
-                g.slot_mut::<photon_cz_engine::UiState>()?.locale = locale;
+                g.slot_mut::<photon_painter_engine::UiState>()?.locale = locale;
             }
             app.refresh_snapshot();
             let pop = &app.snapshot.gradient_popover_spec;
@@ -4866,7 +4869,7 @@ mod tests {
             .controls
             .iter()
             .find_map(|c| match c {
-                photon_cz_ui_kit::OptionControlSpec::Dropdown { id, options, .. } if id == "grad.blend" => {
+                photon_painter_ui_kit::OptionControlSpec::Dropdown { id, options, .. } if id == "grad.blend" => {
                     Some(options.clone())
                 }
                 _ => None,
@@ -4877,8 +4880,8 @@ mod tests {
     }
 
     #[test]
-    fn gradient_editor_add_drag_delete_save_preset_and_cancel_rollback_work() -> photon_cz_engine::Result<()> {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+    fn gradient_editor_add_drag_delete_save_preset_and_cancel_rollback_work() -> photon_painter_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [640.0, 420.0]);
         app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })));
 
@@ -4888,7 +4891,7 @@ mod tests {
             .snapshot
             .gradient_editor
             .as_ref()
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected gradient_editor open".into()))?;
+            .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected gradient_editor open".into()))?;
         assert_eq!(ed.stops.len(), 2);
         assert!(!ed.can_delete_selected, "cannot delete when only 2 stops exist");
         for label in [
@@ -4925,7 +4928,7 @@ mod tests {
         let state_stops_after_cancel = session
             .lock()
             .ok()
-            .and_then(|g| g.slot::<photon_cz_engine::PainterState>().ok().map(|w| w.gradient_stops.len()))
+            .and_then(|g| g.slot::<photon_painter_engine::PainterState>().ok().map(|w| w.gradient_stops.len()))
             .unwrap_or(0);
         assert_eq!(state_stops_after_cancel, 2, "cancel must not mutate engine gradient_stops");
 
@@ -4937,7 +4940,7 @@ mod tests {
         let _ = app.handle_studio_event(StudioEvent::GradientEditorConfirm);
         assert!(app.snapshot.gradient_editor.is_none());
         if let Ok(g) = session.lock()
-            && let Ok(ws) = g.slot::<photon_cz_engine::PainterState>()
+            && let Ok(ws) = g.slot::<photon_painter_engine::PainterState>()
         {
             assert_eq!(ws.gradient_stops.len(), 3);
             assert!(ws.gradient_presets.iter().any(|p| p.name == "Studio Test"));
@@ -4946,8 +4949,8 @@ mod tests {
     }
 
     #[test]
-    fn live_gradient_fill_layer_and_on_canvas_widget_drag_work() -> photon_cz_engine::Result<()> {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+    fn live_gradient_fill_layer_and_on_canvas_widget_drag_work() -> photon_painter_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
         app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 100, "height": 100 })));
         app.exec("t.grad", CommandInvocation::new("painter.tool.select", json!({ "tool": "gradient" })));
@@ -4962,7 +4965,7 @@ mod tests {
         // StageGradientWidget projects onto canvas when Gradient tool + GradientFill layer are active.
         let gw = app
             .live_gradient_widget_overlay()
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected StageGradientWidget".into()))?;
+            .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected StageGradientWidget".into()))?;
         assert!((gw.start_uv[0] - 0.10).abs() < 1e-3);
         assert!((gw.end_uv[0] - 0.90).abs() < 1e-3);
         assert_eq!(gw.stops.len(), 2);
@@ -4983,7 +4986,7 @@ mod tests {
         assert!(app.cancel_gradient_widget_drag());
         let restored = app
             .live_gradient_widget_overlay()
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected widget after Esc".into()))?;
+            .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected widget after Esc".into()))?;
         assert!((restored.end_uv[0] - 0.90).abs() < 1e-3);
 
         // Grab end endpoint, drag, and commit.
@@ -4992,14 +4995,15 @@ mod tests {
         app.commit_gradient_widget_drag();
         let committed = app
             .live_gradient_widget_overlay()
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected widget after commit".into()))?;
+            .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected widget after commit".into()))?;
         assert!((committed.end_uv[0] - 0.70).abs() < 1e-3);
         Ok(())
     }
 
     #[test]
-    fn gradient_editor_and_canvas_stop_color_picker_stack_preview_cancel_and_commit() -> photon_cz_engine::Result<()> {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+    fn gradient_editor_and_canvas_stop_color_picker_stack_preview_cancel_and_commit()
+    -> photon_painter_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 720.0]);
         app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })));
         app.exec("t.fg", CommandInvocation::new("painter.colors.set", json!({ "target": "fg", "color": "#ff0000" })));
@@ -5016,7 +5020,7 @@ mod tests {
             .snapshot
             .gradient_editor
             .as_ref()
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected editor".into()))?;
+            .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected editor".into()))?;
         assert_eq!(ed_live.selected_stop_rgba, [0x11, 0xAA, 0x44, 255]);
         assert_eq!(ed_live.selected_stop_source, "fixed");
 
@@ -5024,11 +5028,10 @@ mod tests {
         let pid = app.snapshot.color_picker.as_ref().map_or(0, |p| p.dialog_id);
         app.exec("t.cancel", CommandInvocation::new("ui.dialog.cancel", json!({ "dialog_id": pid })));
         assert!(app.snapshot.color_picker.is_none());
-        let ed_restored = app
-            .snapshot
-            .gradient_editor
-            .as_ref()
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected editor after picker cancel".into()))?;
+        let ed_restored =
+            app.snapshot.gradient_editor.as_ref().ok_or_else(|| {
+                photon_painter_engine::EngineError::Failed("expected editor after picker cancel".into())
+            })?;
         assert_eq!(ed_restored.selected_stop_source, "fg");
         assert_eq!(ed_restored.selected_stop_rgba, [255, 0, 0, 255]);
 
@@ -5038,20 +5041,19 @@ mod tests {
         let pid2 = app.snapshot.color_picker.as_ref().map_or(0, |p| p.dialog_id);
         app.exec("t.commit", CommandInvocation::new("ui.dialog.confirm", json!({ "dialog_id": pid2 })));
         assert!(app.snapshot.color_picker.is_none());
-        let ed_committed = app
-            .snapshot
-            .gradient_editor
-            .as_ref()
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected editor after picker commit".into()))?;
+        let ed_committed =
+            app.snapshot.gradient_editor.as_ref().ok_or_else(|| {
+                photon_painter_engine::EngineError::Failed("expected editor after picker commit".into())
+            })?;
         assert_eq!(ed_committed.selected_stop_rgba, [0x22, 0x77, 0xDD, 255]);
         let _ = app.handle_studio_event(StudioEvent::GradientEditorConfirm);
         if let Ok(g) = session.lock()
-            && let Ok(ws) = g.slot::<photon_cz_engine::PainterState>()
+            && let Ok(ws) = g.slot::<photon_painter_engine::PainterState>()
         {
-            assert_eq!(ws.fg_color, photon_cz_engine::Rgba8::rgb(255, 0, 0), "FG must not be overwritten");
+            assert_eq!(ws.fg_color, photon_painter_engine::Rgba8::rgb(255, 0, 0), "FG must not be overwritten");
             assert_eq!(
                 ws.gradient_stops[0].color.resolve(ws.fg_color, ws.bg_color),
-                photon_cz_engine::Rgba8::rgb(0x22, 0x77, 0xDD)
+                photon_painter_engine::Rgba8::rgb(0x22, 0x77, 0xDD)
             );
         }
 
@@ -5072,8 +5074,9 @@ mod tests {
     }
 
     #[test]
-    fn gradient_tool_streams_live_gpu_preview_redraws_active_layer_and_syncs_options() -> photon_cz_engine::Result<()> {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+    fn gradient_tool_streams_live_gpu_preview_redraws_active_layer_and_syncs_options()
+    -> photon_painter_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
         app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })));
         app.exec("t.tool", CommandInvocation::new("painter.tool.select", json!({ "tool": "gradient" })));
@@ -5085,7 +5088,7 @@ mod tests {
             tool: PainterTool::Gradient,
             start: [8.0, 32.0],
             end: [56.0, 32.0],
-            op: photon_cz_engine::SelectOp::Replace,
+            op: photon_painter_engine::SelectOp::Replace,
         });
         app.step_gradient_drag_box([8.0, 32.0], [56.0, 32.0]);
         assert!(
@@ -5104,7 +5107,7 @@ mod tests {
             .lock()
             .ok()
             .and_then(|g| {
-                g.slot::<photon_cz_engine::PainterDocumentSlot>()
+                g.slot::<photon_painter_engine::PainterDocumentSlot>()
                     .ok()
                     .and_then(|d| d.active_doc().map(|doc| doc.layers.len()))
             })
@@ -5119,7 +5122,7 @@ mod tests {
             .snapshot
             .active_gradient_layer
             .as_ref()
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected active gradient layer".into()))?;
+            .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected active gradient layer".into()))?;
         assert!((restored.start[0] - 8.0).abs() < 1e-3);
 
         // Redraw commit updates same layer without creating a 3rd layer.
@@ -5130,7 +5133,7 @@ mod tests {
             .lock()
             .ok()
             .and_then(|g| {
-                g.slot::<photon_cz_engine::PainterDocumentSlot>()
+                g.slot::<photon_painter_engine::PainterDocumentSlot>()
                     .ok()
                     .and_then(|d| d.active_doc().map(|doc| doc.layers.len()))
             })
@@ -5146,31 +5149,29 @@ mod tests {
             .lock()
             .ok()
             .and_then(|g| {
-                let docs = g.slot::<photon_cz_engine::PainterDocumentSlot>().ok()?;
+                let docs = g.slot::<photon_painter_engine::PainterDocumentSlot>().ok()?;
                 let layer = docs.active_doc()?.active_layer()?;
                 match &layer.kind {
-                    photon_cz_engine::LayerKind::GradientFill(gd) => Some((gd.kind, gd.reverse)),
+                    photon_painter_engine::LayerKind::GradientFill(gd) => Some((gd.kind, gd.reverse)),
                     _ => None,
                 }
             })
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected synced GradientFill".into()))?;
-        assert_eq!(layer_kind, photon_cz_engine::painter::GradientKind::Radial);
+            .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected synced GradientFill".into()))?;
+        assert_eq!(layer_kind, photon_painter_engine::painter::GradientKind::Radial);
         assert!(layer_rev);
         Ok(())
     }
 
     #[test]
-    fn phase1_live_preview_dialog_field_hot_path_skips_full_snapshot_rebuild() -> photon_cz_engine::Result<()> {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+    fn phase1_live_preview_dialog_field_hot_path_skips_full_snapshot_rebuild() -> photon_painter_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
         app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })));
         app.exec("t.bc", CommandInvocation::new("painter.dialog.brightnessContrast", json!({})));
-        let dlg_id = app
-            .snapshot
-            .ui_dialog
-            .as_ref()
-            .map(|d| d.id)
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected brightnessContrast dialog".into()))?;
+        let dlg_id =
+            app.snapshot.ui_dialog.as_ref().map(|d| d.id).ok_or_else(|| {
+                photon_painter_engine::EngineError::Failed("expected brightnessContrast dialog".into())
+            })?;
 
         // Mutate a sentinel field on menu_bar to prove hot-path does NOT call full refresh_snapshot().
         app.snapshot.menu_bar.menus.clear();
@@ -5194,8 +5195,8 @@ mod tests {
 
     #[test]
     fn phase4_adjustment_layer_color_range_and_refine_hot_paths_skip_full_snapshot_rebuild()
-    -> photon_cz_engine::Result<()> {
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+    -> photon_painter_engine::Result<()> {
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [640.0, 420.0]);
         app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 512, "height": 512 })));
 
@@ -5220,7 +5221,7 @@ mod tests {
             .ui_dialog
             .as_ref()
             .map(|d| d.id)
-            .ok_or_else(|| photon_cz_engine::EngineError::Failed("expected colorRange dialog".into()))?;
+            .ok_or_else(|| photon_painter_engine::EngineError::Failed("expected colorRange dialog".into()))?;
         app.snapshot.menu_bar.menus.clear();
         assert!(app.exec_dialog_field_hot(cr_id, "fuzziness", &json!(55.0)));
         assert!(app.snapshot.menu_bar.menus.is_empty(), "colorRange hot-path must not rebuild MenuBar");
@@ -5228,11 +5229,11 @@ mod tests {
 
         // 3. Select & Mask (Refine Edge) works cleanly across En + Vi and Light + Dark.
         for (locale, theme) in [
-            (photon_cz_engine::Locale::En, photon_cz_engine::UiThemeMode::Dark),
-            (photon_cz_engine::Locale::Vi, photon_cz_engine::UiThemeMode::Light),
+            (photon_painter_engine::Locale::En, photon_painter_engine::UiThemeMode::Dark),
+            (photon_painter_engine::Locale::Vi, photon_painter_engine::UiThemeMode::Light),
         ] {
             if let Ok(mut g) = session.lock() {
-                let ui = g.slot_mut::<photon_cz_engine::UiState>()?;
+                let ui = g.slot_mut::<photon_painter_engine::UiState>()?;
                 ui.locale = locale;
                 ui.theme = theme;
             }
@@ -5245,9 +5246,9 @@ mod tests {
     #[test]
     fn rulers_corner_right_click_isolated_and_alt_flips_guide_drag() {
         use iced::mouse;
-        use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [800.0, 600.0]);
         app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 200, "height": 200 })));
         app.exec("t.tool", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
@@ -5340,13 +5341,13 @@ mod tests {
     #[test]
     fn levels_and_curves_floating_dialogs_presets_eyedroppers_tat_and_i18n_work() {
         use iced::mouse;
-        use photon_cz_ui_iced_kit::{
+        use photon_painter_ui_iced_kit::{
             CurvesDialogEvent, LevelsDialogEvent, LevelsGraphEvent, StagePointerEvent, StagePointerKind,
             ToneEyedropperSlot,
         };
-        use photon_cz_ui_kit::{LevelsHandle, ToneChannel};
+        use photon_painter_ui_kit::{LevelsHandle, ToneChannel};
 
-        let session = Arc::new(Mutex::new(photon_cz_engine::Session::painter()));
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [640.0, 420.0]);
         app.exec("t.doc", CommandInvocation::new("painter.doc.new", json!({ "width": 64, "height": 64 })));
         app.exec(
@@ -5380,7 +5381,7 @@ mod tests {
         assert!(
             matches!(
                 app.gpu_cache.as_ref().and_then(|c| c.active_preview.as_ref()),
-                Some(photon_cz_ui_iced_kit::ActiveGpuPreview::ProxyLayer { .. })
+                Some(photon_painter_ui_iced_kit::ActiveGpuPreview::ProxyLayer { .. })
             ),
             "Levels live preview must use GPU ProxyLayer"
         );
@@ -5394,14 +5395,14 @@ mod tests {
         assert!(
             matches!(
                 app.gpu_cache.as_ref().and_then(|c| c.active_preview.as_ref()),
-                Some(photon_cz_ui_iced_kit::ActiveGpuPreview::OverlayMask { .. })
+                Some(photon_painter_ui_iced_kit::ActiveGpuPreview::OverlayMask { .. })
             ),
             "Alt-drag Levels clipping must use top-most GPU OverlayMask"
         );
         let rev_during_levels = session
             .lock()
             .ok()
-            .and_then(|g| g.slot::<photon_cz_engine::PainterDocumentSlot>().ok()?.active_doc().map(|d| d.revision))
+            .and_then(|g| g.slot::<photon_painter_engine::PainterDocumentSlot>().ok()?.active_doc().map(|d| d.revision))
             .unwrap_or(0);
         assert_eq!(rev_during_levels, rev_before_levels, "GPU Levels preview & Alt-clipping must not mutate doc");
         let _ = app.handle_levels_dialog_event(LevelsDialogEvent::ToggleEyedropper(ToneEyedropperSlot::Black));

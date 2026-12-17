@@ -3,7 +3,7 @@
 //! Keeps freehand brush strokes non-destructively editable as cubic Bézier subpaths on
 //! [`crate::doc::LayerKind::Vector`] with per-knot `width_scale` and live [`crate::shapes::LiveBrushStroke`].
 
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
@@ -526,12 +526,12 @@ mod tests {
 
     #[test]
     fn vector_brush_commit_creates_live_vector_layer_and_supports_live_updates() {
-        use photon_cz_engine_core::CommandInvocation;
+        use photon_painter_engine_core::CommandInvocation;
 
-        let mut install = photon_cz_engine_core::Install::new();
-        photon_cz_engine_ui::register(&mut install);
+        let mut install = photon_painter_engine_core::Install::new();
+        photon_painter_engine_ui::register(&mut install);
         crate::register(&mut install);
-        let mut session = photon_cz_engine_core::Session::from_install(install);
+        let mut session = photon_painter_engine_core::Session::from_install(install);
         assert!(
             session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 256, "height": 256 }))).is_ok()
         );
@@ -576,12 +576,12 @@ mod tests {
 
     #[test]
     fn add_vector_layer_creates_empty_vector_and_reuses_for_brush_and_shape() {
-        use photon_cz_engine_core::CommandInvocation;
+        use photon_painter_engine_core::CommandInvocation;
 
-        let mut install = photon_cz_engine_core::Install::new();
-        photon_cz_engine_ui::register(&mut install);
+        let mut install = photon_painter_engine_core::Install::new();
+        photon_painter_engine_ui::register(&mut install);
         crate::register(&mut install);
-        let mut session = photon_cz_engine_core::Session::from_install(install);
+        let mut session = photon_painter_engine_core::Session::from_install(install);
         assert!(
             session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 256, "height": 256 }))).is_ok()
         );

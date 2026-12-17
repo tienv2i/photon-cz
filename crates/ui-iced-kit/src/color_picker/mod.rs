@@ -1,7 +1,7 @@
 //! Shared `iced` color widgets: sidebar quick picker, swatches, and the full picker dialog (`L5`).
 
 use iced::Color;
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_ui::Rgba8;
 
 mod dialog_card;
 mod panel;

@@ -1,7 +1,7 @@
 //! Headless regression tests for direct Bézier bending and multi-anchor editing (`L2`).
 
-use photon_cz_engine_core::registry::Install;
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_core::registry::Install;
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
 use serde_json::json;
 
 use crate::curve_math::cubic_point;
@@ -10,7 +10,7 @@ use crate::{PainterDocumentSlot, PainterState, register};
 
 fn boot_session() -> Session {
     let mut install = Install::new();
-    photon_cz_engine_ui::register(&mut install);
+    photon_painter_engine_ui::register(&mut install);
     register(&mut install);
     Session::from_install(install)
 }
@@ -208,12 +208,13 @@ fn hit_test_prioritizes_selected_handle_over_anchor_and_segment() -> Result<()> 
     session.execute(CommandInvocation::new("painter.path.toggleSmooth", json!({})))?;
     let out_ctrl = {
         let docs = session.slot::<crate::PainterDocumentSlot>()?;
-        let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
-        let lid = doc.active_layer_id.ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no layer".into()))?;
+        let doc = docs.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
+        let lid =
+            doc.active_layer_id.ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no layer".into()))?;
         let crate::LayerKind::Vector(ref data) =
-            doc.layer(lid).ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing layer".into()))?.kind
+            doc.layer(lid).ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing layer".into()))?.kind
         else {
-            return Err(photon_cz_engine_core::EngineError::Failed("not vector".into()));
+            return Err(photon_painter_engine_core::EngineError::Failed("not vector".into()));
         };
         data.path.subpaths[0].knots[0].out_ctrl
     };
@@ -385,7 +386,7 @@ fn vector_recolor_stroke_with_brush_and_fill_to_raster_work_headlessly() -> Resu
         .slot::<crate::PainterDocumentSlot>()?
         .active_doc()
         .and_then(|d| d.active_layer_id)
-        .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no active layer".into()))?;
+        .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no active layer".into()))?;
 
     // 1. Live recolor fill & stroke on Vector layer.
     session.execute(CommandInvocation::new(
@@ -398,14 +399,14 @@ fn vector_recolor_stroke_with_brush_and_fill_to_raster_work_headlessly() -> Resu
     ))?;
     {
         let docs = session.slot::<crate::PainterDocumentSlot>()?;
-        let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = docs.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         let crate::LayerKind::Vector(ref data) =
-            doc.layer(vec_id).ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no layer".into()))?.kind
+            doc.layer(vec_id).ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no layer".into()))?.kind
         else {
-            return Err(photon_cz_engine_core::EngineError::Failed("not vector".into()));
+            return Err(photon_painter_engine_core::EngineError::Failed("not vector".into()));
         };
-        assert_eq!(data.fill_color, Some(photon_cz_engine_ui::Rgba8::rgba(10, 200, 80, 255)));
-        assert_eq!(data.stroke.map(|s| s.color), Some(photon_cz_engine_ui::Rgba8::rgba(220, 30, 40, 255)));
+        assert_eq!(data.fill_color, Some(photon_painter_engine_ui::Rgba8::rgba(10, 200, 80, 255)));
+        assert_eq!(data.stroke.map(|s| s.color), Some(photon_painter_engine_ui::Rgba8::rgba(220, 30, 40, 255)));
     }
 
     // 2. Stroke Path with Brush creates a non-destructive Raster layer above the Vector layer with brush dabs.
@@ -415,19 +416,19 @@ fn vector_recolor_stroke_with_brush_and_fill_to_raster_work_headlessly() -> Resu
     ))?;
     let brush_layer_id = brushed.data["layer_id"]
         .as_u64()
-        .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing layer_id".into()))?;
+        .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing layer_id".into()))?;
     assert_ne!(brush_layer_id, vec_id, "must preserve original Vector layer");
     assert!(brushed.data["dabs"].as_u64().unwrap_or(0) > 0, "Brush Engine must stamp dabs along path");
     {
         let docs = session.slot::<crate::PainterDocumentSlot>()?;
-        let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = docs.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         assert!(doc.layer(vec_id).is_some(), "original Vector layer remains intact");
         let crate::LayerKind::Raster(ref surf) = doc
             .layer(brush_layer_id)
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing brush layer".into()))?
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing brush layer".into()))?
             .kind
         else {
-            return Err(photon_cz_engine_core::EngineError::Failed("expected Raster layer".into()));
+            return Err(photon_painter_engine_core::EngineError::Failed("expected Raster layer".into()));
         };
         assert!(surf.read_pixel(40, 20)[3] > 0, "brush stroke must paint along top edge of path");
     }
@@ -443,17 +444,17 @@ fn vector_recolor_stroke_with_brush_and_fill_to_raster_work_headlessly() -> Resu
         session.execute(CommandInvocation::new("painter.path.fillToRaster", json!({ "color": [0, 120, 255, 255] })))?;
     let fill_layer_id = filled.data["layer_id"]
         .as_u64()
-        .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing fill layer_id".into()))?;
+        .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing fill layer_id".into()))?;
     assert_ne!(fill_layer_id, vec_id);
     {
         let docs = session.slot::<crate::PainterDocumentSlot>()?;
-        let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = docs.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         let crate::LayerKind::Raster(ref surf) = doc
             .layer(fill_layer_id)
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing fill layer".into()))?
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing fill layer".into()))?
             .kind
         else {
-            return Err(photon_cz_engine_core::EngineError::Failed("expected Raster layer".into()));
+            return Err(photon_painter_engine_core::EngineError::Failed("expected Raster layer".into()));
         };
         assert_eq!(surf.read_pixel(50, 50), [0, 120, 255, 255]);
     }
@@ -462,12 +463,12 @@ fn vector_recolor_stroke_with_brush_and_fill_to_raster_work_headlessly() -> Resu
 
 fn vector_layer_knots(session: &Session) -> Result<Vec<Vec<crate::shapes::VectorKnot>>> {
     let docs = session.slot::<crate::PainterDocumentSlot>()?;
-    let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
-    let lid = doc.active_layer_id.ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no layer".into()))?;
+    let doc = docs.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
+    let lid = doc.active_layer_id.ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no layer".into()))?;
     let crate::LayerKind::Vector(ref data) =
-        doc.layer(lid).ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing layer".into()))?.kind
+        doc.layer(lid).ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing layer".into()))?.kind
     else {
-        return Err(photon_cz_engine_core::EngineError::Failed("not vector".into()));
+        return Err(photon_painter_engine_core::EngineError::Failed("not vector".into()));
     };
     Ok(data.path.subpaths.iter().map(|s| s.knots.clone()).collect())
 }
@@ -479,7 +480,7 @@ fn path_select_all_layers_vs_active_layers_and_multi_layer_selection() -> Result
         .slot::<crate::PainterDocumentSlot>()?
         .active_doc()
         .and_then(|d| d.active_layer_id)
-        .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing layer A".into()))?;
+        .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing layer A".into()))?;
     // Create a second vector rectangle B at [120..180]x[20..80].
     session.execute(CommandInvocation::new(
         "painter.shape.create",
@@ -489,7 +490,7 @@ fn path_select_all_layers_vs_active_layers_and_multi_layer_selection() -> Result
         .slot::<crate::PainterDocumentSlot>()?
         .active_doc()
         .and_then(|d| d.active_layer_id)
-        .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing layer B".into()))?;
+        .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing layer B".into()))?;
     assert_ne!(layer_a, layer_b);
 
     // 1. Default All Layers mode: hitTest on layer A's interior hits A even while B is active.
@@ -516,7 +517,7 @@ fn path_select_all_layers_vs_active_layers_and_multi_layer_selection() -> Result
     ))?;
     {
         let docs = session.slot::<crate::PainterDocumentSlot>()?;
-        let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = docs.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         assert!(doc.move_layer_selection.contains(&layer_a) && doc.move_layer_selection.contains(&layer_b));
         assert!(crate::can_boolean_vectors(doc));
     }
@@ -524,7 +525,8 @@ fn path_select_all_layers_vs_active_layers_and_multi_layer_selection() -> Result
     // 4. Whole-subpath marquee across both A and B selects both vector layers even when starting from background Raster layer.
     {
         let docs = session.slot_mut::<crate::PainterDocumentSlot>()?;
-        let doc = docs.active_doc_mut().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc =
+            docs.active_doc_mut().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         doc.active_layer_id = Some(doc.layers[0].id);
         doc.move_layer_selection.clear();
     }
@@ -535,7 +537,7 @@ fn path_select_all_layers_vs_active_layers_and_multi_layer_selection() -> Result
     assert_eq!(marq.data["layers"], json!(2));
     {
         let docs = session.slot::<crate::PainterDocumentSlot>()?;
-        let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = docs.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         assert_eq!(doc.move_layer_selection.len(), 2);
     }
     Ok(())

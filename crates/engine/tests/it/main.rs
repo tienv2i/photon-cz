@@ -1,4 +1,4 @@
-use photon_cz_engine::{AppConfig, CommandInvocation, CommandSource, EngineError, Session, UiState, UiThemeMode};
+use photon_painter_engine::{AppConfig, CommandInvocation, CommandSource, EngineError, Session, UiState, UiThemeMode};
 use serde_json::json;
 
 #[test]

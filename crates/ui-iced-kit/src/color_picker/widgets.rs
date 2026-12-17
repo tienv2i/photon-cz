@@ -9,8 +9,8 @@ use iced::advanced::renderer::{self, Quad, Renderer as CoreRenderer};
 use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::{Border, Color, Element, Length, Point, Radians, Rectangle, Shadow, Size, Theme, mouse};
-use photon_cz_engine_ui::Rgba8;
-use photon_cz_ui_kit::hsv_to_rgb;
+use photon_painter_engine_ui::Rgba8;
+use photon_painter_ui_kit::hsv_to_rgb;
 
 use crate::studio::StudioEvent;
 

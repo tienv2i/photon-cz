@@ -1,6 +1,6 @@
 //! Selection mask, clipboard (Copy/Cut/Paste), interactive layer Move, and canvas Crop handlers (`L2`, zero GUI).
 
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::doc::PainterDocumentSlot;

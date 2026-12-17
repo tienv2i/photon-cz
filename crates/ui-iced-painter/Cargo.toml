@@ -1,5 +1,5 @@
 [package]
-name = "photon-cz-ui-iced-painter"
+name = "photon-painter-ui-iced-painter"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,8 +11,8 @@ workspace = true
 [dependencies]
 iced = { workspace = true }
 serde_json = { workspace = true }
-photon-cz-engine = { workspace = true }
-photon-cz-automation = { workspace = true }
-photon-cz-system-dialog = { workspace = true }
-photon-cz-ui-kit = { workspace = true }
-photon-cz-ui-iced-kit = { workspace = true }
+photon-painter-engine = { workspace = true }
+photon-painter-automation = { workspace = true }
+photon-painter-system-dialog = { workspace = true }
+photon-painter-ui-kit = { workspace = true }
+photon-painter-ui-iced-kit = { workspace = true }

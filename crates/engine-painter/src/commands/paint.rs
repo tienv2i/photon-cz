@@ -1,4 +1,4 @@
-use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
+use photon_painter_engine_core::registry::{CommandSpec, always_enabled};
 use serde_json::json;
 
 use super::{cmd, cmd_schema, has_active_doc};

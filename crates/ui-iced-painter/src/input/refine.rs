@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
 use iced::{Point, keyboard, mouse};
-use photon_cz_engine::CommandInvocation;
-use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+use photon_painter_engine::CommandInvocation;
+use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 use serde_json::{Value, json};
 
 use crate::PainterApp;
@@ -163,7 +163,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use iced::keyboard;
-    use photon_cz_engine::{CommandInvocation, Session};
+    use photon_painter_engine::{CommandInvocation, Session};
     use serde_json::json;
 
     use crate::{PainterApp, PainterMsg};

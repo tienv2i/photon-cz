@@ -25,7 +25,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        std::env::temp_dir().join(format!("photon_cz_ai_rt_{tag}_{nanos}"))
+        std::env::temp_dir().join(format!("photon_painter_ai_rt_{tag}_{nanos}"))
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use iced::keyboard::Modifiers;
-use photon_cz_engine::{CommandInvocation, MarqueeStyle, PainterTool, SelectOp, WandToolMode};
+use photon_painter_engine::{CommandInvocation, MarqueeStyle, PainterTool, SelectOp, WandToolMode};
 use serde_json::json;
 
 use crate::{PainterApp, PainterSnapshot};
@@ -132,8 +132,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use iced::{Point, Size, keyboard, mouse};
-    use photon_cz_engine::{CommandInvocation, Session};
-    use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+    use photon_painter_engine::{CommandInvocation, Session};
+    use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
     use serde_json::json;
 
     use crate::PainterApp;
@@ -176,15 +176,15 @@ mod tests {
         }
 
         let _ = app.handle_key_shortcut(keyboard::Key::Character("m".into()), keyboard::Modifiers::SHIFT);
-        assert_eq!(app.snapshot.marquee_mode, photon_cz_engine::MarqueeMode::Ellipse);
+        assert_eq!(app.snapshot.marquee_mode, photon_painter_engine::MarqueeMode::Ellipse);
         let _ = app.handle_key_shortcut(keyboard::Key::Character("l".into()), keyboard::Modifiers::SHIFT);
-        assert_eq!(app.snapshot.lasso_mode, photon_cz_engine::LassoMode::Polygonal);
+        assert_eq!(app.snapshot.lasso_mode, photon_painter_engine::LassoMode::Polygonal);
         let _ = app.handle_key_shortcut(keyboard::Key::Character("w".into()), keyboard::Modifiers::SHIFT);
-        assert_eq!(app.snapshot.wand_mode, photon_cz_engine::WandToolMode::MagicWand);
+        assert_eq!(app.snapshot.wand_mode, photon_painter_engine::WandToolMode::MagicWand);
         let _ = app.handle_key_shortcut(keyboard::Key::Character("w".into()), keyboard::Modifiers::SHIFT);
-        assert_eq!(app.snapshot.wand_mode, photon_cz_engine::WandToolMode::ObjectSelection);
+        assert_eq!(app.snapshot.wand_mode, photon_painter_engine::WandToolMode::ObjectSelection);
         let _ = app.handle_key_shortcut(keyboard::Key::Character("w".into()), keyboard::Modifiers::SHIFT);
-        assert_eq!(app.snapshot.wand_mode, photon_cz_engine::WandToolMode::QuickSelect);
+        assert_eq!(app.snapshot.wand_mode, photon_painter_engine::WandToolMode::QuickSelect);
         let _ = app.handle_key_shortcut(keyboard::Key::Character("h".into()), keyboard::Modifiers::CTRL);
         assert!(!app.snapshot.show_selection_edges);
 
@@ -216,7 +216,7 @@ mod tests {
             let dialog = app.snapshot.ui_dialog.as_ref();
             assert_eq!(dialog.map(|dlg| dlg.title.as_str()), Some(title));
             assert!(dialog.is_some_and(|dlg| dlg.fields.iter().any(|field| {
-                matches!(&field.kind, photon_cz_engine::DialogFieldKind::LocalizedSelect { options }
+                matches!(&field.kind, photon_painter_engine::DialogFieldKind::LocalizedSelect { options }
                     if options.iter().all(|option| !option.label.is_empty() && !option.label.starts_with("painter.")))
             })));
             let _ = app
@@ -272,7 +272,7 @@ mod tests {
             .lock()
             .ok()
             .and_then(|g| {
-                let doc = g.slot::<photon_cz_engine::painter::PainterDocumentSlot>().ok()?.active_doc()?;
+                let doc = g.slot::<photon_painter_engine::painter::PainterDocumentSlot>().ok()?.active_doc()?;
                 let sel = doc.selection.as_ref()?;
                 Some((sel.byte_at(25, 30) > 0, sel.byte_at(90, 35) > 0))
             })

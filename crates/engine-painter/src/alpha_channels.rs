@@ -4,7 +4,7 @@
 //! rubylith/spot tint, opacity, Masked vs Selected semantics) and document save/load
 //! selection operations.
 
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
 use crate::geom::PixelSize;

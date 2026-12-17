@@ -1,15 +1,15 @@
 //! Headless unit tests for Magic Wand, Quick Select, Selection Modify, Quick Mask, and View Rotation.
 
-use photon_cz_engine_core::registry::Install;
-use photon_cz_engine_core::{CommandInvocation, Result, Session};
-use photon_cz_engine_ui::{Rgba8, UiState};
+use photon_painter_engine_core::registry::Install;
+use photon_painter_engine_core::{CommandInvocation, Result, Session};
+use photon_painter_engine_ui::{Rgba8, UiState};
 use serde_json::json;
 
 use crate::{PainterDocumentSlot, PainterState, PixelRect, PixelSize, SelectOp, SelectionMask, TiledSurface, register};
 
 fn boot() -> Session {
     let mut install = Install::new();
-    photon_cz_engine_ui::register(&mut install);
+    photon_painter_engine_ui::register(&mut install);
     register(&mut install);
     Session::from_install(install)
 }
@@ -21,9 +21,10 @@ fn new_doc_with_blocks(session: &mut Session) -> Result<()> {
     ))?;
     // Paint two disconnected red squares (8..20, 8..20) and (40..52, 8..20) plus a soft fringe pixel.
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
-    let doc = slot.active_doc_mut().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
-    let layer_id = doc.active_layer_id.ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no layer".into()))?;
-    let surf = doc.raster_surface_mut(layer_id).map_err(photon_cz_engine_core::EngineError::Failed)?;
+    let doc = slot.active_doc_mut().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
+    let layer_id =
+        doc.active_layer_id.ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no layer".into()))?;
+    let surf = doc.raster_surface_mut(layer_id).map_err(photon_painter_engine_core::EngineError::Failed)?;
     for y in 8..20 {
         for x in 8..20 {
             surf.write_pixel(x, y, [220, 20, 20, 255]);
@@ -104,7 +105,7 @@ fn select_op_intersect_and_magic_wand_options_work_with_undo() -> Result<()> {
     {
         let doc = session.slot_mut::<PainterDocumentSlot>()?.active_doc_mut().ok_or_else(unreachable_err)?;
         let top_id = doc.active_layer_id.ok_or_else(unreachable_err)?;
-        let surf = doc.raster_surface_mut(top_id).map_err(photon_cz_engine_core::EngineError::Failed)?;
+        let surf = doc.raster_surface_mut(top_id).map_err(photon_painter_engine_core::EngineError::Failed)?;
         *surf = TiledSurface::solid_rect(PixelRect::new(24, 24, 34, 34), Rgba8::rgb(20, 40, 220));
     }
     session.execute(CommandInvocation::new(
@@ -351,8 +352,9 @@ fn move_phase2_float_drop_copy_undo_and_selection_translate() -> Result<()> {
     {
         let docs = s.slot_mut::<PainterDocumentSlot>()?;
         let doc = docs.active_doc_mut().ok_or_else(unreachable_err)?;
-        let surf = doc.raster_surface_mut(layer_id).map_err(photon_cz_engine_core::EngineError::Failed)?;
-        *surf = TiledSurface::solid_rect(PixelRect::new(4, 4, 24, 24), photon_cz_engine_ui::Rgba8::rgb(40, 180, 90));
+        let surf = doc.raster_surface_mut(layer_id).map_err(photon_painter_engine_core::EngineError::Failed)?;
+        *surf =
+            TiledSurface::solid_rect(PixelRect::new(4, 4, 24, 24), photon_painter_engine_ui::Rgba8::rgb(40, 180, 90));
     }
 
     // Select [10, 10)..(20, 20), float by (+20, +10), then drop (1 Undo step).
@@ -434,7 +436,7 @@ fn deferred_float_matches_non_deferred_pixels_mask_and_undo() -> Result<()> {
         {
             let docs = s.slot_mut::<PainterDocumentSlot>()?;
             let doc = docs.active_doc_mut().ok_or_else(unreachable_err)?;
-            let surf = doc.raster_surface_mut(layer_id).map_err(photon_cz_engine_core::EngineError::Failed)?;
+            let surf = doc.raster_surface_mut(layer_id).map_err(photon_painter_engine_core::EngineError::Failed)?;
             *surf = TiledSurface::solid_rect(PixelRect::new(4, 4, 24, 24), Rgba8::rgb(40, 180, 90));
         }
         s.execute(CommandInvocation::new("painter.select.rect", json!({ "x0": 10, "y0": 10, "x1": 20, "y1": 20 })))?;
@@ -541,8 +543,8 @@ fn mask_byte(session: &Session, x: i32, y: i32) -> u8 {
         .map_or(0, |m| m.byte_at(x, y))
 }
 
-fn unreachable_err() -> photon_cz_engine_core::EngineError {
-    photon_cz_engine_core::EngineError::Failed("unexpected missing test state".into())
+fn unreachable_err() -> photon_painter_engine_core::EngineError {
+    photon_painter_engine_core::EngineError::Failed("unexpected missing test state".into())
 }
 
 #[test]

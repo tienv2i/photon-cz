@@ -10,4 +10,4 @@ workspace = true
 
 [dependencies]
 clap = { workspace = true }
-photon-cz-ui-iced-painter = { workspace = true }
+photon-painter-ui-iced-painter = { workspace = true }

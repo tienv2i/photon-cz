@@ -2,8 +2,8 @@
 
 use iced::widget::{button, column, container, row, slider, space, text, tooltip};
 use iced::{Alignment, Background, Border, Color, Element, Length, Shadow};
-use photon_cz_engine_ui::{ButtonVariant, IconId, Rgba8};
-use photon_cz_ui_kit::{ColorPanelSpec, StudioChromeMetrics};
+use photon_painter_engine_ui::{ButtonVariant, IconId, Rgba8};
+use photon_painter_ui_kit::{ColorPanelSpec, StudioChromeMetrics};
 
 use crate::kit::icon_button_enabled;
 use crate::studio::StudioEvent;

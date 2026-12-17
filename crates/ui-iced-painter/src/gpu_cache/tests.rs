@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
-use photon_cz_engine::painter::PixelSize;
-use photon_cz_engine::{
+use photon_painter_engine::painter::PixelSize;
+use photon_painter_engine::{
     CommandInvocation, LayerKind, PainterDocument, PainterDocumentSlot, PixelRect, Rgba8, SelectionMask, Session,
 };
 use serde_json::json;
@@ -10,13 +10,18 @@ use super::{build_cached_gpu_doc, patch_cached_gpu_doc, quick_mask};
 use crate::{PainterApp, PainterMsg};
 
 #[test]
-fn large_canvas_replaces_only_damage_tiles_and_parent_tiles() -> photon_cz_engine::Result<()> {
+fn large_canvas_replaces_only_damage_tiles_and_parent_tiles() -> photon_painter_engine::Result<()> {
     let mut doc = PainterDocument::new(1, "LOD", PixelSize { width: 5000, height: 5000 }, 72, Rgba8::rgb(5, 10, 15));
     let mut cache = build_cached_gpu_doc(&doc, false);
     let overview = cache.overview.id();
     let before = cache.tile_handles.clone();
-    let id = doc.active_layer_id.ok_or_else(|| photon_cz_engine::EngineError::Failed("missing raster".to_string()))?;
-    doc.raster_surface_mut(id).map_err(photon_cz_engine::EngineError::Failed)?.write_pixel(8, 8, [220, 60, 90, 255]);
+    let id =
+        doc.active_layer_id.ok_or_else(|| photon_painter_engine::EngineError::Failed("missing raster".to_string()))?;
+    doc.raster_surface_mut(id).map_err(photon_painter_engine::EngineError::Failed)?.write_pixel(
+        8,
+        8,
+        [220, 60, 90, 255],
+    );
     doc.touch();
     patch_cached_gpu_doc(&mut cache, &doc, PixelRect::new(8, 8, 9, 9), false, false);
     assert_eq!(cache.overview.id(), overview);
@@ -62,7 +67,7 @@ fn marching_ants_animation_keeps_existing_contours_and_cache() {
 }
 
 #[test]
-fn picker_preview_patches_the_canvas_and_cancel_leaves_no_trace() -> photon_cz_engine::Result<()> {
+fn picker_preview_patches_the_canvas_and_cancel_leaves_no_trace() -> photon_painter_engine::Result<()> {
     let (mut app, _) = PainterApp::boot(Arc::new(Mutex::new(Session::painter())), 0, [1200.0, 800.0]);
     app.exec(
         "test",
@@ -76,14 +81,14 @@ fn picker_preview_patches_the_canvas_and_cancel_leaves_no_trace() -> photon_cz_e
         ),
     );
     let (layer_id, original, revision) = {
-        let guard = app.session.lock().map_err(|_| photon_cz_engine::EngineError::Failed("lock".into()))?;
+        let guard = app.session.lock().map_err(|_| photon_painter_engine::EngineError::Failed("lock".into()))?;
         let slot = guard.slot::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine::EngineError::Failed("no doc".into()))?;
+        let doc = slot.active_doc().ok_or_else(|| photon_painter_engine::EngineError::Failed("no doc".into()))?;
         let layer = doc.layers.iter().find_map(|layer| match &layer.kind {
             LayerKind::Text(data) => Some((layer.id, data.color)),
             _ => None,
         });
-        let (id, color) = layer.ok_or_else(|| photon_cz_engine::EngineError::Failed("no text layer".into()))?;
+        let (id, color) = layer.ok_or_else(|| photon_painter_engine::EngineError::Failed("no text layer".into()))?;
         (id, color, doc.revision)
     };
     let overview_before = app.gpu_cache.as_ref().map(|c| c.overview.id());
@@ -106,7 +111,7 @@ fn picker_preview_patches_the_canvas_and_cancel_leaves_no_trace() -> photon_cz_e
     let preview = app
         .snapshot
         .color_picker_preview
-        .ok_or_else(|| photon_cz_engine::EngineError::Failed("no preview spec".into()))?;
+        .ok_or_else(|| photon_painter_engine::EngineError::Failed("no preview spec".into()))?;
     assert_ne!(preview.key, 0, "the preview key is tagged");
     assert!(preview.damage[2] > preview.damage[0] && preview.damage[3] > preview.damage[1]);
     assert!(preview.damage[2] - preview.damage[0] < 3840, "only the text layer's area is damaged");
@@ -115,9 +120,9 @@ fn picker_preview_patches_the_canvas_and_cancel_leaves_no_trace() -> photon_cz_e
         assert_eq!(cache.overview.id(), before, "the preview patches tiles instead of rebuilding the overview");
     }
     {
-        let guard = app.session.lock().map_err(|_| photon_cz_engine::EngineError::Failed("lock".into()))?;
+        let guard = app.session.lock().map_err(|_| photon_painter_engine::EngineError::Failed("lock".into()))?;
         let slot = guard.slot::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine::EngineError::Failed("no doc".into()))?;
+        let doc = slot.active_doc().ok_or_else(|| photon_painter_engine::EngineError::Failed("no doc".into()))?;
         assert_eq!(doc.revision, revision, "the preview never bumps the document revision");
         let color = doc.layers.iter().find_map(|layer| match &layer.kind {
             LayerKind::Text(data) if layer.id == layer_id => Some(data.color),
@@ -130,9 +135,9 @@ fn picker_preview_patches_the_canvas_and_cancel_leaves_no_trace() -> photon_cz_e
     assert!(app.snapshot.color_picker_preview.is_none(), "Cancel drops the preview");
     assert_eq!(app.gpu_cache.as_ref().map(|c| c.preview_key), Some(0));
     {
-        let guard = app.session.lock().map_err(|_| photon_cz_engine::EngineError::Failed("lock".into()))?;
+        let guard = app.session.lock().map_err(|_| photon_painter_engine::EngineError::Failed("lock".into()))?;
         let slot = guard.slot::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine::EngineError::Failed("no doc".into()))?;
+        let doc = slot.active_doc().ok_or_else(|| photon_painter_engine::EngineError::Failed("no doc".into()))?;
         let color = doc.layers.iter().find_map(|layer| match &layer.kind {
             LayerKind::Text(data) if layer.id == layer_id => Some(data.color),
             _ => None,
@@ -143,7 +148,8 @@ fn picker_preview_patches_the_canvas_and_cancel_leaves_no_trace() -> photon_cz_e
 }
 
 #[test]
-fn quick_mask_stroke_begin_and_move_on_4k_stay_sparse_and_skip_full_snapshot_rebuild() -> photon_cz_engine::Result<()> {
+fn quick_mask_stroke_begin_and_move_on_4k_stay_sparse_and_skip_full_snapshot_rebuild()
+-> photon_painter_engine::Result<()> {
     let session = Arc::new(Mutex::new(Session::painter()));
     let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1200.0, 800.0]);
     app.exec("test", CommandInvocation::new("painter.doc.new", json!({ "width": 4096, "height": 4096 })));

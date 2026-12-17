@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use photon_cz_engine::{
+use photon_painter_engine::{
     ColorMode, DocBgMode, DocBgPreset, DocUnit, PainterDocumentSlot, PainterState, PresetCategory, built_in_presets,
     format_bytes_human, format_size_label, preset_matches_search, px_to_unit,
 };
-use photon_cz_ui_kit::{
+use photon_painter_ui_kit::{
     NewDocumentDialogSpec, PresetCardSpec, PresetCategoryChipSpec, RecentFileItem, SplashSpec, StudioChoiceSpec,
 };
 
@@ -180,7 +180,7 @@ pub(crate) fn build_new_doc_dialog_spec(
 
 pub(crate) fn collect_preset_grid_cards(
     docs: &PainterDocumentSlot,
-    modal: &photon_cz_engine::NewDocumentModalState,
+    modal: &photon_painter_engine::NewDocumentModalState,
     clipboard_dims: Option<(u32, u32)>,
     searching: bool,
     tr: &dyn Fn(&str) -> String,

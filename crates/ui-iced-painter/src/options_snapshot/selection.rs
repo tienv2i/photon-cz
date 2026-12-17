@@ -1,5 +1,5 @@
-use photon_cz_engine::{IconId, MarqueeStyle, PainterState, PainterTool, SelectOp, WandToolMode};
-use photon_cz_ui_kit::OptionControlSpec;
+use photon_painter_engine::{IconId, MarqueeStyle, PainterState, PainterTool, SelectOp, WandToolMode};
+use photon_painter_ui_kit::OptionControlSpec;
 use serde_json::json;
 
 pub(crate) const SELECTION_OPS: [(SelectOp, IconId, &str); 4] = [
@@ -49,7 +49,7 @@ pub(super) fn controls(ws: &PainterState, has_doc: bool, tr: &dyn Fn(&str) -> St
         PainterTool::MarqueeRect => out.extend(marquee_controls(ws, tr)),
         PainterTool::Lasso => {
             out.push(feather(ws, tr));
-            if ws.lasso_mode == photon_cz_engine::LassoMode::Magnetic {
+            if ws.lasso_mode == photon_painter_engine::LassoMode::Magnetic {
                 out.extend([
                     scrubber(
                         "magnetic_width",
@@ -201,10 +201,10 @@ fn refine_action(has_doc: bool, tr: &dyn Fn(&str) -> String) -> OptionControlSpe
 
 #[cfg(test)]
 mod tests {
-    use photon_cz_engine::{
+    use photon_painter_engine::{
         LassoMode, Locale, MarqueeStyle, PainterState, PainterTool, Session, UiState, WandToolMode,
     };
-    use photon_cz_ui_kit::OptionControlSpec;
+    use photon_painter_ui_kit::OptionControlSpec;
 
     use super::controls;
 

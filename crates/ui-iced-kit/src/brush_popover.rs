@@ -2,8 +2,8 @@
 
 use iced::widget::{button, canvas, column, container, row, scrollable, space, text, text_input, tooltip};
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Shadow, Theme, mouse};
-use photon_cz_engine_ui::{ButtonVariant, IconId};
-use photon_cz_ui_kit::{
+use photon_painter_engine_ui::{ButtonVariant, IconId};
+use photon_painter_ui_kit::{
     BRUSH_SETTINGS_FLYOUT_ID, BrushPopoverSpec, BrushPresetEntrySpec, BrushTipPreviewSpec, BrushesPanelSpec,
 };
 

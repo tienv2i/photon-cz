@@ -6,8 +6,8 @@
 //! - `painter.text.inline.commit` (undoable): commit as 1 atomic Undo step (or remove empty new layer).
 //! - `painter.text.inline.cancel` (non-undoable): cleanly roll back to pre-session state.
 
-use photon_cz_engine_core::{EngineError, Result, Session};
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_ui::Rgba8;
 use serde_json::{Value, json};
 
 use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};

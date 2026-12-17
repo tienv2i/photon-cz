@@ -1,6 +1,6 @@
-use photon_cz_engine::painter::SELECTION_TINT_PRESETS;
-use photon_cz_engine::{PainterState, SelectOp};
-use photon_cz_ui_kit::OptionControlSpec;
+use photon_painter_engine::painter::SELECTION_TINT_PRESETS;
+use photon_painter_engine::{PainterState, SelectOp};
+use photon_painter_ui_kit::OptionControlSpec;
 use serde_json::json;
 
 use super::{OPTIONS, SELECTION_OPS};

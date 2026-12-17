@@ -1,6 +1,6 @@
 //! Pure layout metrics & localized view-model for 5-region Canvas Studio Dialogs (`L4`, zero GUI).
 
-use photon_cz_engine_ui::{
+use photon_painter_engine_ui::{
     DesignTokens, DialogChoice, DialogFieldKind, DialogFieldSpec, I18nCatalog, IconId, Locale, StudioDialogState,
     StudioLeftMode, StudioViewMode,
 };
@@ -333,7 +333,7 @@ fn resolve_field_model(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use photon_cz_engine_ui::{StudioSectionSpec, StudioToolItemSpec, UiThemeMode};
+    use photon_painter_engine_ui::{StudioSectionSpec, StudioToolItemSpec, UiThemeMode};
     use serde_json::json;
 
     #[test]

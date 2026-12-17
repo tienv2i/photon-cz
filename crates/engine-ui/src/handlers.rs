@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use photon_cz_engine_core::registry::parse_params;
-use photon_cz_engine_core::{CommandInvocation, CommandSource, EngineError, Result, Session};
+use photon_painter_engine_core::registry::parse_params;
+use photon_painter_engine_core::{CommandInvocation, CommandSource, EngineError, Result, Session};
 use serde::Deserialize;
 use serde_json::{Value, json};
 

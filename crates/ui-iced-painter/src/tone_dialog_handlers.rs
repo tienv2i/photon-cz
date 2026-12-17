@@ -2,9 +2,9 @@
 //! handlers for the floating **Levels** (`Ctrl+L`) and **Curves** (`Ctrl+M`) dialogs (`L6`).
 
 use iced::{Task, keyboard, mouse};
-use photon_cz_engine::painter::{AutoLevelsKind, CurvesParams, LevelsParams, auto_levels_analyze};
-use photon_cz_engine::{CommandInvocation, PainterDocumentSlot, PainterState, UiState};
-use photon_cz_ui_iced_kit::{CurvesDialogEvent, LevelsDialogEvent, StagePointerEvent};
+use photon_painter_engine::painter::{AutoLevelsKind, CurvesParams, LevelsParams, auto_levels_analyze};
+use photon_painter_engine::{CommandInvocation, PainterDocumentSlot, PainterState, UiState};
+use photon_painter_ui_iced_kit::{CurvesDialogEvent, LevelsDialogEvent, StagePointerEvent};
 use serde_json::{Value, json};
 
 use crate::PainterApp;
@@ -108,7 +108,7 @@ impl PainterApp {
                 )
             }
             "painter.adjust.exposure" => {
-                let lut = photon_cz_engine::painter::adjustments::exposure_lut(
+                let lut = photon_painter_engine::painter::adjustments::exposure_lut(
                     f("exposure", 0.0),
                     f("offset", 0.0),
                     f("gamma", 1.0),
@@ -125,7 +125,7 @@ impl PainterApp {
                 let md = [f("midtones_r", 0.0), f("midtones_g", 0.0), f("midtones_b", 0.0)];
                 let hi = [f("highlights_r", 0.0), f("highlights_g", 0.0), f("highlights_b", 0.0)];
                 let preserve = fields.get("preserve_luminosity").and_then(Value::as_bool).unwrap_or(true);
-                let luts = photon_cz_engine::painter::adjustments::color_balance_luts(sh, md, hi, preserve);
+                let luts = photon_painter_engine::painter::adjustments::color_balance_luts(sh, md, hi, preserve);
                 crate::gpu_cache::sync_tone_lut_gpu_preview(
                     &self.session,
                     &mut self.gpu_cache,
@@ -135,7 +135,7 @@ impl PainterApp {
             }
             "painter.adjust.posterize" => {
                 let levels = f("levels", 4.0).round().clamp(2.0, 255.0) as u32;
-                let lut = photon_cz_engine::painter::adjustments::posterize_lut(levels);
+                let lut = photon_painter_engine::painter::adjustments::posterize_lut(levels);
                 crate::gpu_cache::sync_tone_lut_gpu_preview(
                     &self.session,
                     &mut self.gpu_cache,
@@ -149,7 +149,7 @@ impl PainterApp {
                     &self.session,
                     &mut self.gpu_cache,
                     &mut self.snapshot,
-                    move |px| photon_cz_engine::painter::adjustments::threshold_pixel(px, level),
+                    move |px| photon_painter_engine::painter::adjustments::threshold_pixel(px, level),
                 )
             }
             _ => false,
@@ -451,7 +451,7 @@ impl PainterApp {
         crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
     }
 
-    fn apply_levels_clipping_overlay(&mut self, params: LevelsParams, handle: photon_cz_ui_kit::LevelsHandle) {
+    fn apply_levels_clipping_overlay(&mut self, params: LevelsParams, handle: photon_painter_ui_kit::LevelsHandle) {
         if crate::gpu_cache::sync_levels_clipping_gpu_overlay(
             &self.session,
             &mut self.gpu_cache,
@@ -494,22 +494,22 @@ impl PainterApp {
         Some(auto_levels_analyze(&sess.base_surface, doc.size, doc.selection.as_ref(), AutoLevelsKind::Tone))
     }
 
-    fn compute_active_filter_histogram(&self) -> Option<photon_cz_engine::RgbHistogram256> {
+    fn compute_active_filter_histogram(&self) -> Option<photon_painter_engine::RgbHistogram256> {
         let guard = self.session.lock().ok()?;
         let sess = guard.slot::<PainterState>().ok()?.active_filter.as_ref()?;
         let docs = guard.slot::<PainterDocumentSlot>().ok()?;
         let doc = docs.active_doc().filter(|d| d.id == sess.doc_id)?;
-        let rect = photon_cz_engine::painter::PixelRect::from_size(doc.size);
+        let rect = photon_painter_engine::painter::PixelRect::from_size(doc.size);
         let max_dim = doc.size.width.max(doc.size.height);
         let scale = (max_dim / 512).max(1);
         let rgba = if scale > 1 {
             let (small, small_size) =
-                photon_cz_engine::painter::filters::downsample_region_box(&sess.base_surface, rect, scale);
-            small.copy_rect_rgba8(photon_cz_engine::painter::PixelRect::from_size(small_size), None)
+                photon_painter_engine::painter::filters::downsample_region_box(&sess.base_surface, rect, scale);
+            small.copy_rect_rgba8(photon_painter_engine::painter::PixelRect::from_size(small_size), None)
         } else {
             sess.base_surface.copy_rect_rgba8(rect, None)
         };
-        Some(photon_cz_engine::RgbHistogram256::from_rgba8(&rgba))
+        Some(photon_painter_engine::RgbHistogram256::from_rgba8(&rgba))
     }
 
     fn compute_auto_curves_for_active_session(&self) -> Option<CurvesParams> {

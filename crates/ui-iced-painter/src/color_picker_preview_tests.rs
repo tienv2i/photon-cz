@@ -2,10 +2,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use photon_cz_engine::{
+use photon_painter_engine::{
     CommandInvocation, EngineError, LayerKind, Locale, PainterDocumentSlot, PainterState, Result, Rgba8, Session,
 };
-use photon_cz_ui_kit::OptionControlSpec;
+use photon_painter_ui_kit::OptionControlSpec;
 use serde_json::{Value, json};
 
 use crate::PainterApp;

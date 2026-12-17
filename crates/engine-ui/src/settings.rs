@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use photon_cz_engine_core::registry::{CommandSpec, Table, always_enabled, parse_params};
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_core::registry::{CommandSpec, Table, always_enabled, parse_params};
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -903,7 +903,7 @@ mod tests {
 
     #[test]
     fn settings_round_trip_and_backend_lookup() -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("photon_cz_settings_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("photon_painter_settings_test_{}", std::process::id()));
         let path = dir.join("settings.json");
 
         let cfg = AppSettings {
@@ -939,7 +939,7 @@ mod tests {
     #[test]
     fn painter_settings_scope_omits_viewer_backend_and_preserves_saved_viewer_prefs()
     -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let mut install = photon_cz_engine_core::registry::Install::new();
+        let mut install = photon_painter_engine_core::registry::Install::new();
         crate::register(&mut install);
         let mut session = Session::from_install(install);
         session.slot_mut::<SettingsSlot>()?.settings.viewer_backend = ViewerBackend::EguiGlow;

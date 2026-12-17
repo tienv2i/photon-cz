@@ -3,8 +3,8 @@
 use std::sync::{Arc, Mutex};
 
 use iced::{Point, Size, mouse};
-use photon_cz_engine::{CanvasControlScheme, CommandInvocation, LayerKind, PainterDocumentSlot, Session};
-use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+use photon_painter_engine::{CanvasControlScheme, CommandInvocation, LayerKind, PainterDocumentSlot, Session};
+use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
 use serde_json::json;
 
 use crate::{PainterApp, SharedSession};

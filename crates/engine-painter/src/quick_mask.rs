@@ -1,6 +1,6 @@
 //! Real Quick Mask editing: Brush/Eraser strokes paint directly into `doc.selection` via [`ActiveStrokeSession`] (`L2`, zero GUI).
 
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::doc::PainterDocumentSlot;
@@ -23,7 +23,7 @@ pub struct ActiveMaskStroke {
 }
 
 /// Rec.601 luma of `0..=255` RGB in `0.0..=1.0`.
-pub fn luma01(c: photon_cz_engine_ui::Rgba8) -> f32 {
+pub fn luma01(c: photon_painter_engine_ui::Rgba8) -> f32 {
     (0.299 * f32::from(c.r) + 0.587 * f32::from(c.g) + 0.114 * f32::from(c.b)) / 255.0
 }
 
@@ -256,17 +256,17 @@ pub fn cancel(session: &mut Session) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use photon_cz_engine_core::registry::Install;
-    use photon_cz_engine_core::{CommandInvocation, Session};
+    use photon_painter_engine_core::registry::Install;
+    use photon_painter_engine_core::{CommandInvocation, Session};
     use serde_json::json;
 
     use crate::doc::PainterDocumentSlot;
 
     #[test]
-    fn quick_mask_hoisted_composite_and_incremental_prune_preserve_accuracy_on_4k() -> photon_cz_engine_core::Result<()>
-    {
+    fn quick_mask_hoisted_composite_and_incremental_prune_preserve_accuracy_on_4k()
+    -> photon_painter_engine_core::Result<()> {
         let mut install = Install::new();
-        photon_cz_engine_ui::register(&mut install);
+        photon_painter_engine_ui::register(&mut install);
         crate::register(&mut install);
         let mut session = Session::from_install(install);
         session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 4096, "height": 4096 })))?;
@@ -285,9 +285,9 @@ mod tests {
         session.execute(CommandInvocation::new("painter.stroke.end", json!({})))?;
 
         let docs = session.slot::<PainterDocumentSlot>()?;
-        let doc = docs.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = docs.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         let mask =
-            doc.selection.as_ref().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no mask".into()))?;
+            doc.selection.as_ref().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no mask".into()))?;
         assert_eq!(mask.byte_at(128, 128), 0, "painted mask center must be masked out (0)");
         assert_eq!(mask.byte_at(380, 128), 0, "moved stroke end must be masked out (0)");
         assert_eq!(mask.byte_at(3900, 3900), 255, "untouched corner remains selected (255)");

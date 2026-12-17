@@ -1,12 +1,12 @@
 //! Tool rail and right sidebar snapshot builders.
 
-use photon_cz_engine::painter::{BlurBrushMode, RetouchState, ToneMode};
-use photon_cz_engine::{
+use photon_painter_engine::painter::{BlurBrushMode, RetouchState, ToneMode};
+use photon_painter_engine::{
     AdjustmentData, BlendMode, CanvasControlScheme, ChannelMask, ChannelTarget, ColorMode, IconId, LassoMode,
     LayerEditTarget, LayerKind, LayerNode, MarqueeMode, PainterDocument, PainterDocumentSlot, PainterState,
     PainterTool, RgbHistogram256, Rgba8, ScreenMode, TOOL_SECTIONS, flatten_document,
 };
-use photon_cz_ui_kit::{
+use photon_painter_ui_kit::{
     BrushDynamicsUiSpec, BrushPresetEntrySpec, BrushesPanelSpec, ChannelRowKind, ChannelRowSpec, ChannelsPanelSpec,
     ColorPanelSpec, HistoryEntrySpec, HistoryPanelSpec, LayerRowSpec, LayersPanelSpec, NavigatorPanelSpec,
     OptionControlSpec, PathRowSpec, PathsPanelSpec, RightSidebarSpec, SidebarGroupSpec, SidebarPanelTab,
@@ -56,7 +56,7 @@ fn build_tool_slot(
             ToolSlotSpec { active: ws.active_tool == t, active_item: items[idx].clone(), group_items: items }
         }
         PainterTool::QuickSelect => {
-            use photon_cz_engine::WandToolMode;
+            use photon_painter_engine::WandToolMode;
             let items = vec![
                 tool_item("quick_select", Some("quick_select"), IconId::Brush, tr("painter.tool.quick_select"), "W"),
                 tool_item("quick_select", Some("magic_wand"), IconId::Wand, tr("painter.tool.magic_wand"), "W"),
@@ -250,7 +250,7 @@ fn build_tool_slot(
             }
         }
         PainterTool::Shape => {
-            use photon_cz_engine::painter::ShapeKind;
+            use photon_painter_engine::painter::ShapeKind;
             let shape_icon = |kind: ShapeKind| match kind {
                 ShapeKind::Ellipse => IconId::MarqueeEllipse,
                 ShapeKind::Line => IconId::Paths,
@@ -405,8 +405,8 @@ pub(crate) fn build_layers_panel(
     let active_blend_label = active_layer.map_or("Normal", |l| l.blend.label()).to_string();
     let active_opacity_pct = active_layer.map_or(100, |l| (l.opacity * 100.0).round().clamp(0.0, 100.0) as u8);
     let editing_mask = doc.edit_target == LayerEditTarget::Mask;
-    let active_can_ungroup =
-        active_is_group || doc.active_layer_id.is_some_and(|id| photon_cz_engine::painter::is_layer_in_group(doc, id));
+    let active_can_ungroup = active_is_group
+        || doc.active_layer_id.is_some_and(|id| photon_painter_engine::painter::is_layer_in_group(doc, id));
     let mut rows = Vec::new();
     collect_layer_rows(doc, &doc.layers, doc.active_layer_id, editing_mask, 0, &mut rows);
 
@@ -526,7 +526,7 @@ pub(crate) fn collect_layer_rows(
             fill_swatch,
             kind_icon,
             can_rasterize: matches!(l.kind, LayerKind::Vector(_) | LayerKind::Blend(_) | LayerKind::Text(_)),
-            can_merge_down: photon_cz_engine::painter::can_merge_down(doc, l.id),
+            can_merge_down: photon_painter_engine::painter::can_merge_down(doc, l.id),
         });
         match &l.kind {
             LayerKind::Group { children, .. } if l.expanded => {
@@ -1000,7 +1000,7 @@ fn build_properties_controls(doc: Option<&PainterDocument>, tr: &dyn Fn(&str) ->
 pub(crate) fn build_right_sidebar(
     docs: &PainterDocumentSlot,
     ws: &PainterState,
-    history_entries: &[photon_cz_engine::HistoryEntryInfo],
+    history_entries: &[photon_painter_engine::HistoryEntryInfo],
     cached_histogram: Option<&RgbHistogram256>,
     tr: &dyn Fn(&str) -> String,
 ) -> RightSidebarSpec {
@@ -1196,7 +1196,7 @@ pub(crate) fn build_right_sidebar(
         expanded_groups,
         collapsed_icons,
         active_flyout_id: docs.right_flyout.clone(),
-        floating: ws.right_sidebar_mode == photon_cz_engine::RightSidebarMode::Floating,
+        floating: ws.right_sidebar_mode == photon_painter_engine::RightSidebarMode::Floating,
         pinned: ws.floating_sidebar_pinned,
         toggle_floating_tooltip: tr("painter.sidebar.toggle_floating_tip"),
         pin_tooltip: tr("painter.sidebar.pin_tip"),

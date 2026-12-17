@@ -5,7 +5,7 @@ use std::path::Path;
 
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
-use photon_cz_engine_core::{EngineError, Result};
+use photon_painter_engine_core::{EngineError, Result};
 
 use crate::compose::flatten_document;
 use crate::doc::PainterDocument;
@@ -143,7 +143,7 @@ fn compress_zlib(raw: &[u8]) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::geom::PixelSize;
-    use photon_cz_engine_ui::Rgba8;
+    use photon_painter_engine_ui::Rgba8;
 
     #[test]
     fn pdf_export_writes_valid_structure_and_smask_when_transparent() -> Result<()> {
@@ -154,7 +154,7 @@ mod tests {
             144,
             Rgba8::rgba(20, 140, 220, 128),
         );
-        let dir = std::env::temp_dir().join(format!("photon_cz_pdf_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("photon_painter_pdf_test_{}", std::process::id()));
         let pdf_path = dir.join("poster.pdf");
         let rep = write_pdf_file(&doc, &pdf_path)?;
         assert!(rep.bytes_written > 100);

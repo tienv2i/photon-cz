@@ -1,5 +1,5 @@
-use photon_cz_engine_core::{CommandInvocation, Result, Session};
-use photon_cz_engine_ui::{DialogChoice, DialogFieldKind, DialogFieldSpec};
+use photon_painter_engine_core::{CommandInvocation, Result, Session};
+use photon_painter_engine_ui::{DialogChoice, DialogFieldKind, DialogFieldSpec};
 use serde_json::{Value, json};
 
 use crate::paint::BrushBlendMode;

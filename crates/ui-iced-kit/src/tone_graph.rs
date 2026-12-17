@@ -4,7 +4,7 @@
 use iced::widget::Canvas;
 use iced::widget::canvas::{self, Path, Stroke};
 use iced::{Color, Element, Event, Length, Point, Rectangle, Size, Theme, keyboard, mouse};
-use photon_cz_ui_kit::{
+use photon_painter_ui_kit::{
     CurvesGraphSpec, LevelsGraphSpec, LevelsHandle, ToneChannel, clamp_levels_input_drag, hit_test_curve_point,
     hit_test_levels_input_handle, hit_test_levels_output_handle, insert_or_select_curve_point, levels_gamma_pos_norm,
     move_curve_point, paint_pencil_curve, remove_curve_point,
@@ -15,7 +15,7 @@ use crate::theme::{ThemeTokens, to_iced_color};
 fn channel_iced_color(channel: ToneChannel, fallback: Color) -> Color {
     match channel {
         ToneChannel::Rgb => fallback,
-        _ => to_iced_color(channel.stroke_rgba(photon_cz_engine_ui::Rgba8::rgb(220, 220, 220))),
+        _ => to_iced_color(channel.stroke_rgba(photon_painter_engine_ui::Rgba8::rgb(220, 220, 220))),
     }
 }
 

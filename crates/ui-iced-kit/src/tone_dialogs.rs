@@ -5,8 +5,8 @@
 
 use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Shadow, Size, Vector};
-use photon_cz_engine_ui::{ButtonVariant, IconId};
-use photon_cz_ui_kit::{
+use photon_painter_engine_ui::{ButtonVariant, IconId};
+use photon_painter_ui_kit::{
     ButtonInteractState, CurvesGraphSpec, DialogMetrics, LevelsGraphSpec, ToneChannel, resolve_button_style,
 };
 

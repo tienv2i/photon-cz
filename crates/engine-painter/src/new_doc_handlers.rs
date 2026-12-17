@@ -1,7 +1,7 @@
 //! Command handlers for New Document modal dialog, Clipboard creation, and Recent Files (`L2`, zero GUI).
 
-use photon_cz_engine_core::{EngineError, Result, Session};
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_ui::Rgba8;
 use serde_json::{Value, json};
 
 use crate::doc::{ColorMode, LayerKind, PainterDocument, PainterDocumentSlot};

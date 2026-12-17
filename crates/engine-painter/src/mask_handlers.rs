@@ -1,6 +1,6 @@
 //! Command handlers for `LayerMask` and `Clipping Mask` (`L2`, zero GUI).
 
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::doc::{LayerKind, PainterDocumentSlot};

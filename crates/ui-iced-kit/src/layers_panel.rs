@@ -16,8 +16,8 @@ use iced::widget::{
     tooltip,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Shadow, Theme};
-use photon_cz_engine_ui::{ButtonVariant, IconId, Rgba8};
-use photon_cz_ui_kit::{LayerRowSpec, LayersPanelSpec, StudioChromeMetrics};
+use photon_painter_engine_ui::{ButtonVariant, IconId, Rgba8};
+use photon_painter_ui_kit::{LayerRowSpec, LayersPanelSpec, StudioChromeMetrics};
 use serde_json::json;
 
 use crate::kit::{divider, icon_button_enabled};

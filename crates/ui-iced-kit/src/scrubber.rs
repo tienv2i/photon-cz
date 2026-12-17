@@ -529,7 +529,7 @@ impl<'a, Message: 'a> From<CompactScrubber<'a, Message>> for Element<'a, Message
 #[cfg(test)]
 mod tests {
     use iced::{Event, Point, Rectangle, Size, mouse, window};
-    use photon_cz_engine_ui::UiThemeMode;
+    use photon_painter_engine_ui::UiThemeMode;
 
     use super::{CompactScrubber, ScrubberState};
     use crate::theme::ThemeTokens;

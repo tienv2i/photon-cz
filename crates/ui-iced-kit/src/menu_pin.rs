@@ -6,7 +6,7 @@ use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, overlay, renderer};
 use iced::alignment::Vertical;
 use iced::{Element, Event, Length, Pixels, Point, Rectangle, Size, Vector, mouse};
-use photon_cz_ui_kit::MenuBarMetrics;
+use photon_painter_ui_kit::MenuBarMetrics;
 
 /// Positions a dropdown menu (or secondary submenu) at the exact measured X coordinate
 /// of its parent [`themed_menubar`](crate::studio::themed_menubar) button.

@@ -58,7 +58,7 @@ pub fn clone_background_to_layer(doc: &mut PainterDocument) -> u64 {
     let surf = if bg[3] > 0 {
         TiledSurface::solid_rect(
             crate::geom::PixelRect::from_size(doc.size),
-            photon_cz_engine_ui::Rgba8::rgba(bg[0], bg[1], bg[2], bg[3]),
+            photon_painter_engine_ui::Rgba8::rgba(bg[0], bg[1], bg[2], bg[3]),
         )
     } else {
         TiledSurface::empty()
@@ -675,7 +675,7 @@ mod tests {
     use crate::doc::PainterDocument;
     use crate::geom::PixelSize;
     use crate::mask::LayerMask;
-    use photon_cz_engine_ui::Rgba8;
+    use photon_painter_engine_ui::Rgba8;
 
     #[test]
     fn merge_visible_preserves_transparency_without_baking_doc_background() {

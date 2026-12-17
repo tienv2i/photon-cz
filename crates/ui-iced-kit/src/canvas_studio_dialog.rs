@@ -10,8 +10,8 @@ use iced::widget::{
     tooltip,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Size};
-use photon_cz_engine_ui::{ButtonVariant, DialogChoice, DialogFieldKind, IconId, StudioLeftMode, StudioViewMode};
-use photon_cz_ui_kit::{
+use photon_painter_engine_ui::{ButtonVariant, DialogChoice, DialogFieldKind, IconId, StudioLeftMode, StudioViewMode};
+use photon_painter_ui_kit::{
     ButtonSize, DialogFieldModel, StudioDialogMetrics, StudioDialogViewModel, StudioSectionModel, StudioToolModel,
 };
 use serde_json::{Value, json};
@@ -319,7 +319,7 @@ fn render_toolbar_field<'a, Message: Clone + 'a>(
 fn build_center_row<'a, Message: Clone + 'a>(
     tokens: ThemeTokens,
     vm: &'a StudioDialogViewModel,
-    layout: &photon_cz_ui_kit::StudioDialogLayout,
+    layout: &photon_painter_ui_kit::StudioDialogLayout,
     slots: StudioDialogSlots<'a, Message>,
     map: fn(StudioDialogEvent) -> Message,
 ) -> Element<'a, Message> {

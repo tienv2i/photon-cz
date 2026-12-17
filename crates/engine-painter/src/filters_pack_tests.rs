@@ -2,15 +2,15 @@
 //! `Surface Blur`, `Unsharp Mask` threshold, `High Pass`, `Add Noise`, `Median`, `Minimum`/`Maximum`,
 //! `Offset`, and `Last Filter` `Ctrl+F`).
 
-use photon_cz_engine_core::registry::Install;
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_core::registry::Install;
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
 use serde_json::json;
 
 use crate::doc::{LayerKind, PainterDocumentSlot};
 
 fn boot_painter() -> Session {
     let mut install = Install::new();
-    photon_cz_engine_ui::register(&mut install);
+    photon_painter_engine_ui::register(&mut install);
     crate::register(&mut install);
     Session::from_install(install)
 }

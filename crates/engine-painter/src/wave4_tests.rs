@@ -4,8 +4,8 @@
 //! - OpenRaster (`.ora`) lossy-save dirty flag (`#24675`)
 //! - Upscaled rotated Type Free Transform crisp glyph rasterization (`#5901`)
 
-use photon_cz_engine_core::registry::Install;
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_core::registry::Install;
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
 use serde_json::json;
 
 use crate::doc::{LayerKind, PainterDocumentSlot};
@@ -16,7 +16,7 @@ use crate::transform::{TransformParams, transform_text_data};
 
 fn boot_painter() -> Session {
     let mut install = Install::new();
-    photon_cz_engine_ui::register(&mut install);
+    photon_painter_engine_ui::register(&mut install);
     crate::register(&mut install);
     Session::from_install(install)
 }
@@ -134,7 +134,7 @@ fn ora_export_keeps_dirty_flag_when_lossy_and_clears_when_lossless() -> Result<(
         doc.touch();
         assert!(!ora_export_is_lossy(doc));
     }
-    let tmp_lossless = std::env::temp_dir().join("photon_cz_wave4_lossless.ora");
+    let tmp_lossless = std::env::temp_dir().join("photon_painter_wave4_lossless.ora");
     let res1 = session
         .execute(CommandInvocation::new("painter.doc.export", json!({ "path": tmp_lossless.to_string_lossy() })))?;
     assert_eq!(res1.data["warnings"], json!([]));
@@ -148,7 +148,7 @@ fn ora_export_keeps_dirty_flag_when_lossy_and_clears_when_lossless() -> Result<(
     ))?;
     assert!(session.slot::<PainterDocumentSlot>()?.active_doc().is_some_and(ora_export_is_lossy));
 
-    let tmp_lossy = std::env::temp_dir().join("photon_cz_wave4_lossy.ora");
+    let tmp_lossy = std::env::temp_dir().join("photon_painter_wave4_lossy.ora");
     let res2 = session
         .execute(CommandInvocation::new("painter.doc.export", json!({ "path": tmp_lossy.to_string_lossy() })))?;
     assert!(res2.data["warnings"].as_array().is_some_and(|w| !w.is_empty()));

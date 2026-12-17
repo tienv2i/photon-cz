@@ -1,4 +1,4 @@
-use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
+use photon_painter_engine_core::registry::{CommandSpec, always_enabled};
 
 use super::{cmd, has_active_doc};
 use crate::{

@@ -1,14 +1,14 @@
-//! Multi-layer `.ora` (OpenRaster) and raster image import/export via `photon-cz-codecs` (`L2`, zero GUI).
+//! Multi-layer `.ora` (OpenRaster) and raster image import/export via `photon-painter-codecs` (`L2`, zero GUI).
 
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Write};
 use std::path::Path;
 
 use image::{DynamicImage, RgbaImage, imageops::FilterType};
-use photon_cz_codecs::{
+use photon_painter_codecs::{
     DecodeBudget, decode_file_with_budget, encode_png_grayscale8, encode_png_rgba16, encode_rgba_image,
 };
-use photon_cz_engine_core::{EngineError, Result};
+use photon_painter_engine_core::{EngineError, Result};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -48,7 +48,7 @@ pub struct ExportDocumentReport {
     pub warnings: Vec<String>,
 }
 
-/// Imports an `.ora`, `.psd`, `.svg` multi-layer archive/file or any raster image supported by `photon-cz-codecs`.
+/// Imports an `.ora`, `.psd`, `.svg` multi-layer archive/file or any raster image supported by `photon-painter-codecs`.
 pub fn open_document_from_path(path: &Path, doc_id: u64) -> Result<ImportDocumentReport> {
     if !path.is_file() {
         return Err(EngineError::Failed(format!("file not found: `{}`", path.display())));
@@ -694,10 +694,10 @@ mod tests {
     use crate::doc::{LayerKind, LayerNode, PainterDocument};
     use crate::geom::{PixelRect, PixelSize};
     use crate::surface::TiledSurface;
-    use photon_cz_engine_ui::Rgba8;
+    use photon_painter_engine_ui::Rgba8;
 
     #[test]
-    fn ora_multilayer_and_png_roundtrip() -> photon_cz_engine_core::Result<()> {
+    fn ora_multilayer_and_png_roundtrip() -> photon_painter_engine_core::Result<()> {
         let mut doc =
             PainterDocument::new(1, "Layered", PixelSize { width: 8, height: 8 }, 72, Rgba8::rgb(255, 255, 255));
         let overlay = TiledSurface::solid_rect(PixelRect { x0: 2, y0: 2, x1: 6, y1: 6 }, Rgba8::rgb(0, 128, 255));
@@ -706,7 +706,7 @@ mod tests {
         blue_layer.blend = BlendMode::Multiply;
         doc.layers.push(blue_layer);
 
-        let dir = std::env::temp_dir().join(format!("photon_cz_ora_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("photon_painter_ora_test_{}", std::process::id()));
         let ora_path = dir.join("project.ora");
         let png_path = dir.join("flattened.png");
 

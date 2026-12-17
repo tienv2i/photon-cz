@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use iced::widget::{column, container, mouse_area, opaque, pin, responsive, row, space, stack, text, text_editor};
 use iced::{Alignment, Background, Element, Length, Point, Size, keyboard, mouse};
-use photon_cz_engine::{MipLevel, PainterTool, choose_lod};
-use photon_cz_system_dialog::SystemDialogResult;
-use photon_cz_ui_iced_kit::{
+use photon_painter_engine::{MipLevel, PainterTool, choose_lod};
+use photon_painter_system_dialog::SystemDialogResult;
+use photon_painter_ui_iced_kit::{
     DebugScreenshotOutcome, GRADIENT_POPOVER_WIDTH, ImageStage, InteractiveImageStage, KitEvent, LayerThumbMap,
     NewDocDraftInputs, StageAnchorMarker, StageLayerQuad, StageOverlay, StagePointerEvent, StageTransformQuad,
     StudioEvent, ThemeTokens, TileQuad, brush_popover_content, brush_popover_list_height,
@@ -37,7 +37,7 @@ pub enum PainterMsg {
     WindowRescaled(iced::window::Id),
     WindowCloseRequested(iced::window::Id),
     SystemScaleChanged(f32),
-    WindowChrome(photon_cz_ui_iced_kit::WindowChromeEvent),
+    WindowChrome(photon_painter_ui_iced_kit::WindowChromeEvent),
     SystemDialogFinished(SystemDialogResult),
     ScreenColorPicked(Option<[u8; 4]>),
     RpcWakeReady(iced::futures::channel::mpsc::Sender<u64>),
@@ -46,15 +46,15 @@ pub enum PainterMsg {
     GlobalPointerMove(Point),
     GlobalPointerReleased,
     DialogPreviewDebounceTick { dialog_id: u64, seq: u64 },
-    LevelsDialog(photon_cz_ui_iced_kit::LevelsDialogEvent),
-    CurvesDialog(photon_cz_ui_iced_kit::CurvesDialogEvent),
-    LiquifyDialog(photon_cz_ui_iced_kit::StudioDialogEvent),
+    LevelsDialog(photon_painter_ui_iced_kit::LevelsDialogEvent),
+    CurvesDialog(photon_painter_ui_iced_kit::CurvesDialogEvent),
+    LiquifyDialog(photon_painter_ui_iced_kit::StudioDialogEvent),
     LiquifyGlobal(String),
     LiquifyStagePointer(StagePointerEvent),
-    CameraRawDialog(photon_cz_ui_iced_kit::StudioDialogEvent),
+    CameraRawDialog(photon_painter_ui_iced_kit::StudioDialogEvent),
     CameraRawPanel(crate::camera_raw_dialog::CameraRawPanelAction),
     CameraRawStagePointer(StagePointerEvent),
-    AiStudioDialog(photon_cz_ui_iced_kit::StudioDialogEvent),
+    AiStudioDialog(photon_painter_ui_iced_kit::StudioDialogEvent),
     AiStudioAction(String),
     AiStudioStagePointer(StagePointerEvent),
 }
@@ -73,7 +73,7 @@ pub struct CanvasGpuView<'a> {
     pub channel_thumbs: Option<&'a LayerThumbMap>,
     pub preview_rect_uv: Option<[f32; 4]>,
     pub preview_line_uv: Option<([f32; 2], [f32; 2])>,
-    pub gradient_widget: Option<photon_cz_ui_iced_kit::StageGradientWidget>,
+    pub gradient_widget: Option<photon_painter_ui_iced_kit::StageGradientWidget>,
     pub preview_poly_uv: Vec<[f32; 2]>,
     pub preview_poly_dashed: bool,
     pub selection_phase: f32,
@@ -84,10 +84,10 @@ pub struct CanvasGpuView<'a> {
     pub new_doc_inputs: &'a NewDocDraftInputs,
     pub inline_text_content: &'a text_editor::Content,
     pub cursor_override: Option<mouse::Interaction>,
-    pub preview_guide: Option<photon_cz_ui_iced_kit::StageGuide>,
+    pub preview_guide: Option<photon_painter_ui_iced_kit::StageGuide>,
     pub brush_resize_anchor_stage: Option<[f32; 2]>,
     pub brush_resize_label: Option<String>,
-    pub chrome: &'a photon_cz_ui_kit::WindowChromeConfig,
+    pub chrome: &'a photon_painter_ui_kit::WindowChromeConfig,
 }
 
 /// Renders the maximized Photoshop/PhotoCraft Studio workspace or centered Splash screen.
@@ -133,7 +133,7 @@ pub fn view<'a>(
     // Match photon-painter & photocraft layout: MenuBar -> Options Toolbar -> [ToolRail | (TabBar / Canvas) | Sidebar].
     // Non-reflowing overlay handles both Docked flyouts and Floating Right Sidebar over `center_pane`.
     let center_pane = column![tab_bar, center_surface].width(Length::Fill).height(Length::Fill);
-    let center_with_overlay = photon_cz_ui_iced_kit::right_sidebar_overlay(
+    let center_with_overlay = photon_painter_ui_iced_kit::right_sidebar_overlay(
         tokens,
         center_pane.into(),
         &snap.right_sidebar,
@@ -143,13 +143,16 @@ pub fn view<'a>(
         PainterMsg::Studio,
     );
     let center_with_overlay = match snap.right_sidebar.active_flyout_id.as_deref() {
-        Some(id) if id == photon_cz_ui_kit::BRUSH_SETTINGS_FLYOUT_ID || id == photon_cz_ui_kit::BRUSHES_FLYOUT_ID => {
-            let tab = if id == photon_cz_ui_kit::BRUSHES_FLYOUT_ID {
-                photon_cz_ui_kit::BrushPanelTab::Presets
+        Some(id)
+            if id == photon_painter_ui_kit::BRUSH_SETTINGS_FLYOUT_ID
+                || id == photon_painter_ui_kit::BRUSHES_FLYOUT_ID =>
+        {
+            let tab = if id == photon_painter_ui_kit::BRUSHES_FLYOUT_ID {
+                photon_painter_ui_kit::BrushPanelTab::Presets
             } else {
-                photon_cz_ui_kit::BrushPanelTab::Settings
+                photon_painter_ui_kit::BrushPanelTab::Settings
             };
-            photon_cz_ui_iced_kit::floating_brush_panel_overlay(
+            photon_painter_ui_iced_kit::floating_brush_panel_overlay(
                 tokens,
                 center_with_overlay,
                 &snap.brushes_panel,
@@ -288,7 +291,7 @@ pub fn view<'a>(
     }
 
     if snap.gradient_editor.is_some() || snap.color_picker.is_some() {
-        let metrics = photon_cz_ui_kit::DialogMetrics::from_tokens(&tokens.raw);
+        let metrics = photon_painter_ui_kit::DialogMetrics::from_tokens(&tokens.raw);
         let avail = [window_size.width.max(200.0), window_size.height.max(160.0)];
         let [_, cap_h] = metrics.max_viewport_size(avail);
         let mut stacked = base;
@@ -334,7 +337,7 @@ pub fn view<'a>(
 
     if let Some(model) = snap.ui_dialog.clone() {
         if snap.refine_controls.is_some() {
-            use photon_cz_engine::IconId;
+            use photon_painter_engine::IconId;
             let tools = [
                 ("quick_select", IconId::Wand),
                 ("edge_brush", IconId::LassoMagnetic),
@@ -428,7 +431,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let brush_resize_label = gpu.brush_resize_label;
             let brush_cursor = if let Some(refine) = snap.refine_controls.as_ref() {
                 matches!(refine.tool.as_str(), "brush" | "edge_brush" | "quick_select").then_some(
-                    photon_cz_ui_kit::BrushCursorSpec {
+                    photon_painter_ui_kit::BrushCursorSpec {
                         diameter_px: refine.brush_size,
                         angle_deg: 0.0,
                         roundness: 1.0,

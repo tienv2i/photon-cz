@@ -1,15 +1,15 @@
 //! Options bar snapshot builders (tool options & Free Transform options).
 
-use photon_cz_engine::painter::{
+use photon_painter_engine::painter::{
     AlphaStop, BlurBrushMode, BrushBlendMode, GradientStop, HealMode, RetouchState, ToneMode, ToneRange,
     sample_gradient_stops,
 };
-use photon_cz_engine::{
+use photon_painter_engine::{
     ActiveTransformSession, GradientKind, GradientMethod, GradientToolMode, IconId, LassoMode, MarqueeMode,
     PainterState, PainterTool, PathOp, ShapeKind, SymmetryMode, TextAlign, TransformAnchor, TransformMode,
     TransformParams, WarpStyle,
 };
-use photon_cz_ui_kit::{
+use photon_painter_ui_kit::{
     BRUSH_SETTINGS_FLYOUT_ID, BrushTipPreviewSpec, GradientPopoverSpec, GradientPresetItemSpec, GradientSwatchStopSpec,
     OptionControlSpec, OptionsBarSpec, SegmentedIconItemSpec,
 };
@@ -48,7 +48,7 @@ pub(crate) fn build_options_bar(
         PainterTool::SpotHealing => build_spot_healing_options(ws, retouch, tr),
         PainterTool::Blur => build_blur_options(ws, retouch, tr),
         PainterTool::Dodge => build_dodge_options(ws, retouch, tr),
-        PainterTool::QuickSelect if ws.wand_mode != photon_cz_engine::WandToolMode::ObjectSelection => {
+        PainterTool::QuickSelect if ws.wand_mode != photon_painter_engine::WandToolMode::ObjectSelection => {
             build_quick_select_options(ws, doc, tr)
         }
         PainterTool::Zoom => build_zoom_options(doc, &zoom_label, has_doc, tr),
@@ -396,24 +396,27 @@ pub(crate) fn build_options_bar(
                     tooltip: tr("painter.path.add_node"),
                     command_id: "painter.path.setEditMode".to_string(),
                     params: json!({ "toggle": "add_node" }),
-                    active: ws.path_edit_mode == photon_cz_engine::painter::PathEditSubMode::AddNode,
+                    active: ws.path_edit_mode == photon_painter_engine::painter::PathEditSubMode::AddNode,
                     enabled: vec_ready,
                 },
                 OptionControlSpec::IconAction {
                     id: "path.del_node".to_string(),
                     icon: IconId::Trash,
                     tooltip: format!("{} (Del)", tr("painter.path.delete_node")),
-                    command_id: if has_node && ws.path_edit_mode == photon_cz_engine::painter::PathEditSubMode::Select {
+                    command_id: if has_node
+                        && ws.path_edit_mode == photon_painter_engine::painter::PathEditSubMode::Select
+                    {
                         "painter.path.deleteNode".to_string()
                     } else {
                         "painter.path.setEditMode".to_string()
                     },
-                    params: if has_node && ws.path_edit_mode == photon_cz_engine::painter::PathEditSubMode::Select {
+                    params: if has_node && ws.path_edit_mode == photon_painter_engine::painter::PathEditSubMode::Select
+                    {
                         json!({})
                     } else {
                         json!({ "toggle": "delete_node" })
                     },
-                    active: ws.path_edit_mode == photon_cz_engine::painter::PathEditSubMode::DeleteNode,
+                    active: ws.path_edit_mode == photon_painter_engine::painter::PathEditSubMode::DeleteNode,
                     enabled: vec_ready,
                 },
                 OptionControlSpec::IconAction {
@@ -501,7 +504,7 @@ pub(crate) fn build_options_bar(
             tr("painter.pen.finish_open"),
             can_finish_pen,
             can_cancel_pen,
-            Some(photon_cz_ui_kit::SessionExtraActionSpec {
+            Some(photon_painter_ui_kit::SessionExtraActionSpec {
                 icon: IconId::Paths,
                 label: tr("painter.pen.close"),
                 command_id: "painter.pen.close".to_string(),
@@ -536,10 +539,10 @@ fn active_tool_header(ws: &PainterState, retouch: &RetouchState, tr: &dyn Fn(&st
     match ws.active_tool {
         PainterTool::MarqueeRect => (ws.marquee_mode.icon(), tr(ws.marquee_mode.label_key())),
         PainterTool::Lasso => (ws.lasso_mode.icon(), tr(ws.lasso_mode.label_key())),
-        PainterTool::QuickSelect if ws.wand_mode == photon_cz_engine::WandToolMode::MagicWand => {
+        PainterTool::QuickSelect if ws.wand_mode == photon_painter_engine::WandToolMode::MagicWand => {
             (IconId::Wand, tr("painter.tool.magic_wand"))
         }
-        PainterTool::QuickSelect if ws.wand_mode == photon_cz_engine::WandToolMode::ObjectSelection => {
+        PainterTool::QuickSelect if ws.wand_mode == photon_painter_engine::WandToolMode::ObjectSelection => {
             (IconId::Marquee, tr("painter.tool.object_selection"))
         }
         PainterTool::QuickSelect => (IconId::Brush, tr("painter.tool.quick_select")),
@@ -1048,7 +1051,7 @@ fn build_brush_options(
     ];
 
     if is_eraser && doc.is_some_and(|d| d.has_vector_layer && !d.editing_mask) {
-        use photon_cz_engine::painter::vector_hybrid_ops::VectorEraserMode;
+        use photon_painter_engine::painter::vector_hybrid_ops::VectorEraserMode;
         let mode_opts: Vec<(String, String)> = VectorEraserMode::ALL
             .iter()
             .map(|m| (m.id().to_string(), tr(&format!("painter.vector_eraser.{}", m.id()))))
@@ -1773,8 +1776,8 @@ fn build_dodge_options(
 pub(crate) fn resolve_gradient_swatch_stops(
     stops: &[GradientStop],
     alpha_stops: &[AlphaStop],
-    fg: photon_cz_engine::Rgba8,
-    bg: photon_cz_engine::Rgba8,
+    fg: photon_painter_engine::Rgba8,
+    bg: photon_painter_engine::Rgba8,
     method: GradientMethod,
     transparency: bool,
 ) -> Vec<GradientSwatchStopSpec> {
@@ -1785,7 +1788,7 @@ pub(crate) fn resolve_gradient_swatch_stops(
             let c = sample_gradient_stops(stops, alpha_stops, fg, bg, t, method, transparency);
             GradientSwatchStopSpec {
                 pos: t,
-                rgba: photon_cz_engine::Rgba8::rgba(
+                rgba: photon_painter_engine::Rgba8::rgba(
                     (c[0] * 255.0).round().clamp(0.0, 255.0) as u8,
                     (c[1] * 255.0).round().clamp(0.0, 255.0) as u8,
                     (c[2] * 255.0).round().clamp(0.0, 255.0) as u8,
@@ -2089,7 +2092,7 @@ pub(crate) fn build_shape_options(
     active_vector: Option<crate::snapshot::ActiveVectorSummary>,
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<OptionControlSpec> {
-    use photon_cz_engine::painter::{ArrowheadKind, StrokeAlign, StrokeCap, StrokeDash, StrokeJoin};
+    use photon_painter_engine::painter::{ArrowheadKind, StrokeAlign, StrokeCap, StrokeDash, StrokeJoin};
     let live_cmd = if has_doc && has_vector { "painter.shape.updateLive" } else { "painter.shape.set" };
     let kind_opts: Vec<(String, String)> =
         ShapeKind::ALL.iter().map(|k| (k.id().to_string(), tr(&format!("painter.shape.kind.{}", k.id())))).collect();

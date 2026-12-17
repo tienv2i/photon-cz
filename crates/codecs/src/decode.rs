@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, RgbaImage};
-use photon_cz_engine_core::{EngineError, Result};
+use photon_painter_engine_core::{EngineError, Result};
 
 use crate::exif::{apply_exif_orientation_rgba, read_exif_orientation};
 use crate::icns::decode_icns_from_bytes;
@@ -341,7 +341,7 @@ pub(crate) fn parse_pam_rgba(mut buf: Vec<u8>) -> Result<DynamicImage> {
 fn decode_container_via_cli(path: &Path, mime: &str, tools: &[&str]) -> Result<DynamicImage> {
     let seq = TMP_DECODE_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
-    let stem = format!("photon_cz_dec_{pid}_{seq}");
+    let stem = format!("photon_painter_dec_{pid}_{seq}");
     let out_png = std::env::temp_dir().join(format!("{stem}.png"));
     let out_first = std::env::temp_dir().join(format!("{stem}-1.png"));
     let mut last_err = String::new();

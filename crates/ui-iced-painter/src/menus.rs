@@ -1,8 +1,8 @@
 //! Top studio menu bar (`File / Edit / Image / Layer / Select / Filter / View / Window / Help`)
 //! dispatching directly to `painter.*` engine commands or shell file dialogs.
 
-use photon_cz_engine::{ColorMode, I18nCatalog, Locale, PainterTool, SymmetryMode, TextAlign};
-use photon_cz_ui_kit::{MenuBarModel, MenuNode, TopMenuSpec, truncate_filename_preserving_ext};
+use photon_painter_engine::{ColorMode, I18nCatalog, Locale, PainterTool, SymmetryMode, TextAlign};
+use photon_painter_ui_kit::{MenuBarModel, MenuNode, TopMenuSpec, truncate_filename_preserving_ext};
 use serde_json::json;
 
 /// Live enablement flags projected from `Session` to Painter's top MenuBar.
@@ -10,7 +10,7 @@ use serde_json::json;
 pub struct MenuEnableFlags {
     pub has_doc: bool,
     pub active_tool: PainterTool,
-    pub canvas_control_scheme: photon_cz_engine::CanvasControlScheme,
+    pub canvas_control_scheme: photon_painter_engine::CanvasControlScheme,
     pub can_distribute: bool,
     pub move_auto_select: bool,
     pub move_group_target: bool,
@@ -54,12 +54,12 @@ pub struct MenuEnableFlags {
     pub show_rulers: bool,
     pub show_guides: bool,
     pub show_selection_edges: bool,
-    pub selection_op: photon_cz_engine::SelectOp,
+    pub selection_op: photon_painter_engine::SelectOp,
     pub selection_anti_alias: bool,
     pub object_finder: bool,
     pub object_show_all: bool,
     pub object_lasso: bool,
-    pub marquee_style: photon_cz_engine::MarqueeStyle,
+    pub marquee_style: photon_painter_engine::MarqueeStyle,
     pub snap_enabled: bool,
     pub view_mirror_h: bool,
     pub guides_locked: bool,
@@ -69,7 +69,7 @@ pub struct MenuEnableFlags {
     pub color_mode: Option<ColorMode>,
     pub sidebar_floating: bool,
     pub sidebar_pinned: bool,
-    pub active_fill_rule: Option<photon_cz_engine::FillRule>,
+    pub active_fill_rule: Option<photon_painter_engine::FillRule>,
     pub recent_files: Vec<(String, String)>,
     pub open_tabs: Vec<(u64, String, bool)>,
 }
@@ -1790,7 +1790,7 @@ fn build_path_menu(tr: &dyn Fn(&str) -> String, has_doc: bool, flags: &MenuEnabl
                         "painter.path.setFillRule",
                         json!({ "rule": "non_zero" }),
                         has_vec,
-                        flags.active_fill_rule == Some(photon_cz_engine::FillRule::NonZero),
+                        flags.active_fill_rule == Some(photon_painter_engine::FillRule::NonZero),
                     ),
                     MenuBarModel::check(
                         "path.fill.even_odd",
@@ -1799,7 +1799,7 @@ fn build_path_menu(tr: &dyn Fn(&str) -> String, has_doc: bool, flags: &MenuEnabl
                         "painter.path.setFillRule",
                         json!({ "rule": "even_odd" }),
                         has_vec,
-                        flags.active_fill_rule == Some(photon_cz_engine::FillRule::EvenOdd),
+                        flags.active_fill_rule == Some(photon_painter_engine::FillRule::EvenOdd),
                     ),
                 ],
             },

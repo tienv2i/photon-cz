@@ -7,12 +7,12 @@
 //! until `OK` commits full-res.
 
 use iced::widget::image::Handle;
-use photon_cz_engine::painter::filters::downsample_region_box;
-use photon_cz_engine::painter::{
+use photon_painter_engine::painter::filters::downsample_region_box;
+use photon_painter_engine::painter::{
     BlendMode, ChannelWriteMask, LevelsParams, PainterDocument, PixelRect, PixelSize, TiledSurface,
 };
-use photon_cz_ui_iced_kit::{ActiveGpuPreview, SplitBackdrop, StageLayerQuad};
-use photon_cz_ui_kit::LevelsHandle;
+use photon_painter_ui_iced_kit::{ActiveGpuPreview, SplitBackdrop, StageLayerQuad};
+use photon_painter_ui_kit::LevelsHandle;
 
 use super::{MAX_SYNC_HANDLE_BYTES, build_below_above_preview};
 

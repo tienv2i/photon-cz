@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
 use crate::adjustment_layer::AdjustmentData;
@@ -1516,7 +1516,7 @@ pub fn normalize_deg(deg: f32) -> f32 {
 
 #[cfg(test)]
 mod history_scope_tests {
-    use photon_cz_engine_core::{CommandInvocation, Install, Session};
+    use photon_painter_engine_core::{CommandInvocation, Install, Session};
     use serde_json::json;
 
     use super::PainterDocumentSlot;
@@ -1524,7 +1524,7 @@ mod history_scope_tests {
     #[test]
     fn undo_redo_preserves_viewport_and_ui_shell_state() {
         let mut install = Install::new();
-        photon_cz_engine_ui::register(&mut install);
+        photon_painter_engine_ui::register(&mut install);
         crate::register(&mut install);
         let mut session = Session::from_install(install);
 

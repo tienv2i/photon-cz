@@ -2836,7 +2836,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "photon-cz-ai-runtime"
+name = "photon-painter"
+version = "1.2.0-beta.1"
+dependencies = [
+ "clap",
+ "photon-painter-ui-iced-painter",
+]
+
+[[package]]
+name = "photon-painter-ai-runtime"
 version = "1.2.0-beta.1"
 dependencies = [
  "ort",
@@ -2846,40 +2854,51 @@ dependencies = [
 ]
 
 [[package]]
-name = "photon-cz-automation"
+name = "photon-painter-automation"
 version = "1.2.0-beta.1"
 dependencies = [
- "photon-cz-engine",
+ "photon-painter-engine",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "photon-cz-codecs"
+name = "photon-painter-cli"
+version = "1.2.0-beta.1"
+dependencies = [
+ "clap",
+ "photon-painter-automation",
+ "photon-painter-engine",
+ "photon-painter-mcp",
+ "serde_json",
+]
+
+[[package]]
+name = "photon-painter-codecs"
 version = "1.2.0-beta.1"
 dependencies = [
  "image",
- "photon-cz-engine-core",
+ "photon-painter-engine-core",
  "png",
  "tiff",
 ]
 
 [[package]]
-name = "photon-cz-engine"
+name = "photon-painter-engine"
 version = "1.2.0-beta.1"
 dependencies = [
  "image",
- "photon-cz-codecs",
- "photon-cz-engine-core",
- "photon-cz-engine-painter",
- "photon-cz-engine-ui",
+ "photon-painter-codecs",
+ "photon-painter-engine-core",
+ "photon-painter-engine-painter",
+ "photon-painter-engine-ui",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "photon-cz-engine-core"
+name = "photon-painter-engine-core"
 version = "1.2.0-beta.1"
 dependencies = [
  "serde",
@@ -2888,17 +2907,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "photon-cz-engine-painter"
+name = "photon-painter-engine-painter"
 version = "1.2.0-beta.1"
 dependencies = [
  "flate2",
  "fontdb",
  "image",
  "kurbo 0.13.1",
- "photon-cz-ai-runtime",
- "photon-cz-codecs",
- "photon-cz-engine-core",
- "photon-cz-engine-ui",
+ "photon-painter-ai-runtime",
+ "photon-painter-codecs",
+ "photon-painter-engine-core",
+ "photon-painter-engine-ui",
  "roxmltree",
  "serde",
  "serde_json",
@@ -2907,19 +2926,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "photon-cz-engine-ui"
+name = "photon-painter-engine-ui"
 version = "1.2.0-beta.1"
 dependencies = [
- "photon-cz-engine-core",
+ "photon-painter-engine-core",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "photon-cz-mcp"
+name = "photon-painter-mcp"
 version = "1.2.0-beta.1"
 dependencies = [
- "photon-cz-engine",
+ "photon-painter-engine",
  "rhai",
  "serde",
  "serde_json",
@@ -2927,7 +2946,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "photon-cz-system-dialog"
+name = "photon-painter-system-dialog"
 version = "1.2.0-beta.1"
 dependencies = [
  "arboard",
@@ -2937,55 +2956,36 @@ dependencies = [
 ]
 
 [[package]]
-name = "photon-cz-ui-iced-kit"
+name = "photon-painter-ui-iced-kit"
 version = "1.2.0-beta.1"
 dependencies = [
  "iced",
- "photon-cz-codecs",
- "photon-cz-engine-ui",
- "photon-cz-ui-kit",
+ "photon-painter-codecs",
+ "photon-painter-engine-ui",
+ "photon-painter-ui-kit",
  "serde_json",
 ]
 
 [[package]]
-name = "photon-cz-ui-iced-painter"
+name = "photon-painter-ui-iced-painter"
 version = "1.2.0-beta.1"
 dependencies = [
  "iced",
- "photon-cz-automation",
- "photon-cz-engine",
- "photon-cz-system-dialog",
- "photon-cz-ui-iced-kit",
- "photon-cz-ui-kit",
+ "photon-painter-automation",
+ "photon-painter-engine",
+ "photon-painter-system-dialog",
+ "photon-painter-ui-iced-kit",
+ "photon-painter-ui-kit",
  "serde_json",
 ]
 
 [[package]]
-name = "photon-cz-ui-kit"
+name = "photon-painter-ui-kit"
 version = "1.2.0-beta.1"
 dependencies = [
- "photon-cz-engine-core",
- "photon-cz-engine-ui",
+ "photon-painter-engine-core",
+ "photon-painter-engine-ui",
  "serde",
- "serde_json",
-]
-
-[[package]]
-name = "photon-painter"
-version = "1.2.0-beta.1"
-dependencies = [
- "clap",
- "photon-cz-ui-iced-painter",
-]
-
-[[package]]
-name = "photon-painter-cli"
-version = "1.2.0-beta.1"
-dependencies = [
- "clap",
- "photon-cz-automation",
- "photon-cz-engine",
- "photon-cz-mcp",
  "serde_json",
 ]
 

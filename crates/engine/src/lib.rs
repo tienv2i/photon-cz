@@ -6,14 +6,14 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub use photon_cz_codecs::{MipLevel, choose_lod, decode_png_rgba8, downsample_2x_region, save_rgba8_png};
-pub use photon_cz_engine_core::registry::{CommandInfo, CommandRegistry, CommandSpec, Install, SlotInit, Table};
-pub use photon_cz_engine_core::{
+pub use photon_painter_codecs::{MipLevel, choose_lod, decode_png_rgba8, downsample_2x_region, save_rgba8_png};
+pub use photon_painter_engine_core::registry::{CommandInfo, CommandRegistry, CommandSpec, Install, SlotInit, Table};
+pub use photon_painter_engine_core::{
     CommandInvocation, CommandOutput, CommandSource, DebugLogEntry, EngineError, EngineEvent, HistoryEntryInfo,
     JournalEntry, Result, Session as CoreSession,
 };
-pub use photon_cz_engine_painter::transform::{WarpMesh, WarpStyle, to_world_mesh_points};
-pub use photon_cz_engine_painter::{
+pub use photon_painter_engine_painter::transform::{WarpMesh, WarpStyle, to_world_mesh_points};
+pub use photon_painter_engine_painter::{
     self as painter, ActiveInlineTextSession, ActiveTransformSession, AdjustmentData, AlphaChannel, BlendMode,
     BrushPreset, ChannelIndicates, ChannelMask, ChannelTarget, ChannelWriteMask, ClipboardBuffer, ColorMode,
     ColorModelId, CompositeOutput, DEFAULT_MAX_RAM_BYTES, DEFAULT_SNAP_THRESHOLD_PX, DIRTY_TILE_SIZE, DocBgMode,
@@ -34,8 +34,8 @@ pub use photon_cz_engine_painter::{
     snap_point_to_guides, symmetry_axis_segments_uv, unit_to_px, update_composite_dirty_tiles,
     update_document_composite_incremental,
 };
-pub use photon_cz_engine_painter::{MarqueeStyle, WandToolMode};
-pub use photon_cz_engine_ui::{
+pub use photon_painter_engine_painter::{MarqueeStyle, WandToolMode};
+pub use photon_painter_engine_ui::{
     AppSettings, ButtonVariant, CanvasControlScheme, ControlSpec, ControlStatus, DIALOG_TAB_FIELD_KEY,
     DebugScreenshotReport, DebugScreenshotRequest, DesignTokens, DialogButton, DialogButtonSlot, DialogFieldKind,
     DialogFieldSpec, DialogState, DialogTabSpec, I18nCatalog, IconId, Locale, LogicalWindow, Notice, Rgba8,
@@ -44,7 +44,7 @@ pub use photon_cz_engine_ui::{
     UiIconSize, UiScalePreference, UiState, UiThemeMode, ViewerBackend, attach_storage, set_settings_scope,
 };
 
-use photon_cz_engine_core::registry::{always_enabled, parse_params};
+use photon_painter_engine_core::registry::{always_enabled, parse_params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -91,8 +91,8 @@ pub struct AppConfig {
 /// Assembles all modules required by the `photoncz-painter` profile into an [`Install`].
 pub fn painter_install() -> Install {
     let mut install = Install::new();
-    photon_cz_engine_ui::register(&mut install);
-    photon_cz_engine_painter::register(&mut install);
+    photon_painter_engine_ui::register(&mut install);
+    photon_painter_engine_painter::register(&mut install);
     install.add_undoable_slot::<AppConfig>();
     install.add_table(config_table());
     install

@@ -1,12 +1,12 @@
-use photon_cz_engine_core::registry::Install;
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_core::registry::Install;
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
 use serde_json::json;
 
 use crate::{PainterDocumentSlot, PainterState, PainterTool, attach_painter_history_storage, register};
 
 fn boot_painter_session() -> Session {
     let mut install = Install::new();
-    photon_cz_engine_ui::register(&mut install);
+    photon_painter_engine_ui::register(&mut install);
     register(&mut install);
     Session::from_install(install)
 }
@@ -323,7 +323,7 @@ fn color_mode_conversion_constrains_pixels_painting_and_supports_undo() -> Resul
     assert_ne!(cmyk_px.data.get("color"), Some(&json!([0, 255, 0, 255])));
 
     // Export Rgb16 PNG & Grayscale8 PNG via codecs produces valid PNG headers with expected bit-depth/color-type.
-    let tmp_dir = std::env::temp_dir().join("photon_cz_color_mode_export_test");
+    let tmp_dir = std::env::temp_dir().join("photon_painter_color_mode_export_test");
     std::fs::create_dir_all(&tmp_dir).map_err(|e| EngineError::Failed(e.to_string()))?;
     session.execute(CommandInvocation::new("painter.doc.setColorMode", json!({ "mode": "rgb16" })))?;
     let png16_path = tmp_dir.join("out16.png");
@@ -631,7 +631,7 @@ fn unsaved_dialog_save_existing_and_untitled_flow() -> Result<()> {
     assert_eq!(prompt_out.data.get("prompted").and_then(|v| v.as_bool()), Some(true));
     assert_eq!(prompt_out.data.get("dirty_count").and_then(|v| v.as_u64()), Some(2));
     {
-        let ui = session.slot::<photon_cz_engine_ui::UiState>()?;
+        let ui = session.slot::<photon_painter_engine_ui::UiState>()?;
         assert_eq!(ui.dialogs.last().map(|d| d.kind.as_str()), Some("painter.unsaved"));
     }
 
@@ -709,7 +709,7 @@ fn image_size_canvas_size_color_mode_crop_and_about_work_headlessly() -> Result<
         Some((20, 10))
     );
     session.execute(CommandInvocation::new("painter.dialog.about", json!({})))?;
-    let ui = session.slot::<photon_cz_engine_ui::UiState>()?;
+    let ui = session.slot::<photon_painter_engine_ui::UiState>()?;
     let about = ui.dialogs.last().ok_or_else(|| EngineError::Failed("expected about dialog".into()))?;
     for f in about.resolved_fields(&ui.i18n, ui.locale) {
         assert!(!f.label.starts_with("painter.") && !f.label.starts_with("ui."), "untranslated label: {}", f.label);
@@ -938,15 +938,15 @@ fn gradient_direct_selection_and_brush_presets_work_with_single_step_undo() -> R
 
 #[test]
 fn painter_open_history_persists_across_sessions_and_deduplicates_paths() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("photon_cz_painter_history_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("photon_painter_painter_history_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| EngineError::Failed(e.to_string()))?;
     let history_path = dir.join("painter_history.json");
     let img_a = dir.join("alpha.png");
     let img_b = dir.join("beta.png");
     let rgba = vec![255u8; 4 * 4 * 4];
-    photon_cz_codecs::save_rgba8_png(&img_a, 4, 4, &rgba)?;
-    photon_cz_codecs::save_rgba8_png(&img_b, 4, 4, &rgba)?;
+    photon_painter_codecs::save_rgba8_png(&img_a, 4, 4, &rgba)?;
+    photon_painter_codecs::save_rgba8_png(&img_b, 4, 4, &rgba)?;
 
     // Session 1: open alpha, open beta, re-open alpha (dedups tab + moves alpha to top)
     let mut s1 = boot_painter_session();
@@ -1002,7 +1002,7 @@ fn move_phase1_translates_group_mask_snaps_bbox_and_rolls_back_cleanly() -> Resu
         let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
         *surf = crate::TiledSurface::solid_rect(
             crate::PixelRect::new(40, 40, 60, 60),
-            photon_cz_engine_ui::Rgba8::rgb(220, 40, 40),
+            photon_painter_engine_ui::Rgba8::rgb(220, 40, 40),
         );
         let mut mask = crate::LayerMask::hide_all();
         for y in 40..60 {
@@ -1090,11 +1090,11 @@ fn move_phase3_auto_select_pick_align_and_alt_duplicate_drag() -> Result<()> {
         let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("missing doc".into()))?;
         *doc.raster_surface_mut(layer1).map_err(EngineError::Failed)? = crate::TiledSurface::solid_rect(
             crate::PixelRect::new(10, 10, 30, 30),
-            photon_cz_engine_ui::Rgba8::rgb(255, 0, 0),
+            photon_painter_engine_ui::Rgba8::rgb(255, 0, 0),
         );
         *doc.raster_surface_mut(layer2).map_err(EngineError::Failed)? = crate::TiledSurface::solid_rect(
             crate::PixelRect::new(50, 50, 70, 70),
-            photon_cz_engine_ui::Rgba8::rgb(0, 0, 255),
+            photon_painter_engine_ui::Rgba8::rgb(0, 0, 255),
         );
     }
 
@@ -1178,7 +1178,7 @@ fn move_marquee_selects_layers_distributes_and_drags_together() -> Result<()> {
             .ok_or_else(|| EngineError::Failed("missing doc".into()))?;
         *doc.raster_surface_mut(id).map_err(EngineError::Failed)? = crate::TiledSurface::solid_rect(
             crate::PixelRect::new(x, 10, x + 10, 20),
-            photon_cz_engine_ui::Rgba8::rgb(255, 0, 0),
+            photon_painter_engine_ui::Rgba8::rgb(255, 0, 0),
         );
     }
     let pick =

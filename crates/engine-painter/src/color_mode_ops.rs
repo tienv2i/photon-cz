@@ -1,6 +1,6 @@
 //! Document ColorMode pixel conversion, CMYK gamut soft-proofing, and channel separation (`L2`, zero GUI).
 
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_ui::Rgba8;
 
 use crate::doc::{ColorMode, LayerKind, LayerNode, PainterDocument};
 

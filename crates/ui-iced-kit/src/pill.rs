@@ -7,8 +7,8 @@ use iced::border::Radius;
 use iced::widget::image::Handle;
 use iced::widget::{button, center, container, image, row, space, stack, text, tooltip};
 use iced::{Alignment, Border, Color, Element, Length, Padding, Shadow};
-use photon_cz_engine_ui::{ButtonVariant, IconId, Rgba8};
-use photon_cz_ui_kit::{
+use photon_painter_engine_ui::{ButtonVariant, IconId, Rgba8};
+use photon_painter_ui_kit::{
     ButtonInteractState, ButtonModel, PillBarLayout, PillBarMetrics, PillBarSpec, rasterize_icon_rgba,
     resolve_button_style,
 };

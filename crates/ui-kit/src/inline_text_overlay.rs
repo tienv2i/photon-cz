@@ -1,6 +1,6 @@
 //! Pure UI-Kit view-model for the on-canvas multi-line inline text editor overlay (`L4`, zero GUI).
 
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_ui::Rgba8;
 
 /// View-model describing an active on-canvas inline text editing box positioned at `origin_doc`.
 #[derive(Clone, Debug, PartialEq)]

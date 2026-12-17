@@ -5,7 +5,7 @@ use iced::advanced::renderer::{self, Quad};
 use iced::advanced::widget::Tree;
 use iced::advanced::{Renderer as _, Widget};
 use iced::{Border, Color, Element, Length, Rectangle, Size, Theme, mouse};
-use photon_cz_ui_kit::GradientSwatchStopSpec;
+use photon_painter_ui_kit::GradientSwatchStopSpec;
 
 use crate::theme::{ThemeTokens, to_iced_color};
 

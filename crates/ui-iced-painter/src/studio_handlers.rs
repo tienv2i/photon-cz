@@ -3,9 +3,9 @@
 use std::path::Path;
 
 use iced::{Point, Task};
-use photon_cz_engine::{CommandInvocation, PainterTool};
-use photon_cz_system_dialog::SystemDialogKind;
-use photon_cz_ui_iced_kit::StudioEvent;
+use photon_painter_engine::{CommandInvocation, PainterTool};
+use photon_painter_system_dialog::SystemDialogKind;
+use photon_painter_ui_iced_kit::StudioEvent;
 
 use crate::PainterApp;
 use crate::components::workspace::PainterMsg;
@@ -109,10 +109,10 @@ impl PainterApp {
         crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
     }
 
-    fn select_brush_panel_tab(&mut self, tab: photon_cz_ui_kit::BrushPanelTab) {
+    fn select_brush_panel_tab(&mut self, tab: photon_painter_ui_kit::BrushPanelTab) {
         let id = match tab {
-            photon_cz_ui_kit::BrushPanelTab::Settings => photon_cz_ui_kit::BRUSH_SETTINGS_FLYOUT_ID,
-            photon_cz_ui_kit::BrushPanelTab::Presets => photon_cz_ui_kit::BRUSHES_FLYOUT_ID,
+            photon_painter_ui_kit::BrushPanelTab::Settings => photon_painter_ui_kit::BRUSH_SETTINGS_FLYOUT_ID,
+            photon_painter_ui_kit::BrushPanelTab::Presets => photon_painter_ui_kit::BRUSHES_FLYOUT_ID,
         };
         if self.snapshot.right_sidebar.active_flyout_id.as_deref() != Some(id) {
             self.exec(
@@ -184,7 +184,7 @@ impl PainterApp {
                             .lock()
                             .ok()
                             .and_then(|g| {
-                                g.slot::<photon_cz_engine::PainterDocumentSlot>()
+                                g.slot::<photon_painter_engine::PainterDocumentSlot>()
                                     .ok()
                                     .and_then(|d| d.active_doc().and_then(|doc| doc.layer(lid).map(|l| l.name.clone())))
                             })
@@ -291,7 +291,7 @@ impl PainterApp {
                         .lock()
                         .ok()
                         .and_then(|g| {
-                            g.slot::<photon_cz_engine::PainterState>()
+                            g.slot::<photon_painter_engine::PainterState>()
                                 .ok()
                                 .and_then(|ws| ws.active_transform.as_ref().map(|t| t.deferred))
                         })
@@ -460,9 +460,10 @@ impl PainterApp {
                 );
                 Task::none()
             }
-            StudioEvent::PickScreenColor => {
-                Task::perform(photon_cz_system_dialog::run_pick_screen_color_async(), PainterMsg::ScreenColorPicked)
-            }
+            StudioEvent::PickScreenColor => Task::perform(
+                photon_painter_system_dialog::run_pick_screen_color_async(),
+                PainterMsg::ScreenColorPicked,
+            ),
             StudioEvent::SnapPickerWarning { gamut } => {
                 let dialog_id = self.snapshot.color_picker.as_ref().map(|p| p.dialog_id);
                 self.exec(
@@ -851,7 +852,7 @@ impl PainterApp {
                     .lock()
                     .ok()
                     .and_then(|g| {
-                        g.slot::<photon_cz_engine::PainterDocumentSlot>()
+                        g.slot::<photon_painter_engine::PainterDocumentSlot>()
                             .ok()
                             .and_then(|d| d.active_doc().and_then(|doc| doc.layer(id).map(|l| l.name.clone())))
                     })

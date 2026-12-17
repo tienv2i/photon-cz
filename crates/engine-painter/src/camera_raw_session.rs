@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use photon_cz_engine_ui::{
+use photon_painter_engine_ui::{
     DialogChoice, DialogFieldKind, DialogFieldSpec, StudioDialogState, StudioLeftMode, StudioSectionSpec,
     StudioViewMode,
 };

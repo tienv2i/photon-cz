@@ -1,8 +1,8 @@
 //! On-canvas interactive Live Gradient Fill widget hit-testing & hot-path drag controller (`L6`).
 
-use photon_cz_engine::painter::{GradientLayerData, GradientStop, StopColor, sample_gradient_stops};
-use photon_cz_engine::{CommandInvocation, GradientToolMode, LayerKind, PainterDocumentSlot, PainterState, Rgba8};
-use photon_cz_ui_iced_kit::StageGradientWidget;
+use photon_painter_engine::painter::{GradientLayerData, GradientStop, StopColor, sample_gradient_stops};
+use photon_painter_engine::{CommandInvocation, GradientToolMode, LayerKind, PainterDocumentSlot, PainterState, Rgba8};
+use photon_painter_ui_iced_kit::StageGradientWidget;
 use serde_json::{Value, json};
 
 use crate::PainterApp;
@@ -145,7 +145,7 @@ fn snap_angle_45(origin: [f64; 2], target: [f64; 2]) -> [f64; 2] {
 impl PainterApp {
     /// Returns the active `StageGradientWidget` overlay when `Gradient` tool is active on a `GradientFill` layer.
     pub(crate) fn live_gradient_widget_overlay(&self) -> Option<StageGradientWidget> {
-        if self.snapshot.active_tool != photon_cz_engine::PainterTool::Gradient {
+        if self.snapshot.active_tool != photon_painter_engine::PainterTool::Gradient {
             return None;
         }
         let doc = self.snapshot.active_doc.as_ref()?;
@@ -169,7 +169,7 @@ impl PainterApp {
             });
         }
         if let Some(drag) = self.drag_box
-            && drag.tool == photon_cz_engine::PainterTool::Gradient
+            && drag.tool == photon_painter_engine::PainterTool::Gradient
             && self.gradient_redraw_origin.is_none()
             && self.is_live_gradient_mode()
             && (drag.end[0] - drag.start[0]).hypot(drag.end[1] - drag.start[1]) >= 2.0
@@ -194,7 +194,7 @@ impl PainterApp {
         let g = self.snapshot.active_gradient_layer.as_ref()?;
         let (start, end) = if self.gradient_redraw_origin.is_some()
             && let Some(drag) = self.drag_box
-            && drag.tool == photon_cz_engine::PainterTool::Gradient
+            && drag.tool == photon_painter_engine::PainterTool::Gradient
         {
             (drag.start, drag.end)
         } else {
@@ -545,7 +545,7 @@ impl PainterApp {
 
     /// Cancels an active canvas gradient stroke drag (`Escape`), dropping the live GPU preview cleanly.
     pub(crate) fn cancel_gradient_drag_box(&mut self) -> bool {
-        let was_grad_box = self.drag_box.is_some_and(|d| d.tool == photon_cz_engine::PainterTool::Gradient);
+        let was_grad_box = self.drag_box.is_some_and(|d| d.tool == photon_painter_engine::PainterTool::Gradient);
         if !was_grad_box && self.gradient_redraw_origin.is_none() {
             return false;
         }

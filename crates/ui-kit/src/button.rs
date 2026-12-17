@@ -1,6 +1,6 @@
 //! Shared button models, sizing metrics, and state color resolution (`L4`, zero GUI).
 
-use photon_cz_engine_ui::{ButtonVariant, ControlStatus, DesignTokens, IconId, Rgba8, UiThemeMode};
+use photon_painter_engine_ui::{ButtonVariant, ControlStatus, DesignTokens, IconId, Rgba8, UiThemeMode};
 
 /// Standardized button density presets shared between `ui-iced` and `ui-egui`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

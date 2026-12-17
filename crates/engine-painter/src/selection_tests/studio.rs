@@ -1,9 +1,9 @@
-use photon_cz_engine_core::{CommandInvocation, Result, Session};
+use photon_painter_engine_core::{CommandInvocation, Result, Session};
 use serde_json::{Value, json};
 
 use super::{boot, new_doc_with_blocks, unreachable_err};
 use crate::{LayerKind, PainterDocumentSlot};
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_ui::Rgba8;
 
 fn run(session: &mut Session, command: &str, args: Value) -> Result<()> {
     session.execute(CommandInvocation::new(command, args))?;

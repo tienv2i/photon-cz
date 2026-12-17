@@ -1,6 +1,6 @@
 use iced::widget::image::Handle;
-use photon_cz_engine::{PainterDocument, PixelRect, dirty_tiles_for_rect};
-use photon_cz_ui_iced_kit::image_stage::SparseMaskOverlay;
+use photon_painter_engine::{PainterDocument, PixelRect, dirty_tiles_for_rect};
+use photon_painter_ui_iced_kit::image_stage::SparseMaskOverlay;
 
 use super::GPU_TILE_PX;
 

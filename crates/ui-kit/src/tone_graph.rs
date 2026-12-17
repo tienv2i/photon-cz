@@ -1,6 +1,6 @@
 //! Pure view-models, geometry, and hit-testing for interactive Levels & Curves tone graphs (`L4`, zero GUI).
 
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
 /// Channel target edited in Levels & Curves dialogs and Properties panels.

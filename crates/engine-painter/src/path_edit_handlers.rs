@@ -1,6 +1,6 @@
 //! Direct Selection (`PathSelect`) anchor & Bézier handle editing handlers (`L2`, zero GUI).
 
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::doc::{LayerKind, PainterDocumentSlot};
@@ -857,15 +857,15 @@ pub fn handle_path_toggle_smooth(session: &mut Session, _args: &Value) -> Result
 
 #[cfg(test)]
 mod tests {
-    use photon_cz_engine_core::registry::Install;
-    use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+    use photon_painter_engine_core::registry::Install;
+    use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
     use serde_json::json;
 
     use crate::{LayerKind, PainterDocumentSlot, PainterState, PixelRect, register};
 
     fn boot_session() -> Session {
         let mut install = Install::new();
-        photon_cz_engine_ui::register(&mut install);
+        photon_painter_engine_ui::register(&mut install);
         register(&mut install);
         Session::from_install(install)
     }

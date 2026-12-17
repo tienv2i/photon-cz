@@ -1,10 +1,10 @@
 //! Free Transform pointer drag math (`grab_offset`, opposite-anchor Scale, Rotate, Skew, Distort, Perspective).
 
-use photon_cz_engine::painter::geom::Affine;
-use photon_cz_engine::painter::transform::apply_affine;
-use photon_cz_engine::{TransformMode, TransformParams, is_valid_convex_quad, quad_winding};
-use photon_cz_ui_kit::TransformHandle;
-use photon_cz_ui_kit::transform_overlay::{handle_src_pos, opposite_handle_src_pos, transform_handle_doc_pos};
+use photon_painter_engine::painter::geom::Affine;
+use photon_painter_engine::painter::transform::apply_affine;
+use photon_painter_engine::{TransformMode, TransformParams, is_valid_convex_quad, quad_winding};
+use photon_painter_ui_kit::TransformHandle;
+use photon_painter_ui_kit::transform_overlay::{handle_src_pos, opposite_handle_src_pos, transform_handle_doc_pos};
 
 use crate::snapshot::TransformOverlaySnapshot;
 
@@ -399,8 +399,8 @@ fn compute_distort_params(
 
 #[cfg(test)]
 mod tests {
-    use photon_cz_engine::{ActiveTransformSession, TransformMode, TransformParams, TransformTarget};
-    use photon_cz_ui_kit::TransformHandle;
+    use photon_painter_engine::{ActiveTransformSession, TransformMode, TransformParams, TransformTarget};
+    use photon_painter_ui_kit::TransformHandle;
 
     use super::{TransformDragState, compute_transform_drag_params};
     use crate::snapshot::build_transform_overlay_snapshot;

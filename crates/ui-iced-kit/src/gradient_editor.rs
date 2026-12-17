@@ -6,8 +6,8 @@ use iced::advanced::widget::Tree;
 use iced::advanced::{Clipboard, Renderer as _, Shell, Widget};
 use iced::widget::{button, column, container, row, scrollable, slider, text, text_input, tooltip};
 use iced::{Alignment, Border, Color, Element, Event, Length, Point, Rectangle, Size, Theme, mouse, touch};
-use photon_cz_engine_ui::{ButtonVariant, IconId, Rgba8};
-use photon_cz_ui_kit::{GradientEditorAlphaStopSpec, GradientEditorSpec, GradientSwatchStopSpec};
+use photon_painter_engine_ui::{ButtonVariant, IconId, Rgba8};
+use photon_painter_ui_kit::{GradientEditorAlphaStopSpec, GradientEditorSpec, GradientSwatchStopSpec};
 
 use crate::gradient_swatch::gradient_swatch_widget;
 use crate::kit::divider;

@@ -509,7 +509,7 @@ pub struct StageGradientWidget {
     pub start_uv: [f32; 2],
     pub end_uv: [f32; 2],
     /// Normalized stop positions (`0.0..=1.0`) and resolved display colors.
-    pub stops: Vec<(f32, photon_cz_engine_ui::Rgba8)>,
+    pub stops: Vec<(f32, photon_painter_engine_ui::Rgba8)>,
     /// Midpoint positions (`0.0..=1.0` along the full axis) between adjacent stops.
     pub midpoints: Vec<f32>,
     /// Currently selected/active stop index (for accent highlight).
@@ -551,11 +551,11 @@ pub struct StageOverlay {
     /// Clone Stamp source anchor in normalized image UVs (crosshair + ring reticle).
     pub clone_source_uv: Option<[f32; 2]>,
     /// Free Transform (`Ctrl+T`) bounding box with 8 scale handles, rotation handle & pivot.
-    pub transform_box: Option<photon_cz_ui_kit::TransformOverlaySpec>,
+    pub transform_box: Option<photon_painter_ui_kit::TransformOverlaySpec>,
     /// Bicubic 4x4 Bézier Warp cage overlay (curved grid + 16 control handles) when `Warp` mode is active.
-    pub warp_overlay: Option<photon_cz_ui_kit::transform_overlay::WarpOverlaySpec>,
+    pub warp_overlay: Option<photon_painter_ui_kit::transform_overlay::WarpOverlaySpec>,
     /// Real-time brush/eraser cursor preview outline scaled by zoom.
-    pub brush_cursor: Option<photon_cz_ui_kit::BrushCursorSpec>,
+    pub brush_cursor: Option<photon_painter_ui_kit::BrushCursorSpec>,
     /// Stationary stage-local anchor `[x, y]` for Krita-style `Shift+drag` brush resize preview.
     pub brush_resize_anchor_stage: Option<[f32; 2]>,
     /// Compact dimension label (e.g. `"42 px"`) rendered beside the anchored brush resize preview.
@@ -905,7 +905,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
             {
                 return mouse::Interaction::Idle;
             }
-            let sb = photon_cz_ui_kit::CanvasScrollbarsLayout::compute(
+            let sb = photon_painter_ui_kit::CanvasScrollbarsLayout::compute(
                 [bounds.width, bounds.height],
                 [self.stage.draw_w, self.stage.draw_h],
                 self.stage.pan,
@@ -950,7 +950,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
             return;
         }
 
-        let sb = photon_cz_ui_kit::CanvasScrollbarsLayout::compute(
+        let sb = photon_painter_ui_kit::CanvasScrollbarsLayout::compute(
             [stage_size.width, stage_size.height],
             [self.stage.draw_w, self.stage.draw_h],
             self.stage.pan,
@@ -1112,7 +1112,7 @@ fn draw_canvas_scrollbars<Renderer: CoreRenderer>(
     hovered: Option<bool>,
     dragging: Option<(bool, f32)>,
 ) {
-    let sb = photon_cz_ui_kit::CanvasScrollbarsLayout::compute(
+    let sb = photon_painter_ui_kit::CanvasScrollbarsLayout::compute(
         [bounds.width, bounds.height],
         [stage.draw_w, stage.draw_h],
         stage.pan,
@@ -1120,7 +1120,7 @@ fn draw_canvas_scrollbars<Renderer: CoreRenderer>(
     if sb.horiz.is_none() && sb.vert.is_none() {
         return;
     }
-    let inset = photon_cz_ui_kit::CANVAS_SCROLLBAR_INSET;
+    let inset = photon_painter_ui_kit::CANVAS_SCROLLBAR_INSET;
     let thumb_thick = (sb.thickness - inset * 2.0).max(4.0);
     let track_bg = Color::from_rgba8(18, 20, 24, 0.32);
 
@@ -1618,7 +1618,7 @@ fn draw_clone_reticle<Renderer: CoreRenderer>(renderer: &mut Renderer, m: &UvMap
 fn draw_transform_box<Renderer: CoreRenderer>(
     renderer: &mut Renderer,
     m: &UvMap,
-    tbox: &photon_cz_ui_kit::TransformOverlaySpec,
+    tbox: &photon_painter_ui_kit::TransformOverlaySpec,
     accent: Color,
 ) {
     let dark = Color::from_rgba8(18, 20, 26, 0.95);
@@ -1682,7 +1682,7 @@ fn draw_transform_box<Renderer: CoreRenderer>(
 fn draw_warp_overlay<Renderer: CoreRenderer>(
     renderer: &mut Renderer,
     m: &UvMap,
-    warp: &photon_cz_ui_kit::transform_overlay::WarpOverlaySpec,
+    warp: &photon_painter_ui_kit::transform_overlay::WarpOverlaySpec,
     accent: Color,
 ) {
     let curve_col = Color::from_rgba(accent.r, accent.g, accent.b, 0.92);
@@ -1755,7 +1755,7 @@ fn draw_symmetry_axes<Renderer: CoreRenderer>(
 fn draw_brush_cursor<Renderer: CoreRenderer>(
     renderer: &mut Renderer,
     center: Point,
-    spec: photon_cz_ui_kit::BrushCursorSpec,
+    spec: photon_painter_ui_kit::BrushCursorSpec,
     px_per_doc: f32,
     stage: &ImageStage,
     clip: Rectangle,
@@ -1947,7 +1947,7 @@ fn draw_ellipse_outline<Renderer: CoreRenderer>(
 fn draw_brush_resize_overlay<Renderer>(
     renderer: &mut Renderer,
     center: Point,
-    spec: photon_cz_ui_kit::BrushCursorSpec,
+    spec: photon_painter_ui_kit::BrushCursorSpec,
     px_per_doc: f32,
     label: Option<&str>,
     clip: Rectangle,
@@ -2083,7 +2083,7 @@ fn draw_gradient_widget<Renderer: CoreRenderer>(
                 },
                 ..Quad::default()
             },
-            crate::theme::to_iced_color(photon_cz_engine_ui::Rgba8::rgb(col.r, col.g, col.b)),
+            crate::theme::to_iced_color(photon_painter_engine_ui::Rgba8::rgb(col.r, col.g, col.b)),
         );
     }
     draw_uv_marker(renderer, m, gw.start_uv, 9.0, true, true, border_col);

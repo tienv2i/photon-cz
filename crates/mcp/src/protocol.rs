@@ -61,7 +61,7 @@ pub struct McpServer {
 impl McpServer {
     pub fn new(backend: Arc<dyn McpBackend>) -> Self {
         let runner = RhaiCodeRunner::new(Arc::clone(&backend));
-        Self { backend, runner, server_name: "photon-cz-mcp".to_string() }
+        Self { backend, runner, server_name: "photon-painter-mcp".to_string() }
     }
 
     pub fn with_limits(mut self, limits: SandboxLimits) -> Self {

@@ -16,8 +16,8 @@ use std::collections::BTreeMap;
 pub use appearance::{UiAppearance, UiFontFamily, UiFontSize, UiIconSize, UiScalePreference};
 
 pub use i18n::{I18nCatalog, Locale};
-use photon_cz_engine_core::registry::{CommandSpec, Install, Table, always_enabled};
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::registry::{CommandSpec, Install, Table, always_enabled};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub use settings::{

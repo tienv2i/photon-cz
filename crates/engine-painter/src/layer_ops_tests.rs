@@ -1,8 +1,8 @@
 //! Headless tests for Step 3.2: Duplicate, Merge Down/Visible, Flatten, Group/Ungroup,
 //! Lock Layer, Lock Alpha (brush/fill/gradient), Reorder/Reparent, and Undo.
 
-use photon_cz_engine_core::registry::Install;
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_core::registry::Install;
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
 use serde_json::json;
 
 use crate::compose::flatten_document;
@@ -11,7 +11,7 @@ use crate::register;
 
 fn painter_session() -> Session {
     let mut install = Install::new();
-    photon_cz_engine_ui::register(&mut install);
+    photon_painter_engine_ui::register(&mut install);
     register(&mut install);
     Session::from_install(install)
 }

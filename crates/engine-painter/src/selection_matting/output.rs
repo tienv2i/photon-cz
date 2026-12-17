@@ -1,4 +1,4 @@
-use photon_cz_engine_core::{EngineError, Result};
+use photon_painter_engine_core::{EngineError, Result};
 use serde_json::{Value, json};
 
 use crate::dirty_tiles::dirty_tiles_for_rect;

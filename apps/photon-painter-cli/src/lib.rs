@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use clap::{Parser, Subcommand, ValueEnum};
-use photon_cz_automation::{HeadlessRunner, RpcClient};
-use photon_cz_engine::{CommandInvocation, CommandSource, Session};
-use photon_cz_mcp::{LocalSessionBackend, McpServer, RemoteTcpBackend};
+use photon_painter_automation::{HeadlessRunner, RpcClient};
+use photon_painter_engine::{CommandInvocation, CommandSource, Session};
+use photon_painter_mcp::{LocalSessionBackend, McpServer, RemoteTcpBackend};
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
@@ -235,7 +235,7 @@ mod tests {
 
         // Verify `ui.debug.screenshot` + `ui.debug.completeScreenshot` round-trip via RPC server & CLI screenshot helper
         let session = Arc::new(Mutex::new(Session::painter()));
-        let srv = photon_cz_automation::LiveControlServer::start(0, Arc::clone(&session), Arc::new(|_| {}))?;
+        let srv = photon_painter_automation::LiveControlServer::start(0, Arc::clone(&session), Arc::new(|_| {}))?;
         let client = RpcClient::new(srv.addr().to_string());
         let session_clone = Arc::clone(&session);
         std::thread::spawn(move || {
@@ -243,7 +243,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(10));
                 if let Ok(mut g) = session_clone.lock()
                     && let Some(req) =
-                        g.slot::<photon_cz_engine::UiState>().ok().and_then(|u| u.pending_screenshot.clone())
+                        g.slot::<photon_painter_engine::UiState>().ok().and_then(|u| u.pending_screenshot.clone())
                 {
                     let _ = g.execute(CommandInvocation::new(
                         "ui.debug.completeScreenshot",

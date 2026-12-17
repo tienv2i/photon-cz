@@ -3,11 +3,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use photon_cz_ai_runtime::{
+use photon_painter_ai_runtime::{
     AI_MODELS, AiRuntimeManager, AiWarmupState, DownloadManager, WarmupPolicy, default_models_dir, delete_model,
     find_model, import_local_model, is_model_installed,
 };
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
 /// Session slot holding the shared [`AiRuntimeManager`] and [`DownloadManager`].
@@ -159,13 +159,13 @@ pub fn handle_ai_model_import(session: &mut Session, params: &Value) -> Result<V
 
 #[cfg(test)]
 mod tests {
-    use photon_cz_engine_core::{CommandInvocation, Install, Session};
+    use photon_painter_engine_core::{CommandInvocation, Install, Session};
     use serde_json::json;
 
     #[test]
     fn ai_status_warmup_policy_and_unload_commands_work_headlessly() {
         let mut install = Install::new();
-        photon_cz_engine_ui::register(&mut install);
+        photon_painter_engine_ui::register(&mut install);
         crate::register(&mut install);
         let mut s = Session::from_install(install);
 

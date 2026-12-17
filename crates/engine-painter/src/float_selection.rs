@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::color::BlendMode;
@@ -395,7 +395,7 @@ pub fn drop_active_float_quietly(session: &mut Session) {
 pub(crate) fn commit_active_float(session: &mut Session) -> Result<()> {
     let float_doc = session.slot::<PainterState>()?.active_float.as_ref().map(|float| float.doc_id);
     if float_doc.is_some() && float_doc == session.slot::<PainterDocumentSlot>()?.active_id {
-        session.execute(photon_cz_engine_core::CommandInvocation::new("painter.select.drop", json!({})))?;
+        session.execute(photon_painter_engine_core::CommandInvocation::new("painter.select.drop", json!({})))?;
     }
     Ok(())
 }

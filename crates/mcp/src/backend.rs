@@ -1,4 +1,4 @@
-//! Command execution backends for `photon-cz-mcp` (`L4`, zero GUI).
+//! Command execution backends for `photon-painter-mcp` (`L4`, zero GUI).
 //!
 //! Supports both in-process headless [`Session`] execution and remote `--attach`
 //! execution against a live GUI's `LiveControlServer` over TCP JSON-lines.
@@ -8,7 +8,7 @@ use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use photon_cz_engine::{CommandInfo, CommandInvocation, CommandSource, Session};
+use photon_painter_engine::{CommandInfo, CommandInvocation, CommandSource, Session};
 use serde_json::{Value, json};
 
 /// Domain-agnostic execution backend consumed by the MCP Code Mode server & Rhai sandbox.

@@ -31,7 +31,7 @@ impl Class {
 /// First layer allowed to depend on a GUI toolkit (`iced`, `egui`, `eframe`).
 pub const UI_MIN_LAYER: u8 = 5;
 
-/// Workspace crate layer table (package names without `photon-cz-` prefix).
+/// Workspace crate layer table (package names without `photon-painter-` prefix).
 pub const TABLE: &[(&str, Class)] = &[
     ("engine-core", Class::Layer(0)),
     ("ai-runtime", Class::Layer(1)),
@@ -45,7 +45,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("system-dialog", Class::Layer(5)),
     ("ui-iced-kit", Class::Layer(5)),
     ("ui-iced-painter", Class::Layer(6)),
-    ("photon-painter-cli", Class::ExemptNoGui),
+    ("cli", Class::ExemptNoGui),
     ("photon-painter", Class::ExemptUi),
     ("xtask", Class::ExemptNoGui),
 ];
@@ -55,7 +55,7 @@ pub const GUI_CRATES: &[&str] =
     &["iced", "egui", "eframe", "winit", "rfd", "slint", "tauri", "gtk", "gtk4", "fltk", "druid", "dioxus", "relm4"];
 
 pub fn short_name(pkg: &str) -> &str {
-    pkg.strip_prefix("photon-cz-").unwrap_or(pkg)
+    pkg.strip_prefix("photon-painter-").unwrap_or(pkg)
 }
 
 pub fn classify(pkg: &str) -> Option<Class> {
@@ -159,22 +159,29 @@ mod tests {
     #[test]
     fn valid_downward_graph_passes() {
         let graph = [
-            c("photon-cz-engine-core", &[("serde", false)]),
-            c("photon-cz-engine-ui", &[("photon-cz-engine-core", true)]),
-            c("photon-cz-engine-painter", &[("photon-cz-engine-core", true), ("photon-cz-engine-ui", true)]),
+            c("photon-painter-engine-core", &[("serde", false)]),
+            c("photon-painter-engine-ui", &[("photon-painter-engine-core", true)]),
             c(
-                "photon-cz-engine",
-                &[("photon-cz-engine-core", true), ("photon-cz-engine-ui", true), ("photon-cz-engine-painter", true)],
+                "photon-painter-engine-painter",
+                &[("photon-painter-engine-core", true), ("photon-painter-engine-ui", true)],
             ),
-            c("photon-cz-automation", &[("photon-cz-engine", true)]),
-            c("photon-cz-ui-kit", &[("photon-cz-engine-ui", true), ("photon-cz-engine-core", true)]),
-            c("photon-cz-ui-iced-kit", &[("photon-cz-ui-kit", true), ("iced", false)]),
             c(
-                "photon-cz-ui-iced-painter",
-                &[("photon-cz-engine", true), ("photon-cz-ui-iced-kit", true), ("iced", false)],
+                "photon-painter-engine",
+                &[
+                    ("photon-painter-engine-core", true),
+                    ("photon-painter-engine-ui", true),
+                    ("photon-painter-engine-painter", true),
+                ],
             ),
-            c("photon-painter-cli", &[("photon-cz-automation", true), ("photon-cz-mcp", true)]),
-            c("photon-painter", &[("photon-cz-ui-iced-painter", true)]),
+            c("photon-painter-automation", &[("photon-painter-engine", true)]),
+            c("photon-painter-ui-kit", &[("photon-painter-engine-ui", true), ("photon-painter-engine-core", true)]),
+            c("photon-painter-ui-iced-kit", &[("photon-painter-ui-kit", true), ("iced", false)]),
+            c(
+                "photon-painter-ui-iced-painter",
+                &[("photon-painter-engine", true), ("photon-painter-ui-iced-kit", true), ("iced", false)],
+            ),
+            c("photon-painter-cli", &[("photon-painter-automation", true), ("photon-painter-mcp", true)]),
+            c("photon-painter", &[("photon-painter-ui-iced-painter", true)]),
         ];
         assert!(check(&graph).is_empty());
     }
@@ -182,11 +189,11 @@ mod tests {
     #[test]
     fn gui_in_core_or_xtask_and_upward_deps_are_rejected() {
         let v = check(&[
-            c("photon-cz-engine-core", &[("iced", false)]),
-            c("photon-cz-engine-painter", &[("winit", false)]),
+            c("photon-painter-engine-core", &[("iced", false)]),
+            c("photon-painter-engine-painter", &[("winit", false)]),
             c("photon-painter-cli", &[("iced", false)]),
             c("xtask", &[("iced", false)]),
-            c("photon-cz-ui-kit", &[("photon-cz-ui-iced-kit", true)]),
+            c("photon-painter-ui-kit", &[("photon-painter-ui-iced-kit", true)]),
         ]);
         assert_eq!(v.len(), 5);
     }

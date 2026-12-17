@@ -1,4 +1,4 @@
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde::Deserialize;
 use serde_json::{Value, json};
 

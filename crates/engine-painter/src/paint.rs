@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
 use crate::channels::ChannelWriteMask;
@@ -1280,7 +1280,7 @@ pub fn eyedrop_document_pixel(doc: &PainterDocument, x: i32, y: i32, sample_all_
 
 #[cfg(test)]
 mod tests {
-    use photon_cz_engine_ui::Rgba8;
+    use photon_painter_engine_ui::Rgba8;
 
     use crate::doc::PainterDocument;
     use crate::geom::{PixelRect, PixelSize};

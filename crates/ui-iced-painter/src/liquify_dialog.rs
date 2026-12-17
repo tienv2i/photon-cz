@@ -8,15 +8,15 @@ use std::time::Instant;
 
 use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Element, Length, Point, Size, Task, keyboard, mouse};
-use photon_cz_engine::painter::liquify::{LiquifyTool, render_freeze_mask_tile_rgba8};
-use photon_cz_engine::{
+use photon_painter_engine::painter::liquify::{LiquifyTool, render_freeze_mask_tile_rgba8};
+use photon_painter_engine::{
     ButtonVariant, CommandInvocation, DIRTY_TILE_SIZE, PainterState, PixelRect, StudioViewMode, UiState,
 };
-use photon_cz_ui_iced_kit::{
+use photon_painter_ui_iced_kit::{
     InteractiveImageStage, RectPx, StageOverlay, StagePointerEvent, StagePointerKind, StudioDialogEvent,
     StudioDialogSlots, ThemeTokens, canvas_studio_dialog_overlay,
 };
-use photon_cz_ui_kit::{BrushCursorSpec, ButtonSize, StudioDialogViewModel};
+use photon_painter_ui_kit::{BrushCursorSpec, ButtonSize, StudioDialogViewModel};
 
 use crate::PainterApp;
 use crate::components::workspace::PainterMsg;
@@ -55,7 +55,7 @@ pub(crate) struct LiquifyUiState {
 }
 
 impl LiquifyUiState {
-    fn sync_mask_tiles(&mut self, field: &photon_cz_engine::painter::liquify::LiquifyField, dirty: PixelRect) {
+    fn sync_mask_tiles(&mut self, field: &photon_painter_engine::painter::liquify::LiquifyField, dirty: PixelRect) {
         let clipped = dirty.intersect(&field.bounds);
         if clipped.is_empty() {
             return;
@@ -637,7 +637,7 @@ impl PainterApp {
 
 fn patch_liquify_dirty_gpu(
     liq: &mut LiquifyUiState,
-    sess: &mut photon_cz_engine::painter::liquify_session::LiquifySession,
+    sess: &mut photon_painter_engine::painter::liquify_session::LiquifySession,
     dirty: PixelRect,
 ) {
     if dirty.is_empty() {
@@ -662,8 +662,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use iced::{Point, Size, keyboard, mouse};
-    use photon_cz_engine::{CommandInvocation, Locale, Session, StudioViewMode, UiThemeMode};
-    use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind, StudioDialogEvent, ThemeTokens};
+    use photon_painter_engine::{CommandInvocation, Locale, Session, StudioViewMode, UiThemeMode};
+    use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind, StudioDialogEvent, ThemeTokens};
 
     use super::view_liquify_overlay;
     use crate::PainterApp;

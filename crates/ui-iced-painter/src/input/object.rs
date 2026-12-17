@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
-use photon_cz_engine::painter::PixelSize;
-use photon_cz_engine::{CommandInvocation, PainterTool, SelectOp, WandToolMode};
+use photon_painter_engine::painter::PixelSize;
+use photon_painter_engine::{CommandInvocation, PainterTool, SelectOp, WandToolMode};
 use serde_json::json;
 
 use crate::PainterApp;
@@ -66,7 +66,7 @@ impl PainterApp {
                 self.object_hover = None;
                 let _ = session.execute(CommandInvocation::new("painter.select.objectFinder.scan", req));
             }
-            if let Some(result) = photon_cz_engine::painter::poll_object_finder(&mut session)
+            if let Some(result) = photon_painter_engine::painter::poll_object_finder(&mut session)
                 && result.doc_id == doc.id
             {
                 let size = PixelSize { width: doc.width, height: doc.height };
@@ -101,8 +101,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use iced::{Point, Size, mouse};
-    use photon_cz_engine::{CommandInvocation, Session};
-    use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+    use photon_painter_engine::{CommandInvocation, Session};
+    use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
     use serde_json::json;
 
     use crate::PainterApp;

@@ -7,8 +7,8 @@ use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, overlay, renderer};
 use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text};
 use iced::{Alignment, Element, Event, Length, Point, Rectangle, Size, Theme, Vector, mouse, window};
-use photon_cz_engine_ui::IconId;
-use photon_cz_ui_kit::{StudioChromeMetrics, ToolItemSpec, ToolRailSpec, ToolSlotSpec};
+use photon_painter_engine_ui::IconId;
+use photon_painter_ui_kit::{StudioChromeMetrics, ToolItemSpec, ToolRailSpec, ToolSlotSpec};
 
 use crate::kit::divider;
 use crate::pill::vector_icon_widget;
@@ -212,11 +212,11 @@ pub fn tool_flyout_overlay<'a, Message: Clone + 'a>(
 
     let flyout_rows: Vec<(&str, &str, bool)> =
         slot.group_items.iter().map(|it| (it.label.as_str(), it.shortcut.as_str(), true)).collect();
-    let pop_w = photon_cz_ui_kit::compute_menu_rows_width(
+    let pop_w = photon_painter_ui_kit::compute_menu_rows_width(
         &flyout_rows,
         tokens.raw.font_size_sm,
-        photon_cz_ui_kit::MENU_WIDTH_MIN_PX,
-        photon_cz_ui_kit::MENU_WIDTH_MAX_PX,
+        photon_painter_ui_kit::MENU_WIDTH_MIN_PX,
+        photon_painter_ui_kit::MENU_WIDTH_MAX_PX,
         window_size.width,
     );
     let row_h = 26.0_f32;

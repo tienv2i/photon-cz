@@ -1,4 +1,4 @@
-//! Binary entry point for `photon-cz-cli`.
+//! Binary entry point for `photon-painter-cli`.
 
 fn main() {
     let stdin = std::io::stdin();

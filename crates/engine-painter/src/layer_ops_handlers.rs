@@ -1,7 +1,7 @@
 //! Command handlers for full layer management (`L2`, zero GUI):
 //! duplicate, merge down/visible, flatten, group/ungroup, lock layer/alpha, and reorder/reparent.
 
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::doc::{LayerLabelColor, PainterDocumentSlot};

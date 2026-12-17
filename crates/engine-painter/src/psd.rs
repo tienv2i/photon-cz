@@ -7,7 +7,7 @@ use std::io::{Cursor, Read};
 use std::path::Path;
 
 use flate2::read::ZlibDecoder;
-use photon_cz_engine_core::{EngineError, Result};
+use photon_painter_engine_core::{EngineError, Result};
 
 use crate::adjustment_layer::AdjustmentData;
 use crate::alpha_channels::{AlphaChannel, ChannelIndicates, SpotInk};
@@ -238,7 +238,7 @@ impl<'a> PsdCursor<'a> {
 
 #[derive(Clone, Copy)]
 struct PsdDisplayInfo {
-    color: photon_cz_engine_ui::Rgba8,
+    color: photon_painter_engine_ui::Rgba8,
     opacity: f32,
     kind: u8,
 }
@@ -334,7 +334,7 @@ fn parse_display_info_resource(data: &[u8], out: &mut Vec<PsdDisplayInfo>) {
         let kind = data[pos + 12];
         pos += 13;
         let color = if cs == 0 {
-            photon_cz_engine_ui::Rgba8::rgb((c0 >> 8) as u8, (c1 >> 8) as u8, (c2 >> 8) as u8)
+            photon_painter_engine_ui::Rgba8::rgb((c0 >> 8) as u8, (c1 >> 8) as u8, (c2 >> 8) as u8)
         } else {
             AlphaChannel::default_color()
         };
@@ -1636,7 +1636,7 @@ mod tests {
     use super::*;
     use crate::shapes::{ShapeBuildSpec, ShapeKind, VectorLayerData, VectorPath, build_shape_subpath};
     use crate::vector::{FillRule, PathOp};
-    use photon_cz_engine_ui::Rgba8;
+    use photon_painter_engine_ui::Rgba8;
 
     #[test]
     fn psd_multilayer_groups_and_blend_roundtrip() -> Result<()> {
@@ -1677,7 +1677,7 @@ mod tests {
         group_layer.blend = BlendMode::PassThrough;
         doc.layers.push(group_layer);
 
-        let dir = std::env::temp_dir().join(format!("photon_cz_psd_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("photon_painter_psd_test_{}", std::process::id()));
         let psd_path = dir.join("art.psd");
         let saved = write_psd_file(&doc, &psd_path)?;
         assert!(saved.bytes_written > 0);
@@ -1724,7 +1724,7 @@ mod tests {
         doc.alpha_channels.push(alpha);
         doc.alpha_channels.push(spot);
 
-        let dir = std::env::temp_dir().join(format!("photon_cz_psd_alpha_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("photon_painter_psd_alpha_test_{}", std::process::id()));
         let psd_path = dir.join("alpha.psd");
         write_psd_file(&doc, &psd_path)?;
 

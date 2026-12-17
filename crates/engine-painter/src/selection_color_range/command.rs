@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{DialogChoice, DialogFieldKind, DialogFieldSpec, UiState};
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_ui::{DialogChoice, DialogFieldKind, DialogFieldSpec, UiState};
 use serde_json::{Value, json};
 
 use super::{ColorRange, RangeParams, proxy_size};

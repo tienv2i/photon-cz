@@ -51,7 +51,7 @@ pub const COLOR_PICKER_TRANSLATIONS: &[(&str, &str, &str)] = &[
 mod tests {
     use std::collections::HashSet;
 
-    use photon_cz_engine_ui::{I18nCatalog, Locale};
+    use photon_painter_engine_ui::{I18nCatalog, Locale};
 
     use super::COLOR_PICKER_TRANSLATIONS;
 

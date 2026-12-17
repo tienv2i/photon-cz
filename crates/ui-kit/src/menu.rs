@@ -1,6 +1,6 @@
 //! Shared context-menu specifications & geometry metrics (`L4`, zero GUI).
 
-use photon_cz_engine_ui::{Locale, UiState};
+use photon_painter_engine_ui::{Locale, UiState};
 
 /// Localized context-menu action or separator entry rendered identically across `ui-egui` and `ui-iced`.
 #[derive(Clone, Debug, PartialEq, Eq)]

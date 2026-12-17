@@ -3,8 +3,10 @@
 
 use std::sync::Arc;
 
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, UiState};
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_ui::{
+    ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, UiState,
+};
 use serde_json::{Value, json};
 
 use crate::adjustments::{
@@ -894,12 +896,12 @@ pub fn handle_panel_histogram(session: &mut Session, _args: &Value) -> Result<Va
 #[cfg(test)]
 mod tests {
     use super::*;
-    use photon_cz_engine_core::registry::Install;
-    use photon_cz_engine_ui::Rgba8;
+    use photon_painter_engine_core::registry::Install;
+    use photon_painter_engine_ui::Rgba8;
 
     fn boot_test_session() -> Session {
         let mut install = Install::new();
-        photon_cz_engine_ui::register(&mut install);
+        photon_painter_engine_ui::register(&mut install);
         crate::register(&mut install);
         Session::from_install(install)
     }

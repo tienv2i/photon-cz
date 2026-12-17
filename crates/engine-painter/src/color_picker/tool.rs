@@ -5,8 +5,8 @@
 //! picks while the picker is open stands, and a picker opened while a stroke/gesture or an inline
 //! text edit is running does not steal the tool from it.
 
-use photon_cz_engine_core::{Result, Session};
-use photon_cz_engine_ui::UiState;
+use photon_painter_engine_core::{Result, Session};
+use photon_painter_engine_ui::UiState;
 
 use crate::PainterState;
 use crate::tools::PainterTool;

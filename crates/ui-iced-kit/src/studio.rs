@@ -7,8 +7,8 @@ use iced::widget::{
     tooltip,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Shadow, Size, Theme};
-use photon_cz_engine_ui::{ButtonVariant, IconId, Rgba8};
-use photon_cz_ui_kit::{
+use photon_painter_engine_ui::{ButtonVariant, IconId, Rgba8};
+use photon_painter_ui_kit::{
     BrushesPanelSpec, ButtonSize, DocumentTabBarSpec, DocumentTabSpec, MenuBarMetrics, MenuBarModel, MenuNode,
     OptionControlSpec, OptionsBarSpec, RightSidebarSpec, SidebarGroupSpec, SidebarPanelTab, SplashSpec,
     StudioChromeMetrics, ToolRailSpec, ToolSlotSpec, truncate_filename_preserving_ext, truncate_path_middle,
@@ -136,8 +136,8 @@ pub enum StudioEvent {
     LayerRenameCancel,
     SelectBrushPreset(String),
     AddBrushPreset,
-    SelectBrushPanelTab(photon_cz_ui_kit::BrushPanelTab),
-    SelectBrushSection(photon_cz_ui_kit::BrushSettingsSection),
+    SelectBrushPanelTab(photon_painter_ui_kit::BrushPanelTab),
+    SelectBrushSection(photon_painter_ui_kit::BrushSettingsSection),
     CloseBrushPanel,
     DeleteBrushPreset(String),
     ResetBrushPresets,
@@ -261,7 +261,7 @@ pub fn themed_menubar_with_chrome<'a, M: Clone + 'a>(
     model: &'a MenuBarModel,
     open_menu_id: Option<&'a str>,
     window_title: &'a str,
-    chrome: &photon_cz_ui_kit::WindowChromeConfig,
+    chrome: &photon_painter_ui_kit::WindowChromeConfig,
     map_studio: fn(StudioEvent) -> M,
     map_chrome: fn(crate::WindowChromeEvent) -> M,
 ) -> Element<'a, M> {
@@ -356,11 +356,11 @@ pub fn menubar_dropdown_overlay<'a, Message: 'a>(
 
     let preceding_labels: Vec<String> = model.menus[..menu_idx].iter().map(|top| top.label.clone()).collect();
     let anchor_y = m.strip_height + 1.0;
-    let menu_w = photon_cz_ui_kit::compute_menu_nodes_width(
+    let menu_w = photon_painter_ui_kit::compute_menu_nodes_width(
         &menu_spec.items,
         m.font_size,
-        photon_cz_ui_kit::MENU_WIDTH_MIN_PX,
-        photon_cz_ui_kit::MENU_WIDTH_MAX_PX,
+        photon_painter_ui_kit::MENU_WIDTH_MIN_PX,
+        photon_painter_ui_kit::MENU_WIDTH_MAX_PX,
         window_size.width,
     );
     let max_menu_h = (window_size.height - anchor_y - 8.0).max(64.0);
@@ -437,11 +437,11 @@ pub fn menubar_dropdown_overlay<'a, Message: 'a>(
         let max_sub_y = (window_size.height - sub_est_h.min(max_sub_h) - 8.0).max(anchor_y);
         let sub_y = sub_y_raw.clamp(anchor_y, max_sub_y);
         let sub_avail_h = (window_size.height - sub_y - 8.0).max(64.0);
-        let sub_w = photon_cz_ui_kit::compute_menu_nodes_width(
+        let sub_w = photon_painter_ui_kit::compute_menu_nodes_width(
             children,
             m.font_size,
-            photon_cz_ui_kit::MENU_WIDTH_MIN_PX,
-            photon_cz_ui_kit::MENU_WIDTH_MAX_PX,
+            photon_painter_ui_kit::MENU_WIDTH_MIN_PX,
+            photon_painter_ui_kit::MENU_WIDTH_MAX_PX,
             window_size.width,
         );
         let sub_card = build_submenu_card(tokens, m, children, sub_w, sub_avail_h);
@@ -724,11 +724,11 @@ pub fn context_menu_overlay<'a, Message: Clone + 'a>(
         return base;
     }
     let m = MenuBarMetrics::default();
-    let menu_w = photon_cz_ui_kit::compute_menu_nodes_width(
+    let menu_w = photon_painter_ui_kit::compute_menu_nodes_width(
         items,
         m.font_size,
-        photon_cz_ui_kit::MENU_WIDTH_MIN_PX,
-        photon_cz_ui_kit::MENU_WIDTH_MAX_PX,
+        photon_painter_ui_kit::MENU_WIDTH_MIN_PX,
+        photon_painter_ui_kit::MENU_WIDTH_MAX_PX,
         window_size.width,
     );
     let est_h = items.iter().fold(8.0_f32, |acc, node| match node {
@@ -814,11 +814,11 @@ pub fn context_menu_overlay<'a, Message: Clone + 'a>(
     if let Some((row_y, children)) = sub_anchor
         && !children.is_empty()
     {
-        let sub_w = photon_cz_ui_kit::compute_menu_nodes_width(
+        let sub_w = photon_painter_ui_kit::compute_menu_nodes_width(
             children,
             m.font_size,
             160.0,
-            photon_cz_ui_kit::MENU_WIDTH_MAX_PX,
+            photon_painter_ui_kit::MENU_WIDTH_MAX_PX,
             window_size.width,
         );
         let sub_h = children.len() as f32 * (m.row_height + 1.0) + 8.0;
@@ -1207,8 +1207,10 @@ fn option_control_widget_with_tip<'a>(
             selected, options, width, command_id, param_key, tooltip: tip, enabled, ..
         } => {
             let labels: Vec<String> = options.iter().map(|(_, lbl)| lbl.clone()).collect();
-            let max_label_w =
-                labels.iter().map(|lbl| photon_cz_ui_kit::estimate_menu_text_width(lbl, 11.5)).fold(0.0_f32, f32::max);
+            let max_label_w = labels
+                .iter()
+                .map(|lbl| photon_painter_ui_kit::estimate_menu_text_width(lbl, 11.5))
+                .fold(0.0_f32, f32::max);
             let effective_w = width.max(max_label_w + 34.0).min(240.0);
             let sel_label = options
                 .iter()
@@ -1377,7 +1379,7 @@ fn option_control_widget_with_tip<'a>(
 
 fn gradient_swatch_trigger_widget<'a>(
     tokens: ThemeTokens,
-    spec: (&'a str, &'a [photon_cz_ui_kit::GradientSwatchStopSpec], bool, bool, &'a str, &'a str, f32, bool),
+    spec: (&'a str, &'a [photon_painter_ui_kit::GradientSwatchStopSpec], bool, bool, &'a str, &'a str, f32, bool),
     tip_pos: tooltip::Position,
     show_tooltips: bool,
 ) -> Element<'a, StudioEvent> {
@@ -1451,7 +1453,7 @@ fn gradient_swatch_trigger_widget<'a>(
 
 fn segmented_icons_widget<'a>(
     tokens: ThemeTokens,
-    items: &'a [photon_cz_ui_kit::SegmentedIconItemSpec],
+    items: &'a [photon_painter_ui_kit::SegmentedIconItemSpec],
     tip_pos: tooltip::Position,
     show_tooltips: bool,
 ) -> Element<'a, StudioEvent> {
@@ -2106,7 +2108,10 @@ fn properties_controls_body<'a>(
     scrollable(container(col).padding(pad).width(Length::Fill)).width(Length::Fill).height(Length::Fill).into()
 }
 
-fn brush_tip_preview<'a>(tokens: ThemeTokens, p: &photon_cz_ui_kit::BrushPresetEntrySpec) -> Element<'a, StudioEvent> {
+fn brush_tip_preview<'a>(
+    tokens: ThemeTokens,
+    p: &photon_painter_ui_kit::BrushPresetEntrySpec,
+) -> Element<'a, StudioEvent> {
     let dot_w = (p.size.sqrt() * 2.0).clamp(6.0, 16.0);
     let round = if p.roundness > 0.05 { p.roundness.clamp(0.2, 1.0) } else { 1.0 };
     let dot_h = (dot_w * round).max(4.0);
@@ -2133,7 +2138,7 @@ fn brush_tip_preview<'a>(tokens: ThemeTokens, p: &photon_cz_ui_kit::BrushPresetE
 fn brush_preset_row<'a>(
     tokens: ThemeTokens,
     brushes: &'a BrushesPanelSpec,
-    p: &'a photon_cz_ui_kit::BrushPresetEntrySpec,
+    p: &'a photon_painter_ui_kit::BrushPresetEntrySpec,
     close_picker_on_pick: bool,
 ) -> Element<'a, StudioEvent> {
     let preview_box = brush_tip_preview(tokens, p);
@@ -2613,7 +2618,7 @@ fn home_recent_row<'a>(
     tokens: ThemeTokens,
     m: StudioChromeMetrics,
     spec: &'a SplashSpec,
-    rec: &'a photon_cz_ui_kit::RecentFileItem,
+    rec: &'a photon_painter_ui_kit::RecentFileItem,
 ) -> Element<'a, StudioEvent> {
     let icon = if rec.exists { IconId::Open } else { IconId::Close };
     let icon_color = if rec.exists { tokens.text_muted } else { tokens.danger };
@@ -2699,9 +2704,9 @@ fn vertical_divider_full<'a, Message: 'a>(tokens: ThemeTokens) -> Element<'a, Me
 
 #[cfg(test)]
 mod tests {
-    use photon_cz_engine_ui::IconId;
-    use photon_cz_engine_ui::UiThemeMode;
-    use photon_cz_ui_kit::{BrushTipPreviewSpec, OptionControlSpec, OptionsBarSpec};
+    use photon_painter_engine_ui::IconId;
+    use photon_painter_engine_ui::UiThemeMode;
+    use photon_painter_ui_kit::{BrushTipPreviewSpec, OptionControlSpec, OptionsBarSpec};
     use serde_json::json;
 
     use super::{

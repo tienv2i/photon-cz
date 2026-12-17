@@ -2,7 +2,7 @@
 //!
 //! Inspired by `vectorcraft/crates/tools/src/{meshblend,blendwidget}.rs`.
 
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::blend_spec::{BlendLayerData, BlendSpacing, BlendSpec};

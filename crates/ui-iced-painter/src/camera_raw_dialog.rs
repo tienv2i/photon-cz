@@ -6,17 +6,17 @@
 
 use iced::widget::{Column, button, center, column, container, row, space, text};
 use iced::{Alignment, Element, Length, Point, Size, Task, keyboard, mouse};
-use photon_cz_engine::painter::camera_raw::{CameraRawPreset, LocalMaskKind, render_local_mask_tile_rgba8};
-use photon_cz_engine::painter::camera_raw_session::CameraRawTool;
-use photon_cz_engine::{
+use photon_painter_engine::painter::camera_raw::{CameraRawPreset, LocalMaskKind, render_local_mask_tile_rgba8};
+use photon_painter_engine::painter::camera_raw_session::CameraRawTool;
+use photon_painter_engine::{
     ButtonVariant, CommandInvocation, DIRTY_TILE_SIZE, IconId, PainterState, PixelRect, StudioViewMode, UiState,
 };
-use photon_cz_ui_iced_kit::{
+use photon_painter_ui_iced_kit::{
     InteractiveImageStage, RectPx, StageOverlay, StagePointerEvent, StagePointerKind, StudioDialogEvent,
     StudioDialogSlots, StudioHistogramData, ThemeTokens, canvas_studio_dialog_overlay, kit::divider,
     pill::vector_icon_widget, studio_histogram_widget,
 };
-use photon_cz_ui_kit::{BrushCursorSpec, ButtonSize, StudioDialogViewModel};
+use photon_painter_ui_kit::{BrushCursorSpec, ButtonSize, StudioDialogViewModel};
 
 use crate::PainterApp;
 use crate::components::workspace::PainterMsg;
@@ -83,7 +83,7 @@ impl CameraRawUiState {
 
     fn sync_active_mask_tiles(
         &mut self,
-        mask: Option<&photon_cz_engine::painter::camera_raw::CameraRawMask>,
+        mask: Option<&photon_painter_engine::painter::camera_raw::CameraRawMask>,
         dirty: PixelRect,
     ) {
         let Some(m) = mask else {
@@ -264,7 +264,7 @@ fn build_left_panel<'a>(tokens: ThemeTokens, raw: &'a CameraRawUiState) -> Eleme
     column![preset_col, divider(tokens), mask_col, space::vertical()].spacing(8).width(Length::Fill).into()
 }
 
-fn histogram_data_from(h: &photon_cz_engine::RgbHistogram256) -> StudioHistogramData {
+fn histogram_data_from(h: &photon_painter_engine::RgbHistogram256) -> StudioHistogramData {
     let to_arr = |src: &[u32]| -> [u32; 256] {
         let mut out = [0u32; 256];
         let n = src.len().min(256);
@@ -755,8 +755,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use iced::{Size, keyboard};
-    use photon_cz_engine::{CommandInvocation, Locale, Session, StudioViewMode, UiThemeMode};
-    use photon_cz_ui_iced_kit::{StudioDialogEvent, ThemeTokens};
+    use photon_painter_engine::{CommandInvocation, Locale, Session, StudioViewMode, UiThemeMode};
+    use photon_painter_ui_iced_kit::{StudioDialogEvent, ThemeTokens};
 
     use super::{CameraRawPanelAction, view_camera_raw_overlay};
     use crate::PainterApp;

@@ -1,8 +1,8 @@
 //! Headless DoD tests for Step 2: LayerMask, Clipping Mask, Adjustment Layers, Layer Effects, and PSD/ORA round-trip.
 
-use photon_cz_engine_core::registry::Install;
-use photon_cz_engine_core::{CommandInvocation, Result, Session};
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_core::registry::Install;
+use photon_painter_engine_core::{CommandInvocation, Result, Session};
+use photon_painter_engine_ui::Rgba8;
 use serde_json::json;
 
 use crate::compose::flatten_document;
@@ -13,7 +13,7 @@ use crate::register;
 
 fn painter_session() -> Session {
     let mut install = Install::new();
-    photon_cz_engine_ui::register(&mut install);
+    photon_painter_engine_ui::register(&mut install);
     register(&mut install);
     Session::from_install(install)
 }
@@ -38,7 +38,7 @@ fn layer_mask_paint_is_non_destructive_and_apply_bakes_alpha() -> Result<()> {
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".into()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".into()))?;
         assert_eq!(doc.edit_target, LayerEditTarget::Mask);
     }
 
@@ -54,11 +54,12 @@ fn layer_mask_paint_is_non_destructive_and_apply_bakes_alpha() -> Result<()> {
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".into()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".into()))?;
         // Underlying raster pixel at (8, 8) MUST still be intact red!
-        let layer = doc.active_layer().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("layer".into()))?;
+        let layer =
+            doc.active_layer().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("layer".into()))?;
         let LayerKind::Raster(ref surf) = layer.kind else {
-            return Err(photon_cz_engine_core::EngineError::Failed("expected raster".into()));
+            return Err(photon_painter_engine_core::EngineError::Failed("expected raster".into()));
         };
         assert_eq!(surf.read_pixel(8, 8), [255, 0, 0, 255]);
         flatten_document(doc)
@@ -71,7 +72,7 @@ fn layer_mask_paint_is_non_destructive_and_apply_bakes_alpha() -> Result<()> {
     let flat_disabled = flatten_document(
         s.slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".into()))?,
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".into()))?,
     );
     assert_eq!(px_at(&flat_disabled, 16, 8, 8), [255, 0, 0, 255]);
 
@@ -82,12 +83,13 @@ fn layer_mask_paint_is_non_destructive_and_apply_bakes_alpha() -> Result<()> {
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".into()))?;
-        let layer = doc.active_layer().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("layer".into()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".into()))?;
+        let layer =
+            doc.active_layer().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("layer".into()))?;
         assert!(layer.mask.is_none());
         assert_eq!(doc.edit_target, LayerEditTarget::Content);
         let LayerKind::Raster(ref surf) = layer.kind else {
-            return Err(photon_cz_engine_core::EngineError::Failed("expected raster".into()));
+            return Err(photon_painter_engine_core::EngineError::Failed("expected raster".into()));
         };
         assert_eq!(surf.read_pixel(8, 8)[3], 0);
         assert_eq!(surf.read_pixel(1, 1), [255, 0, 0, 255]);
@@ -120,7 +122,7 @@ fn clipping_mask_clips_overlay_to_base_layer_alpha() -> Result<()> {
     let flat = flatten_document(
         s.slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".into()))?,
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".into()))?,
     );
     // Inside base (2, 2): green
     assert_eq!(px_at(&flat, 16, 2, 2), [0, 255, 0, 255]);
@@ -145,7 +147,7 @@ fn adjustment_layer_repeated_updates_never_degrade_source_pixels() -> Result<()>
     let bright = flatten_document(
         s.slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".into()))?,
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".into()))?,
     );
     assert!(px_at(&bright, 8, 4, 4)[0] > 200);
 
@@ -159,7 +161,7 @@ fn adjustment_layer_repeated_updates_never_degrade_source_pixels() -> Result<()>
     let restored = flatten_document(
         s.slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".into()))?,
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".into()))?,
     );
     assert_eq!(px_at(&restored, 8, 4, 4), [120, 120, 120, 255]);
 
@@ -168,7 +170,7 @@ fn adjustment_layer_repeated_updates_never_degrade_source_pixels() -> Result<()>
     let inverted = flatten_document(
         s.slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".into()))?,
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".into()))?,
     );
     assert_eq!(px_at(&inverted, 8, 4, 4), [135, 135, 135, 255]);
     Ok(())
@@ -200,7 +202,7 @@ fn layer_effects_render_non_destructively_and_dialog_opens() -> Result<()> {
     let flat = flatten_document(
         s.slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".into()))?,
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".into()))?,
     );
     // Center pixel (12, 12) has red Color Overlay
     assert_eq!(px_at(&flat, 24, 12, 12), [220, 20, 20, 255]);
@@ -218,7 +220,7 @@ fn layer_effects_render_non_destructively_and_dialog_opens() -> Result<()> {
     let cleared = flatten_document(
         s.slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".into()))?,
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".into()))?,
     );
     assert_eq!(px_at(&cleared, 24, 12, 12), [255, 255, 255, 255]);
     assert_eq!(px_at(&cleared, 24, 7, 12)[3], 0);
@@ -251,10 +253,10 @@ fn psd_and_ora_roundtrip_preserve_mask_clipping_and_adjustment() -> Result<()> {
     let doc = s
         .slot::<PainterDocumentSlot>()?
         .active_doc()
-        .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".into()))?
+        .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".into()))?
         .clone();
 
-    let dir = std::env::temp_dir().join(format!("photon_cz_step2_io_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("photon_painter_step2_io_{}", std::process::id()));
     let psd_path = dir.join("non_destructive.psd");
     let ora_path = dir.join("non_destructive.ora");
 
@@ -267,7 +269,7 @@ fn psd_and_ora_roundtrip_preserve_mask_clipping_and_adjustment() -> Result<()> {
     let mask = masked_layer
         .mask
         .as_ref()
-        .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("expected preserved PSD layer mask".into()))?;
+        .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("expected preserved PSD layer mask".into()))?;
     assert_eq!(mask.effective_alpha(6, 6), 0);
     assert_eq!(mask.effective_alpha(0, 0), 255);
     assert!(matches!(reopened_psd.document.layers[2].kind, LayerKind::Adjustment(_)));
@@ -281,7 +283,7 @@ fn psd_and_ora_roundtrip_preserve_mask_clipping_and_adjustment() -> Result<()> {
     let ora_mask = ora_masked
         .mask
         .as_ref()
-        .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("expected preserved ORA layer mask".into()))?;
+        .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("expected preserved ORA layer mask".into()))?;
     assert_eq!(ora_mask.effective_alpha(6, 6), 0);
     assert_eq!(ora_mask.effective_alpha(0, 0), 255);
     let _ = Rgba8::rgb(0, 0, 0);

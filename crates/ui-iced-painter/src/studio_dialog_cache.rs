@@ -6,8 +6,8 @@
 
 use iced::Size;
 use iced::widget::image::Handle;
-use photon_cz_engine::StudioViewMode;
-use photon_cz_ui_iced_kit::{
+use photon_painter_engine::StudioViewMode;
+use photon_painter_ui_iced_kit::{
     ImageStage, RectPx, SparseTileOverlay, StageLayerQuad, StageSplitView, TilePyramid, TileQuad,
 };
 

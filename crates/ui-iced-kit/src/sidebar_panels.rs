@@ -5,8 +5,8 @@ use iced::widget::{
     button, center, column, container, image, mouse_area, row, scrollable, slider, space, text, tooltip,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Shadow, Theme};
-use photon_cz_engine_ui::{ButtonVariant, IconId, Rgba8};
-use photon_cz_ui_kit::{
+use photon_painter_engine_ui::{ButtonVariant, IconId, Rgba8};
+use photon_painter_ui_kit::{
     ChannelRowKind, ChannelRowSpec, ChannelsPanelSpec, HistoryPanelSpec, NavigatorPanelSpec, PathsPanelSpec,
     StudioChromeMetrics,
 };

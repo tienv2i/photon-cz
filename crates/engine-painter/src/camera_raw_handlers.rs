@@ -1,7 +1,7 @@
 //! Command handlers for interactive and headless `Filter › Camera Raw Filter…` (`L2`, zero GUI).
 
-use photon_cz_engine_core::{EngineError, Result, Session};
-use photon_cz_engine_ui::UiState;
+use photon_painter_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_ui::UiState;
 use serde_json::{Value, json};
 
 use crate::camera_raw::{CameraRawPreset, LocalMaskKind, apply_camera_raw_surface};
@@ -191,7 +191,7 @@ pub fn handle_camera_raw_cancel(session: &mut Session, _params: &Value) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use photon_cz_engine_core::{CommandInvocation, Install, Session};
+    use photon_painter_engine_core::{CommandInvocation, Install, Session};
     use serde_json::json;
 
     use crate::doc::{LayerKind, PainterDocumentSlot};
@@ -199,7 +199,7 @@ mod tests {
 
     fn make_session() -> Session {
         let mut install = Install::new();
-        photon_cz_engine_ui::register(&mut install);
+        photon_painter_engine_ui::register(&mut install);
         crate::register(&mut install);
         let mut s = Session::from_install(install);
         let _ = s.execute(CommandInvocation::new(

@@ -1,6 +1,6 @@
 //! Multi-anchor & multi-layer marquee selection, select-all, and deselect commands.
 
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::doc::{LayerKind, PainterDocumentSlot};

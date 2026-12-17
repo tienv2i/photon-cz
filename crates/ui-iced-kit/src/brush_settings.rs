@@ -3,7 +3,7 @@
 
 use iced::widget::{column, container, scrollable, text};
 use iced::{Background, Border, Element, Length};
-use photon_cz_ui_kit::BrushDynamicsUiSpec;
+use photon_painter_ui_kit::BrushDynamicsUiSpec;
 
 use crate::brush_settings_controls::{command_scrubber, command_toggle, pair, section, tip_picker};
 use crate::brush_settings_preview::stroke_canvas;

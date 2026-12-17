@@ -1,7 +1,7 @@
 //! Command handlers for interactive and headless `Filter › AI Studio…` (`L2`, zero GUI).
 
-use photon_cz_engine_core::{EngineError, Result, Session};
-use photon_cz_engine_ui::{StudioDialogState, StudioViewMode, UiState};
+use photon_painter_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_ui::{StudioDialogState, StudioViewMode, UiState};
 use serde_json::{Value, json};
 
 use crate::ai_runtime_slot::AiRuntimeSlot;
@@ -39,7 +39,7 @@ pub fn handle_ai_studio_open(session: &mut Session, params: &Value) -> Result<Va
     let prewarm_model = ai_sess.active_model_id().map(str::to_string);
     if let Ok(rt_slot) = session.slot::<crate::ai_runtime_slot::AiRuntimeSlot>() {
         ai_sess.warmup_policy = rt_slot.runtime.policy();
-        if ai_sess.warmup_policy == photon_cz_ai_runtime::WarmupPolicy::OnStudioOpen
+        if ai_sess.warmup_policy == photon_painter_ai_runtime::WarmupPolicy::OnStudioOpen
             && let Some(mid) = prewarm_model.as_deref()
         {
             let _ = rt_slot.runtime.warmup_async(mid);
@@ -82,7 +82,7 @@ pub fn handle_ai_studio_set_option(session: &mut Session, params: &Value) -> Res
         for (k, v) in obj {
             let _ = sess.apply_field_value(k, v);
         }
-        obj.get("warmup_policy").and_then(Value::as_str).and_then(photon_cz_ai_runtime::WarmupPolicy::from_id)
+        obj.get("warmup_policy").and_then(Value::as_str).and_then(photon_painter_ai_runtime::WarmupPolicy::from_id)
     } else {
         None
     };
@@ -289,7 +289,7 @@ pub fn handle_gemini_dewatermark_direct(session: &mut Session, params: &Value) -
 
 #[cfg(test)]
 mod tests {
-    use photon_cz_engine_core::{CommandInvocation, Install, Session};
+    use photon_painter_engine_core::{CommandInvocation, Install, Session};
     use serde_json::json;
 
     use crate::doc::{LayerKind, PainterDocumentSlot};
@@ -299,7 +299,7 @@ mod tests {
 
     fn make_watermarked_session() -> (Session, Vec<u8>) {
         let mut install = Install::new();
-        photon_cz_engine_ui::register(&mut install);
+        photon_painter_engine_ui::register(&mut install);
         crate::register(&mut install);
         let mut s = Session::from_install(install);
         let _ = s.execute(CommandInvocation::new(

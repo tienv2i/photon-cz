@@ -1,7 +1,7 @@
 //! Headless tests for multi-stop gradient engine, dithering, blend modes, masks, and custom presets.
 
-use photon_cz_engine_core::{CommandInvocation, Session};
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_core::{CommandInvocation, Session};
+use photon_painter_engine_ui::Rgba8;
 use serde_json::json;
 
 use crate::doc::{LayerKind, PainterDocumentSlot};
@@ -10,7 +10,7 @@ use crate::paint::BrushBlendMode;
 use crate::tools::PainterState;
 
 fn painter_session() -> Session {
-    let mut install = photon_cz_engine_core::registry::Install::default();
+    let mut install = photon_painter_engine_core::registry::Install::default();
     crate::register(&mut install);
     Session::from_install(install)
 }

@@ -2,7 +2,7 @@
 
 use iced::widget::{column, container, pick_list, row, text};
 use iced::{Alignment, Element, Length};
-use photon_cz_ui_kit::BrushDynamicsUiSpec;
+use photon_painter_ui_kit::BrushDynamicsUiSpec;
 use serde_json::json;
 
 use crate::kit::toggle_control;

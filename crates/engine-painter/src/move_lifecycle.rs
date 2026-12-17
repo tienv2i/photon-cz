@@ -1,7 +1,7 @@
 //! Shared Move transaction boundaries for desktop, CLI, and MCP.
 
-use photon_cz_engine_core::registry::CommandSpec;
-use photon_cz_engine_core::{Result, Session};
+use photon_painter_engine_core::registry::CommandSpec;
+use photon_painter_engine_core::{Result, Session};
 use serde_json::json;
 
 use crate::PainterState;

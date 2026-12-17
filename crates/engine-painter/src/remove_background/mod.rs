@@ -8,8 +8,10 @@ mod worker;
 
 use std::sync::Arc;
 
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, UiState};
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_ui::{
+    ButtonVariant, DialogButton, DialogButtonSlot, DialogFieldKind, DialogFieldSpec, UiState,
+};
 use serde_json::{Value, json};
 
 use crate::channels::ChannelTarget;
@@ -232,7 +234,7 @@ fn doc_by_id_mut(slot: &mut PainterDocumentSlot, id: u64) -> Option<&mut Painter
     slot.documents.iter_mut().find(|d| d.id == id)
 }
 
-fn set_dialog_progress(session: &mut Session, progress: Option<photon_cz_engine_ui::DialogProgress>) {
+fn set_dialog_progress(session: &mut Session, progress: Option<photon_painter_engine_ui::DialogProgress>) {
     if let Ok(ui) = session.slot_mut::<UiState>()
         && let Some(dlg) = ui.dialogs.iter_mut().rev().find(|d| d.kind == DIALOG_KIND)
         && dlg.progress != progress
@@ -522,9 +524,9 @@ pub fn handle_apply(session: &mut Session, args: &Value) -> Result<Value> {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use photon_cz_engine_core::registry::Install;
-    use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-    use photon_cz_engine_ui::{Locale, UiState};
+    use photon_painter_engine_core::registry::Install;
+    use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
+    use photon_painter_engine_ui::{Locale, UiState};
     use serde_json::json;
 
     use crate::doc::PainterDocumentSlot;
@@ -532,7 +534,7 @@ mod tests {
 
     fn test_session() -> Session {
         let mut install = Install::new();
-        photon_cz_engine_ui::register(&mut install);
+        photon_painter_engine_ui::register(&mut install);
         crate::register(&mut install);
         Session::from_install(install)
     }

@@ -1,5 +1,5 @@
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::UiState;
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_ui::UiState;
 use serde_json::{Value, json};
 
 use crate::doc::PainterDocumentSlot;

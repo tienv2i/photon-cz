@@ -1,7 +1,7 @@
 //! Live Vector Blend evaluation: curve-preserving Cubic Bézier interpolation,
 //! arc-length Spine sampling, `AlignToPath` orientation, Easing, and Color Shift (`L2`, zero GUI).
 
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_ui::Rgba8;
 
 use crate::blend_spec::{BlendOrientation, BlendSpacing, BlendSpec};
 use crate::doc::{LayerKind, LayerNode};

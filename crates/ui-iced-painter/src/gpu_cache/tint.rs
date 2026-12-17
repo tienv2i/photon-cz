@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use iced::widget::image::Handle;
-use photon_cz_engine::painter::PixelSize;
-use photon_cz_engine::{
+use photon_painter_engine::painter::PixelSize;
+use photon_painter_engine::{
     PainterDocument, PainterState, PainterTool, PixelRect, Rgba8, SelectionMask, dirty_tiles_for_rect,
 };
-use photon_cz_ui_iced_kit::image_stage::SparseMaskOverlay;
+use photon_painter_ui_iced_kit::image_stage::SparseMaskOverlay;
 
 use super::{CachedGpuDocument, GPU_TILE_PX};
 

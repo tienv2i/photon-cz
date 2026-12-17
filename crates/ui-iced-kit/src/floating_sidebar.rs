@@ -2,8 +2,8 @@
 
 use iced::widget::{button, center, column, container, opaque, row, space, stack, text, tooltip};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Size, Vector};
-use photon_cz_engine_ui::{ButtonVariant, IconId};
-use photon_cz_ui_kit::{RightSidebarSpec, SidebarPanelTab, StudioChromeMetrics};
+use photon_painter_engine_ui::{ButtonVariant, IconId};
+use photon_painter_ui_kit::{RightSidebarSpec, SidebarPanelTab, StudioChromeMetrics};
 use serde_json::json;
 
 use crate::kit::divider;
@@ -89,7 +89,7 @@ pub fn right_sidebar_overlay<'a, Message: 'a>(
         let Some(fid) = spec.active_flyout_id.as_deref() else {
             return base;
         };
-        if fid == photon_cz_ui_kit::BRUSH_SETTINGS_FLYOUT_ID || fid == photon_cz_ui_kit::BRUSHES_FLYOUT_ID {
+        if fid == photon_painter_ui_kit::BRUSH_SETTINGS_FLYOUT_ID || fid == photon_painter_ui_kit::BRUSHES_FLYOUT_ID {
             return base;
         }
         let Some(tab) = find_panel_tab(spec, fid) else {

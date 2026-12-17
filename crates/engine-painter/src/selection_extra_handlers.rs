@@ -1,7 +1,7 @@
 //! Magic Wand, Quick Select, selection options, Selection Modify & Modify dialog handlers (`L2`, zero GUI).
 
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{DialogFieldKind, DialogFieldSpec};
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_ui::{DialogFieldKind, DialogFieldSpec};
 use serde_json::{Value, json};
 
 use crate::doc::{LayerKind, PainterDocumentSlot};

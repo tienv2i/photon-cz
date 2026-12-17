@@ -1,15 +1,15 @@
 //! Interactive state & preview dispatch for Pattern C **Levels** (`Ctrl+L`) and **Curves** (`Ctrl+M`) dialogs (`L6`).
 
-use photon_cz_engine::painter::{
+use photon_painter_engine::painter::{
     AutoLevelsKind, CurvesChannel, CurvesParams, LevelsChannel, LevelsParams, PixelSize, RgbHistogram256,
     SelectionMask, TiledSurface, ToneEyedropper, apply_curves_eyedropper, apply_levels_eyedropper, auto_levels_analyze,
     builtin_curve_presets, smooth_pencil_curve,
 };
-use photon_cz_ui_iced_kit::{
+use photon_painter_ui_iced_kit::{
     CurvesDialogEvent, CurvesDialogSpec, CurvesGraphEvent, CurvesPresetChoice, LevelsDialogEvent, LevelsDialogSpec,
     LevelsGraphEvent, ToneEyedropperSlot,
 };
-use photon_cz_ui_kit::{
+use photon_painter_ui_kit::{
     CurvesGraphSpec, LevelsGraphSpec, LevelsHandle, ToneChannel, insert_or_select_curve_point, move_curve_point,
     nudge_curve_point, remove_curve_point,
 };
@@ -492,7 +492,7 @@ pub fn render_levels_clipping_preview(
     let b_lo = params.blue.in_black.round() as u8;
     let b_hi = params.blue.in_white.round() as u8;
 
-    photon_cz_engine::painter::adjustments::map_masked_rgba(base, size, mask, |px| {
+    photon_painter_engine::painter::adjustments::map_masked_rgba(base, size, mask, |px| {
         if show_black {
             let cr = px[0] <= r_lo || px[0] <= m_lo;
             let cg = px[1] <= g_lo || px[1] <= m_lo;

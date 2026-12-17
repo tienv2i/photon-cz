@@ -1,7 +1,7 @@
 //! Hybrid Brush + Pen Wave 4 operations: Width/Taper editing, Context-Aware Vector Eraser,
 //! and QuickShape geometric snapping (`L2`, zero GUI).
 
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 

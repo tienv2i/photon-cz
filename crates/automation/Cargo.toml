@@ -1,5 +1,5 @@
 [package]
-name = "photon-cz-automation"
+name = "photon-painter-automation"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,4 +12,4 @@ workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-photon-cz-engine = { workspace = true }
+photon-painter-engine = { workspace = true }

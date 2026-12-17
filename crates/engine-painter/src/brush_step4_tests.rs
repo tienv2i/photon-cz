@@ -1,9 +1,9 @@
 //! Unit & headless integration tests for Step 4.1-4.3:
 //! Stroke Stabilizer, Brush Dynamics & Elliptical Dabs, and Symmetry Painting.
 
-use photon_cz_engine_core::registry::Install;
-use photon_cz_engine_core::{CommandInvocation, Session};
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_core::registry::Install;
+use photon_painter_engine_core::{CommandInvocation, Session};
+use photon_painter_engine_ui::Rgba8;
 use serde_json::json;
 
 use crate::doc::{LayerKind, PainterDocumentSlot};
@@ -16,7 +16,7 @@ use crate::tools::{PainterState, PainterTool};
 
 fn new_painter_session() -> Session {
     let mut install = Install::new();
-    photon_cz_engine_ui::register(&mut install);
+    photon_painter_engine_ui::register(&mut install);
     crate::register(&mut install);
     let mut session = Session::from_install(install);
     let _ = session.execute(CommandInvocation::new(

@@ -2,8 +2,8 @@
 
 use iced::widget::{button, column, container, opaque, row, space, text, text_editor};
 use iced::{Alignment, Border, Color, Element, Length, Shadow, Vector, keyboard};
-use photon_cz_engine_ui::ButtonVariant;
-use photon_cz_ui_kit::InlineTextOverlaySpec;
+use photon_painter_engine_ui::ButtonVariant;
+use photon_painter_ui_kit::InlineTextOverlaySpec;
 
 use crate::ThemeTokens;
 

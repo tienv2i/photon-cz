@@ -1,5 +1,5 @@
 [package]
-name = "photon-cz-engine"
+name = "photon-painter-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,10 +11,10 @@ workspace = true
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
-photon-cz-engine-core = { workspace = true }
-photon-cz-codecs = { workspace = true }
-photon-cz-engine-ui = { workspace = true }
-photon-cz-engine-painter = { workspace = true }
+photon-painter-engine-core = { workspace = true }
+photon-painter-codecs = { workspace = true }
+photon-painter-engine-ui = { workspace = true }
+photon-painter-engine-painter = { workspace = true }
 
 [dev-dependencies]
 image = { workspace = true }

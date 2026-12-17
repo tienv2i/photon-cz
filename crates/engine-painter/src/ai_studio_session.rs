@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use photon_cz_engine_ui::{
+use photon_painter_engine_ui::{
     DialogChoice, DialogFieldKind, DialogFieldSpec, IconId, StudioDialogState, StudioLeftMode, StudioSectionSpec,
     StudioToolItemSpec, StudioViewMode,
 };
@@ -193,7 +193,7 @@ pub struct AiStudioSession {
     pub last_repeat_matches: usize,
     pub selected_rembg_model: String,
     pub selected_inpaint_model: String,
-    pub warmup_policy: photon_cz_ai_runtime::WarmupPolicy,
+    pub warmup_policy: photon_painter_ai_runtime::WarmupPolicy,
     pub last_rembg_matte: Option<Vec<u8>>,
     pub last_error: Option<String>,
     pub brush_size: f64,
@@ -231,7 +231,7 @@ impl AiStudioSession {
             last_repeat_matches: 0,
             selected_rembg_model: "u2netp".to_string(),
             selected_inpaint_model: "migan-512".to_string(),
-            warmup_policy: photon_cz_ai_runtime::WarmupPolicy::OnStudioOpen,
+            warmup_policy: photon_painter_ai_runtime::WarmupPolicy::OnStudioOpen,
             last_rembg_matte: None,
             last_error: None,
             brush_size: 48.0,
@@ -380,7 +380,7 @@ impl AiStudioSession {
     /// Runs the active AI Studio mode using `runtime` when ONNX inference is selected.
     pub fn run_active_mode_with_runtime(
         &mut self,
-        runtime: &photon_cz_ai_runtime::AiRuntimeManager,
+        runtime: &photon_painter_ai_runtime::AiRuntimeManager,
         record_undo: bool,
     ) -> Result<PixelRect, String> {
         self.last_error = None;
@@ -418,7 +418,7 @@ impl AiStudioSession {
                 }
             }
             AiStudioMode::RemoveBackground => {
-                let matte = photon_cz_ai_runtime::run_rembg_rgba8(
+                let matte = photon_painter_ai_runtime::run_rembg_rgba8(
                     runtime,
                     &self.selected_rembg_model,
                     &self.source_rgba,
@@ -600,7 +600,7 @@ impl AiStudioSession {
             }
             "warmup_policy" => {
                 if let Some(raw) = val.as_str()
-                    && let Some(p) = photon_cz_ai_runtime::WarmupPolicy::from_id(raw)
+                    && let Some(p) = photon_painter_ai_runtime::WarmupPolicy::from_id(raw)
                 {
                     self.warmup_policy = p;
                 }

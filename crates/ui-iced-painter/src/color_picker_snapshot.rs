@@ -1,7 +1,7 @@
 //! Projects the engine Color Picker dialog into a pure `ui-kit` view-model (`L6`).
 
-use photon_cz_engine::{ColorModelId, ModelValues, PainterState, Rgba8, UiState};
-use photon_cz_ui_kit::{
+use photon_painter_engine::{ColorModelId, ModelValues, PainterState, Rgba8, UiState};
+use photon_painter_ui_kit::{
     ColorPickerChannel, ColorPickerLabels, ColorPickerModelChoice, ColorPickerSpec, DialogViewModel, SwatchEntrySpec,
     format_hex_rgb,
 };

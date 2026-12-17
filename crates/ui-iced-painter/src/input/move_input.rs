@@ -1,9 +1,9 @@
 //! Move tool pointer gestures and floating selection offsets.
 
-use photon_cz_engine::painter::float_selection::should_float_selected_pixels;
-use photon_cz_engine::{CommandInvocation, PainterDocumentSlot, PainterState, PainterTool};
-use photon_cz_ui_iced_kit::StagePointerEvent;
-use photon_cz_ui_kit::{TransformHandle, hit_test_transform_handle};
+use photon_painter_engine::painter::float_selection::should_float_selected_pixels;
+use photon_painter_engine::{CommandInvocation, PainterDocumentSlot, PainterState, PainterTool};
+use photon_painter_ui_iced_kit::StagePointerEvent;
+use photon_painter_ui_kit::{TransformHandle, hit_test_transform_handle};
 
 use super::{TransformDragState, constrain_move_delta};
 use crate::PainterApp;
@@ -54,7 +54,7 @@ impl PainterApp {
                     tool: PainterTool::Move,
                     start: ev.doc_pos,
                     end: ev.doc_pos,
-                    op: photon_cz_engine::SelectOp::Replace,
+                    op: photon_painter_engine::SelectOp::Replace,
                 });
                 return;
             }

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::color_picker::ModelValues;
-use photon_cz_engine_ui::{IconId, Rgba8};
+use photon_painter_engine_ui::{IconId, Rgba8};
 use serde::{Deserialize, Serialize};
 
 use crate::doc::LayerKind;

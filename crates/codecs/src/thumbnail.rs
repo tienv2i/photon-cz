@@ -358,7 +358,7 @@ mod tests {
 
     #[test]
     fn thumbnail_decoder_preserves_aspect_and_bounds_longest_edge() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("photon_cz_thumb_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("photon_painter_thumb_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
         let img_path = dir.join("wide.png");
@@ -375,7 +375,7 @@ mod tests {
 
     #[test]
     fn coordinator_decodes_async_via_channel_without_session_locks() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("photon_cz_coord_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("photon_painter_coord_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
         let img_path = dir.join("tile.png");

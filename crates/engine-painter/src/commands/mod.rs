@@ -12,8 +12,8 @@ mod selection_refine;
 mod selection_smart;
 mod vector;
 
-use photon_cz_engine_core::Session;
-use photon_cz_engine_core::registry::{CommandSpec, EnabledFn, RunFn};
+use photon_painter_engine_core::Session;
+use photon_painter_engine_core::registry::{CommandSpec, EnabledFn, RunFn};
 use serde_json::{Value, json};
 
 use crate::{PainterDocumentSlot, retouch_handlers};

@@ -1,4 +1,4 @@
-# AGENTS.md — `photon-cz` AI Coder Rules
+# AGENTS.md — `photon-painter` AI Coder Rules
 
 > Authoritative, high-density ruleset for AI coding agents. Follow every rule without exception.
 
@@ -8,9 +8,8 @@
 
 | App | Backend | Constraints |
 | :--- | :--- | :--- |
-| `photoncz-viewer-*` | `egui + glow` & `iced + wgpu` | Identical UI/behavior via `L1`/`L4` contract |
-| `photoncz-painter` | **`iced + wgpu` ONLY** | `0%` `egui`/`eframe`/`glow` |
-| `photon-cz-cli`, `xtask` | Headless (`0%` GUI) | CLI parity (`--profile`, `--attach`, `mcp`) |
+| `photon-painter` | **`iced + wgpu` ONLY** | `0%` `egui`/`eframe`/`glow` |
+| `photon-painter-cli`, `xtask` | Headless (`0%` GUI) | CLI parity (`--attach`, `mcp`, `screenshot`, batch/RPC) |
 
 - **Font**: Embed `assets/fonts/NotoSans-Regular.ttf` only (`0 ms` OS `fontdb` scan at startup; `LazyFontCatalog` loads OS fonts only on `Type` tool).
 - **Theme**: Colors & geometry from `DesignTokens` (`L1`), ignoring OS theme differences.
@@ -22,13 +21,13 @@
 | Layer | Crates | Scope |
 | :--- | :--- | :--- |
 | `L0` | `engine-core` | Domain-free kernel: `Session`, `CommandRegistry`, `Install`, `Slot`, `History`, `DebugLog`, `Journal`, `I18nCatalog`, `apischema` |
-| `L1` | `engine-ui`, `codecs` | `engine-ui`: `DesignTokens`, `Locale`/i18n, `UiState`, `ControlSpec`, `ButtonVariant`, `IconId`, `DialogState`/`DialogFieldSpec`/`DialogTabSpec` (`0%` GUI). `codecs`: MIME, EXIF, decode/stream overview, mip pyramid, `ThumbnailCoordinator`, PNG/image export (`0%` GUI, `unsafe_code = "forbid"`). |
-| `L2` | `engine-viewer`, `engine-painter` | Independent domain modules (`0%` GUI). **No cross-`L2` deps**; shared image logic goes to `codecs` (`L1`). |
-| `L3` | `engine` | Profile assembly (`Session::viewer()`, `Session::painter()`, `Session::painter_desktop()`). |
+| `L1` | `engine-ui`, `codecs`, `ai-runtime` | `engine-ui`: `DesignTokens`, `Locale`/i18n, `UiState`, `ControlSpec`, `ButtonVariant`, `IconId`, `DialogState`/`DialogFieldSpec`/`DialogTabSpec` (`0%` GUI). `codecs`: MIME, EXIF, decode/stream overview, mip pyramid, `ThumbnailCoordinator`, PNG/image export (`0%` GUI, `unsafe_code = "forbid"`). `ai-runtime`: ONNX Runtime loader, model registry, downloader & warm-up (`0%` GUI). |
+| `L2` | `engine-painter` | Independent domain module (`0%` GUI). Shared image logic goes to `codecs` (`L1`). |
+| `L3` | `engine` | Profile assembly (`Session::painter()`, `Session::painter_desktop()`). |
 | `L4` | `automation`, `ui-kit`, `mcp` | `automation`: `HeadlessRunner`, JSON-lines RPC, `LiveControlServer`. `ui-kit`: pure UI view-models/metrics/icons/studio specs/desktop scale (`0%` GUI). `mcp`: Rhai Code Mode MCP server (`search` + `execute`, `0%` GUI). |
 | `L5` | `ui-iced-kit`, `system-dialog` | `ui-iced-kit`: shared `iced` widgets, theme, `titlebar`, `ImageStage`, `layers_panel`, `studio`, `pill`, `kit`. `system-dialog`: `rfd` async OS/Portal dialogs (`0%` GUI toolkit). |
-| `L6` | `ui-iced`, `ui-iced-painter`, `ui-egui` | Thin app UI shells (`UiSnapshot -> CommandInvocation`). `ui-egui` is Viewer-only. |
-| Exempt | `apps/*`, `xtask` | `photon-cz-cli` & `xtask`: `0%` GUI. |
+| `L6` | `ui-iced-painter` | Thin app UI shell (`UiSnapshot -> CommandInvocation`). |
+| Exempt | `apps/*`, `xtask` | `photon-painter-cli` & `xtask`: `0%` GUI. |
 
 **Hard rules**:
 1. Strict downward deps only (`to < from`).
@@ -51,7 +50,7 @@
 
 ## 4. UI, Brush & Toolbar Contract (Full spec: [docs/UI_GUIDELINES.md](docs/UI_GUIDELINES.md))
 
-1. **Engine-First & Parity**: Business logic/validation/i18n in `L0`–`L3`. Shared/Viewer features sync across `ui-iced`, `ui-egui`, `cli`; Painter features sync across `ui-iced-painter`, `cli`, `mcp`.
+1. **Engine-First & Parity**: Business logic/validation/i18n in `L0`–`L3`. All Painter features sync across `ui-iced-painter`, `photon-painter-cli`, and `mcp`.
 2. **Curated Top Menu Bar & 100% i18n Parity (Strict Verification)**:
    - Keep Top Menu Bar (`File`..`Help`) focused and curated with primary document, editing, image, layer, selection, filter, view, and window actions only; keep tool-specific micro-options, brush/node tweaks, and secondary toggles in the Options Toolbar, Sidebar Panels, or Context Menus (never bloat top menus with extraneous items).
    - Zero hardcoded UI strings in `L5`/`L6` (including dropdown options, tooltips, tab labels, zoom labels).

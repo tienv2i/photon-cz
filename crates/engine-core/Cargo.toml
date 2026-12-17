@@ -1,5 +1,5 @@
 [package]
-name = "photon-cz-engine-core"
+name = "photon-painter-engine-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,7 +1,7 @@
 //! Cloudflare-style MCP **Code Mode** server powered by sandboxed **Rhai** (`L4`, zero GUI).
 //!
 //! Instead of flooding an AI client's context window with 100+ individual MCP tools,
-//! `photon-cz-mcp` exposes just **2 compact meta-tools** (`search` and `execute`) over
+//! `photon-painter-mcp` exposes just **2 compact meta-tools** (`search` and `execute`) over
 //! standard MCP JSON-RPC 2.0 stdio:
 //! - `search` queries the engine's `CommandRegistry` on demand for matching command IDs & schemas.
 //! - `execute` evaluates a strictly bounded Rhai script with `cmd(id, params)`, `commands(query)`,
@@ -43,7 +43,7 @@ mod tests {
             .handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#)
             .ok_or_else(|| "expected initialize response".to_string())?;
         let init: Value = serde_json::from_str(&init_line).map_err(|e| e.to_string())?;
-        assert_eq!(init["result"]["serverInfo"]["name"], "photon-cz-mcp");
+        assert_eq!(init["result"]["serverInfo"]["name"], "photon-painter-mcp");
 
         // 2. notification produces no response
         assert!(server.handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());

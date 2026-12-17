@@ -1,9 +1,9 @@
 //! Unit & headless integration tests for Step 5.1 & 5.2:
 //! Dirty-Tile Compositing & Mip Pyramid + Undo History RAM Management (`spill`).
 
-use photon_cz_engine_core::registry::Install;
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_core::registry::Install;
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_ui::Rgba8;
 use serde_json::json;
 
 use crate::color::BlendMode;
@@ -18,7 +18,7 @@ use crate::surface::{TILE_BYTES, TiledSurface};
 
 fn new_painter_session() -> Session {
     let mut install = Install::new();
-    photon_cz_engine_ui::register(&mut install);
+    photon_painter_engine_ui::register(&mut install);
     crate::register(&mut install);
     Session::from_install(install)
 }

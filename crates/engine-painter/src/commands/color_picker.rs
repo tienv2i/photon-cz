@@ -1,6 +1,6 @@
 //! Command registrations for the full Color Picker dialog (`L2`, zero GUI).
 
-use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
+use photon_painter_engine_core::registry::{CommandSpec, always_enabled};
 use serde_json::json;
 
 use super::cmd_quiet_schema;

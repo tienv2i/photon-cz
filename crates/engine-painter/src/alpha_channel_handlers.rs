@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{DialogChoice, DialogFieldKind, DialogFieldSpec, Rgba8};
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_ui::{DialogChoice, DialogFieldKind, DialogFieldSpec, Rgba8};
 use serde_json::{Value, json};
 
 use crate::alpha_channels::{AlphaChannel, ChannelIndicates, SpotInk, selection_from_composite_luminosity};
@@ -663,7 +663,7 @@ pub fn handle_dialog_channel_options(session: &mut Session, args: &Value) -> Res
 
 #[cfg(test)]
 mod select_from_layer_tests {
-    use photon_cz_engine_core::{CommandInvocation, Install, Session};
+    use photon_painter_engine_core::{CommandInvocation, Install, Session};
     use serde_json::json;
 
     use crate::doc::PainterDocumentSlot;
@@ -671,7 +671,7 @@ mod select_from_layer_tests {
     #[test]
     fn select_from_layer_loads_vector_alpha_and_mask_with_boolean_ops() {
         let mut install = Install::new();
-        photon_cz_engine_ui::register(&mut install);
+        photon_painter_engine_ui::register(&mut install);
         crate::register(&mut install);
         let mut session = Session::from_install(install);
 

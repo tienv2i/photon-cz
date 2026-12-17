@@ -11,6 +11,6 @@ workspace = true
 [dependencies]
 clap = { workspace = true }
 serde_json = { workspace = true }
-photon-cz-engine = { workspace = true }
-photon-cz-automation = { workspace = true }
-photon-cz-mcp = { workspace = true }
+photon-painter-engine = { workspace = true }
+photon-painter-automation = { workspace = true }
+photon-painter-mcp = { workspace = true }

@@ -1,5 +1,5 @@
 [package]
-name = "photon-cz-codecs"
+name = "photon-painter-codecs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,4 +12,4 @@ workspace = true
 image = { workspace = true }
 png = { workspace = true }
 tiff = { workspace = true }
-photon-cz-engine-core = { workspace = true }
+photon-painter-engine-core = { workspace = true }

@@ -1,6 +1,6 @@
 //! Direct Bézier segment bending: interactive preview plus one undoable commit.
 
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::curve_math::{bend_subpath_segment, nearest_on_subpath, segment_count};

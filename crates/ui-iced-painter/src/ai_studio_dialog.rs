@@ -5,18 +5,18 @@
 
 use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Element, Length, Point, Size, Task, keyboard, mouse};
-use photon_cz_engine::painter::ai_runtime_slot::{AiRuntimeSlot, warmup_state_i18n};
-use photon_cz_engine::painter::ai_studio_session::{AiStudioMode, AiStudioTool};
-use photon_cz_engine::painter::gemini_dewatermark::GeminiDetectionReport;
-use photon_cz_engine::painter::watermark_remover::render_ai_mask_tile_rgba8;
-use photon_cz_engine::{
+use photon_painter_engine::painter::ai_runtime_slot::{AiRuntimeSlot, warmup_state_i18n};
+use photon_painter_engine::painter::ai_studio_session::{AiStudioMode, AiStudioTool};
+use photon_painter_engine::painter::gemini_dewatermark::GeminiDetectionReport;
+use photon_painter_engine::painter::watermark_remover::render_ai_mask_tile_rgba8;
+use photon_painter_engine::{
     ButtonVariant, CommandInvocation, DIRTY_TILE_SIZE, PainterState, PixelRect, StudioViewMode, UiState,
 };
-use photon_cz_ui_iced_kit::{
+use photon_painter_ui_iced_kit::{
     InteractiveImageStage, RectPx, StageOverlay, StagePointerEvent, StagePointerKind, StudioDialogEvent,
     StudioDialogSlots, ThemeTokens, canvas_studio_dialog_overlay,
 };
-use photon_cz_ui_kit::{BrushCursorSpec, ButtonSize, StudioDialogViewModel};
+use photon_painter_ui_kit::{BrushCursorSpec, ButtonSize, StudioDialogViewModel};
 
 use crate::PainterApp;
 use crate::components::workspace::PainterMsg;

@@ -1,8 +1,8 @@
 //! Headless `L2` regression tests for Wave 3: true geometric Boolean operations,
 //! curve-safe `Inset`/`Outset` + Offset dialog, and `Blend Paths`.
 
-use photon_cz_engine_core::registry::Install;
-use photon_cz_engine_core::{CommandInvocation, Result, Session};
+use photon_painter_engine_core::registry::Install;
+use photon_painter_engine_core::{CommandInvocation, Result, Session};
 use serde_json::json;
 
 use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
@@ -11,18 +11,18 @@ use crate::vector_ops::{can_boolean_vectors, can_break_apart_vector, can_combine
 
 fn boot_painter() -> Session {
     let mut install = Install::new();
-    photon_cz_engine_ui::register(&mut install);
+    photon_painter_engine_ui::register(&mut install);
     crate::register(&mut install);
     Session::from_install(install)
 }
 
 fn active_vector_alpha(session: &Session, x: i32, y: i32) -> Result<u8> {
     let slot = session.slot::<PainterDocumentSlot>()?;
-    let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+    let doc = slot.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
     let layer =
-        doc.active_layer().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no active layer".into()))?;
+        doc.active_layer().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no active layer".into()))?;
     let LayerKind::Vector(v) = &layer.kind else {
-        return Err(photon_cz_engine_core::EngineError::Failed("not vector".into()));
+        return Err(photon_painter_engine_core::EngineError::Failed("not vector".into()));
     };
     Ok(v.cache.read_pixel(x, y)[3])
 }
@@ -104,9 +104,10 @@ fn geometric_boolean_works_inside_layer_group_without_leaking_layers() -> Result
     // Move both vector layers into a Group.
     {
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc_mut().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
-        let v2 = doc.layers.pop().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no v2".into()))?;
-        let v1 = doc.layers.pop().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no v1".into()))?;
+        let doc =
+            slot.active_doc_mut().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
+        let v2 = doc.layers.pop().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no v2".into()))?;
+        let v1 = doc.layers.pop().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no v1".into()))?;
         let active_id = v2.id;
         let gid = doc.alloc_layer_id();
         doc.layers.push(LayerNode::new(
@@ -123,7 +124,7 @@ fn geometric_boolean_works_inside_layer_group_without_leaking_layers() -> Result
     session.execute(CommandInvocation::new("painter.path.boolean", json!({ "op": "combine" })))?;
     let group_children_len = {
         let slot = session.slot::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = slot.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         match &doc.layers[1].kind {
             LayerKind::Group { children, .. } => children.len(),
             _ => 0,
@@ -147,9 +148,9 @@ fn curve_safe_inset_and_outset_preserve_ellipse_roundness() -> Result<()> {
 
     let measure_area = |s: &Session| -> Result<(usize, f64)> {
         let slot = s.slot::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = slot.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         let Some(LayerKind::Vector(v)) = doc.active_layer().map(|l| &l.kind) else {
-            return Err(photon_cz_engine_core::EngineError::Failed("not vector".into()));
+            return Err(photon_painter_engine_core::EngineError::Failed("not vector".into()));
         };
         let polys = subpaths_to_polygons(&v.path.subpaths, BOOLEAN_FLATTEN_TOL);
         let area: f64 = polys.iter().map(|p| signed_area(p).abs()).sum();
@@ -212,9 +213,11 @@ fn path_blend_interpolates_geometry_and_color_with_undo() -> Result<()> {
 
     {
         let slot = session.slot::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = slot.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         let Some(LayerKind::Blend(blend)) = doc.active_layer().map(|l| &l.kind) else {
-            return Err(photon_cz_engine_core::EngineError::Failed("blend must produce a Live Blend layer".into()));
+            return Err(photon_painter_engine_core::EngineError::Failed(
+                "blend must produce a Live Blend layer".into(),
+            ));
         };
         assert_eq!(blend.keys.len(), 2);
         let bounds = crate::geom::PixelRect::from_size(doc.size);
@@ -222,7 +225,8 @@ fn path_blend_interpolates_geometry_and_color_with_undo() -> Result<()> {
         assert_eq!(steps.len(), 5);
         // Middle step (index 2, t = 0.5) should have midpoint RGB ~(130, 20, 130) and preserve smooth Bezier knots.
         let mid = &steps[2].1;
-        let fill = mid.fill_color.ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing fill".into()))?;
+        let fill =
+            mid.fill_color.ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing fill".into()))?;
         assert!((i16::from(fill.r) - 130).abs() <= 2 && (i16::from(fill.b) - 130).abs() <= 2);
         assert!(mid.path.subpaths[0].knots.iter().any(|k| k.smooth), "Bezier smoothness must be preserved");
         assert!(blend.cache.tile_count() > 0, "Live Blend cache must be rasterized");
@@ -311,10 +315,11 @@ fn live_blend_key_edit_spine_drag_and_dialog_live_preview_work() -> Result<()> {
 
     let (blend_id, key0_id) = {
         let slot = session.slot::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
-        let bid = doc.active_layer_id.ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no blend".into()))?;
+        let doc = slot.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
+        let bid =
+            doc.active_layer_id.ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no blend".into()))?;
         let Some(LayerKind::Blend(b)) = doc.layer(bid).map(|l| &l.kind) else {
-            return Err(photon_cz_engine_core::EngineError::Failed("expected blend".into()));
+            return Err(photon_painter_engine_core::EngineError::Failed("expected blend".into()));
         };
         (bid, b.keys[0].id)
     };
@@ -326,12 +331,13 @@ fn live_blend_key_edit_spine_drag_and_dialog_live_preview_work() -> Result<()> {
     ))?;
     {
         let slot = session.slot::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = slot.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         let Some(LayerKind::Blend(b)) = doc.layer(blend_id).map(|l| &l.kind) else {
-            return Err(photon_cz_engine_core::EngineError::Failed("expected blend".into()));
+            return Err(photon_painter_engine_core::EngineError::Failed("expected blend".into()));
         };
         let steps = b.evaluate_steps(crate::geom::PixelRect::from_size(doc.size));
-        let fill = steps[1].1.fill_color.ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no fill".into()))?;
+        let fill =
+            steps[1].1.fill_color.ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no fill".into()))?;
         assert!(fill.g > 150, "key0 green recolor must propagate live into Blend step: {fill:?}");
     }
 
@@ -346,12 +352,15 @@ fn live_blend_key_edit_spine_drag_and_dialog_live_preview_work() -> Result<()> {
     assert_eq!(end.data.get("moved"), Some(&json!(true)));
     {
         let slot = session.slot::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = slot.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         let Some(LayerKind::Blend(b)) = doc.layer(blend_id).map(|l| &l.kind) else {
-            return Err(photon_cz_engine_core::EngineError::Failed("expected blend".into()));
+            return Err(photon_painter_engine_core::EngineError::Failed("expected blend".into()));
         };
-        let spine =
-            b.spec.spine.as_ref().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("spine missing".into()))?;
+        let spine = b
+            .spec
+            .spine
+            .as_ref()
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("spine missing".into()))?;
         assert!((spine.subpaths[0].knots[0].anchor[1] - 54.0).abs() < 1.0, "spine knot must move by +20px");
     }
 
@@ -360,13 +369,13 @@ fn live_blend_key_edit_spine_drag_and_dialog_live_preview_work() -> Result<()> {
     session.execute(CommandInvocation::new("painter.path.blend.preview", json!({ "spacing": "steps", "steps": 7 })))?;
     {
         let slot = session.slot::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = slot.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         assert_eq!(doc.layer(blend_id).map(|l| l.name.as_str()), Some("Blend (7)"));
     }
     session.execute(CommandInvocation::new("painter.path.blend.cancelPreview", json!({})))?;
     {
         let slot = session.slot::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = slot.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         assert_eq!(doc.layer(blend_id).map(|l| l.name.as_str()), Some("Blend (2)"));
     }
     Ok(())
@@ -404,14 +413,14 @@ fn blend_tool_click_chains_three_objects_and_widget_drag_updates_ramp_and_color_
 
     let geom = {
         let slot = session.slot::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = slot.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         let Some(LayerKind::Blend(b)) = doc.active_layer().map(|l| &l.kind) else {
-            return Err(photon_cz_engine_core::EngineError::Failed("expected blend".into()));
+            return Err(photon_painter_engine_core::EngineError::Failed("expected blend".into()));
         };
         assert_eq!(b.keys.len(), 3, "chaining 3rd click must append 3rd key");
         assert_eq!(b.spec.start(0), Some(0), "1st click anchor pin must be stored in spec.starts");
         crate::blend_tool::blend_widget_geometry(doc, 1.0)
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("expected widget geometry".into()))?
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("expected widget geometry".into()))?
     };
     assert!(geom.ramp_handle.is_some());
 
@@ -426,9 +435,9 @@ fn blend_tool_click_chains_three_objects_and_widget_drag_updates_ramp_and_color_
     ))?;
     {
         let slot = session.slot::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = slot.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         let Some(LayerKind::Blend(b)) = doc.active_layer().map(|l| &l.kind) else {
-            return Err(photon_cz_engine_core::EngineError::Failed("expected blend".into()));
+            return Err(photon_painter_engine_core::EngineError::Failed("expected blend".into()));
         };
         assert!((b.spec.ease.ramp - 0.75).abs() < 1e-6);
     }
@@ -441,9 +450,9 @@ fn blend_tool_click_chains_three_objects_and_widget_drag_updates_ramp_and_color_
     session.execute(CommandInvocation::new("painter.path.blend.cancelPreview", json!({})))?;
     {
         let slot = session.slot::<PainterDocumentSlot>()?;
-        let doc = slot.active_doc().ok_or_else(|| photon_cz_engine_core::EngineError::Failed("no doc".into()))?;
+        let doc = slot.active_doc().ok_or_else(|| photon_painter_engine_core::EngineError::Failed("no doc".into()))?;
         let Some(LayerKind::Blend(b)) = doc.active_layer().map(|l| &l.kind) else {
-            return Err(photon_cz_engine_core::EngineError::Failed("expected blend".into()));
+            return Err(photon_painter_engine_core::EngineError::Failed("expected blend".into()));
         };
         assert!(b.spec.color_shift.abs() < 1e-6);
     }

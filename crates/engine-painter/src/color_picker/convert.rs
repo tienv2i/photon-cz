@@ -3,7 +3,7 @@
 //! All conversions are deterministic sRGB conversions (D65 white). No ICC profile is involved: a
 //! document's `ColorMode::Cmyk8` only affects how a command outputs the color, not these values.
 
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_ui::Rgba8;
 
 /// Converts sRGB `Rgba8` to HSB `[hue_deg (0..360), saturation (0..=1), brightness (0..=1)]`.
 pub fn rgb_to_hsb(color: Rgba8) -> [f32; 3] {

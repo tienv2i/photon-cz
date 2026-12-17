@@ -1,6 +1,6 @@
 //! Clipboard handlers: Copy, Copy Merged, Cut, Photoshop-accurate Paste / Paste in Place, and headless setter (`L2`).
 
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::compose::flatten_slice_region;

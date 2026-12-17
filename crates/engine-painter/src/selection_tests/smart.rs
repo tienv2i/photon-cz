@@ -1,4 +1,4 @@
-use photon_cz_engine_core::{CommandInvocation, Result, Session};
+use photon_painter_engine_core::{CommandInvocation, Result, Session};
 use serde_json::{Value, json};
 
 use super::{boot, new_doc_with_blocks, unreachable_err};
@@ -15,7 +15,7 @@ fn magnetic_trace_snaps_to_sobel_edge_across_cached_blocks() -> Result<()> {
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = docs.active_doc_mut().ok_or_else(unreachable_err)?;
     let layer_id = doc.active_layer_id.ok_or_else(unreachable_err)?;
-    let surface = doc.raster_surface_mut(layer_id).map_err(photon_cz_engine_core::EngineError::Failed)?;
+    let surface = doc.raster_surface_mut(layer_id).map_err(photon_painter_engine_core::EngineError::Failed)?;
     for y in 0..200 {
         for x in 0..32 {
             surface.write_pixel(x, y, [0, 0, 0, 255]);
@@ -70,7 +70,7 @@ fn tone_and_skin_presets_produce_grayscale_preview() -> Result<()> {
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(unreachable_err)?;
     let id = doc.active_layer_id.ok_or_else(unreachable_err)?;
-    let surface = doc.raster_surface_mut(id).map_err(photon_cz_engine_core::EngineError::Failed)?;
+    let surface = doc.raster_surface_mut(id).map_err(photon_painter_engine_core::EngineError::Failed)?;
     surface.write_pixel(0, 0, [0, 0, 0, 255]);
     surface.write_pixel(2, 0, [200, 140, 100, 255]);
     for (preset, expected) in [("highlights", 1), ("shadows", 0), ("skin_tones", 2)] {
@@ -117,7 +117,7 @@ fn rectangle_point_and_subject_preserve_a_textured_foreground() -> Result<()> {
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(unreachable_err)?;
     let id = doc.active_layer_id.ok_or_else(unreachable_err)?;
-    let surface = doc.raster_surface_mut(id).map_err(photon_cz_engine_core::EngineError::Failed)?;
+    let surface = doc.raster_surface_mut(id).map_err(photon_painter_engine_core::EngineError::Failed)?;
     let foreground = |x: i32, y: i32| (x - 49).pow(2) + (y - 39).pow(2) <= 20 * 20;
     for y in 0..80 {
         for x in 0..96 {

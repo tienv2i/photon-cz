@@ -1,7 +1,7 @@
 //! Categorized built-in & custom multi-stop gradient presets and CRUD handlers (`L2`, zero GUI).
 
-use photon_cz_engine_core::{EngineError, Result, Session};
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 

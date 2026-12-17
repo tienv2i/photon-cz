@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::{
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_ui::{
     ButtonVariant, DialogButton, DialogButtonSlot, DialogChoice, DialogFieldKind, DialogFieldSpec, Rgba8, UiState,
 };
 use serde_json::{Value, json};
@@ -1240,7 +1240,7 @@ pub fn handle_doc_set_background(session: &mut Session, args: &Value) -> Result<
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     let c = crate::color_mode_ops::constrain_rgba_for_mode(
-        photon_cz_engine_ui::Rgba8::rgba(rgba[0], rgba[1], rgba[2], rgba[3]),
+        photon_painter_engine_ui::Rgba8::rgba(rgba[0], rgba[1], rgba[2], rgba[3]),
         doc.color_mode,
     );
     doc.background_rgba = [c.r, c.g, c.b, c.a];
@@ -1347,7 +1347,7 @@ pub fn handle_dialog_image_size(session: &mut Session, _args: &Value) -> Result<
         num_field("height", "Height (px)", "painter.dialog.height_px", 16384.0),
         num_field("dpi", "Resolution (PPI)", "painter.new_doc.resolution", 2400.0),
     ];
-    session.execute(photon_cz_engine_core::CommandInvocation::new(
+    session.execute(photon_painter_engine_core::CommandInvocation::new(
         "ui.dialog.open",
         json!({
             "kind": "painter.image_size",
@@ -1390,7 +1390,7 @@ pub fn handle_dialog_canvas_size(session: &mut Session, _args: &Value) -> Result
             disabled: false,
         },
     ];
-    session.execute(photon_cz_engine_core::CommandInvocation::new(
+    session.execute(photon_painter_engine_core::CommandInvocation::new(
         "ui.dialog.open",
         json!({
             "kind": "painter.canvas_size",
@@ -1429,7 +1429,7 @@ pub fn handle_dialog_about(session: &mut Session, _args: &Value) -> Result<Value
         variant: ButtonVariant::Primary,
         slot: DialogButtonSlot::Right,
     }];
-    session.execute(photon_cz_engine_core::CommandInvocation::new(
+    session.execute(photon_painter_engine_core::CommandInvocation::new(
         "ui.dialog.open",
         json!({
             "kind": "painter.about",

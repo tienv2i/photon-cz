@@ -19,7 +19,7 @@ pub mod tone_graph;
 pub mod toolbar;
 pub mod transform_overlay;
 
-use photon_cz_engine_ui::{DesignTokens, Rgba8};
+use photon_painter_engine_ui::{DesignTokens, Rgba8};
 
 pub use brush_overlay::BrushCursorSpec;
 pub use button::{
@@ -97,7 +97,7 @@ pub const fn resolve_input_style(tokens: &DesignTokens, focused: bool) -> InputS
 #[cfg(test)]
 mod tests {
     use super::*;
-    use photon_cz_engine_ui::{ButtonVariant, UiThemeMode};
+    use photon_painter_engine_ui::{ButtonVariant, UiThemeMode};
 
     #[test]
     fn primary_button_uses_accessible_contrast_on_all_themes() {

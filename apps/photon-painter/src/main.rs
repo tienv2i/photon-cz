@@ -18,6 +18,6 @@ struct Args {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let start = Instant::now();
     let args = Args::parse();
-    photon_cz_ui_iced_painter::run_gui(args.control_port, args.file, start)?;
+    photon_painter_ui_iced_painter::run_gui(args.control_port, args.file, start)?;
     Ok(())
 }

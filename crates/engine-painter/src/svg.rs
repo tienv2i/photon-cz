@@ -4,9 +4,9 @@ use std::path::Path;
 
 use image::RgbaImage;
 use kurbo::{Affine, BezPath, PathEl, Point};
-use photon_cz_codecs::encode_rgba_image;
-use photon_cz_engine_core::{EngineError, Result};
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_codecs::encode_rgba_image;
+use photon_painter_engine_core::{EngineError, Result};
+use photon_painter_engine_ui::Rgba8;
 use roxmltree::Node;
 
 use crate::color::BlendMode;
@@ -1179,7 +1179,7 @@ mod tests {
         artwork.blend = BlendMode::PassThrough;
         doc.layers.push(artwork);
 
-        let dir = std::env::temp_dir().join(format!("photon_cz_svg_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("photon_painter_svg_test_{}", std::process::id()));
         let svg_path = dir.join("scene.svg");
         let saved = write_svg_file(&doc, &svg_path)?;
         assert!(saved.bytes_written > 0);

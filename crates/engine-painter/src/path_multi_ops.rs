@@ -17,7 +17,7 @@ pub use move_nodes::{
 };
 pub use selection::{handle_path_deselect_nodes, handle_path_select_all, handle_path_select_nodes_in_rect};
 
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::curve_math::nearest_on_subpath;

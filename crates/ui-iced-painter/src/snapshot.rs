@@ -4,16 +4,16 @@ use std::sync::Arc;
 
 use iced::Point;
 use iced::widget::image::Handle;
-use photon_cz_engine::painter::RetouchState;
-use photon_cz_engine::{
+use photon_painter_engine::painter::RetouchState;
+use photon_painter_engine::{
     CoreSession, DesignTokens, IconId, LassoMode, LayerKind, MarqueeMode, PainterDocument, PainterDocumentSlot,
     PainterState, PainterTool, PixelRect, Rgba8, SelectedPathNode, SymmetryMode, TransformMode, TransformParams,
     UiState, UiThemeMode, symmetry_axis_segments_uv,
 };
-use photon_cz_ui_iced_kit::StageGuide;
-use photon_cz_ui_kit::ColorPickerSpec;
-use photon_cz_ui_kit::transform_overlay::WarpOverlaySpec;
-use photon_cz_ui_kit::{
+use photon_painter_ui_iced_kit::StageGuide;
+use photon_painter_ui_kit::ColorPickerSpec;
+use photon_painter_ui_kit::transform_overlay::WarpOverlaySpec;
+use photon_painter_ui_kit::{
     BrushCursorSpec, BrushPopoverSpec, BrushesPanelSpec, DialogViewModel, DocumentTabBarSpec, DocumentTabSpec,
     InlineTextOverlaySpec, LayerContextLabels, MenuBarModel, MenuNode, NewDocumentDialogSpec, OptionControlSpec,
     OptionsBarSpec, RightSidebarSpec, SplashSpec, TabContextLabels, ToolRailSpec, TransformOverlaySpec,
@@ -106,28 +106,28 @@ pub struct ColorPickerPreviewSpec {
 #[derive(Clone, Debug)]
 pub struct PainterSnapshot {
     pub theme: UiThemeMode,
-    pub appearance: photon_cz_engine::UiAppearance,
+    pub appearance: photon_painter_engine::UiAppearance,
     pub splash_open: bool,
     pub active_tool: PainterTool,
-    pub selection_op: photon_cz_engine::SelectOp,
-    pub marquee_style: photon_cz_engine::MarqueeStyle,
+    pub selection_op: photon_painter_engine::SelectOp,
+    pub marquee_style: photon_painter_engine::MarqueeStyle,
     pub marquee_ratio: [f64; 2],
     pub marquee_size: [f64; 2],
-    pub wand_mode: photon_cz_engine::WandToolMode,
+    pub wand_mode: photon_painter_engine::WandToolMode,
     pub object_finder: bool,
     pub object_lasso: bool,
     pub object_show_all: bool,
-    pub selection_tint: Option<Arc<photon_cz_ui_iced_kit::image_stage::SparseMaskOverlay>>,
-    pub object_tint: Option<Arc<photon_cz_ui_iced_kit::image_stage::SparseMaskOverlay>>,
+    pub selection_tint: Option<Arc<photon_painter_ui_iced_kit::image_stage::SparseMaskOverlay>>,
+    pub object_tint: Option<Arc<photon_painter_ui_iced_kit::image_stage::SparseMaskOverlay>>,
     pub show_selection_edges: bool,
     pub marquee_mode: MarqueeMode,
     pub lasso_mode: LassoMode,
     pub window_title: String,
     pub active_doc: Option<ActiveDocSummary>,
-    pub pen_knots: Vec<photon_cz_engine::painter::shapes::VectorKnot>,
+    pub pen_knots: Vec<photon_painter_engine::painter::shapes::VectorKnot>,
     pub pen_rubber_band: bool,
-    pub path_edit_mode: photon_cz_engine::painter::PathEditSubMode,
-    pub shape_kind: photon_cz_engine::painter::ShapeKind,
+    pub path_edit_mode: photon_painter_engine::painter::PathEditSubMode,
+    pub shape_kind: photon_painter_engine::painter::ShapeKind,
     pub shape_corner_radius: f32,
     pub shape_corner_radii: [f32; 4],
     pub shape_corners_linked: bool,
@@ -151,16 +151,16 @@ pub struct PainterSnapshot {
     pub brushes_spec: BrushesPanelSpec,
     pub brush_popover_spec: BrushPopoverSpec,
     /// Pure view-model for the Gradient Preset Popover (`L4` data only).
-    pub gradient_popover_spec: photon_cz_ui_kit::GradientPopoverSpec,
+    pub gradient_popover_spec: photon_painter_ui_kit::GradientPopoverSpec,
     /// L6-only toolbar popover state mirrored for the shared `ui-iced-kit` overlay renderer.
     pub active_toolbar_popover: Option<(String, Point, f32)>,
     pub splash: SplashSpec,
     pub new_doc_dialog: Option<NewDocumentDialogSpec>,
     pub ui_dialog: Option<DialogViewModel>,
     pub color_picker: Option<ColorPickerSpec>,
-    pub gradient_editor: Option<photon_cz_ui_kit::GradientEditorSpec>,
-    pub levels_dialog: Option<photon_cz_ui_iced_kit::LevelsDialogSpec>,
-    pub curves_dialog: Option<photon_cz_ui_iced_kit::CurvesDialogSpec>,
+    pub gradient_editor: Option<photon_painter_ui_kit::GradientEditorSpec>,
+    pub levels_dialog: Option<photon_painter_ui_iced_kit::LevelsDialogSpec>,
+    pub curves_dialog: Option<photon_painter_ui_iced_kit::CurvesDialogSpec>,
     pub active_gradient_layer: Option<crate::gradient_canvas_drag::ActiveGradientLayerSummary>,
     pub color_picker_preview: Option<ColorPickerPreviewSpec>,
     pub dialog_pos: Option<[f32; 2]>,
@@ -177,7 +177,7 @@ pub struct PainterSnapshot {
     pub tool_rail: ToolRailSpec,
     pub right_sidebar: RightSidebarSpec,
     pub brushes_panel: BrushesPanelSpec,
-    pub brush_panel_section: photon_cz_ui_kit::BrushSettingsSection,
+    pub brush_panel_section: photon_painter_ui_kit::BrushSettingsSection,
     pub open_menu_id: Option<String>,
     pub hovered_submenu_id: Option<String>,
     pub open_tool_flyout_id: Option<String>,
@@ -188,10 +188,10 @@ pub struct PainterSnapshot {
     pub overview_width: u32,
     pub overview_height: u32,
     pub selection_outline: Option<Handle>,
-    pub selection_edges_uv: std::sync::Arc<photon_cz_engine::painter::selection::OutlineRuns>,
+    pub selection_edges_uv: std::sync::Arc<photon_painter_engine::painter::selection::OutlineRuns>,
     /// Document-UV translation applied to `selection_edges_uv` during deferred outline/float drags.
     pub selection_offset_uv: [f32; 2],
-    pub quick_mask_tiles: Option<Arc<photon_cz_ui_iced_kit::image_stage::SparseMaskOverlay>>,
+    pub quick_mask_tiles: Option<Arc<photon_painter_ui_iced_kit::image_stage::SparseMaskOverlay>>,
     pub clone_source_uv: Option<[f32; 2]>,
     pub transform_overlay: Option<TransformOverlaySnapshot>,
     pub warp_overlay: Option<WarpOverlaySpec>,
@@ -202,7 +202,7 @@ pub struct PainterSnapshot {
     pub inline_text_body: Option<String>,
     pub show_rulers: bool,
     pub show_guides: bool,
-    pub canvas_control_scheme: photon_cz_engine::CanvasControlScheme,
+    pub canvas_control_scheme: photon_painter_engine::CanvasControlScheme,
     pub krita_canvas_mode: bool,
     pub has_floating_selection: bool,
     pub move_auto_select: bool,
@@ -237,8 +237,8 @@ impl Default for PainterSnapshot {
             active_doc: None,
             pen_knots: Vec::new(),
             pen_rubber_band: true,
-            path_edit_mode: photon_cz_engine::painter::PathEditSubMode::Select,
-            shape_kind: photon_cz_engine::painter::ShapeKind::Rectangle,
+            path_edit_mode: photon_painter_engine::painter::PathEditSubMode::Select,
+            shape_kind: photon_painter_engine::painter::ShapeKind::Rectangle,
             shape_corner_radius: 12.0,
             shape_corner_radii: [12.0; 4],
             shape_corners_linked: true,
@@ -286,7 +286,7 @@ impl Default for PainterSnapshot {
                 settings_tooltip: String::new(),
                 picker_tooltip: String::new(),
             },
-            gradient_popover_spec: photon_cz_ui_kit::GradientPopoverSpec::default(),
+            gradient_popover_spec: photon_painter_ui_kit::GradientPopoverSpec::default(),
             active_toolbar_popover: None,
             splash: SplashSpec {
                 app_title: "Photon Painter".to_string(),
@@ -361,7 +361,7 @@ impl Default for PainterSnapshot {
                 pin_tooltip: String::new(),
             },
             brushes_panel: BrushesPanelSpec::default(),
-            brush_panel_section: photon_cz_ui_kit::BrushSettingsSection::TipShape,
+            brush_panel_section: photon_painter_ui_kit::BrushSettingsSection::TipShape,
             open_menu_id: None,
             hovered_submenu_id: None,
             open_tool_flyout_id: None,
@@ -384,7 +384,7 @@ impl Default for PainterSnapshot {
             inline_text_body: None,
             show_rulers: false,
             show_guides: true,
-            canvas_control_scheme: photon_cz_engine::CanvasControlScheme::Krita,
+            canvas_control_scheme: photon_painter_engine::CanvasControlScheme::Krita,
             krita_canvas_mode: true,
             has_floating_selection: false,
             move_auto_select: true,
@@ -400,11 +400,14 @@ impl Default for PainterSnapshot {
 pub(crate) struct RefineImage {
     pub overlay: Option<Handle>,
     pub thumbnail: Handle,
-    pub edges: std::sync::Arc<photon_cz_engine::painter::selection::OutlineRuns>,
+    pub edges: std::sync::Arc<photon_painter_engine::painter::selection::OutlineRuns>,
 }
 
 impl RefineImage {
-    pub(crate) fn from_preview(preview: &photon_cz_engine::painter::RefinePreview, mirrored: bool) -> Option<Self> {
+    pub(crate) fn from_preview(
+        preview: &photon_painter_engine::painter::RefinePreview,
+        mirrored: bool,
+    ) -> Option<Self> {
         let (w, h) = (preview.size.width, preview.size.height);
         let overlay = preview.rgba.as_ref().map(|pixels| {
             if mirrored {
@@ -444,7 +447,7 @@ fn deferred_move_offsets(
 /// Optional cached GPU/analysis data passed from `sync_snapshot_with_cache` to avoid redundant work.
 #[derive(Default)]
 pub(crate) struct SnapshotCacheHints<'a> {
-    pub histogram: Option<&'a photon_cz_engine::RgbHistogram256>,
+    pub histogram: Option<&'a photon_painter_engine::RgbHistogram256>,
     pub color_range_handles: Option<(Option<Handle>, Option<Handle>)>,
 }
 
@@ -524,7 +527,7 @@ impl PainterSnapshot {
                 height: doc.size.height,
                 dpi: doc.dpi,
                 move_transformable: doc.move_layer_ids().len() == 1
-                    && doc.edit_target != photon_cz_engine::LayerEditTarget::Mask
+                    && doc.edit_target != photon_painter_engine::LayerEditTarget::Mask
                     && doc.active_layer().is_some_and(|layer| layer.visible && !layer.locked)
                     && matches!(active_kind, Some(LayerKind::Raster(_) | LayerKind::Vector(_) | LayerKind::Text(_))),
                 move_layer_count: doc.move_layer_ids().iter().filter(|&&id| doc.layer(id).is_some()).count(),
@@ -561,28 +564,30 @@ impl PainterSnapshot {
         let active_has_mask = active_layer_ref.is_some_and(|l| l.mask.is_some());
         let active_mask_enabled = active_layer_ref.and_then(|l| l.mask.as_ref()).is_some_and(|m| m.enabled);
         let active_editing_mask =
-            doc_visible && docs.active_doc().is_some_and(photon_cz_engine::PainterDocument::is_editing_mask);
+            doc_visible && docs.active_doc().is_some_and(photon_painter_engine::PainterDocument::is_editing_mask);
         let active_clipped = active_layer_ref.is_some_and(|l| l.clip_to_below);
         let active_has_effects = active_layer_ref.is_some_and(|l| l.effects.has_any_enabled());
         let active_locked = active_layer_ref.is_some_and(|l| l.locked);
         let active_lock_alpha = active_layer_ref.is_some_and(|l| l.lock_alpha);
         let active_doc_ref = doc_visible.then(|| docs.active_doc()).flatten();
         let active_id_opt = active_doc_ref.and_then(|d| d.active_layer_id);
-        let can_merge_down =
-            active_doc_ref.zip(active_id_opt).is_some_and(|(d, id)| photon_cz_engine::painter::can_merge_down(d, id));
+        let can_merge_down = active_doc_ref
+            .zip(active_id_opt)
+            .is_some_and(|(d, id)| photon_painter_engine::painter::can_merge_down(d, id));
         let active_in_group = active_doc_ref
             .zip(active_id_opt)
-            .is_some_and(|(d, id)| photon_cz_engine::painter::is_layer_in_group(d, id));
+            .is_some_and(|(d, id)| photon_painter_engine::painter::is_layer_in_group(d, id));
         let can_ungroup =
             active_layer_ref.is_some_and(|l| matches!(l.kind, LayerKind::Group { .. })) || active_in_group;
         let can_move_into_group = active_doc_ref
             .zip(active_id_opt)
-            .is_some_and(|(d, id)| photon_cz_engine::painter::can_move_into_group(d, id));
-        let can_boolean_vector = active_doc_ref.is_some_and(photon_cz_engine::painter::can_boolean_vectors);
-        let has_blend_layer = active_doc_ref.is_some_and(photon_cz_engine::painter::has_active_blend);
-        let can_replace_blend_spine = active_doc_ref.is_some_and(photon_cz_engine::painter::can_replace_blend_spine);
-        let can_combine_vector = active_doc_ref.is_some_and(photon_cz_engine::painter::can_combine_vector_layers);
-        let can_break_apart_vector = active_doc_ref.is_some_and(photon_cz_engine::painter::can_break_apart_vector);
+            .is_some_and(|(d, id)| photon_painter_engine::painter::can_move_into_group(d, id));
+        let can_boolean_vector = active_doc_ref.is_some_and(photon_painter_engine::painter::can_boolean_vectors);
+        let has_blend_layer = active_doc_ref.is_some_and(photon_painter_engine::painter::has_active_blend);
+        let can_replace_blend_spine =
+            active_doc_ref.is_some_and(photon_painter_engine::painter::can_replace_blend_spine);
+        let can_combine_vector = active_doc_ref.is_some_and(photon_painter_engine::painter::can_combine_vector_layers);
+        let can_break_apart_vector = active_doc_ref.is_some_and(photon_painter_engine::painter::can_break_apart_vector);
         let guides_locked = doc_visible && docs.active_doc().is_some_and(|d| d.guides_locked);
         let has_guides = doc_visible && docs.active_doc().is_some_and(|d| !d.guides.is_empty());
         let symmetry_mode =
@@ -603,8 +608,8 @@ impl PainterSnapshot {
                 can_undo: session.can_undo(),
                 can_redo: session.can_redo(),
                 has_selection,
-                can_reselect: doc_visible && photon_cz_engine::painter::can_reselect(session).is_ok(),
-                can_fill_selection: doc_visible && photon_cz_engine::painter::can_fill_selection(session).is_ok(),
+                can_reselect: doc_visible && photon_painter_engine::painter::can_reselect(session).is_ok(),
+                can_fill_selection: doc_visible && photon_painter_engine::painter::can_fill_selection(session).is_ok(),
                 has_clipboard: ws.clipboard.is_some(),
                 has_recent: !docs.recent_files.is_empty(),
                 has_vector_layer,
@@ -654,7 +659,7 @@ impl PainterSnapshot {
                 has_last_filter: ws.last_filter.is_some(),
                 symmetry_mode,
                 color_mode,
-                sidebar_floating: ws.right_sidebar_mode == photon_cz_engine::RightSidebarMode::Floating,
+                sidebar_floating: ws.right_sidebar_mode == photon_painter_engine::RightSidebarMode::Floating,
                 sidebar_pinned: ws.floating_sidebar_pinned,
                 active_fill_rule: docs.active_doc().and_then(|d| d.active_layer()).and_then(|l| match &l.kind {
                     LayerKind::Vector(v) => Some(v.path.fill_rule),
@@ -848,9 +853,9 @@ impl PainterSnapshot {
                 docs.active_doc().and_then(|d| {
                     let is_raster = d.active_layer().is_some_and(|l| matches!(l.kind, LayerKind::Raster(_)));
                     if is_raster && let Some(sel_bounds) = d.selection.as_ref().and_then(|s| s.bounds()) {
-                        Some(photon_cz_engine::painter::move_ops::layer_bounds_uv(d, sel_bounds))
+                        Some(photon_painter_engine::painter::move_ops::layer_bounds_uv(d, sel_bounds))
                     } else {
-                        photon_cz_engine::painter::move_ops::active_layer_bounds_uv(d)
+                        photon_painter_engine::painter::move_ops::active_layer_bounds_uv(d)
                     }
                 })
             } else {
@@ -991,7 +996,7 @@ impl PainterSnapshot {
             tool_rail,
             right_sidebar,
             brushes_panel,
-            brush_panel_section: photon_cz_ui_kit::BrushSettingsSection::TipShape,
+            brush_panel_section: photon_painter_ui_kit::BrushSettingsSection::TipShape,
             open_menu_id,
             hovered_submenu_id,
             open_tool_flyout_id,
@@ -1055,7 +1060,7 @@ impl PainterSnapshot {
         }
     }
 
-    pub fn apply_fit_zoom(&mut self, stage_size: iced::Size, guard: &photon_cz_engine::Session) {
+    pub fn apply_fit_zoom(&mut self, stage_size: iced::Size, guard: &photon_painter_engine::Session) {
         let Some(doc) = self.active_doc.as_ref() else {
             return;
         };
@@ -1191,7 +1196,8 @@ fn build_brush_cursor_spec(ws: &PainterState, doc_visible: bool, has_transform: 
             ws.active_tool,
             PainterTool::CloneStamp | PainterTool::SpotHealing | PainterTool::Blur | PainterTool::Dodge
         )
-        || (ws.active_tool == PainterTool::QuickSelect && ws.wand_mode == photon_cz_engine::WandToolMode::QuickSelect);
+        || (ws.active_tool == PainterTool::QuickSelect
+            && ws.wand_mode == photon_painter_engine::WandToolMode::QuickSelect);
     if !is_brush_like {
         return None;
     }
@@ -1203,7 +1209,7 @@ fn build_brush_cursor_spec(ws: &PainterState, doc_visible: bool, has_transform: 
         },
         angle_deg: if is_paint { ws.brush_angle_deg } else { 0.0 },
         roundness: if is_paint { ws.brush_roundness } else { 1.0 },
-        is_square: is_paint && ws.brush_tip_shape == photon_cz_engine::painter::BrushTipShape::Square,
+        is_square: is_paint && ws.brush_tip_shape == photon_painter_engine::painter::BrushTipShape::Square,
     })
 }
 
@@ -1218,7 +1224,7 @@ impl PainterSnapshot {
 }
 
 pub(crate) fn build_transform_overlay_snapshot(
-    sess: &photon_cz_engine::ActiveTransformSession,
+    sess: &photon_painter_engine::ActiveTransformSession,
     doc_width: u32,
     doc_height: u32,
     zoom: f32,
@@ -1251,7 +1257,7 @@ pub(crate) fn build_transform_overlay_snapshot(
 }
 
 pub(crate) fn build_warp_overlay_spec(
-    sess: &photon_cz_engine::ActiveTransformSession,
+    sess: &photon_painter_engine::ActiveTransformSession,
     doc_width: u32,
     doc_height: u32,
 ) -> Option<WarpOverlaySpec> {
@@ -1343,7 +1349,7 @@ pub(crate) fn project_vector_overlay(
     };
     if ws.active_tool == PainterTool::Blend
         && let Some(geom) =
-            photon_cz_engine::painter::blend_widget_geometry(doc, f64::from(doc.zoom_override.unwrap_or(1.0)))
+            photon_painter_engine::painter::blend_widget_geometry(doc, f64::from(doc.zoom_override.unwrap_or(1.0)))
     {
         if let Some((a, b)) = geom.ramp_track {
             wires.push((a, b));
@@ -1362,7 +1368,7 @@ pub(crate) fn project_vector_overlay(
             for seg in pen.knots.windows(2) {
                 let a = &seg[0];
                 let b = &seg[1];
-                photon_cz_engine::painter::vector::flatten_cubic(
+                photon_painter_engine::painter::vector::flatten_cubic(
                     [a.anchor, a.out_ctrl, b.in_ctrl, b.anchor],
                     1.5,
                     &mut poly,
@@ -1406,11 +1412,11 @@ pub(crate) fn project_vector_overlay(
         && let Some(sub) = data.path.subpaths.get(si)
     {
         let n = sub.knots.len();
-        if n >= 2 && seg < photon_cz_engine::painter::curve_math::segment_count(sub) {
+        if n >= 2 && seg < photon_painter_engine::painter::curve_math::segment_count(sub) {
             let a = &sub.knots[seg];
             let b = &sub.knots[(seg + 1) % n];
             let mut poly = vec![(a.anchor[0], a.anchor[1])];
-            photon_cz_engine::painter::vector::flatten_cubic(
+            photon_painter_engine::painter::vector::flatten_cubic(
                 [a.anchor, a.out_ctrl, b.in_ctrl, b.anchor],
                 1.5,
                 &mut poly,

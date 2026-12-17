@@ -1,5 +1,5 @@
 use iced::keyboard;
-use photon_cz_engine::{CommandInvocation, CommandSource, LassoMode, PainterTool, SelectOp};
+use photon_painter_engine::{CommandInvocation, CommandSource, LassoMode, PainterTool, SelectOp};
 use serde_json::json;
 
 use crate::PainterApp;
@@ -144,8 +144,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use iced::{Point, Size, keyboard, mouse};
-    use photon_cz_engine::{CommandInvocation, Session};
-    use photon_cz_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+    use photon_painter_engine::{CommandInvocation, Session};
+    use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
     use serde_json::json;
 
     use crate::PainterApp;

@@ -6,9 +6,9 @@
 //! keeps preview pixels distinct from committed document pixels, and the target layers' bounds
 //! are kept so the canvas can refresh only the affected tiles when the color changes.
 
-use photon_cz_engine_core::registry::Install;
-use photon_cz_engine_core::{CommandInvocation, EngineError, Result, Session};
-use photon_cz_engine_ui::UiState;
+use photon_painter_engine_core::registry::Install;
+use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
+use photon_painter_engine_ui::UiState;
 use serde_json::{Value, json};
 
 use crate::doc::{LayerKind, PainterDocument, PainterDocumentSlot};
@@ -62,7 +62,7 @@ fn hash(value: &str) -> u64 {
 
 fn throwaway_session(doc: &PainterDocument, fonts: &crate::doc::LazyFontCatalog) -> Result<Session> {
     let mut install = Install::new();
-    photon_cz_engine_ui::register(&mut install);
+    photon_painter_engine_ui::register(&mut install);
     register(&mut install);
     let mut session = Session::from_install(install);
     let slot = session.slot_mut::<PainterDocumentSlot>()?;

@@ -137,7 +137,7 @@ mod tests {
         data.green[128] = 60;
         data.blue[128] = 50;
         data.luma[128] = 55;
-        let tokens = ThemeTokens::from_mode(photon_cz_engine_ui::UiThemeMode::Dark);
+        let tokens = ThemeTokens::from_mode(photon_painter_engine_ui::UiThemeMode::Dark);
         let _el: Element<'_, ()> = studio_histogram_widget(tokens, data, 72.0);
     }
 }

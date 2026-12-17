@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use photon_cz_engine_core::Session;
+use photon_painter_engine_core::Session;
 use serde::Deserialize;
 
 use crate::doc::{PainterDocument, PainterDocumentSlot};
@@ -348,7 +348,7 @@ fn render_pixel(base: &SourceCache, display: &DisplayParams, i: usize, alpha: u8
 mod tests {
     use super::*;
     use crate::doc::PainterDocument;
-    use photon_cz_engine_ui::Rgba8;
+    use photon_painter_engine_ui::Rgba8;
 
     #[test]
     fn three_tier_cache_skips_refine_on_view_change_and_downsamples_thumbnail() {

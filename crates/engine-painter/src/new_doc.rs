@@ -3,7 +3,7 @@
 //! Ported and adapted from `photon-painter`'s two-pane New Document model (`PresetCategory`,
 //! `DocUnit`, `DocBgPreset`, `DocBgMode`, saved user presets, and recent presets).
 
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
 use crate::doc::ColorMode;

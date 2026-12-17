@@ -1,7 +1,7 @@
 //! Command handlers and registration for the retouch engine (`L2`, zero GUI).
 
-use photon_cz_engine_core::registry::{CommandSpec, EnabledFn, RunFn, always_enabled};
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::registry::{CommandSpec, EnabledFn, RunFn, always_enabled};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::doc::PainterDocumentSlot;

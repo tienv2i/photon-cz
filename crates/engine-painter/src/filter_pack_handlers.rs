@@ -1,8 +1,8 @@
 //! Modal Live-Preview dialog openers, direct commands, and `Last Filter` (`Ctrl+F`)
 //! for the Wave 5 Core Filter Pack (`L2`, zero GUI).
 
-use photon_cz_engine_core::{EngineError, Result, Session};
-use photon_cz_engine_ui::{DialogChoice, DialogFieldKind, DialogFieldSpec};
+use photon_painter_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_ui::{DialogChoice, DialogFieldKind, DialogFieldSpec};
 use serde_json::{Value, json};
 
 use crate::filter_handlers::{apply_direct_raster, eval_filter_surface, num_spec, open_filter_modal};

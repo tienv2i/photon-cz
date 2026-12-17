@@ -4,7 +4,7 @@
 
 use iced::widget::canvas;
 use iced::{Color, Element, Length, Point, Rectangle, Theme, mouse};
-use photon_cz_ui_kit::BrushDynamicsUiSpec;
+use photon_painter_ui_kit::BrushDynamicsUiSpec;
 
 const PREVIEW_HEIGHT_PX: f32 = 60.0;
 const INSET_PX: f32 = 4.0;
@@ -159,7 +159,7 @@ pub fn stroke_canvas<'a, Message: 'a>(d: &BrushDynamicsUiSpec, color: Color) -> 
 
 #[cfg(test)]
 mod tests {
-    use photon_cz_ui_kit::BrushDynamicsUiSpec;
+    use photon_painter_ui_kit::BrushDynamicsUiSpec;
 
     use super::{hash01, taper_envelope};
 

@@ -4,8 +4,8 @@ use iced::widget::{
     button, center, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_input, tooltip,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Size, mouse};
-use photon_cz_engine_ui::{ButtonVariant, IconId};
-use photon_cz_ui_kit::{ButtonSize, DialogMetrics, NewDocumentDialogSpec, PresetCardSpec, StudioChoiceSpec};
+use photon_painter_engine_ui::{ButtonVariant, IconId};
+use photon_painter_ui_kit::{ButtonSize, DialogMetrics, NewDocumentDialogSpec, PresetCardSpec, StudioChoiceSpec};
 
 use crate::kit::{divider, icon_button, modal_overlay, segmented_group, toggle_control};
 use crate::studio::StudioEvent;

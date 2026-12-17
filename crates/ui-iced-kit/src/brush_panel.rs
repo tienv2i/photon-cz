@@ -6,8 +6,8 @@
 
 use iced::widget::{button, center, column, container, opaque, row, scrollable, space, stack, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Size, Vector};
-use photon_cz_engine_ui::{ButtonVariant, IconId};
-use photon_cz_ui_kit::{BrushDynamicsUiSpec, BrushPanelTab, BrushSettingsSection, BrushesPanelSpec};
+use photon_painter_engine_ui::{ButtonVariant, IconId};
+use photon_painter_ui_kit::{BrushDynamicsUiSpec, BrushPanelTab, BrushSettingsSection, BrushesPanelSpec};
 use serde_json::json;
 
 use crate::brush_settings_controls::{command_scrubber, command_toggle, tip_picker};

@@ -1,9 +1,9 @@
 //! L6 draft state & interaction handlers for the Gradient Editor Dialog (`Pattern C`).
 
-use photon_cz_engine::painter::{AlphaStop, GradientLayerData, GradientStop, StopColor, sample_gradient_stops};
-use photon_cz_engine::{CommandInvocation, LayerKind, PainterDocumentSlot, PainterState, Rgba8};
-use photon_cz_ui_iced_kit::StudioEvent;
-use photon_cz_ui_kit::{
+use photon_painter_engine::painter::{AlphaStop, GradientLayerData, GradientStop, StopColor, sample_gradient_stops};
+use photon_painter_engine::{CommandInvocation, LayerKind, PainterDocumentSlot, PainterState, Rgba8};
+use photon_painter_ui_iced_kit::StudioEvent;
+use photon_painter_ui_kit::{
     GradientEditorAlphaStopSpec, GradientEditorSpec, GradientSwatchStopSpec, format_hex_rgb, parse_hex_color,
 };
 use serde_json::{Value, json};
@@ -283,7 +283,7 @@ impl PainterApp {
                 if let Ok(guard) = self.session.lock()
                     && let Ok(ws) = guard.slot::<PainterState>()
                 {
-                    let active_grad = (ws.gradient_mode == photon_cz_engine::GradientToolMode::Gradient)
+                    let active_grad = (ws.gradient_mode == photon_painter_engine::GradientToolMode::Gradient)
                         .then(|| {
                             let docs = guard.slot::<PainterDocumentSlot>().ok()?;
                             let layer = docs.active_doc()?.active_layer()?;
@@ -481,7 +481,7 @@ impl PainterApp {
         };
         let preview_payload = if let Ok(guard) = self.session.lock()
             && let Ok(ws) = guard.slot::<PainterState>()
-            && let Ok(ui) = guard.slot::<photon_cz_engine::UiState>()
+            && let Ok(ui) = guard.slot::<photon_painter_engine::UiState>()
         {
             f(draft, ws);
             let tr = |k: &str| ui.i18n.tr(ui.locale, k);

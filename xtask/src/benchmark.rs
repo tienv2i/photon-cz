@@ -535,7 +535,7 @@ mod tests {
 
     #[test]
     fn parses_presets_formats_and_writes_sample_files() -> Result<(), String> {
-        let dir = std::env::temp_dir().join(format!("photon_cz_xtask_bench_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("photon_painter_xtask_bench_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         run(&[
             "create-sample-image".to_string(),

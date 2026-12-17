@@ -337,7 +337,7 @@ pub fn apply_normal_watermark_remove_rgba8(
 /// Runs ONNX neural inpainting (`MI-GAN 512` / `LaMa 512`) strictly inside a context-padded crop
 /// around `mask`, blending back into `rgba` using the dilated + feathered mask.
 pub fn apply_ai_inpaint_crop_rgba8(
-    runtime: &photon_cz_ai_runtime::AiRuntimeManager,
+    runtime: &photon_painter_ai_runtime::AiRuntimeManager,
     model_id: &str,
     rgba: &mut [u8],
     width: u32,
@@ -370,8 +370,9 @@ pub fn apply_ai_inpaint_crop_rgba8(
         roi_rgba[dst_start..dst_start + rw * 4].copy_from_slice(&rgba[src_start..src_start + rw * 4]);
     }
 
-    let solved =
-        photon_cz_ai_runtime::run_inpaint_crop_rgba8(runtime, model_id, &roi_rgba, &dilated, rw as u32, rh as u32)?;
+    let solved = photon_painter_ai_runtime::run_inpaint_crop_rgba8(
+        runtime, model_id, &roi_rgba, &dilated, rw as u32, rh as u32,
+    )?;
 
     for ry in 0..rh {
         let sy = (roi.y0 as usize) + ry;

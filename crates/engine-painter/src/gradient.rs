@@ -1,6 +1,6 @@
 //! Multi-stop gradient evaluation, interpolation (Perceptual/Linear/Classic), dithering & raster compositing (`L2`, zero GUI).
 
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
 use crate::channels::ChannelWriteMask;

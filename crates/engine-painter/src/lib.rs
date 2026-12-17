@@ -1,4 +1,4 @@
-//! Domain module `L2` (`photon-cz-engine-painter`, `0%` GUI): documents, compositor, OpenRaster/image I/O, tools, and lazy font catalog.
+//! Domain module `L2` (`photon-painter-engine-painter`, `0%` GUI): documents, compositor, OpenRaster/image I/O, tools, and lazy font catalog.
 
 pub mod adjustment_layer;
 pub mod adjustments;
@@ -148,9 +148,9 @@ pub use blend_tool::{BlendFirstPick, BlendWidgetGeometry, blend_widget_geometry,
 pub use vector_blend::{can_replace_spine as can_replace_blend_spine, has_active_blend};
 pub use vector_ops::{can_boolean_vectors, can_break_apart_vector, can_combine_vector_layers};
 
-use photon_cz_engine_core::registry::Install;
-use photon_cz_engine_core::{Result, Session};
-use photon_cz_engine_ui::{ButtonVariant, ControlSpec, IconId, UiState};
+use photon_painter_engine_core::registry::Install;
+use photon_painter_engine_core::{Result, Session};
+use photon_painter_engine_ui::{ButtonVariant, ControlSpec, IconId, UiState};
 use serde_json::json;
 
 pub use adjustment_layer::{AdjustmentData, CompiledAdjustment};
@@ -247,7 +247,8 @@ pub fn attach_painter_history_storage(session: &mut Session, path: Option<std::p
 }
 
 pub fn register(install: &mut Install) {
-    install.push_slot(photon_cz_engine_core::registry::SlotInit::undoable_with(PainterDocumentSlot::restore_history));
+    install
+        .push_slot(photon_painter_engine_core::registry::SlotInit::undoable_with(PainterDocumentSlot::restore_history));
     install.add_slot::<PainterState>();
     install.add_slot::<selection_segment::ObjectFinderCache>();
     install.add_slot::<selection_color_range::PreviewWorker>();

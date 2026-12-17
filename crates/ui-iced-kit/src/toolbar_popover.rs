@@ -1,6 +1,6 @@
 //! Shared Options Toolbar popover primitive (`L5`): trigger wrapper + anchored floating card.
 //!
-//! Pure positioning math lives in `photon-cz-ui-kit` (`L4`); this module only maps iced layout
+//! Pure positioning math lives in `photon-painter-ui-kit` (`L4`); this module only maps iced layout
 //! bounds to an anchor and renders the transparent scrim / elevated card layers.
 
 use iced::advanced::layout::{Limits, Node};
@@ -8,7 +8,7 @@ use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, overlay, renderer};
 use iced::widget::{container, mouse_area, opaque, space};
 use iced::{Border, Color, Element, Event, Length, Point, Rectangle, Shadow, Size, Theme, Vector, mouse};
-use photon_cz_ui_kit::compute_toolbar_popover_origin;
+use photon_painter_ui_kit::compute_toolbar_popover_origin;
 
 use crate::studio::StudioEvent;
 use crate::theme::ThemeTokens;

@@ -5,8 +5,8 @@
 
 use std::sync::Arc;
 
-use photon_cz_codecs::{DecodeBudget, MipLevel, build_mip_pyramid};
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_codecs::{DecodeBudget, MipLevel, build_mip_pyramid};
+use photon_painter_engine_ui::Rgba8;
 
 use crate::adjustment_layer::AdjustmentData;
 use crate::color::{BlendMode, composite_pixel, f32_to_rgba8, rgba8_to_f32};
@@ -1006,7 +1006,7 @@ mod tests {
     use crate::geom::{PixelRect, PixelSize};
     use crate::mask::LayerMask;
     use crate::surface::{TILE_SIZE, TiledSurface};
-    use photon_cz_engine_ui::Rgba8;
+    use photon_painter_engine_ui::Rgba8;
 
     #[test]
     fn multi_layer_blend_and_visibility_work() {

@@ -5,7 +5,7 @@
 //! percent, `C 0..1` absolute chroma and `H 0..360`. Conversions are deterministic sRGB (D65)
 //! transforms with no ICC profile; document `ColorMode::Cmyk8` only affects command output.
 
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
 use super::convert;

@@ -3,7 +3,7 @@
 //! Covers fill rule, open/close path, true geometric Boolean ops (`combine`/`subtract`/`intersect`/`exclude`),
 //! `breakApart`, and `combineLayers` (supporting both root and grouped vector layers).
 
-use photon_cz_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::doc::{LayerKind, LayerNode, PainterDocument, PainterDocumentSlot};

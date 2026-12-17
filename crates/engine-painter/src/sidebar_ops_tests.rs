@@ -1,8 +1,8 @@
 //! Headless unit tests for Step 3.3 interactive sidebar ops:
 //! History Jump, Channels R/G/B/A, Saved Paths (fill/stroke/toSelection), Guides & Snapping.
 
-use photon_cz_engine_core::registry::Install;
-use photon_cz_engine_core::{CommandInvocation, Result, Session};
+use photon_painter_engine_core::registry::Install;
+use photon_painter_engine_core::{CommandInvocation, Result, Session};
 use serde_json::json;
 
 use crate::channels::{ChannelTarget, flatten_display_rgba, sample_display_pixel};
@@ -13,7 +13,7 @@ use crate::tools::PainterState;
 
 fn make_session() -> Session {
     let mut install = Install::new();
-    photon_cz_engine_ui::register(&mut install);
+    photon_painter_engine_ui::register(&mut install);
     crate::register(&mut install);
     Session::from_install(install)
 }
@@ -80,7 +80,7 @@ fn channels_toggle_keeps_export_intact_and_drives_display_preview_and_targeting(
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert_eq!(doc.channel_mask, ChannelMask::all());
         assert_eq!(doc.channel_target, ChannelTarget::Composite);
         assert_eq!(sample_document_pixel(doc, 4, 4), [200, 120, 60, 255]);
@@ -94,7 +94,7 @@ fn channels_toggle_keeps_export_intact_and_drives_display_preview_and_targeting(
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert_eq!(sample_document_pixel(doc, 4, 4), [200, 120, 60, 255]);
         assert_eq!(&flatten_document(doc)[0..4], &[200, 120, 60, 255]);
         assert_eq!(sample_display_pixel(doc, 4, 4), [200, 200, 200, 255]);
@@ -108,7 +108,7 @@ fn channels_toggle_keeps_export_intact_and_drives_display_preview_and_targeting(
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert_eq!(sample_display_pixel(doc, 4, 4), [255, 255, 255, 255]);
     }
     s.execute(CommandInvocation::new("painter.channels.toggle", json!({ "channel": "rgb", "enabled": true })))?;
@@ -117,7 +117,7 @@ fn channels_toggle_keeps_export_intact_and_drives_display_preview_and_targeting(
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert_eq!(sample_display_pixel(doc, 4, 4), [200, 120, 60, 255]);
     }
 
@@ -127,7 +127,7 @@ fn channels_toggle_keeps_export_intact_and_drives_display_preview_and_targeting(
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert_eq!(doc.channel_target, ChannelTarget::ColorBits(0b001));
     }
     s.execute(CommandInvocation::new(
@@ -138,7 +138,7 @@ fn channels_toggle_keeps_export_intact_and_drives_display_preview_and_targeting(
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         let px = sample_document_pixel(doc, 8, 8);
         assert_eq!(px[0], 10);
         assert_eq!(px[1], 120);
@@ -151,7 +151,7 @@ fn channels_toggle_keeps_export_intact_and_drives_display_preview_and_targeting(
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         let px = sample_document_pixel(doc, 8, 8);
         assert_eq!(px[0], 245);
         assert_eq!(px[1], 120);
@@ -164,7 +164,7 @@ fn channels_toggle_keeps_export_intact_and_drives_display_preview_and_targeting(
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert_eq!(doc.channel_target, ChannelTarget::ColorBits(0b011));
         // Red at (4,4) was inverted from 200 -> 55; Green stayed 120; Blue hidden in display preview -> 0
         assert_eq!(sample_display_pixel(doc, 4, 4), [55, 120, 0, 255]);
@@ -176,7 +176,7 @@ fn channels_toggle_keeps_export_intact_and_drives_display_preview_and_targeting(
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert_eq!(doc.channel_mask, ChannelMask::all());
         assert_eq!(doc.channel_target, ChannelTarget::Composite);
         assert_eq!(sample_display_pixel(doc, 4, 4), [55, 120, 60, 255]);
@@ -207,7 +207,7 @@ fn saved_paths_save_fill_stroke_to_selection_and_delete() -> Result<()> {
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert!(!doc.saved_paths[0].visible);
     }
 
@@ -217,7 +217,7 @@ fn saved_paths_save_fill_stroke_to_selection_and_delete() -> Result<()> {
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert_eq!(sample_document_pixel(doc, 20, 20), [255, 0, 0, 255]);
         assert_eq!(sample_document_pixel(doc, 2, 2), [0, 0, 0, 0]);
     }
@@ -232,7 +232,7 @@ fn saved_paths_save_fill_stroke_to_selection_and_delete() -> Result<()> {
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         // Edge of square at (10, 20) should be stroked blue
         let edge_px = sample_document_pixel(doc, 10, 20);
         assert!(edge_px[2] > 200 && edge_px[3] > 200, "expected blue stroke on edge, got {edge_px:?}");
@@ -244,11 +244,11 @@ fn saved_paths_save_fill_stroke_to_selection_and_delete() -> Result<()> {
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         let sel = doc
             .selection
             .as_ref()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("expected selection".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("expected selection".to_string()))?;
         assert!(sel.byte_at(20, 20) > 200);
         assert_eq!(sel.byte_at(2, 2), 0);
     }
@@ -260,7 +260,7 @@ fn saved_paths_save_fill_stroke_to_selection_and_delete() -> Result<()> {
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert!(doc.saved_paths.is_empty());
         assert_eq!(doc.active_path_id, None);
     }
@@ -289,7 +289,7 @@ fn guides_add_lock_remove_clear_and_view_toggles() -> Result<()> {
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert_eq!(doc.guides.len(), 1);
     }
     s.execute(CommandInvocation::new("painter.guides.clear", json!({})))?;
@@ -297,7 +297,7 @@ fn guides_add_lock_remove_clear_and_view_toggles() -> Result<()> {
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert!(doc.guides.is_empty());
     }
 
@@ -332,12 +332,11 @@ fn snap_coord_to_guides_and_wired_selection_move_shape_operations() -> Result<()
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
-        let b = doc
-            .selection
-            .as_ref()
-            .and_then(crate::selection::SelectionMask::bounds)
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing selection bounds".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        let b =
+            doc.selection.as_ref().and_then(crate::selection::SelectionMask::bounds).ok_or_else(|| {
+                photon_painter_engine_core::EngineError::Failed("missing selection bounds".to_string())
+            })?;
         assert_eq!(b.x0, 20);
         assert_eq!(b.y0, 30);
     }
@@ -354,12 +353,11 @@ fn snap_coord_to_guides_and_wired_selection_move_shape_operations() -> Result<()
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
-        let b = doc
-            .selection
-            .as_ref()
-            .and_then(crate::selection::SelectionMask::bounds)
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing selection bounds".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        let b =
+            doc.selection.as_ref().and_then(crate::selection::SelectionMask::bounds).ok_or_else(|| {
+                photon_painter_engine_core::EngineError::Failed("missing selection bounds".to_string())
+            })?;
         assert_eq!(b.x0, 22);
         assert_eq!(b.y0, 28);
     }
@@ -385,11 +383,11 @@ fn alpha_channels_crud_save_load_selection_rubylith_and_spot_overlay() -> Result
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         let sel = doc
             .selection
             .as_ref()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing reloaded sel".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing reloaded sel".to_string()))?;
         assert_eq!(sel.byte_at(3, 3), 255);
         assert_eq!(sel.byte_at(10, 10), 0);
     }
@@ -404,11 +402,11 @@ fn alpha_channels_crud_save_load_selection_rubylith_and_spot_overlay() -> Result
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         let sel = doc
             .selection
             .as_ref()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing inverted sel".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing inverted sel".to_string()))?;
         // MaskedAreas 2..6 (val=255) becomes unselected (0) under SelectedAreas, while outside (0) becomes 255
         assert_eq!(sel.byte_at(3, 3), 0);
         assert_eq!(sel.byte_at(10, 10), 255);
@@ -427,7 +425,7 @@ fn alpha_channels_crud_save_load_selection_rubylith_and_spot_overlay() -> Result
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         // Export at (10,10) stays pure gray [200, 200, 200, 255], display shows red rubylith tint!
         assert_eq!(sample_document_pixel(doc, 10, 10), [200, 200, 200, 255]);
         let disp = sample_display_pixel(doc, 10, 10);
@@ -442,7 +440,7 @@ fn alpha_channels_crud_save_load_selection_rubylith_and_spot_overlay() -> Result
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert_eq!(sample_display_pixel(doc, 3, 3), [255, 255, 255, 255]);
         assert_eq!(sample_display_pixel(doc, 10, 10), [0, 0, 0, 255]);
     }
@@ -451,7 +449,7 @@ fn alpha_channels_crud_save_load_selection_rubylith_and_spot_overlay() -> Result
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert_eq!(sample_display_pixel(doc, 3, 3), [0, 0, 0, 255]);
         assert_eq!(sample_display_pixel(doc, 10, 10), [255, 255, 255, 255]);
     }
@@ -468,7 +466,7 @@ fn alpha_channels_crud_save_load_selection_rubylith_and_spot_overlay() -> Result
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         assert_eq!(doc.alpha_channels.len(), 3);
         assert_eq!(doc.alpha_channels[0].name, "Renamed Copy");
         assert_eq!(doc.alpha_channels[2].name, "Subject Mask");
@@ -483,11 +481,11 @@ fn alpha_channels_crud_save_load_selection_rubylith_and_spot_overlay() -> Result
         let doc = s
             .slot::<PainterDocumentSlot>()?
             .active_doc()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing doc".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
         let sel = doc
             .selection
             .as_ref()
-            .ok_or_else(|| photon_cz_engine_core::EngineError::Failed("missing luma sel".to_string()))?;
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing luma sel".to_string()))?;
         assert!(sel.byte_at(4, 4) >= 195 && sel.byte_at(4, 4) <= 205);
     }
     Ok(())

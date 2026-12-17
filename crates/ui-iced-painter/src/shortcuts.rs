@@ -1,8 +1,8 @@
 //! Keyboard shortcut mapping.
 
 use iced::{Task, keyboard};
-use photon_cz_engine::{CommandInvocation, LassoMode, PainterState, PainterTool};
-use photon_cz_system_dialog::SystemDialogKind;
+use photon_painter_engine::{CommandInvocation, LassoMode, PainterState, PainterTool};
+use photon_painter_system_dialog::SystemDialogKind;
 
 use crate::PainterApp;
 use crate::components::workspace::PainterMsg;
@@ -44,7 +44,7 @@ impl PainterApp {
             self.exec("key.feather", CommandInvocation::new("painter.dialog.select.feather", serde_json::json!({})));
             return Task::none();
         }
-        self.handle_studio_event(photon_cz_ui_iced_kit::StudioEvent::OpenColorPicker { target_bg: false })
+        self.handle_studio_event(photon_painter_ui_iced_kit::StudioEvent::OpenColorPicker { target_bg: false })
     }
 
     fn handle_tab_shortcut(&mut self, modifiers: keyboard::Modifiers) -> Task<PainterMsg> {
@@ -200,7 +200,7 @@ impl PainterApp {
                         self.refresh_snapshot();
                     }
                     keyboard::key::Named::Enter => {
-                        let _ = self.handle_studio_event(photon_cz_ui_iced_kit::StudioEvent::LayerRenameCommit);
+                        let _ = self.handle_studio_event(photon_painter_ui_iced_kit::StudioEvent::LayerRenameCommit);
                     }
                     _ => {}
                 }
@@ -236,7 +236,9 @@ impl PainterApp {
                 keyboard::key::Named::F5 => return self.handle_f5_shortcut(modifiers),
                 keyboard::key::Named::Escape => {
                     if self.gradient_editor.is_some() {
-                        self.handle_gradient_editor_event(&photon_cz_ui_iced_kit::StudioEvent::GradientEditorCancel);
+                        self.handle_gradient_editor_event(
+                            &photon_painter_ui_iced_kit::StudioEvent::GradientEditorCancel,
+                        );
                         return Task::none();
                     }
                     if self.cancel_gradient_drag_box() || self.cancel_gradient_widget_drag() {
@@ -247,7 +249,9 @@ impl PainterApp {
                 }
                 keyboard::key::Named::Enter => {
                     if self.gradient_editor.is_some() {
-                        self.handle_gradient_editor_event(&photon_cz_ui_iced_kit::StudioEvent::GradientEditorConfirm);
+                        self.handle_gradient_editor_event(
+                            &photon_painter_ui_iced_kit::StudioEvent::GradientEditorConfirm,
+                        );
                         return Task::none();
                     }
                     if self.gradient_canvas_drag.is_some() {
@@ -385,7 +389,7 @@ impl PainterApp {
             return;
         }
         if self.snapshot.active_tool == PainterTool::DirectSelect
-            && self.snapshot.path_edit_mode != photon_cz_engine::painter::PathEditSubMode::Select
+            && self.snapshot.path_edit_mode != photon_painter_engine::painter::PathEditSubMode::Select
         {
             self.exec(
                 "key.escape.path_mode",
@@ -661,9 +665,9 @@ pub(crate) fn shortcut_command_with_mode(
     krita_mode: bool,
 ) -> Option<CommandInvocation> {
     let scheme = if krita_mode {
-        photon_cz_engine::CanvasControlScheme::Krita
+        photon_painter_engine::CanvasControlScheme::Krita
     } else {
-        photon_cz_engine::CanvasControlScheme::Photoshop
+        photon_painter_engine::CanvasControlScheme::Photoshop
     };
     shortcut_command_with_scheme(key, mods, has_doc, splash_open, scheme)
 }
@@ -673,7 +677,7 @@ pub(crate) fn shortcut_command_with_scheme(
     mods: keyboard::Modifiers,
     has_doc: bool,
     splash_open: bool,
-    scheme: photon_cz_engine::CanvasControlScheme,
+    scheme: photon_painter_engine::CanvasControlScheme,
 ) -> Option<CommandInvocation> {
     let ch = match key.as_ref() {
         keyboard::Key::Character(c) => c.to_ascii_lowercase(),
@@ -726,7 +730,7 @@ pub(crate) fn shortcut_command_with_scheme(
         if scheme.m_key_mirrors_canvas() && !mods.shift() {
             return Some(CommandInvocation::new("painter.view.toggleMirror", serde_json::json!({})));
         }
-        if scheme == photon_cz_engine::CanvasControlScheme::Hybrid && mods.shift() {
+        if scheme == photon_painter_engine::CanvasControlScheme::Hybrid && mods.shift() {
             return Some(CommandInvocation::new("painter.view.toggleMirror", serde_json::json!({})));
         }
     }
@@ -923,7 +927,7 @@ mod shape_shortcut_tests {
             keyboard::Modifiers::SHIFT,
             true,
             false,
-            photon_cz_engine::CanvasControlScheme::Krita,
+            photon_painter_engine::CanvasControlScheme::Krita,
         );
         assert_eq!(inv.as_ref().map(|c| c.id.as_str()), Some("painter.tool.select"));
         assert_eq!(inv.as_ref().map(|c| &c.params["tool"]), Some(&serde_json::json!("shape")));
@@ -932,7 +936,7 @@ mod shape_shortcut_tests {
 
     #[test]
     fn layer_order_guides_auto_adjust_lock_alpha_and_flow_shortcuts_resolve() {
-        use photon_cz_engine::CanvasControlScheme;
+        use photon_painter_engine::CanvasControlScheme;
         let ctrl = keyboard::Modifiers::COMMAND;
         let ctrl_shift = keyboard::Modifiers::COMMAND | keyboard::Modifiers::SHIFT;
         let ctrl_alt = keyboard::Modifiers::COMMAND | keyboard::Modifiers::ALT;

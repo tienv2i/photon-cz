@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use photon_cz_engine_ui::DialogProgress;
+use photon_painter_engine_ui::DialogProgress;
 
 use crate::doc::PainterDocument;
 use crate::preview_worker::{LatestWinsWorker, notify_preview_ready};

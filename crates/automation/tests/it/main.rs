@@ -2,7 +2,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use photon_cz_automation::{HeadlessRunner, LiveControlServer, RpcClient, RpcResponse};
+use photon_painter_automation::{HeadlessRunner, LiveControlServer, RpcClient, RpcResponse};
 use serde_json::json;
 
 #[test]

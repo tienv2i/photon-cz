@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
-use photon_cz_engine_core::{Result, Session};
+use photon_painter_engine_core::{Result, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -93,7 +93,7 @@ impl TileSpillStore {
     /// available (matching PhotoCraft `#17144`), so spilled tiles truly free system RAM.
     pub fn new(max_ram_bytes: usize) -> Self {
         let seq = NEXT_STORE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = resolve_scratch_base_dir().join(format!("photon-cz-spill-{}-{seq}", std::process::id()));
+        let dir = resolve_scratch_base_dir().join(format!("photon-painter-spill-{}-{seq}", std::process::id()));
         Self::with_dir(max_ram_bytes, dir)
     }
 

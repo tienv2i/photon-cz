@@ -3,11 +3,11 @@
 use std::time::Instant;
 
 use iced::{Task, mouse};
-use photon_cz_engine::painter::PainterDocumentSlot;
-use photon_cz_engine::{CommandInvocation, LassoMode, MarqueeMode, PainterState, PainterTool};
-use photon_cz_ui_iced_kit::{RULER_THICKNESS_PX, StagePointerEvent, StagePointerKind};
-use photon_cz_ui_kit::hit_test_transform_handle;
-use photon_cz_ui_kit::transform_overlay::hit_test_warp_handle;
+use photon_painter_engine::painter::PainterDocumentSlot;
+use photon_painter_engine::{CommandInvocation, LassoMode, MarqueeMode, PainterState, PainterTool};
+use photon_painter_ui_iced_kit::{RULER_THICKNESS_PX, StagePointerEvent, StagePointerKind};
+use photon_painter_ui_kit::hit_test_transform_handle;
+use photon_painter_ui_kit::transform_overlay::hit_test_warp_handle;
 
 /// PhotoCraft #18681: Scrubby Zoom deadzone (`12 px`) ignoring initial hand jitter before zooming.
 pub(crate) const SCRUBBY_ZOOM_DEADZONE_PX: f32 = 12.0;
@@ -533,7 +533,7 @@ impl PainterApp {
             && !matches!(self.snapshot.active_tool, PainterTool::QuickSelect | PainterTool::SelectionBrush)
             && is_brush_resize_tool(self.snapshot.active_tool)
         {
-            let hybrid_line = (scheme == photon_cz_engine::CanvasControlScheme::Hybrid
+            let hybrid_line = (scheme == photon_painter_engine::CanvasControlScheme::Hybrid
                 && !self.modifiers.command()
                 && matches!(self.snapshot.active_tool, PainterTool::Brush | PainterTool::Eraser))
             .then_some(ev.doc_pos);
@@ -569,7 +569,7 @@ impl PainterApp {
                     return Task::none();
                 }
                 // Pure Photoshop mode: Shift+Left-click connects a straight stroke from the last endpoint.
-                if scheme == photon_cz_engine::CanvasControlScheme::Photoshop
+                if scheme == photon_painter_engine::CanvasControlScheme::Photoshop
                     && self.modifiers.shift()
                     && !self.modifiers.command()
                     && !self.modifiers.alt()
@@ -649,14 +649,14 @@ impl PainterApp {
                 if self.snapshot.active_tool == PainterTool::MarqueeRect
                     && !self.modifiers.shift()
                     && !self.modifiers.alt()
-                    && self.snapshot.selection_op == photon_cz_engine::SelectOp::Replace
+                    && self.snapshot.selection_op == photon_painter_engine::SelectOp::Replace
                     && self.point_inside_selection(ev.doc_pos)
                 {
                     self.selection_outline_start_doc_pos = Some(ev.doc_pos);
                 } else {
                     let tool = self.snapshot.active_tool;
                     let end = if tool == PainterTool::MarqueeRect
-                        && self.snapshot.marquee_style == photon_cz_engine::MarqueeStyle::FixedSize
+                        && self.snapshot.marquee_style == photon_painter_engine::MarqueeStyle::FixedSize
                     {
                         [ev.doc_pos[0] + self.snapshot.marquee_size[0], ev.doc_pos[1] + self.snapshot.marquee_size[1]]
                     } else {
@@ -964,7 +964,7 @@ impl PainterApp {
                 self.lasso_draft.points.push(ev.doc_pos);
             }
         } else if !self.quick_select_draft.points.is_empty()
-            && self.snapshot.wand_mode != photon_cz_engine::WandToolMode::MagicWand
+            && self.snapshot.wand_mode != photon_painter_engine::WandToolMode::MagicWand
         {
             let push = self
                 .quick_select_draft
@@ -1231,19 +1231,19 @@ impl PainterApp {
         let zoom = f64::from(self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0)).max(0.1);
         let hit_tol = 10.0 / zoom;
         let widget_hit = self.session.lock().ok().and_then(|g| {
-            let docs = g.slot::<photon_cz_engine::PainterDocumentSlot>().ok()?;
+            let docs = g.slot::<photon_painter_engine::PainterDocumentSlot>().ok()?;
             let doc = docs.active_doc()?;
-            let geom = photon_cz_engine::painter::blend_widget_geometry(doc, zoom)?;
+            let geom = photon_painter_engine::painter::blend_widget_geometry(doc, zoom)?;
             let d_sq = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2);
             let tol2 = hit_tol * hit_tol;
             if let Some(rh) = geom.ramp_handle
                 && d_sq(rh, ev.doc_pos) <= tol2
             {
-                let v = photon_cz_engine::painter::project_widget_value(&geom, "ramp", ev.doc_pos);
+                let v = photon_painter_engine::painter::project_widget_value(&geom, "ramp", ev.doc_pos);
                 return Some((geom, "ramp", v));
             }
             if d_sq(geom.color_handle, ev.doc_pos) <= tol2 {
-                let v = photon_cz_engine::painter::project_widget_value(&geom, "color_shift", ev.doc_pos);
+                let v = photon_painter_engine::painter::project_widget_value(&geom, "color_shift", ev.doc_pos);
                 return Some((geom, "color_shift", v));
             }
             None
@@ -1272,7 +1272,7 @@ impl PainterApp {
         let Some((geom, ctrl, ref mut last_val)) = self.blend_widget_drag else {
             return false;
         };
-        let next_val = photon_cz_engine::painter::project_widget_value(&geom, ctrl, ev.doc_pos);
+        let next_val = photon_painter_engine::painter::project_widget_value(&geom, ctrl, ev.doc_pos);
         if (next_val - *last_val).abs() >= 1.0 {
             *last_val = next_val;
             self.exec(
@@ -1445,7 +1445,7 @@ impl PainterApp {
         }
 
         // Interactive Add Node mode: click anywhere on a segment to insert an anchor right at the click point.
-        if self.snapshot.path_edit_mode == photon_cz_engine::painter::PathEditSubMode::AddNode {
+        if self.snapshot.path_edit_mode == photon_painter_engine::painter::PathEditSubMode::AddNode {
             if kind == "segment" {
                 self.exec(
                     "canvas.path.add_node_click",
@@ -1463,7 +1463,7 @@ impl PainterApp {
             return;
         }
         // Interactive Delete Node mode: click any anchor to delete it immediately without pre-selecting.
-        if self.snapshot.path_edit_mode == photon_cz_engine::painter::PathEditSubMode::DeleteNode {
+        if self.snapshot.path_edit_mode == photon_painter_engine::painter::PathEditSubMode::DeleteNode {
             if kind == "node" {
                 self.exec(
                     "canvas.path.delete_node_click",
@@ -1760,7 +1760,7 @@ impl PainterApp {
         if self.lasso_draft.points.is_empty()
             && !self.modifiers.shift()
             && !self.modifiers.alt()
-            && self.snapshot.selection_op == photon_cz_engine::SelectOp::Replace
+            && self.snapshot.selection_op == photon_painter_engine::SelectOp::Replace
             && self.point_inside_selection(doc_pos)
         {
             self.selection_outline_start_doc_pos = Some(doc_pos);
@@ -1920,7 +1920,7 @@ impl PainterApp {
                         ),
                     );
                 }
-            } else if tool == PainterTool::MarqueeRect && op == photon_cz_engine::SelectOp::Replace {
+            } else if tool == PainterTool::MarqueeRect && op == photon_painter_engine::SelectOp::Replace {
                 self.exec(
                     "canvas.marquee.clear",
                     CommandInvocation::new("painter.select.deselect", serde_json::json!({})),
@@ -1934,7 +1934,7 @@ impl PainterApp {
             let draft = std::mem::take(&mut self.lasso_draft);
             if draft.points.len() >= 3 {
                 self.exec("canvas.lasso", self.lasso_invocation(draft.points, draft.op));
-            } else if draft.op == photon_cz_engine::SelectOp::Replace {
+            } else if draft.op == photon_painter_engine::SelectOp::Replace {
                 self.exec(
                     "canvas.lasso.clear",
                     CommandInvocation::new("painter.select.deselect", serde_json::json!({})),
@@ -1956,7 +1956,7 @@ impl PainterApp {
         }
         let scheme = self.snapshot.canvas_control_scheme;
         let allow_zoom_drag = self.modifiers.command()
-            && (btn == mouse::Button::Left || scheme != photon_cz_engine::CanvasControlScheme::Photoshop);
+            && (btn == mouse::Button::Left || scheme != photon_painter_engine::CanvasControlScheme::Photoshop);
         if allow_zoom_drag {
             let fit_zoom = self.compute_fit_zoom(ev.stage_size);
             let start_zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(fit_zoom);
@@ -2121,8 +2121,8 @@ impl PainterApp {
             hit_test_transform_handle(ov.corners_doc, ov.handles_doc, ov.rotate_doc, ov.pivot_doc, ev.doc_pos, tol)
         };
         if let Some(handle) = handle {
-            if ov.params.mode == photon_cz_engine::TransformMode::Scale
-                && handle == photon_cz_ui_kit::TransformHandle::Rotate
+            if ov.params.mode == photon_painter_engine::TransformMode::Scale
+                && handle == photon_painter_ui_kit::TransformHandle::Rotate
             {
                 return true;
             }
@@ -2208,7 +2208,7 @@ impl PainterApp {
             return Task::none();
         }
         let (pan_x, pan_y) = match scheme {
-            photon_cz_engine::CanvasControlScheme::Photoshop => {
+            photon_painter_engine::CanvasControlScheme::Photoshop => {
                 if self.modifiers.command() {
                     (dy, 0.0)
                 } else if self.modifiers.shift() {
@@ -2217,8 +2217,12 @@ impl PainterApp {
                     (dx, dy)
                 }
             }
-            photon_cz_engine::CanvasControlScheme::Krita | photon_cz_engine::CanvasControlScheme::Hybrid => {
-                if self.modifiers.command() { (0.0, dy) } else { (dy, 0.0) }
+            photon_painter_engine::CanvasControlScheme::Krita | photon_painter_engine::CanvasControlScheme::Hybrid => {
+                if self.modifiers.command() {
+                    (0.0, dy)
+                } else {
+                    (dy, 0.0)
+                }
             }
         };
         if pan_x.abs() > 0.1 || pan_y.abs() > 0.1 {
@@ -2422,7 +2426,7 @@ pub(crate) fn constrain_drag_end(tool: PainterTool, start: [f64; 2], pos: [f64; 
 pub(crate) fn constrain_shape_box(
     start: [f64; 2],
     end: [f64; 2],
-    kind: photon_cz_engine::painter::ShapeKind,
+    kind: photon_painter_engine::painter::ShapeKind,
     shift: bool,
     alt: bool,
 ) -> ([f64; 2], [f64; 2]) {
@@ -2430,7 +2434,7 @@ pub(crate) fn constrain_shape_box(
     if shift {
         let dx = b[0] - start[0];
         let dy = b[1] - start[1];
-        if kind == photon_cz_engine::painter::ShapeKind::Line {
+        if kind == photon_painter_engine::painter::ShapeKind::Line {
             let len = dx.hypot(dy);
             if len >= 1e-6 {
                 let step = std::f64::consts::FRAC_PI_4;
@@ -2459,7 +2463,7 @@ pub(crate) fn path_handle_grab_radius(zoom: f32) -> f64 {
 #[cfg(test)]
 mod vector_grab_radius_tests {
     use super::{constrain_shape_box, path_handle_grab_radius, pen_anchor_grab_radius};
-    use photon_cz_engine::painter::ShapeKind;
+    use photon_painter_engine::painter::ShapeKind;
 
     #[test]
     fn anchor_and_handle_grab_radii_scale_with_zoom_and_clamp() {

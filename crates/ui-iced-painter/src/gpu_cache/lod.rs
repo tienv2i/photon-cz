@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use iced::widget::image::Handle;
-use photon_cz_engine::{MipLevel, PainterDocument, PixelRect, TileRect, dirty_tiles_for_rect, downsample_2x_region};
+use photon_painter_engine::{
+    MipLevel, PainterDocument, PixelRect, TileRect, dirty_tiles_for_rect, downsample_2x_region,
+};
 
 use super::{CachedGpuDocument, GPU_TILE_PX, TileHandleMap, display_pixel};
 
@@ -13,7 +15,7 @@ pub(super) fn build_tiles(doc: &PainterDocument, rgba: &[u8], parents: &[MipLeve
         patch_level(doc, Level { id: 0, size, rgba }, &tiles, &mut handles);
     }
     for mip in parents {
-        let size = photon_cz_engine::painter::PixelSize { width: mip.width, height: mip.height };
+        let size = photon_painter_engine::painter::PixelSize { width: mip.width, height: mip.height };
         let tiles = dirty_tiles_for_rect(PixelRect::from_size(size), size);
         patch_level(doc, Level { id: mip.level, size, rgba: &mip.rgba8 }, &tiles, &mut handles);
     }
@@ -21,7 +23,7 @@ pub(super) fn build_tiles(doc: &PainterDocument, rgba: &[u8], parents: &[MipLeve
 }
 
 pub(super) fn patch_tiles(c: &mut CachedGpuDocument, doc: &PainterDocument, tiles: &[TileRect]) {
-    use photon_cz_engine::painter::PixelSize;
+    use photon_painter_engine::painter::PixelSize;
     let size = doc.size;
     patch_level(doc, Level { id: 0, size, rgba: &c.flat_rgba }, tiles, &mut c.tile_handles);
     let Some(levels) = c.mip_levels.as_mut() else { return };
@@ -47,7 +49,7 @@ pub(super) fn patch_tiles(c: &mut CachedGpuDocument, doc: &PainterDocument, tile
 #[derive(Clone, Copy)]
 struct Level<'a> {
     id: u8,
-    size: photon_cz_engine::painter::PixelSize,
+    size: photon_painter_engine::painter::PixelSize,
     rgba: &'a [u8],
 }
 

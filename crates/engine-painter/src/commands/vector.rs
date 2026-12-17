@@ -1,4 +1,4 @@
-use photon_cz_engine_core::registry::{CommandSpec, always_enabled};
+use photon_painter_engine_core::registry::{CommandSpec, always_enabled};
 use serde_json::json;
 
 use super::{cmd, cmd_quiet_schema, cmd_schema, has_active_doc};
@@ -1194,7 +1194,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
     ]
 }
 
-fn has_active_vector_layer(s: &photon_cz_engine_core::Session) -> std::result::Result<(), String> {
+fn has_active_vector_layer(s: &photon_painter_engine_core::Session) -> std::result::Result<(), String> {
     let docs = s.slot::<crate::PainterDocumentSlot>().map_err(|e| e.to_string())?;
     let doc = docs.active_doc().ok_or_else(|| "no active document".to_string())?;
     let lid = doc.active_layer_id.ok_or_else(|| "no active layer".to_string())?;
@@ -1206,7 +1206,7 @@ fn has_active_vector_layer(s: &photon_cz_engine_core::Session) -> std::result::R
     }
 }
 
-fn has_active_blend_layer(s: &photon_cz_engine_core::Session) -> std::result::Result<(), String> {
+fn has_active_blend_layer(s: &photon_painter_engine_core::Session) -> std::result::Result<(), String> {
     let docs = s.slot::<crate::PainterDocumentSlot>().map_err(|e| e.to_string())?;
     let doc = docs.active_doc().ok_or_else(|| "no active document".to_string())?;
     if crate::vector_blend::has_active_blend(doc) {
@@ -1216,11 +1216,11 @@ fn has_active_blend_layer(s: &photon_cz_engine_core::Session) -> std::result::Re
     }
 }
 
-fn has_active_vector_or_blend_layer(s: &photon_cz_engine_core::Session) -> std::result::Result<(), String> {
+fn has_active_vector_or_blend_layer(s: &photon_painter_engine_core::Session) -> std::result::Result<(), String> {
     has_active_blend_layer(s).or_else(|_| has_active_vector_layer(s))
 }
 
-fn can_replace_blend_spine(s: &photon_cz_engine_core::Session) -> std::result::Result<(), String> {
+fn can_replace_blend_spine(s: &photon_painter_engine_core::Session) -> std::result::Result<(), String> {
     let docs = s.slot::<crate::PainterDocumentSlot>().map_err(|e| e.to_string())?;
     let doc = docs.active_doc().ok_or_else(|| "no active document".to_string())?;
     if crate::vector_blend::can_replace_spine(doc) {

@@ -1,5 +1,5 @@
 [package]
-name = "photon-cz-ai-runtime"
+name = "photon-painter-ai-runtime"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

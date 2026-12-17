@@ -4,7 +4,7 @@
 //! Collapsible Left ToolRail (1-col / 2-col + FG/BG Swatches + Quick Mask + Screen Mode), and
 //! PhotoCraft-style 2-column Dockable Right Sidebar (Main Tabbed Groups + Collapsed Icon Strip + Flyout).
 
-use photon_cz_engine_ui::{IconId, Rgba8};
+use photon_painter_engine_ui::{IconId, Rgba8};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -1595,7 +1595,7 @@ pub fn truncate_path_middle(path: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use photon_cz_engine_ui::Rgba8;
+    use photon_painter_engine_ui::Rgba8;
 
     use super::{
         BrushPopoverSpec, BrushTipPreviewSpec, OptionControlSpec, ToolItemSpec, compute_toolbar_popover_origin,
@@ -1816,7 +1816,7 @@ mod tests {
     #[test]
     fn layer_context_menu_preserves_multi_selection_for_active_rows() {
         use super::{LayerContextLabels, LayerRowSpec, MenuNode, build_layer_row_context_menu};
-        use photon_cz_engine_ui::IconId;
+        use photon_painter_engine_ui::IconId;
 
         let mut row = LayerRowSpec {
             id: 42,

@@ -432,9 +432,9 @@ pub fn effective_ui_scale_multiplier() -> f32 {
     if is_wayland_session() { detect_system_font_scale() } else { 1.0 }
 }
 
-/// Resolves the effective UI scale multiplier from a user [`photon_cz_engine_ui::UiScalePreference`]
+/// Resolves the effective UI scale multiplier from a user [`photon_painter_engine_ui::UiScalePreference`]
 /// and the live OS scale multiplier (`system_multiplier`).
-pub fn resolve_ui_scale(pref: photon_cz_engine_ui::UiScalePreference, system_multiplier: f32) -> f32 {
+pub fn resolve_ui_scale(pref: photon_painter_engine_ui::UiScalePreference, system_multiplier: f32) -> f32 {
     pref.fixed_multiplier().unwrap_or(system_multiplier).clamp(MIN_FONT_SCALE, MAX_FONT_SCALE)
 }
 
@@ -700,8 +700,8 @@ mod tests {
         assert_eq!(parse_kcmfonts_dpi_scale("[General]\nforceFontDPI=120\n"), Some(1.25));
         assert_eq!(parse_kcmfonts_dpi_scale("[General]\nforceFontDPI=0\n"), None);
         assert_eq!(parse_kcmfonts_dpi_scale("[General]\nantiAliasing=true\n"), None);
-        assert_eq!(resolve_ui_scale(photon_cz_engine_ui::UiScalePreference::Auto, 1.15), 1.15);
-        assert_eq!(resolve_ui_scale(photon_cz_engine_ui::UiScalePreference::Scale125, 1.15), 1.25);
-        assert_eq!(resolve_ui_scale(photon_cz_engine_ui::UiScalePreference::Scale85, 1.0), 0.85);
+        assert_eq!(resolve_ui_scale(photon_painter_engine_ui::UiScalePreference::Auto, 1.15), 1.15);
+        assert_eq!(resolve_ui_scale(photon_painter_engine_ui::UiScalePreference::Scale125, 1.15), 1.25);
+        assert_eq!(resolve_ui_scale(photon_painter_engine_ui::UiScalePreference::Scale85, 1.0), 0.85);
     }
 }

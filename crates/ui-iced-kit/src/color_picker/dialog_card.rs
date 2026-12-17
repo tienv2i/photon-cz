@@ -2,8 +2,8 @@
 
 use iced::widget::{button, center, column, container, row, scrollable, slider, space, text, text_input, tooltip};
 use iced::{Alignment, Background, Border, Color, Element, Length, Shadow};
-use photon_cz_engine_ui::Rgba8;
-use photon_cz_ui_kit::{ColorPickerChannel, ColorPickerSpec, DialogMetrics, rgb_to_hsv, segment_edge};
+use photon_painter_engine_ui::Rgba8;
+use photon_painter_ui_kit::{ColorPickerChannel, ColorPickerSpec, DialogMetrics, rgb_to_hsv, segment_edge};
 
 use crate::kit::{dialog_button, dialog_footer_strip_resizable, dialog_header_strip, divider};
 use crate::studio::StudioEvent;
@@ -264,11 +264,11 @@ pub fn color_picker_dialog_card<'a>(
         .on_input(StudioEvent::SetPickerHex);
 
     let screen_picker_btn = tooltip(
-        button(center(crate::kit::vector_icon_widget(photon_cz_engine_ui::IconId::Eyedropper, 14.0, tokens.text)))
+        button(center(crate::kit::vector_icon_widget(photon_painter_engine_ui::IconId::Eyedropper, 14.0, tokens.text)))
             .width(Length::Fixed(24.0))
             .height(Length::Fixed(24.0))
             .padding(0)
-            .style(move |_, st| tokens.button_style(st, photon_cz_engine_ui::ButtonVariant::Ghost, false))
+            .style(move |_, st| tokens.button_style(st, photon_painter_engine_ui::ButtonVariant::Ghost, false))
             .on_press(StudioEvent::PickScreenColor),
         container(text(spec.labels.pick_screen.clone()).size(tokens.raw.font_size_sm).color(tokens.text))
             .padding(6)

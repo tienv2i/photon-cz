@@ -1,4 +1,4 @@
-use photon_cz_engine_ui::Rgba8;
+use photon_painter_engine_ui::Rgba8;
 
 use crate::channels::ChannelWriteMask;
 use crate::compose::composite_u8;
