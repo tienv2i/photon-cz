@@ -140,26 +140,26 @@ impl PainterTool {
             Self::Move => IconId::Move,
             Self::PathSelect => IconId::PathSelect,
             Self::DirectSelect => IconId::DirectSelect,
-            Self::Blend => IconId::Gradient,
+            Self::Blend => IconId::BlendTool,
             Self::MarqueeRect => IconId::Marquee,
             Self::Lasso => IconId::Lasso,
-            Self::QuickSelect => IconId::Wand,
-            Self::SelectionBrush => IconId::Brush,
+            Self::QuickSelect => IconId::QuickSelect,
+            Self::SelectionBrush => IconId::SelectionBrush,
             Self::Crop => IconId::Crop,
             Self::Eyedropper => IconId::Eyedropper,
             Self::SpotHealing => IconId::Healing,
             Self::Brush => IconId::Brush,
-            Self::VectorBrush => IconId::Pen,
+            Self::VectorBrush => IconId::VectorBrush,
             Self::Eraser => IconId::Eraser,
             Self::FillBucket => IconId::Fill,
-            Self::OutlineFill => IconId::Lasso,
+            Self::OutlineFill => IconId::OutlineFill,
             Self::Gradient => IconId::Gradient,
             Self::CloneStamp => IconId::CloneStamp,
             Self::Blur => IconId::Blur,
             Self::Dodge => IconId::Dodge,
             Self::Pen => IconId::Pen,
-            Self::CurvaturePen => IconId::Pen,
-            Self::Width => IconId::Pen,
+            Self::CurvaturePen => IconId::CurvaturePen,
+            Self::Width => IconId::StrokeWidth,
             Self::AddAnchor => IconId::AddAnchor,
             Self::DeleteAnchor => IconId::DeleteAnchor,
             Self::ConvertPoint => IconId::ConvertPoint,
@@ -244,7 +244,7 @@ impl PainterTool {
     }
 }
 
-/// PhotoCraft tool-rail divider grouping (`TOOL_SECTIONS` parity).
+/// PhotoCraft tool-rail divider grouping (`TOOL_SECTIONS` parity, used by Photoshop/Hybrid schemes).
 pub const TOOL_SECTIONS: &[&[PainterTool]] = &[
     &[PainterTool::Move],
     &[
@@ -257,6 +257,7 @@ pub const TOOL_SECTIONS: &[&[PainterTool]] = &[
     &[
         PainterTool::SpotHealing,
         PainterTool::Brush,
+        PainterTool::Eraser,
         PainterTool::FillBucket,
         PainterTool::Gradient,
         PainterTool::CloneStamp,
@@ -264,6 +265,24 @@ pub const TOOL_SECTIONS: &[&[PainterTool]] = &[
         PainterTool::Dodge,
     ],
     &[PainterTool::Pen, PainterTool::Type, PainterTool::PathSelect, PainterTool::Shape],
+    &[PainterTool::Hand, PainterTool::RotateView, PainterTool::Zoom],
+];
+
+/// Painting-first tool-rail grouping for `CanvasControlScheme::Krita`: Brush/Eraser/Fill/Color
+/// at the top, Move/Transform/Crop next, then Selections, Vector/Type, Retouch, and View.
+pub const TOOL_SECTIONS_KRITA: &[&[PainterTool]] = &[
+    &[
+        PainterTool::Brush,
+        PainterTool::Eraser,
+        PainterTool::FillBucket,
+        PainterTool::Gradient,
+        PainterTool::Eyedropper,
+        PainterTool::Blur,
+    ],
+    &[PainterTool::Move, PainterTool::Crop],
+    &[PainterTool::MarqueeRect, PainterTool::Lasso, PainterTool::QuickSelect],
+    &[PainterTool::Pen, PainterTool::Type, PainterTool::PathSelect, PainterTool::Shape],
+    &[PainterTool::SpotHealing, PainterTool::CloneStamp, PainterTool::Dodge],
     &[PainterTool::Hand, PainterTool::RotateView, PainterTool::Zoom],
 ];
 
@@ -1309,6 +1328,9 @@ pub struct PainterState {
     pub brush_shape_dynamics_enabled: bool,
     #[serde(default = "default_true")]
     pub brush_scattering_enabled: bool,
+    /// Krita-style eraser mode on the active `Brush` tool (erases with the current tip/dynamics).
+    #[serde(default)]
+    pub brush_eraser_mode: bool,
     #[serde(default = "default_true")]
     pub brush_color_dynamics_enabled: bool,
     #[serde(default = "default_true")]
@@ -1807,6 +1829,7 @@ impl Default for PainterState {
             color_range_preview: None,
             refine_preview: None,
             last_brush_slot_tool: PainterTool::Brush,
+            brush_eraser_mode: false,
             last_pen_slot_tool: PainterTool::Pen,
             last_path_slot_tool: PainterTool::PathSelect,
             swatches: default_studio_swatches(),

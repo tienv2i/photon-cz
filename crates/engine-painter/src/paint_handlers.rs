@@ -98,7 +98,9 @@ pub(crate) fn resolve_brush_params(ws: &mut PainterState, args: &Value) -> Brush
         flow: args.get("flow").and_then(Value::as_f64).map_or(ws.brush_flow / 100.0, |v| v as f32),
         spacing: args.get("spacing").and_then(Value::as_f64).map_or(ws.brush_spacing, |v| v as f32),
         color: args.get("color").and_then(parse_rgba).unwrap_or(ws.fg_color),
-        erase: erase_override.unwrap_or(ws.active_tool == PainterTool::Eraser),
+        erase: erase_override.unwrap_or(
+            ws.active_tool == PainterTool::Eraser || (ws.active_tool == PainterTool::Brush && ws.brush_eraser_mode),
+        ),
         tip_shape,
         blend_mode,
         angle_deg: args
@@ -752,6 +754,33 @@ fn apply_taper_args(ws: &mut PainterState, args: &Value) -> Result<()> {
     Ok(())
 }
 
+pub fn handle_brush_toggle_eraser_mode(session: &mut Session, _args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    match ws.active_tool {
+        PainterTool::Brush => ws.brush_eraser_mode = !ws.brush_eraser_mode,
+        PainterTool::Eraser => {
+            ws.active_tool = PainterTool::Brush;
+            ws.last_brush_slot_tool = PainterTool::Brush;
+            ws.brush_eraser_mode = false;
+        }
+        _ => {
+            ws.active_tool = PainterTool::Brush;
+            ws.last_brush_slot_tool = PainterTool::Brush;
+            ws.brush_eraser_mode = true;
+        }
+    }
+    Ok(json!({ "tool": ws.active_tool.id(), "eraser_mode": ws.brush_eraser_mode }))
+}
+
+fn apply_eraser_mode_arg(ws: &mut PainterState, args: &Value) {
+    if let Some(em) = args.get("eraser_mode").and_then(Value::as_bool) {
+        ws.brush_eraser_mode = em;
+    }
+    if args.get("toggle_eraser_mode").and_then(Value::as_bool) == Some(true) {
+        ws.brush_eraser_mode = !ws.brush_eraser_mode;
+    }
+}
+
 pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
     let ws = session.slot_mut::<PainterState>()?;
     if let Some(size) = args.get("size").and_then(Value::as_f64) {
@@ -779,6 +808,7 @@ pub fn handle_brush_set(session: &mut Session, args: &Value) -> Result<Value> {
     if let Some(delta_op) = args.get("delta_opacity").and_then(Value::as_f64) {
         ws.brush_opacity = (ws.brush_opacity + delta_op as f32).clamp(0.0, 100.0);
     }
+    apply_eraser_mode_arg(ws, args);
     if let Some(flow) = args.get("flow").and_then(Value::as_f64) {
         ws.brush_flow = (flow as f32).clamp(1.0, 100.0);
     }

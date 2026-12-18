@@ -887,6 +887,9 @@ pub(crate) fn shortcut_command_with_scheme(
         }
         "b" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "brush" }))),
         "s" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "clone_stamp" }))),
+        "e" if scheme.e_key_toggles_eraser_mode() => {
+            Some(CommandInvocation::new("painter.brush.toggleEraserMode", serde_json::json!({})))
+        }
         "e" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "eraser" }))),
         "g" if mods.shift() => {
             Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "gradient" })))
@@ -1225,5 +1228,24 @@ mod shape_shortcut_tests {
         let cmd = resolve_custom_shortcut(&keyboard::Key::Character("a".into()), alt, &overrides, true);
         assert_eq!(cmd.as_ref().map(|c| c.id.as_str()), Some("painter.layer.setInheritAlpha"));
         assert!(resolve_custom_shortcut(&keyboard::Key::Character("a".into()), alt, &overrides, false).is_none());
+    }
+
+    #[test]
+    fn e_key_toggles_eraser_mode_in_krita_and_selects_eraser_in_ps_hybrid() {
+        use photon_painter_engine::CanvasControlScheme;
+        let none = keyboard::Modifiers::empty();
+        let krita = shortcut_command_with_scheme(
+            &keyboard::Key::Character("e".into()),
+            none,
+            true,
+            false,
+            CanvasControlScheme::Krita,
+        );
+        assert_eq!(krita.as_ref().map(|c| c.id.as_str()), Some("painter.brush.toggleEraserMode"));
+        for scheme in [CanvasControlScheme::Photoshop, CanvasControlScheme::Hybrid] {
+            let cmd = shortcut_command_with_scheme(&keyboard::Key::Character("e".into()), none, true, false, scheme);
+            assert_eq!(cmd.as_ref().map(|c| c.id.as_str()), Some("painter.tool.select"));
+            assert_eq!(cmd.as_ref().map(|c| &c.params["tool"]), Some(&serde_json::json!("eraser")));
+        }
     }
 }

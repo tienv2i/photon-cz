@@ -145,6 +145,14 @@ pub const ALL_ICONS: &[IconId] = &[
     IconId::GradientReflected,
     IconId::GradientDiamond,
     IconId::AlphaInherit,
+    IconId::OutlineFill,
+    IconId::SelectionBrush,
+    IconId::QuickSelect,
+    IconId::ObjectSelection,
+    IconId::CurvaturePen,
+    IconId::StrokeWidth,
+    IconId::BlendTool,
+    IconId::VectorBrush,
 ];
 
 /// Returns normalized `[0.0..1.0]` vector primitives describing `icon`.
@@ -986,6 +994,82 @@ fn studio_primitives(icon: IconId, w: f32) -> Vec<IconPrimitive> {
             IconPrimitive::CircleStroke { center: [0.39, 0.50], radius: 0.23, width: 0.10 },
             IconPrimitive::Segment { a: [0.54, 0.34], b: [0.82, 0.72], width: 0.10 },
             IconPrimitive::Segment { a: [0.54, 0.66], b: [0.82, 0.28], width: 0.10 },
+        ],
+        IconId::OutlineFill => vec![
+            // Filled lasso loop + knot tail (distinguished from hollow Lasso)
+            IconPrimitive::CircleFill { center: [0.50, 0.43], radius: 0.22 },
+            IconPrimitive::CircleStroke { center: [0.50, 0.43], radius: 0.28, width: 0.06 },
+            IconPrimitive::Segment { a: [0.48, 0.71], b: [0.36, 0.87], width: 0.085 },
+            IconPrimitive::CircleFill { center: [0.36, 0.87], radius: 0.055 },
+        ],
+        IconId::SelectionBrush => vec![
+            // Dashed circular brush footprint with diagonal handle
+            IconPrimitive::ArcStroke {
+                center: [0.40, 0.60],
+                radius: 0.22,
+                start_deg: 0.0,
+                end_deg: 110.0,
+                width: 0.08,
+            },
+            IconPrimitive::ArcStroke {
+                center: [0.40, 0.60],
+                radius: 0.22,
+                start_deg: 150.0,
+                end_deg: 260.0,
+                width: 0.08,
+            },
+            IconPrimitive::Segment { a: [0.56, 0.44], b: [0.82, 0.18], width: 0.10 },
+        ],
+        IconId::QuickSelect => vec![
+            // Brush tip with sparkle plus sign
+            IconPrimitive::CircleStroke { center: [0.40, 0.62], radius: 0.20, width: 0.09 },
+            IconPrimitive::Segment { a: [0.54, 0.48], b: [0.76, 0.26], width: 0.10 },
+            IconPrimitive::Segment { a: [0.74, 0.56], b: [0.74, 0.78], width: 0.075 },
+            IconPrimitive::Segment { a: [0.63, 0.67], b: [0.85, 0.67], width: 0.075 },
+        ],
+        IconId::ObjectSelection => vec![
+            // Corner brackets framing a centered object dot
+            IconPrimitive::Segment { a: [0.18, 0.34], b: [0.18, 0.18], width: 0.085 },
+            IconPrimitive::Segment { a: [0.18, 0.18], b: [0.34, 0.18], width: 0.085 },
+            IconPrimitive::Segment { a: [0.66, 0.18], b: [0.82, 0.18], width: 0.085 },
+            IconPrimitive::Segment { a: [0.82, 0.18], b: [0.82, 0.34], width: 0.085 },
+            IconPrimitive::Segment { a: [0.18, 0.66], b: [0.18, 0.82], width: 0.085 },
+            IconPrimitive::Segment { a: [0.18, 0.82], b: [0.34, 0.82], width: 0.085 },
+            IconPrimitive::Segment { a: [0.66, 0.82], b: [0.82, 0.82], width: 0.085 },
+            IconPrimitive::Segment { a: [0.82, 0.82], b: [0.82, 0.66], width: 0.085 },
+            IconPrimitive::CircleFill { center: [0.50, 0.50], radius: 0.16 },
+        ],
+        IconId::CurvaturePen => vec![
+            // Smooth Bézier arc with three round anchor nodes
+            IconPrimitive::ArcStroke {
+                center: [0.50, 0.68],
+                radius: 0.34,
+                start_deg: 205.0,
+                end_deg: 335.0,
+                width: 0.09,
+            },
+            IconPrimitive::CircleFill { center: [0.20, 0.54], radius: 0.075 },
+            IconPrimitive::CircleFill { center: [0.50, 0.34], radius: 0.085 },
+            IconPrimitive::CircleFill { center: [0.80, 0.54], radius: 0.075 },
+        ],
+        IconId::StrokeWidth => vec![
+            // Spine line with symmetric double-sided width pinch
+            IconPrimitive::Segment { a: [0.50, 0.16], b: [0.50, 0.84], width: 0.08 },
+            IconPrimitive::TriangleFill { a: [0.18, 0.50], b: [0.40, 0.36], c: [0.40, 0.64] },
+            IconPrimitive::TriangleFill { a: [0.82, 0.50], b: [0.60, 0.36], c: [0.60, 0.64] },
+        ],
+        IconId::BlendTool => vec![
+            // Two overlapping circles bridged by a smaller morph step
+            IconPrimitive::CircleStroke { center: [0.30, 0.66], radius: 0.18, width: 0.08 },
+            IconPrimitive::CircleStroke { center: [0.50, 0.50], radius: 0.14, width: 0.07 },
+            IconPrimitive::CircleFill { center: [0.70, 0.34], radius: 0.18 },
+        ],
+        IconId::VectorBrush => vec![
+            // Curved stroke with end anchor dots
+            IconPrimitive::Segment { a: [0.20, 0.78], b: [0.46, 0.42], width: 0.10 },
+            IconPrimitive::Segment { a: [0.46, 0.42], b: [0.80, 0.24], width: 0.07 },
+            IconPrimitive::CircleFill { center: [0.20, 0.78], radius: 0.08 },
+            IconPrimitive::CircleFill { center: [0.80, 0.24], radius: 0.08 },
         ],
         _ => vec![IconPrimitive::CircleStroke { center: [0.50, 0.50], radius: 0.26, width: w }],
     }

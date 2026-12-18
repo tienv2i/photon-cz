@@ -282,6 +282,14 @@ pub enum IconId {
     GradientReflected = 125,
     GradientDiamond = 126,
     AlphaInherit = 127,
+    OutlineFill = 128,
+    SelectionBrush = 129,
+    QuickSelect = 130,
+    ObjectSelection = 131,
+    CurvaturePen = 132,
+    StrokeWidth = 133,
+    BlendTool = 134,
+    VectorBrush = 135,
 }
 
 impl IconId {
@@ -657,6 +665,12 @@ impl CanvasControlScheme {
     /// `W` toggles Krita Wrap-Around Mode (pure Krita); in `Hybrid`, `Shift+W` toggles Wrap-Around Mode
     /// while plain `W` selects Magic Wand.
     pub const fn w_key_toggles_wrap_around(self) -> bool {
+        matches!(self, Self::Krita)
+    }
+
+    /// Plain `E` toggles Krita-style eraser mode on the active brush (keeping its tip/dynamics)
+    /// instead of switching to the separate Eraser tool.
+    pub const fn e_key_toggles_eraser_mode(self) -> bool {
         matches!(self, Self::Krita)
     }
 
@@ -1228,5 +1242,8 @@ mod pen_scheme_tests {
         assert!(CanvasControlScheme::Krita.w_key_toggles_wrap_around());
         assert!(!CanvasControlScheme::Photoshop.w_key_toggles_wrap_around());
         assert!(!CanvasControlScheme::Hybrid.w_key_toggles_wrap_around());
+        assert!(CanvasControlScheme::Krita.e_key_toggles_eraser_mode());
+        assert!(!CanvasControlScheme::Photoshop.e_key_toggles_eraser_mode());
+        assert!(!CanvasControlScheme::Hybrid.e_key_toggles_eraser_mode());
     }
 }

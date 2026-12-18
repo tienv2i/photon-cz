@@ -863,7 +863,6 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
         let eff_tool = if cycle && tool == PainterTool::Brush {
             match ws.active_tool {
                 PainterTool::Brush => PainterTool::VectorBrush,
-                PainterTool::VectorBrush => PainterTool::Eraser,
                 _ => PainterTool::Brush,
             }
         } else if cycle && tool == PainterTool::Pen {
@@ -899,7 +898,7 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
         };
         ws.active_tool = eff_tool;
         ws.path_edit_mode = crate::tools::PathEditSubMode::Select;
-        if matches!(eff_tool, PainterTool::Brush | PainterTool::VectorBrush | PainterTool::Eraser) {
+        if matches!(eff_tool, PainterTool::Brush | PainterTool::VectorBrush) {
             ws.last_brush_slot_tool = eff_tool;
         } else if matches!(
             eff_tool,

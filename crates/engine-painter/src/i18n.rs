@@ -674,6 +674,11 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.tool.eraser", "Eraser Tool", "Tẩy"),
     ("painter.tool.fill", "Paint Bucket", "Đổ màu"),
     ("painter.tool.outline_fill", "Outline Fill Tool", "Tô theo đường viền"),
+    (
+        "painter.brush.eraser_mode_tip",
+        "Toggle eraser mode using active brush tip (E)",
+        "Bật/tắt chế độ tẩy bằng đầu cọ hiện tại (E)",
+    ),
     ("painter.outline_fill.mode", "Outline Mode", "Chế độ tô viền"),
     ("painter.outline_fill.fill", "Fill", "Tô đặc"),
     ("painter.outline_fill.stroke", "Stroke", "Vẽ viền"),

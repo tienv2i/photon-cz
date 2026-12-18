@@ -243,8 +243,8 @@ pub use tone::{
 };
 pub use tools::{
     BrushPreset, ClipboardBuffer, LassoMode, MarqueeMode, MoveAutoTarget, PainterState, PainterTool, PathEditSubMode,
-    PathHandleKind, RightSidebarMode, ScreenMode, SelectedPathNode, SwatchColor, TOOL_SECTIONS, WorkspacePreset,
-    default_brush_presets, hash_rgba8_payload,
+    PathHandleKind, RightSidebarMode, ScreenMode, SelectedPathNode, SwatchColor, TOOL_SECTIONS, TOOL_SECTIONS_KRITA,
+    WorkspacePreset, default_brush_presets, hash_rgba8_payload,
 };
 pub use tools::{MarqueeStyle, OutlineFillMode, WandToolMode};
 pub use transform::{

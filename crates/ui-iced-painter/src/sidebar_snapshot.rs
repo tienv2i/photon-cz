@@ -4,7 +4,7 @@ use photon_painter_engine::painter::{BlurBrushMode, RetouchState, ToneMode};
 use photon_painter_engine::{
     AdjustmentData, BlendMode, CanvasControlScheme, ChannelMask, ChannelTarget, ColorMode, IconId, LassoMode,
     LayerEditTarget, LayerKind, LayerNode, MarqueeMode, PainterDocument, PainterDocumentSlot, PainterState,
-    PainterTool, RgbHistogram256, Rgba8, ScreenMode, TOOL_SECTIONS, flatten_document,
+    PainterTool, RgbHistogram256, Rgba8, ScreenMode, TOOL_SECTIONS, TOOL_SECTIONS_KRITA, flatten_document,
 };
 use photon_painter_ui_kit::{
     BrushDynamicsUiSpec, BrushPresetEntrySpec, BrushesPanelSpec, ChannelRowKind, ChannelRowSpec, ChannelsPanelSpec,
@@ -62,7 +62,7 @@ fn build_tool_slot(
                 tool_item(
                     "quick_select",
                     Some("quick_select"),
-                    IconId::Brush,
+                    IconId::QuickSelect,
                     tr("painter.tool.quick_select"),
                     wand_key,
                 ),
@@ -70,11 +70,11 @@ fn build_tool_slot(
                 tool_item(
                     "quick_select",
                     Some("object_selection"),
-                    IconId::Marquee,
+                    IconId::ObjectSelection,
                     tr("painter.tool.object_selection"),
                     wand_key,
                 ),
-                tool_item("selection_brush", None, IconId::Brush, tr("painter.tool.selection_brush"), ""),
+                tool_item("selection_brush", None, IconId::SelectionBrush, tr("painter.tool.selection_brush"), ""),
             ];
             let idx = if ws.active_tool == PainterTool::SelectionBrush {
                 3
@@ -118,56 +118,14 @@ fn build_tool_slot(
             ToolSlotSpec { active: ws.active_tool == t, active_item: items[idx].clone(), group_items: items }
         }
         PainterTool::Move => {
-            let items = vec![
-                tool_item("move", None, IconId::Move, tr("painter.tool.move"), "V"),
-                ToolItemSpec::command_action(
-                    "move.free_transform",
-                    tr("painter.menu.edit.free_transform"),
-                    "Ctrl+T",
-                    IconId::FreeTransform,
-                    "painter.transform.begin",
-                    json!({ "mode": "free_transform" }),
-                ),
-                ToolItemSpec::command_action(
-                    "move.transform.skew",
-                    tr("painter.transform.mode.skew"),
-                    "",
-                    IconId::TransformSkew,
-                    "painter.transform.begin",
-                    json!({ "mode": "skew" }),
-                ),
-                ToolItemSpec::command_action(
-                    "move.transform.distort",
-                    tr("painter.transform.mode.distort"),
-                    "",
-                    IconId::TransformDistort,
-                    "painter.transform.begin",
-                    json!({ "mode": "distort" }),
-                ),
-                ToolItemSpec::command_action(
-                    "move.transform.perspective",
-                    tr("painter.transform.mode.perspective"),
-                    "",
-                    IconId::TransformPerspective,
-                    "painter.transform.begin",
-                    json!({ "mode": "perspective" }),
-                ),
-                ToolItemSpec::command_action(
-                    "move.transform.warp",
-                    tr("painter.transform.mode.warp"),
-                    "",
-                    IconId::TransformWarp,
-                    "painter.transform.begin",
-                    json!({ "mode": "warp" }),
-                ),
-            ];
-            ToolSlotSpec { active: ws.active_tool == t, active_item: items[0].clone(), group_items: items }
+            let item = tool_item("move", None, IconId::Move, tr("painter.tool.move"), "V");
+            ToolSlotSpec { active: ws.active_tool == t, active_item: item.clone(), group_items: vec![item] }
         }
         PainterTool::Pen => {
             let items = vec![
                 tool_item("pen", None, IconId::Pen, tr("painter.tool.pen"), "P"),
-                tool_item("curvature_pen", None, IconId::Pen, tr("painter.tool.curvature_pen"), "Shift+P"),
-                tool_item("width", None, IconId::Pen, tr("painter.tool.width"), "Shift+P"),
+                tool_item("curvature_pen", None, IconId::CurvaturePen, tr("painter.tool.curvature_pen"), "Shift+P"),
+                tool_item("width", None, IconId::StrokeWidth, tr("painter.tool.width"), "Shift+P"),
                 tool_item("add_anchor", None, IconId::AddAnchor, tr("painter.tool.add_anchor"), "Shift+P"),
                 tool_item("delete_anchor", None, IconId::DeleteAnchor, tr("painter.tool.delete_anchor"), "Shift+P"),
                 tool_item("convert_point", None, IconId::ConvertPoint, tr("painter.tool.convert_point"), "Shift+P"),
@@ -211,7 +169,7 @@ fn build_tool_slot(
             let items = vec![
                 tool_item("path_select", None, IconId::PathSelect, tr("painter.tool.path_select"), "A"),
                 tool_item("direct_select", None, IconId::DirectSelect, tr("painter.tool.direct_select"), "Shift+A"),
-                tool_item("blend", None, IconId::Gradient, tr("painter.tool.blend"), "Shift+A"),
+                tool_item("blend", None, IconId::BlendTool, tr("painter.tool.blend"), "Shift+A"),
             ];
             let shown =
                 if matches!(ws.active_tool, PainterTool::PathSelect | PainterTool::DirectSelect | PainterTool::Blend) {
@@ -236,22 +194,16 @@ fn build_tool_slot(
         PainterTool::Brush => {
             let items = vec![
                 tool_item("brush", None, IconId::Brush, tr("painter.tool.brush"), "B"),
-                tool_item("vector_brush", None, IconId::Pen, tr("painter.tool.vector_brush"), "Shift+B"),
-                tool_item("eraser", None, IconId::Eraser, tr("painter.tool.eraser"), "E"),
+                tool_item("vector_brush", None, IconId::VectorBrush, tr("painter.tool.vector_brush"), "Shift+B"),
             ];
-            let shown = if matches!(ws.active_tool, PainterTool::Brush | PainterTool::VectorBrush | PainterTool::Eraser)
-            {
+            let shown = if matches!(ws.active_tool, PainterTool::Brush | PainterTool::VectorBrush) {
                 ws.active_tool
             } else {
                 ws.last_brush_slot_tool
             };
-            let idx = match shown {
-                PainterTool::VectorBrush => 1,
-                PainterTool::Eraser => 2,
-                _ => 0,
-            };
+            let idx = usize::from(shown == PainterTool::VectorBrush);
             ToolSlotSpec {
-                active: matches!(ws.active_tool, PainterTool::Brush | PainterTool::VectorBrush | PainterTool::Eraser),
+                active: matches!(ws.active_tool, PainterTool::Brush | PainterTool::VectorBrush),
                 active_item: items[idx].clone(),
                 group_items: items,
             }
@@ -259,7 +211,7 @@ fn build_tool_slot(
         PainterTool::FillBucket => {
             let items = vec![
                 tool_item("fill_bucket", None, IconId::Fill, tr("painter.tool.fill"), "G"),
-                tool_item("outline_fill", None, IconId::Lasso, tr("painter.tool.outline_fill"), ""),
+                tool_item("outline_fill", None, IconId::OutlineFill, tr("painter.tool.outline_fill"), ""),
             ];
             let idx = usize::from(ws.active_tool == PainterTool::OutlineFill);
             ToolSlotSpec {
@@ -303,16 +255,70 @@ fn build_tool_slot(
     }
 }
 
+fn build_transform_slot(tr: &dyn Fn(&str) -> String) -> ToolSlotSpec {
+    let items = vec![
+        ToolItemSpec::command_action(
+            "move.free_transform",
+            tr("painter.menu.edit.free_transform"),
+            "Ctrl+T",
+            IconId::FreeTransform,
+            "painter.transform.begin",
+            json!({ "mode": "free_transform" }),
+        ),
+        ToolItemSpec::command_action(
+            "move.transform.skew",
+            tr("painter.transform.mode.skew"),
+            "",
+            IconId::TransformSkew,
+            "painter.transform.begin",
+            json!({ "mode": "skew" }),
+        ),
+        ToolItemSpec::command_action(
+            "move.transform.distort",
+            tr("painter.transform.mode.distort"),
+            "",
+            IconId::TransformDistort,
+            "painter.transform.begin",
+            json!({ "mode": "distort" }),
+        ),
+        ToolItemSpec::command_action(
+            "move.transform.perspective",
+            tr("painter.transform.mode.perspective"),
+            "",
+            IconId::TransformPerspective,
+            "painter.transform.begin",
+            json!({ "mode": "perspective" }),
+        ),
+        ToolItemSpec::command_action(
+            "move.transform.warp",
+            tr("painter.transform.mode.warp"),
+            "",
+            IconId::TransformWarp,
+            "painter.transform.begin",
+            json!({ "mode": "warp" }),
+        ),
+    ];
+    ToolSlotSpec { active: false, active_item: items[0].clone(), group_items: items }
+}
+
 pub(crate) fn build_tool_rail(
     ws: &PainterState,
     retouch: &RetouchState,
     scheme: CanvasControlScheme,
     tr: &dyn Fn(&str) -> String,
 ) -> ToolRailSpec {
-    let sections = TOOL_SECTIONS
+    let layout = if scheme == CanvasControlScheme::Krita { TOOL_SECTIONS_KRITA } else { TOOL_SECTIONS };
+    let sections = layout
         .iter()
-        .map(|sec| ToolSectionSpec {
-            slots: sec.iter().map(|&t| build_tool_slot(t, ws, retouch, scheme, tr)).collect(),
+        .map(|sec| {
+            let mut slots = Vec::with_capacity(sec.len() + 1);
+            for &t in *sec {
+                slots.push(build_tool_slot(t, ws, retouch, scheme, tr));
+                if t == PainterTool::Move {
+                    slots.push(build_transform_slot(tr));
+                }
+            }
+            ToolSectionSpec { slots }
         })
         .collect();
 

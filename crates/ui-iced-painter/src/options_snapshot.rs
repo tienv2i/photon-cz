@@ -1188,7 +1188,8 @@ fn build_brush_options(
         .find(|p| p.id == active_preset)
         .map_or_else(|| active_preset.clone(), |p| p.name.clone());
 
-    let is_eraser = ws.active_tool == PainterTool::Eraser;
+    let is_eraser =
+        ws.active_tool == PainterTool::Eraser || (ws.active_tool == PainterTool::Brush && ws.brush_eraser_mode);
     let mut controls = vec![
         OptionControlSpec::PopoverTrigger {
             id: "brush.preset".to_string(),
@@ -1218,9 +1219,9 @@ fn build_brush_options(
         OptionControlSpec::IconAction {
             id: "brush.eraser_toggle".to_string(),
             icon: IconId::Eraser,
-            tooltip: tr("painter.brush.eraser_mode"),
-            command_id: "painter.tool.select".to_string(),
-            params: json!({ "tool": if is_eraser { "brush" } else { "eraser" } }),
+            tooltip: tr("painter.brush.eraser_mode_tip"),
+            command_id: "painter.brush.toggleEraserMode".to_string(),
+            params: json!({}),
             active: is_eraser,
             enabled: true,
         },

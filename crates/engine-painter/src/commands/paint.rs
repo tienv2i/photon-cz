@@ -161,6 +161,14 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             paint_handlers::handle_tool_eyedrop,
             false,
         ),
+        cmd(
+            "painter.brush.toggleEraserMode",
+            "Toggle Brush Eraser Mode",
+            "Toggle Krita-style eraser mode on the active Brush tool (keeping its tip and dynamics)",
+            always_enabled,
+            paint_handlers::handle_brush_toggle_eraser_mode,
+            false,
+        ),
         cmd_schema(
             "painter.brush.set",
             "Set Brush Options",
@@ -178,6 +186,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "flow": { "type": "number" },
                     "spacing": { "type": "number" },
                     "tip_shape": { "type": "string", "enum": ["round", "square", "soft_star", "chalk"] },
+                    "eraser_mode": { "type": "boolean" },
+                    "toggle_eraser_mode": { "type": "boolean" },
                     "blend_mode": { "type": "string", "enum": ["normal", "multiply", "screen", "overlay", "darken", "lighten", "soft_light", "behind", "clear"] },
                     "stabilizer_mode": { "type": "string", "enum": ["none", "basic", "weighted"] },
                     "smoothing": { "type": "number" },

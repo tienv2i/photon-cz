@@ -2804,8 +2804,25 @@ mod tests {
         assert_eq!(find_slot(&app.snapshot, "lasso").map(|s| s.group_items.len()), Some(3));
         assert_eq!(find_slot(&app.snapshot, "blur").map(|s| s.group_items.len()), Some(3));
         assert_eq!(find_slot(&app.snapshot, "dodge").map(|s| s.group_items.len()), Some(3));
-        assert_eq!(find_slot(&app.snapshot, "brush").map(|s| s.group_items.len()), Some(3));
+        assert_eq!(find_slot(&app.snapshot, "brush").map(|s| s.group_items.len()), Some(2));
+        assert_eq!(find_slot(&app.snapshot, "eraser").map(|s| s.group_items.len()), Some(1));
         assert_eq!(find_slot(&app.snapshot, "shape").map(|s| s.group_items.len()), Some(7));
+        // Krita (default) puts Brush first; Photoshop puts Move first.
+        let first_id = |snap: &PainterSnapshot| snap.tool_rail.sections[0].slots[0].active_item.id.clone();
+        assert_eq!(first_id(&app.snapshot), "brush");
+        if let Ok(mut g) = session.lock()
+            && let Ok(ui) = g.slot_mut::<photon_painter_engine::UiState>()
+        {
+            ui.canvas_control_scheme = photon_painter_engine::CanvasControlScheme::Photoshop;
+        }
+        app.refresh_snapshot();
+        assert_eq!(first_id(&app.snapshot), "move");
+        if let Ok(mut g) = session.lock()
+            && let Ok(ui) = g.slot_mut::<photon_painter_engine::UiState>()
+        {
+            ui.canvas_control_scheme = photon_painter_engine::CanvasControlScheme::Krita;
+        }
+        app.refresh_snapshot();
 
         // 2. PathSelect icon != Move icon; Gradient shortcut == "Shift+G".
         assert_ne!(PainterTool::PathSelect.icon(), PainterTool::Move.icon());
@@ -3517,12 +3534,17 @@ mod tests {
         assert_eq!(tx_controls.iter().filter(|c| matches!(c, OptionControlSpec::Scrubber { .. })).count(), 6);
         assert!(!tx_controls.iter().any(|c| matches!(c, OptionControlSpec::Slider { .. })));
 
-        // Verify Move tool rail flyout exposes Move + 5 Transform mode quick actions (En + Vi with zero raw keys).
-        let move_slot =
-            app.snapshot.tool_rail.sections.iter().flat_map(|s| &s.slots).find(|slot| slot.active_item.id == "move");
-        assert!(move_slot.is_some_and(|slot| {
-            slot.group_items.len() == 6
-                && slot.group_items[1..].iter().all(|item| item.is_command_action())
+        // Verify dedicated Transform tool rail slot exposes 5 Transform mode quick actions (En + Vi with zero raw keys).
+        let tx_slot = app
+            .snapshot
+            .tool_rail
+            .sections
+            .iter()
+            .flat_map(|s| &s.slots)
+            .find(|slot| slot.active_item.id == "move.free_transform");
+        assert!(tx_slot.is_some_and(|slot| {
+            slot.group_items.len() == 5
+                && slot.group_items.iter().all(|item| item.is_command_action())
                 && !slot.group_items.iter().any(|item| item.label.starts_with("painter."))
         }));
         assert!(!tx_controls.iter().any(|c| match c {
