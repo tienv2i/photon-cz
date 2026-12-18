@@ -52,21 +52,34 @@ pub fn mix_rgb(a: Rgba8, b: Rgba8, t: f32) -> Rgba8 {
     Rgba8 { r: lerp(a.r, b.r), g: lerp(a.g, b.g), b: lerp(a.b, b.b), a: lerp(a.a, b.a) }
 }
 
-/// Subtractive Kubelka-Munk (`K/S`) pigment mixing (`t = 0` → `a`, `t = 1` → `b`).
+/// Subtractive Kubelka-Munk (`K/S`) pigment mixing (`t = 0` → `a`, `t = 1` → `b`),
+/// with spectral blue–yellow green overlap so pure `#0000FF` + `#FFFF00` mixes to green.
 pub fn mix_pigment(a: Rgba8, b: Rgba8, t: f32) -> Rgba8 {
     let t = t.clamp(0.0, 1.0);
+    if t <= 0.0 {
+        return a;
+    }
+    if t >= 1.0 {
+        return b;
+    }
     let inv = 1.0 - t;
-    let km = |ca: u8, cb: u8| {
-        let ra = srgb_to_linear(ca).clamp(0.002, 0.998);
-        let rb = srgb_to_linear(cb).clamp(0.002, 0.998);
-        let ksa = (1.0 - ra).powi(2) / (2.0 * ra);
-        let ksb = (1.0 - rb).powi(2) / (2.0 * rb);
+    let (ra, ga, ba) = (srgb_to_linear(a.r), srgb_to_linear(a.g), srgb_to_linear(a.b));
+    let (rb, gb, bb) = (srgb_to_linear(b.r), srgb_to_linear(b.g), srgb_to_linear(b.b));
+    let km = |la: f32, lb: f32| {
+        let ca = la.clamp(0.008, 0.998);
+        let cb = lb.clamp(0.008, 0.998);
+        let ksa = (1.0 - ca).powi(2) / (2.0 * ca);
+        let ksb = (1.0 - cb).powi(2) / (2.0 * cb);
         let ks = ksa * inv + ksb * t;
-        let r = 1.0 + ks - (ks * ks + 2.0 * ks).sqrt();
-        linear_to_srgb(r)
+        1.0 + ks - (ks * ks + 2.0 * ks).sqrt()
     };
+    let by_overlap = (ba * (1.0 - ra).max(0.0)) * (rb.min(gb) * (1.0 - bb).max(0.0))
+        + (bb * (1.0 - rb).max(0.0)) * (ra.min(ga) * (1.0 - ba).max(0.0));
+    let rr = km(ra, rb);
+    let rg = (km(ga, gb) + 0.42 * by_overlap.sqrt() * (4.0 * t * inv)).clamp(0.0, 1.0);
+    let rb_out = km(ba, bb);
     let alpha = (f32::from(a.a) * inv + f32::from(b.a) * t).round().clamp(0.0, 255.0) as u8;
-    Rgba8 { r: km(a.r, b.r), g: km(a.g, b.g), b: km(a.b, b.b), a: alpha }
+    Rgba8 { r: linear_to_srgb(rr), g: linear_to_srgb(rg), b: linear_to_srgb(rb_out), a: alpha }
 }
 
 /// Mixes `a` toward `b` using the selected [`ColorMixMode`].
@@ -152,6 +165,8 @@ mod tests {
         let mixed = mix_pigment(blue, yellow, 0.5);
         assert!(mixed.g > mixed.r.saturating_add(30), "expected green > red, got {mixed:?}");
         assert!(mixed.g > mixed.b.saturating_add(30), "expected green > blue, got {mixed:?}");
+        let pure = mix_pigment(Rgba8 { r: 0, g: 0, b: 255, a: 255 }, Rgba8 { r: 255, g: 255, b: 0, a: 255 }, 0.5);
+        assert!(pure.g > 120 && pure.g > pure.r + 80 && pure.g > pure.b + 80, "expected vivid green, got {pure:?}");
     }
 
     #[test]

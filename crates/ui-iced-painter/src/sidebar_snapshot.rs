@@ -597,7 +597,9 @@ pub(crate) fn collect_layer_rows(
             clip_to_below: l.clip_to_below,
             inherit_alpha: l.inherit_alpha,
             is_clipping_base,
-            has_effects: l.effects.has_any_enabled(),
+            has_effects: l.effects.has_any_enabled()
+                || l.filter_mask.as_ref().is_some_and(|f| f.enabled && f.opacity > 0.0)
+                || l.transform_mask.as_ref().is_some_and(|t| t.enabled && !t.is_identity()),
             label_color: l.label_color.rgba(),
             fill_swatch,
             kind_icon,

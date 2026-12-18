@@ -234,10 +234,16 @@ fn build_chip_strip<'a>(
     colors: &[Rgba8],
     target_bg: bool,
 ) -> Element<'a, StudioEvent> {
-    let mut swatches = row![text(label.to_string()).size(10.5).color(tokens.text_muted).wrapping(text::Wrapping::None)]
-        .spacing(4)
-        .align_y(Alignment::Center)
-        .width(Length::Fill);
+    let mut swatches = row![
+        text(label.to_string())
+            .size(10.5)
+            .color(tokens.text_muted)
+            .wrapping(text::Wrapping::None)
+            .width(Length::Fixed(46.0))
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
     for &c in colors.iter().take(8) {
         swatches = swatches.push(color_chip_btn(tokens, c, target_bg));
     }
@@ -247,23 +253,27 @@ fn build_chip_strip<'a>(
 fn build_mixer_strip<'a>(tokens: ThemeTokens, spec: &'a ColorPanelSpec, target_bg: bool) -> Element<'a, StudioEvent> {
     let next_mode = if spec.pigment_mix { "rgb" } else { "pigment" };
     let mode_btn =
-        button(text(spec.mixer_mode_label.clone()).size(10.0).color(tokens.text_muted).wrapping(text::Wrapping::None))
+        button(text(spec.mixer_mode_label.clone()).size(9.5).color(tokens.text).wrapping(text::Wrapping::None))
             .padding([1, 5])
-            .style(move |_, st| tokens.button_style(st, photon_painter_engine_ui::ButtonVariant::Ghost, false))
+            .style(move |_, st| tokens.button_style(st, photon_painter_engine_ui::ButtonVariant::Secondary, false))
             .on_press(StudioEvent::RunCommand {
                 command_id: "painter.eyedrop.set".to_string(),
                 params: serde_json::json!({ "mix_mode": next_mode }),
             });
     let mut r = row![
-        text(spec.mixer_label.clone()).size(10.5).color(tokens.text_muted).wrapping(text::Wrapping::None),
-        mode_btn,
+        text(spec.mixer_label.clone())
+            .size(10.5)
+            .color(tokens.text_muted)
+            .wrapping(text::Wrapping::None)
+            .width(Length::Fixed(46.0)),
     ]
-    .spacing(3)
+    .spacing(4)
     .align_y(Alignment::Center)
     .width(Length::Fill);
     for &c in spec.mixer_colors.iter().take(7) {
         r = r.push(color_chip_btn(tokens, c, target_bg));
     }
+    r = r.push(mode_btn);
     r.into()
 }
 
