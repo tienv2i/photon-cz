@@ -209,6 +209,56 @@ pub fn blend_alpha_overlay_pixel(ch: &AlphaChannel, x: i32, y: i32, px: [u8; 4])
     ]
 }
 
+/// Computes a single color channel (`r`, `g`, `b`, `c`, `m`, `y`, `k`) [`SelectionMask`]
+/// from the document's flattened composite RGBA buffer.
+pub fn selection_from_color_channel(
+    rgba: &[u8],
+    size: PixelSize,
+    channel: &str,
+    invert: bool,
+) -> Option<SelectionMask> {
+    if size.is_empty() || rgba.len() < (size.width as usize).saturating_mul(size.height as usize).saturating_mul(4) {
+        return None;
+    }
+    let w = size.width as usize;
+    let h = size.height as usize;
+    let mut cov = vec![0.0f32; w * h];
+    let mut any = false;
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let i = (row + x) * 4;
+            let a = f32::from(rgba[i + 3]) / 255.0;
+            let r = f32::from(rgba[i]) / 255.0;
+            let g = f32::from(rgba[i + 1]) / 255.0;
+            let b = f32::from(rgba[i + 2]) / 255.0;
+            let raw = match channel {
+                "r" => r,
+                "g" => g,
+                "b" => b,
+                "c" | "m" | "y" | "k" => {
+                    let k = 1.0 - r.max(g).max(b);
+                    let denom = (1.0 - k).max(1e-6);
+                    match channel {
+                        "c" => ((1.0 - r - k) / denom).clamp(0.0, 1.0),
+                        "m" => ((1.0 - g - k) / denom).clamp(0.0, 1.0),
+                        "y" => ((1.0 - b - k) / denom).clamp(0.0, 1.0),
+                        _ => k.clamp(0.0, 1.0),
+                    }
+                }
+                _ => 0.299 * r + 0.587 * g + 0.114 * b,
+            };
+            let val = raw * a;
+            let v = if invert { 1.0 - val } else { val };
+            if v > (0.5 / 255.0) {
+                cov[row + x] = v;
+                any = true;
+            }
+        }
+    }
+    any.then(|| SelectionMask::from_coverage(&cov, size))
+}
+
 /// Computes a BT.601 luminosity [`SelectionMask`] from the document's flattened composite.
 pub fn selection_from_composite_luminosity(rgba: &[u8], size: PixelSize, invert: bool) -> Option<SelectionMask> {
     if size.is_empty() || rgba.len() < (size.width as usize).saturating_mul(size.height as usize).saturating_mul(4) {

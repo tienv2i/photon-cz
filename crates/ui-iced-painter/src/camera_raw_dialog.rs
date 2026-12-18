@@ -248,6 +248,12 @@ fn build_left_panel<'a>(tokens: ThemeTokens, raw: &'a CameraRawUiState) -> Eleme
             .padding([0, 4])
             .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, m.active))
             .on_press(PainterMsg::CameraRawPanel(CameraRawPanelAction::SelectMask(mid))),
+            button(center(vector_icon_widget(IconId::Swap, 12.0, tokens.text_muted)))
+                .width(Length::Fixed(22.0))
+                .height(Length::Fixed(22.0))
+                .padding(0)
+                .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
+                .on_press(PainterMsg::CameraRawPanel(CameraRawPanelAction::InvertMask(mid))),
             button(center(vector_icon_widget(IconId::Trash, 12.0, tokens.text_muted)))
                 .width(Length::Fixed(22.0))
                 .height(Length::Fixed(22.0))
@@ -631,6 +637,10 @@ impl PainterApp {
                 {
                     raw.panning = true;
                     raw.last_stage_pt = Some(ev.stage_pos);
+                } else if btn == mouse::Button::Left && raw.active_tool == CameraRawTool::Zoom {
+                    let factor = if self.modifiers.alt() { 0.8 } else { 1.25 };
+                    raw.gpu_cache.zoom = (raw.gpu_cache.zoom * factor).clamp(0.05, 32.0);
+                    raw.vm.zoom_pct = (raw.gpu_cache.zoom * 100.0).clamp(5.0, 3200.0);
                 } else if btn == mouse::Button::Left && raw.active_tool == CameraRawTool::WhiteBalance {
                     if let Ok(mut guard) = self.session.lock()
                         && let Ok(ps) = guard.slot_mut::<PainterState>()

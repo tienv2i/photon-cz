@@ -490,3 +490,68 @@ fn alpha_channels_crud_save_load_selection_rubylith_and_spot_overlay() -> Result
     }
     Ok(())
 }
+
+#[test]
+fn load_selection_from_individual_color_channels() -> Result<()> {
+    let mut s = make_session();
+    s.execute(CommandInvocation::new(
+        "painter.doc.new",
+        json!({ "width": 16, "height": 16, "background": "transparent" }),
+    ))?;
+    // Paint pure red (255, 0, 0, 255) across the whole canvas
+    s.execute(CommandInvocation::new("painter.colors.set", json!({ "color": [255, 0, 0, 255], "target": "fg" })))?;
+    s.execute(CommandInvocation::new("painter.tool.fill", json!({ "x": 4.0, "y": 4.0 })))?;
+
+    // Red channel should be fully selected (255)
+    s.execute(CommandInvocation::new("painter.select.load_from_channel", json!({ "source": "r" })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        let sel = doc
+            .selection
+            .as_ref()
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing r sel".to_string()))?;
+        assert_eq!(sel.byte_at(4, 4), 255);
+    }
+
+    // Green channel should be empty (0)
+    s.execute(CommandInvocation::new("painter.select.load_from_channel", json!({ "source": "g" })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        assert!(doc.selection.is_none());
+    }
+
+    // Magenta CMYK channel of pure red is 100% (255)
+    s.execute(CommandInvocation::new("painter.select.load_from_channel", json!({ "source": "m" })))?;
+    {
+        let doc = s
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing doc".to_string()))?;
+        let sel = doc
+            .selection
+            .as_ref()
+            .ok_or_else(|| photon_painter_engine_core::EngineError::Failed("missing m sel".to_string()))?;
+        assert_eq!(sel.byte_at(4, 4), 255);
+    }
+    Ok(())
+}
+
+#[test]
+fn customizable_painter_shortcuts_resolve_registered_commands() -> Result<()> {
+    let s = make_session();
+    for sc in photon_painter_engine_ui::CUSTOMIZABLE_PAINTER_SHORTCUTS {
+        assert!(
+            s.registry().find(sc.command_id).is_some(),
+            "customizable shortcut `{}` references unregistered command `{}`",
+            sc.action_id,
+            sc.command_id
+        );
+    }
+    Ok(())
+}

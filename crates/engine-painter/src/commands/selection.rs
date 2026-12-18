@@ -266,7 +266,10 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                 "properties": {
                     "id": { "type": "integer", "minimum": 1 },
                     "index": { "type": "integer", "minimum": 0 },
-                    "source": { "type": "string", "enum": ["channel", "composite", "luminosity"] },
+                    "source": {
+                        "type": "string",
+                        "enum": ["channel", "composite", "luminosity", "r", "g", "b", "c", "m", "y", "k"]
+                    },
                     "op": { "type": "string", "enum": ["replace", "add", "subtract", "intersect"] },
                     "invert": { "type": "boolean" }
                 }

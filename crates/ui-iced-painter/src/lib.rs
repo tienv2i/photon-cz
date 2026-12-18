@@ -439,6 +439,7 @@ impl PainterApp {
             window::close_requests().map(PainterMsg::WindowCloseRequested),
             if self.snapshot.color_range_active
                 || self.snapshot.refine_controls.is_some()
+                || self.ai_studio_ui.is_some()
                 || self.snapshot.ui_dialog.as_ref().is_some_and(|d| d.progress.is_some())
                 || (self.object_tool_active() && self.snapshot.object_finder)
                 || (self.window_focused
@@ -729,6 +730,40 @@ impl PainterApp {
         wrap_with_window_frame(tokens, &self.chrome, false, body, PainterMsg::WindowChrome)
     }
 
+    fn handle_key_pressed(
+        &mut self,
+        key: keyboard::Key,
+        physical_key: keyboard::key::Physical,
+        modifiers: keyboard::Modifiers,
+    ) -> Task<PainterMsg> {
+        self.modifiers = modifiers;
+        let key = shortcuts::resolve_shortcut_key(&key, physical_key, modifiers);
+        let in_studio_dialog = self.liquify_ui.is_some() || self.camera_raw_ui.is_some() || self.ai_studio_ui.is_some();
+        if in_studio_dialog && matches!(key, keyboard::Key::Named(keyboard::key::Named::Space)) {
+            self.space_held = true;
+            return Task::none();
+        }
+        if self.try_liquify_key(&key, modifiers)
+            || self.try_camera_raw_key(&key, modifiers)
+            || self.try_ai_studio_key(&key, modifiers)
+            || self.try_curves_dialog_key(&key, modifiers)
+        {
+            return Task::none();
+        }
+        if matches!(key, keyboard::Key::Named(keyboard::key::Named::Space))
+            && self.snapshot.inline_text.is_none()
+            && self.snapshot.ui_dialog.is_none()
+            && self.snapshot.color_picker.is_none()
+            && self.snapshot.gradient_editor.is_none()
+            && self.snapshot.new_doc_dialog.is_none()
+            && self.renaming_layer.is_none()
+        {
+            self.space_held = true;
+            return Task::none();
+        }
+        self.handle_key_shortcut(key, modifiers)
+    }
+
     fn update(&mut self, msg: PainterMsg) -> Task<PainterMsg> {
         let _ = &self.control_server;
         let _ = self.control_port;
@@ -771,29 +806,7 @@ impl PainterApp {
                 Task::none()
             }
             PainterMsg::KeyPressed { key, physical_key, modifiers } => {
-                self.modifiers = modifiers;
-                let key = shortcuts::resolve_shortcut_key(&key, physical_key, modifiers);
-                if self.try_liquify_key(&key, modifiers)
-                    || self.try_camera_raw_key(&key, modifiers)
-                    || self.try_ai_studio_key(&key, modifiers)
-                {
-                    return Task::none();
-                }
-                if self.try_curves_dialog_key(&key, modifiers) {
-                    return Task::none();
-                }
-                if matches!(key, keyboard::Key::Named(keyboard::key::Named::Space))
-                    && self.snapshot.inline_text.is_none()
-                    && self.snapshot.ui_dialog.is_none()
-                    && self.snapshot.color_picker.is_none()
-                    && self.snapshot.gradient_editor.is_none()
-                    && self.snapshot.new_doc_dialog.is_none()
-                    && self.renaming_layer.is_none()
-                {
-                    self.space_held = true;
-                    return Task::none();
-                }
-                self.handle_key_shortcut(key, modifiers)
+                self.handle_key_pressed(key, physical_key, modifiers)
             }
             PainterMsg::KeyReleased { key, physical_key, modifiers } => {
                 self.modifiers = modifiers;

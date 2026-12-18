@@ -92,7 +92,7 @@ fn build_header<'a>(tokens: ThemeTokens, spec: &'a PopupPaletteSpec) -> Element<
         spec.bg_color,
         16.0,
         false,
-        Some(StudioEvent::RunCommand { command_id: "painter.color.swap".to_string(), params: json!({}) }),
+        Some(StudioEvent::RunCommand { command_id: "painter.colors.swap".to_string(), params: json!({}) }),
     );
     let swap_btn = with_tip(
         tokens,
@@ -101,7 +101,7 @@ fn build_header<'a>(tokens: ThemeTokens, spec: &'a PopupPaletteSpec) -> Element<
             IconId::Swap,
             ButtonVariant::Ghost,
             true,
-            StudioEvent::RunCommand { command_id: "painter.color.swap".to_string(), params: json!({}) },
+            StudioEvent::RunCommand { command_id: "painter.colors.swap".to_string(), params: json!({}) },
         ),
         &spec.swap_tooltip,
     );
@@ -206,8 +206,8 @@ fn build_color_rows<'a>(tokens: ThemeTokens, spec: &'a PopupPaletteSpec) -> Elem
             20.0,
             active,
             Some(StudioEvent::RunCommand {
-                command_id: "painter.color.set".to_string(),
-                params: json!({ "fg": [c.r, c.g, c.b, c.a] }),
+                command_id: "painter.colors.set".to_string(),
+                params: json!({ "color": [c.r, c.g, c.b, c.a], "target": "fg" }),
             }),
         ));
     }
@@ -226,8 +226,8 @@ fn build_color_rows<'a>(tokens: ThemeTokens, spec: &'a PopupPaletteSpec) -> Elem
                 18.0,
                 active,
                 Some(StudioEvent::RunCommand {
-                    command_id: "painter.color.set".to_string(),
-                    params: json!({ "fg": [c.r, c.g, c.b, c.a] }),
+                    command_id: "painter.colors.set".to_string(),
+                    params: json!({ "color": [c.r, c.g, c.b, c.a], "target": "fg" }),
                 }),
             ));
         }
@@ -278,7 +278,7 @@ fn build_view_actions<'a>(tokens: ThemeTokens, spec: &'a PopupPaletteSpec) -> El
             true,
             StudioEvent::RunCommand {
                 command_id: "painter.view.zoomReset".to_string(),
-                params: json!({ "mode": "fit" }),
+                params: json!({ "fit": true }),
             },
         ),
         &spec.fit_zoom_tooltip,

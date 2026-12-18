@@ -604,7 +604,10 @@ fn prop_slider(
     }
 }
 
-fn build_properties_controls(doc: Option<&PainterDocument>, tr: &dyn Fn(&str) -> String) -> Vec<OptionControlSpec> {
+pub(crate) fn build_properties_controls(
+    doc: Option<&PainterDocument>,
+    tr: &dyn Fn(&str) -> String,
+) -> Vec<OptionControlSpec> {
     let Some(d) = doc else {
         return Vec::new();
     };

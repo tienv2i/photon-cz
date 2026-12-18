@@ -105,7 +105,7 @@ pub const CUSTOMIZABLE_PAINTER_SHORTCUTS: &[CustomizableShortcut] = &[
         label_key: "ui.settings.shortcut.tool.brush",
         fallback_label: "Brush Tool",
         default_chord: "B",
-        command_id: "painter.tool.set",
+        command_id: "painter.tool.select",
         tool_arg: Some("brush"),
     },
     CustomizableShortcut {
@@ -113,7 +113,7 @@ pub const CUSTOMIZABLE_PAINTER_SHORTCUTS: &[CustomizableShortcut] = &[
         label_key: "ui.settings.shortcut.tool.eraser",
         fallback_label: "Eraser Tool",
         default_chord: "E",
-        command_id: "painter.tool.set",
+        command_id: "painter.tool.select",
         tool_arg: Some("eraser"),
     },
     CustomizableShortcut {
@@ -121,7 +121,7 @@ pub const CUSTOMIZABLE_PAINTER_SHORTCUTS: &[CustomizableShortcut] = &[
         label_key: "ui.settings.shortcut.tool.move",
         fallback_label: "Move Tool",
         default_chord: "V",
-        command_id: "painter.tool.set",
+        command_id: "painter.tool.select",
         tool_arg: Some("move"),
     },
     CustomizableShortcut {
@@ -129,7 +129,7 @@ pub const CUSTOMIZABLE_PAINTER_SHORTCUTS: &[CustomizableShortcut] = &[
         label_key: "ui.settings.shortcut.tool.pen",
         fallback_label: "Pen Tool",
         default_chord: "P",
-        command_id: "painter.tool.set",
+        command_id: "painter.tool.select",
         tool_arg: Some("pen"),
     },
     CustomizableShortcut {
@@ -137,7 +137,7 @@ pub const CUSTOMIZABLE_PAINTER_SHORTCUTS: &[CustomizableShortcut] = &[
         label_key: "ui.settings.shortcut.tool.text",
         fallback_label: "Type Tool",
         default_chord: "T",
-        command_id: "painter.tool.set",
+        command_id: "painter.tool.select",
         tool_arg: Some("type"),
     },
     CustomizableShortcut {
@@ -145,7 +145,7 @@ pub const CUSTOMIZABLE_PAINTER_SHORTCUTS: &[CustomizableShortcut] = &[
         label_key: "ui.settings.shortcut.view.mirror",
         fallback_label: "Mirror Canvas Horizontal",
         default_chord: "M",
-        command_id: "painter.view.mirrorHorizontal",
+        command_id: "painter.view.toggleMirror",
         tool_arg: None,
     },
     CustomizableShortcut {
@@ -216,7 +216,7 @@ mod tests {
         overrides.insert("shortcut.tool.brush".to_string(), "Alt+Q".to_string());
         let pressed = ShortcutChord { command: false, shift: false, alt: true, key: "Q".to_string() };
         let resolved = resolve_shortcut_override(&overrides, &pressed);
-        assert_eq!(resolved, Some(("painter.tool.set", json!({ "tool": "brush" }))));
+        assert_eq!(resolved, Some(("painter.tool.select", json!({ "tool": "brush" }))));
 
         let other = ShortcutChord { command: false, shift: false, alt: false, key: "B".to_string() };
         assert_eq!(resolve_shortcut_override(&overrides, &other), None);

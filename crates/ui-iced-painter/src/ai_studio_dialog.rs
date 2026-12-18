@@ -629,8 +629,9 @@ impl PainterApp {
                     ai.vm.zoom_pct = (ai.gpu_cache.zoom * 100.0).clamp(5.0, 3200.0).round();
                 }
             }
-            StagePointerKind::ScrollbarPan(pan) => {
-                ai.gpu_cache.pan = pan;
+            StagePointerKind::ScrollbarPan(delta) => {
+                ai.gpu_cache.pan[0] += delta[0];
+                ai.gpu_cache.pan[1] += delta[1];
             }
             StagePointerKind::TouchCancelStroke | StagePointerKind::TouchTransform { .. } => {
                 ai.panning = false;

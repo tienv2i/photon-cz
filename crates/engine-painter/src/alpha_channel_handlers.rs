@@ -318,17 +318,20 @@ pub fn handle_select_load_from_channel(session: &mut Session, args: &Value) -> R
     let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
     let op = SelectOp::parse(args.get("op").and_then(Value::as_str));
     let invert = args.get("invert").and_then(Value::as_bool).unwrap_or(false);
-    let is_composite = args
-        .get("source")
-        .and_then(Value::as_str)
-        .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "composite" | "rgb" | "gray" | "luminosity"));
-
-    let loaded = if is_composite {
-        let flat = flatten_document(doc);
-        selection_from_composite_luminosity(&flat, doc.size, invert)
-    } else {
-        let idx = resolve_alpha_index(doc, args)?;
-        doc.alpha_channels[idx].to_selection(doc.size, invert)
+    let source_str = args.get("source").and_then(Value::as_str).map(|s| s.trim().to_ascii_lowercase());
+    let loaded = match source_str.as_deref() {
+        Some("composite" | "rgb" | "gray" | "luminosity") => {
+            let flat = flatten_document(doc);
+            selection_from_composite_luminosity(&flat, doc.size, invert)
+        }
+        Some(ch @ ("r" | "g" | "b" | "c" | "m" | "y" | "k")) => {
+            let flat = flatten_document(doc);
+            crate::alpha_channels::selection_from_color_channel(&flat, doc.size, ch, invert)
+        }
+        _ => {
+            let idx = resolve_alpha_index(doc, args)?;
+            doc.alpha_channels[idx].to_selection(doc.size, invert)
+        }
     };
 
     doc.selection = match (doc.selection.take(), loaded) {

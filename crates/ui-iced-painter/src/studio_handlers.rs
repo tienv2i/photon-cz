@@ -105,6 +105,18 @@ impl PainterApp {
     fn exec_adjustment_layer_hot(&mut self, params: serde_json::Value) {
         if let Ok(mut guard) = self.session.lock() {
             let _ = guard.execute(CommandInvocation::new("painter.layer.updateAdjustment", params));
+            if let (Ok(docs), Ok(ui)) = (
+                guard.slot::<photon_painter_engine::PainterDocumentSlot>(),
+                guard.slot::<photon_painter_engine::UiState>(),
+            ) {
+                let tr = |k: &str| ui.i18n.tr(ui.locale, k);
+                let controls = crate::sidebar_snapshot::build_properties_controls(docs.active_doc(), &tr);
+                if let Some(props) =
+                    self.snapshot.right_sidebar.collapsed_icons.iter_mut().find(|t| t.id == "properties")
+                {
+                    props.controls = controls;
+                }
+            }
         }
         crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
     }
@@ -918,16 +930,24 @@ impl PainterApp {
             }
             StudioEvent::SelectChannel { target, alpha_id } => {
                 if self.modifiers.command() {
-                    let params = if target == "composite" {
-                        serde_json::json!({ "source": "composite" })
-                    } else if let Some(aid) = alpha_id {
-                        serde_json::json!({ "id": aid })
-                    } else if matches!(target.as_str(), "r" | "g" | "b") {
-                        serde_json::json!({ "source": "composite" })
+                    if target == "mask" {
+                        self.exec(
+                            "channels.load_mask_sel",
+                            CommandInvocation::new("painter.select.fromLayer", serde_json::json!({ "target": "mask" })),
+                        );
                     } else {
-                        serde_json::json!({})
-                    };
-                    self.exec("channels.load_sel", CommandInvocation::new("painter.select.load_from_channel", params));
+                        let params = if let Some(aid) = alpha_id {
+                            serde_json::json!({ "id": aid })
+                        } else if matches!(target.as_str(), "composite" | "r" | "g" | "b" | "c" | "m" | "y" | "k") {
+                            serde_json::json!({ "source": target })
+                        } else {
+                            serde_json::json!({ "source": "composite" })
+                        };
+                        self.exec(
+                            "channels.load_sel",
+                            CommandInvocation::new("painter.select.load_from_channel", params),
+                        );
+                    }
                 } else {
                     let mut params = serde_json::json!({ "target": target });
                     if let Some(obj) = params.as_object_mut() {
