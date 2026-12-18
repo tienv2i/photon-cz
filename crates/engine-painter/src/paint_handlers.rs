@@ -8,7 +8,7 @@ use crate::doc::PainterDocumentSlot;
 use crate::geom::PixelRect;
 use crate::paint::{
     ActiveStrokeSession, BrushBlendMode, BrushParams, BrushTipShape, DEFAULT_BRUSH_SEED, FillConfig, StrokePoint,
-    eyedrop_document_pixel, flood_fill_surface,
+    eyedrop_document_area, flood_fill_surface_with_options,
 };
 use crate::symmetry::SymmetryMode;
 use crate::tools::{BrushPreset, PainterState, PainterTool, default_brush_presets};
@@ -483,15 +483,17 @@ pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value>
 
 pub fn handle_tool_fill(session: &mut Session, args: &Value) -> Result<Value> {
     let pt = parse_point_value(args, "painter.tool.fill")?;
-    let tolerance = args.get("tolerance").and_then(Value::as_u64).unwrap_or(24).min(255) as u8;
     let (doc_id, layer_id) = active_doc_and_layer(session)?;
 
-    let (mut color, opacity) = {
+    let (mut color, opacity, tolerance, contiguous, sample_all) = {
         let ws = session.slot::<PainterState>()?;
         let c = args.get("color").and_then(parse_rgba).unwrap_or(ws.fg_color);
         let o =
             args.get("opacity").and_then(Value::as_f64).map_or(ws.brush_opacity / 100.0, |v| v as f32).clamp(0.0, 1.0);
-        (c, o)
+        let tol = args.get("tolerance").and_then(Value::as_u64).map_or(ws.fill_tolerance, |v| v.min(255) as u8);
+        let cont = args.get("contiguous").and_then(Value::as_bool).unwrap_or(ws.fill_contiguous);
+        let all = args.get("sample_all_layers").and_then(Value::as_bool).unwrap_or(ws.fill_sample_all_layers);
+        (c, o, tol, cont, all)
     };
     if let Some(mode) = session.slot::<PainterDocumentSlot>()?.active_doc().map(|d| d.color_mode) {
         color = crate::color_mode_ops::constrain_rgba_for_mode(color, mode);
@@ -526,12 +528,23 @@ pub fn handle_tool_fill(session: &mut Session, args: &Value) -> Result<Value> {
             }
             (count, rect, doc.revision)
         } else {
+            let sample_surf = sample_all.then(|| {
+                let flat = crate::compose::flatten_document(doc);
+                crate::surface::TiledSurface::from_rgba8(doc_size.width, doc_size.height, &flat)
+            });
             let lock_alpha = doc.layer(layer_id).is_some_and(|l| l.lock_alpha);
             let channel_mask = doc.channel_write_mask();
             let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
             let cfg = FillConfig { color, opacity, tolerance, lock_alpha, channel_mask };
-            let (count, rect) =
-                flood_fill_surface(surf, doc_size, (pt.x.floor() as i32, pt.y.floor() as i32), cfg, sel.as_ref());
+            let (count, rect) = flood_fill_surface_with_options(
+                surf,
+                sample_surf.as_ref(),
+                doc_size,
+                (pt.x.floor() as i32, pt.y.floor() as i32),
+                cfg,
+                contiguous,
+                sel.as_ref(),
+            );
             if count > 0 {
                 doc.touch();
             }
@@ -551,13 +564,75 @@ pub fn handle_tool_fill(session: &mut Session, args: &Value) -> Result<Value> {
     }))
 }
 
+pub fn handle_fill_options_set(session: &mut Session, args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    if let Some(tol) = args.get("tolerance").and_then(Value::as_f64) {
+        ws.fill_tolerance = tol.round().clamp(0.0, 255.0) as u8;
+    }
+    if let Some(cont) = args.get("contiguous").and_then(Value::as_bool) {
+        ws.fill_contiguous = cont;
+    }
+    if let Some(aa) = args.get("anti_alias").and_then(Value::as_bool) {
+        ws.fill_anti_alias = aa;
+    }
+    if let Some(all) = args.get("sample_all_layers").and_then(Value::as_bool) {
+        ws.fill_sample_all_layers = all;
+    }
+    Ok(json!({
+        "tolerance": ws.fill_tolerance,
+        "contiguous": ws.fill_contiguous,
+        "anti_alias": ws.fill_anti_alias,
+        "sample_all_layers": ws.fill_sample_all_layers,
+    }))
+}
+
+pub fn handle_eyedrop_options_set(session: &mut Session, args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    if let Some(sz) = args.get("sample_size").and_then(Value::as_str) {
+        ws.eyedrop_sample_size = match sz {
+            "3" | "3x3" => 3,
+            "5" | "5x5" => 5,
+            _ => 1,
+        };
+    } else if let Some(sz) = args.get("sample_size").and_then(Value::as_u64) {
+        ws.eyedrop_sample_size = match sz {
+            3 => 3,
+            5 => 5,
+            _ => 1,
+        };
+    }
+    if let Some(all) = args.get("sample_all_layers").and_then(Value::as_bool) {
+        ws.eyedrop_sample_all_layers = all;
+    }
+    Ok(json!({
+        "sample_size": ws.eyedrop_sample_size,
+        "sample_all_layers": ws.eyedrop_sample_all_layers,
+    }))
+}
+
+pub fn handle_crop_options_set(session: &mut Session, args: &Value) -> Result<Value> {
+    let ws = session.slot_mut::<PainterState>()?;
+    if let Some(ratio) = args.get("ratio").and_then(Value::as_str) {
+        ws.crop_ratio = match ratio {
+            "1:1" | "4:3" | "16:9" | "3:2" => ratio.to_string(),
+            _ => "free".to_string(),
+        };
+    }
+    Ok(json!({ "ratio": ws.crop_ratio }))
+}
+
 pub fn handle_tool_eyedrop(session: &mut Session, args: &Value) -> Result<Value> {
     let pt = parse_point_value(args, "painter.tool.eyedrop")?;
-    let sample_all = args.get("sample_all_layers").and_then(Value::as_bool).unwrap_or(true);
+    let (sample_all, sample_size) = {
+        let ws = session.slot::<PainterState>()?;
+        let all = args.get("sample_all_layers").and_then(Value::as_bool).unwrap_or(ws.eyedrop_sample_all_layers);
+        let sz = args.get("sample_size").and_then(Value::as_u64).map_or(ws.eyedrop_sample_size, |v| v.min(5) as u8);
+        (all, sz)
+    };
     let sampled = {
         let docs = session.slot::<PainterDocumentSlot>()?;
         let doc = docs.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-        eyedrop_document_pixel(doc, pt.x.floor() as i32, pt.y.floor() as i32, sample_all)
+        eyedrop_document_area(doc, pt.x.floor() as i32, pt.y.floor() as i32, sample_all, sample_size)
     };
 
     let Some(color) = sampled else {

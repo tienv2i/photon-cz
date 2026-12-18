@@ -1519,6 +1519,20 @@ pub fn flood_fill_surface(
     cfg: FillConfig,
     selection: Option<&SelectionMask>,
 ) -> (u64, PixelRect) {
+    flood_fill_surface_with_options(surface, None, size, seed, cfg, true, selection)
+}
+
+/// Flood fill (or non-contiguous global color-key fill) on `surface`, optionally sampling from a
+/// composite `sample_source` when "All Layers" is enabled.
+pub fn flood_fill_surface_with_options(
+    surface: &mut TiledSurface,
+    sample_source: Option<&TiledSurface>,
+    size: PixelSize,
+    seed: (i32, i32),
+    cfg: FillConfig,
+    contiguous: bool,
+    selection: Option<&SelectionMask>,
+) -> (u64, PixelRect) {
     let (seed_x, seed_y) = seed;
     let w = size.width as i32;
     let h = size.height as i32;
@@ -1531,10 +1545,48 @@ pub fn flood_fill_surface(
     {
         return (0, PixelRect::EMPTY);
     }
-    let target_px = surface.read_pixel(seed_x, seed_y);
+    let target_px = sample_source.map_or_else(|| surface.read_pixel(seed_x, seed_y), |s| s.read_pixel(seed_x, seed_y));
     let fill_px = cfg.channel_mask.mask_pixel(target_px, [cfg.color.r, cfg.color.g, cfg.color.b, cfg.color.a]);
-    if cfg.tolerance == 0 && (cfg.opacity - 1.0).abs() < 1e-4 && target_px == fill_px {
+    if sample_source.is_none() && cfg.tolerance == 0 && (cfg.opacity - 1.0).abs() < 1e-4 && target_px == fill_px {
         return (0, PixelRect::EMPTY);
+    }
+
+    let base_alpha = (cfg.opacity.clamp(0.0, 1.0) * (f32::from(cfg.color.a) / 255.0)).clamp(0.0, 1.0);
+    let src_opaque = [cfg.color.r, cfg.color.g, cfg.color.b, 255];
+
+    if !contiguous {
+        let mut filled = 0u64;
+        let mut dirty = PixelRect::EMPTY;
+        for sy in 0..h {
+            for px in 0..w {
+                let sample_px = sample_source.map_or_else(|| surface.read_pixel(px, sy), |s| s.read_pixel(px, sy));
+                if selection.is_some_and(|m| m.byte_at(px, sy) == 0)
+                    || !color_within_tolerance(sample_px, target_px, cfg.tolerance)
+                {
+                    continue;
+                }
+                let sel_cov = selection.map_or(1.0, |m| m.coverage_at(px, sy));
+                let cur = surface.read_pixel(px, sy);
+                if !(cfg.lock_alpha && cur[3] == 0) {
+                    let mut out = composite_u8(
+                        BlendMode::Normal,
+                        cur,
+                        src_opaque,
+                        (base_alpha * sel_cov).clamp(0.0, 1.0),
+                        px as u32,
+                        sy as u32,
+                    );
+                    if cfg.lock_alpha {
+                        out[3] = cur[3];
+                    }
+                    out = cfg.channel_mask.mask_pixel(cur, out);
+                    surface.write_pixel(px, sy, out);
+                    filled = filled.saturating_add(1);
+                    dirty = dirty.union(&PixelRect { x0: px, y0: sy, x1: px + 1, y1: sy + 1 });
+                }
+            }
+        }
+        return (filled, dirty);
     }
 
     let total = (w as usize).saturating_mul(h as usize);
@@ -1542,26 +1594,23 @@ pub fn flood_fill_surface(
     let mut stack = vec![(seed_x, seed_y)];
     let mut filled = 0u64;
     let mut dirty = PixelRect::EMPTY;
-    let base_alpha = (cfg.opacity.clamp(0.0, 1.0) * (f32::from(cfg.color.a) / 255.0)).clamp(0.0, 1.0);
-    let src_opaque = [cfg.color.r, cfg.color.g, cfg.color.b, 255];
+
+    let check_match = |surf: &TiledSurface, x: i32, y: i32| -> bool {
+        let ref_surf = sample_source.unwrap_or(surf);
+        can_fill_at(ref_surf, x, y, target_px, cfg.tolerance, selection)
+    };
 
     while let Some((sx, sy)) = stack.pop() {
         let row_off = sy as usize * w as usize;
-        if visited.is_set(row_off + sx as usize) || !can_fill_at(surface, sx, sy, target_px, cfg.tolerance, selection) {
+        if visited.is_set(row_off + sx as usize) || !check_match(surface, sx, sy) {
             continue;
         }
         let mut lx = sx;
-        while lx > 0
-            && !visited.is_set(row_off + (lx - 1) as usize)
-            && can_fill_at(surface, lx - 1, sy, target_px, cfg.tolerance, selection)
-        {
+        while lx > 0 && !visited.is_set(row_off + (lx - 1) as usize) && check_match(surface, lx - 1, sy) {
             lx -= 1;
         }
         let mut rx = sx;
-        while rx + 1 < w
-            && !visited.is_set(row_off + (rx + 1) as usize)
-            && can_fill_at(surface, rx + 1, sy, target_px, cfg.tolerance, selection)
-        {
+        while rx + 1 < w && !visited.is_set(row_off + (rx + 1) as usize) && check_match(surface, rx + 1, sy) {
             rx += 1;
         }
 
@@ -1589,16 +1638,16 @@ pub fn flood_fill_surface(
             }
 
             if sy > 0 {
-                let can_up = !visited.is_set((sy - 1) as usize * w as usize + px as usize)
-                    && can_fill_at(surface, px, sy - 1, target_px, cfg.tolerance, selection);
+                let can_up =
+                    !visited.is_set((sy - 1) as usize * w as usize + px as usize) && check_match(surface, px, sy - 1);
                 if can_up && !up_span {
                     stack.push((px, sy - 1));
                 }
                 up_span = can_up;
             }
             if sy + 1 < h {
-                let can_down = !visited.is_set((sy + 1) as usize * w as usize + px as usize)
-                    && can_fill_at(surface, px, sy + 1, target_px, cfg.tolerance, selection);
+                let can_down =
+                    !visited.is_set((sy + 1) as usize * w as usize + px as usize) && check_match(surface, px, sy + 1);
                 if can_down && !down_span {
                     stack.push((px, sy + 1));
                 }
@@ -1609,6 +1658,41 @@ pub fn flood_fill_surface(
     }
 
     (filled, dirty)
+}
+
+/// Samples an `N×N` averaged pixel color from `doc` (`sample_size` = 1, 3, or 5).
+pub fn eyedrop_document_area(
+    doc: &PainterDocument,
+    x: i32,
+    y: i32,
+    sample_all_layers: bool,
+    sample_size: u8,
+) -> Option<Rgba8> {
+    if sample_size <= 1 {
+        return eyedrop_document_pixel(doc, x, y, sample_all_layers);
+    }
+    let radius = i32::from(sample_size / 2);
+    let (mut sr, mut sg, mut sb, mut sa, mut count) = (0u64, 0u64, 0u64, 0u64, 0u64);
+    for dy in -radius..=radius {
+        for dx in -radius..=radius {
+            if let Some(c) = eyedrop_document_pixel(doc, x + dx, y + dy, sample_all_layers) {
+                sr += u64::from(c.r);
+                sg += u64::from(c.g);
+                sb += u64::from(c.b);
+                sa += u64::from(c.a);
+                count += 1;
+            }
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    Some(Rgba8::rgba(
+        ((sr + count / 2) / count) as u8,
+        ((sg + count / 2) / count) as u8,
+        ((sb + count / 2) / count) as u8,
+        ((sa + count / 2) / count) as u8,
+    ))
 }
 
 /// Samples a pixel color from `doc` either globally (composited) or from the active raster layer.

@@ -819,12 +819,13 @@ impl PainterApp {
             }
             PainterTool::Zoom => {
                 let fit_zoom = self.compute_fit_zoom(ev.stage_size);
+                let delta = if self.modifiers.alt() { -120.0 } else { 120.0 };
                 self.exec(
                     "canvas.zoom",
                     CommandInvocation::new(
                         "painter.view.zoomStep",
                         serde_json::json!({
-                            "delta": 120.0,
+                            "delta": delta,
                             "fit_zoom": fit_zoom,
                             "anchor_stage": [ev.stage_pos.x, ev.stage_pos.y],
                             "stage_size": [ev.stage_size.width, ev.stage_size.height],
@@ -849,8 +850,15 @@ impl PainterApp {
                 end[0] += dx;
                 end[1] += dy;
             } else {
+                let crop_ratio = if *tool == PainterTool::Crop {
+                    self.session.lock().ok().and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.crop_ratio.clone()))
+                } else {
+                    None
+                };
                 *end = if matches!(*tool, PainterTool::MarqueeRect | PainterTool::Shape) {
                     doc_pos
+                } else if *tool == PainterTool::Crop {
+                    constrain_crop_end(*start, doc_pos, crop_ratio.as_deref(), self.modifiers.shift())
                 } else {
                     constrain_drag_end(*tool, *start, doc_pos, self.modifiers.shift())
                 };
@@ -2525,6 +2533,27 @@ pub(crate) fn constrain_move_delta(dx: f64, dy: f64) -> (f64, f64) {
         let diag = ax.max(ay);
         (diag * dx.signum(), diag * dy.signum())
     }
+}
+
+pub(crate) fn constrain_crop_end(start: [f64; 2], pos: [f64; 2], ratio: Option<&str>, shift: bool) -> [f64; 2] {
+    let aspect = match ratio {
+        Some("1:1") => Some(1.0),
+        Some("4:3") => Some(4.0 / 3.0),
+        Some("16:9") => Some(16.0 / 9.0),
+        Some("3:2") => Some(3.0 / 2.0),
+        _ if shift => Some(1.0),
+        _ => None,
+    };
+    let Some(r) = aspect else {
+        return pos;
+    };
+    let dx = pos[0] - start[0];
+    let dy = pos[1] - start[1];
+    let sx = if dx < 0.0 { -1.0 } else { 1.0 };
+    let sy = if dy < 0.0 { -1.0 } else { 1.0 };
+    let w = dx.abs().max(dy.abs() * r);
+    let h = w / r;
+    [start[0] + w * sx, start[1] + h * sy]
 }
 
 pub(crate) fn constrain_drag_end(tool: PainterTool, start: [f64; 2], pos: [f64; 2], shift: bool) -> [f64; 2] {

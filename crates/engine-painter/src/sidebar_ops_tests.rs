@@ -613,3 +613,45 @@ fn studio_dialogs_reject_locked_layers_and_atomic_write_commits_cleanly() -> Res
     let _ = std::fs::remove_dir_all(&tmp_dir);
     Ok(())
 }
+
+#[test]
+fn fill_options_eyedrop_area_sponge_saturate_and_crop_ratio_work() -> Result<()> {
+    let mut s = make_session();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 16, "height": 16, "background": "white" })))?;
+
+    // Fill options & non-contiguous fill
+    s.execute(CommandInvocation::new(
+        "painter.fill.set",
+        json!({ "tolerance": 10, "contiguous": false, "anti_alias": true, "sample_all_layers": true }),
+    ))?;
+    {
+        let ws = s.slot::<PainterState>()?;
+        assert_eq!(ws.fill_tolerance, 10);
+        assert!(!ws.fill_contiguous);
+        assert!(ws.fill_sample_all_layers);
+    }
+
+    // Eyedropper 3x3 average & Crop ratio
+    s.execute(CommandInvocation::new(
+        "painter.eyedrop.set",
+        json!({ "sample_size": "3", "sample_all_layers": false }),
+    ))?;
+    s.execute(CommandInvocation::new("painter.crop.set", json!({ "ratio": "16:9" })))?;
+    {
+        let ws = s.slot::<PainterState>()?;
+        assert_eq!(ws.eyedrop_sample_size, 3);
+        assert!(!ws.eyedrop_sample_all_layers);
+        assert_eq!(ws.crop_ratio, "16:9");
+    }
+
+    // Sponge saturate vs desaturate math
+    let orig = [0.8_f32, 0.4, 0.4];
+    let desat = crate::retouch::sponge_rgb_mode(orig, 0.5, false);
+    let sat = crate::retouch::sponge_rgb_mode(orig, 0.5, true);
+    assert!(desat[0] - desat[1] < orig[0] - orig[1]);
+    assert!(sat[0] - sat[1] > orig[0] - orig[1]);
+
+    s.execute(CommandInvocation::new("painter.retouch.options.set", json!({ "sponge_mode": "saturate" })))?;
+    assert_eq!(s.slot::<crate::retouch::RetouchState>()?.sponge_mode, crate::retouch::SpongeMode::Saturate);
+    Ok(())
+}

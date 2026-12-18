@@ -785,7 +785,7 @@ fn cursor_interaction(tool: PainterTool) -> mouse::Interaction {
         | PainterTool::ConvertPoint
         | PainterTool::Shape => mouse::Interaction::Crosshair,
         PainterTool::Type => mouse::Interaction::Text,
-        PainterTool::Zoom => mouse::Interaction::Pointer,
+        PainterTool::Zoom => mouse::Interaction::ZoomIn,
         PainterTool::Move => mouse::Interaction::Move,
         PainterTool::PathSelect | PainterTool::DirectSelect | PainterTool::Blend | PainterTool::RotateView => {
             mouse::Interaction::Idle

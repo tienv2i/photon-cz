@@ -115,6 +115,7 @@ fn options_json(state: &RetouchState) -> Value {
         "dodge_range": state.dodge_range.id(),
         "dodge_exposure": state.dodge_exposure,
         "dodge_protect_tones": state.dodge_protect_tones,
+        "sponge_mode": state.sponge_mode.id(),
     })
 }
 
@@ -194,6 +195,10 @@ fn apply_blur_and_dodge_options(state: &mut RetouchState, args: &Value, cmd: &st
     }
     if let Some(protect) = args.get("dodge_protect_tones").and_then(Value::as_bool) {
         state.dodge_protect_tones = protect;
+    }
+    if let Some(raw) = args.get("sponge_mode").and_then(Value::as_str) {
+        state.sponge_mode = crate::retouch::SpongeMode::from_id(raw)
+            .ok_or_else(|| invalid("painter.retouch.options.set", format!("unknown sponge_mode `{raw}`")))?;
     }
     Ok(())
 }
@@ -409,7 +414,8 @@ pub(crate) fn build_retouch_commands() -> Vec<CommandSpec> {
                     "dodge_mode": { "type": "string", "enum": ["dodge", "burn", "sponge"] },
                     "dodge_range": { "type": "string", "enum": ["shadows", "midtones", "highlights"] },
                     "dodge_exposure": { "type": "number", "minimum": 0.01, "maximum": 1.0 },
-                    "dodge_protect_tones": { "type": "boolean" }
+                    "dodge_protect_tones": { "type": "boolean" },
+                    "sponge_mode": { "type": "string", "enum": ["desaturate", "saturate"] }
                 }
             }),
             always_enabled,

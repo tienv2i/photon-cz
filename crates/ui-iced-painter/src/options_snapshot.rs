@@ -66,7 +66,81 @@ pub(crate) fn build_options_bar(
                 88.0,
                 "opacity",
             ),
+            sized_scrubber(
+                "fill.tolerance",
+                tr("painter.select.tolerance"),
+                format!("{}", ws.fill_tolerance),
+                (f32::from(ws.fill_tolerance), 0.0, 255.0, 1.0),
+                96.0,
+                ("painter.fill.set", "tolerance"),
+                true,
+            ),
+            OptionControlSpec::Toggle {
+                id: "fill.contiguous".to_string(),
+                label: tr("painter.select.contiguous"),
+                command_id: "painter.fill.set".to_string(),
+                params: json!({ "contiguous": !ws.fill_contiguous }),
+                checked: ws.fill_contiguous,
+                enabled: true,
+            },
+            OptionControlSpec::Toggle {
+                id: "fill.anti_alias".to_string(),
+                label: tr("painter.select.anti_alias"),
+                command_id: "painter.fill.set".to_string(),
+                params: json!({ "anti_alias": !ws.fill_anti_alias }),
+                checked: ws.fill_anti_alias,
+                enabled: true,
+            },
+            OptionControlSpec::Toggle {
+                id: "fill.sample_all".to_string(),
+                label: tr("painter.retouch.sample_all"),
+                command_id: "painter.fill.set".to_string(),
+                params: json!({ "sample_all_layers": !ws.fill_sample_all_layers }),
+                checked: ws.fill_sample_all_layers,
+                enabled: true,
+            },
         ],
+        PainterTool::Eyedropper => vec![
+            OptionControlSpec::Dropdown {
+                id: "eyedrop.sample_size".to_string(),
+                options: vec![
+                    ("1".to_string(), tr("painter.eyedrop.point")),
+                    ("3".to_string(), tr("painter.eyedrop.avg3")),
+                    ("5".to_string(), tr("painter.eyedrop.avg5")),
+                ],
+                selected: ws.eyedrop_sample_size.to_string(),
+                command_id: "painter.eyedrop.set".to_string(),
+                param_key: "sample_size".to_string(),
+                width: 136.0,
+                tooltip: tr("painter.eyedrop.sample_size"),
+                enabled: true,
+            },
+            OptionControlSpec::Divider,
+            OptionControlSpec::Toggle {
+                id: "eyedrop.sample_all".to_string(),
+                label: tr("painter.retouch.sample_all"),
+                command_id: "painter.eyedrop.set".to_string(),
+                params: json!({ "sample_all_layers": !ws.eyedrop_sample_all_layers }),
+                checked: ws.eyedrop_sample_all_layers,
+                enabled: true,
+            },
+        ],
+        PainterTool::Crop => vec![OptionControlSpec::Dropdown {
+            id: "crop.ratio".to_string(),
+            options: vec![
+                ("free".to_string(), tr("painter.crop.ratio_free")),
+                ("1:1".to_string(), "1:1".to_string()),
+                ("4:3".to_string(), "4:3".to_string()),
+                ("16:9".to_string(), "16:9".to_string()),
+                ("3:2".to_string(), "3:2".to_string()),
+            ],
+            selected: ws.crop_ratio.clone(),
+            command_id: "painter.crop.set".to_string(),
+            param_key: "ratio".to_string(),
+            width: 92.0,
+            tooltip: tr("painter.crop.ratio"),
+            enabled: true,
+        }],
         PainterTool::Gradient => build_gradient_options(ws, doc.is_some_and(|d| d.editing_mask), tr),
         PainterTool::MarqueeRect => {
             let has_sel = doc.is_some_and(|d| d.has_selection);
@@ -1647,7 +1721,7 @@ fn build_clone_stamp_options(
             tr("painter.options.size"),
             format!("{:.0} px", ws.brush_size),
             ws.brush_size,
-            (1.0, 200.0, 1.0),
+            (1.0, 1000.0, 1.0),
             92.0,
             "size",
         ),
@@ -1708,7 +1782,7 @@ fn build_spot_healing_options(
             tr("painter.options.size"),
             format!("{:.0} px", ws.brush_size),
             ws.brush_size,
-            (1.0, 200.0, 1.0),
+            (1.0, 1000.0, 1.0),
             92.0,
             "size",
         ),
@@ -1759,7 +1833,7 @@ fn build_blur_options(
             tr("painter.options.size"),
             format!("{:.0} px", ws.brush_size),
             ws.brush_size,
-            (1.0, 200.0, 1.0),
+            (1.0, 1000.0, 1.0),
             92.0,
             "size",
         ),
@@ -1840,7 +1914,7 @@ fn build_dodge_options(
             tr("painter.options.size"),
             format!("{:.0} px", ws.brush_size),
             ws.brush_size,
-            (1.0, 200.0, 1.0),
+            (1.0, 1000.0, 1.0),
             92.0,
             "size",
         ),
@@ -1886,14 +1960,30 @@ fn build_dodge_options(
         ("painter.retouch.options.set", "dodge_exposure"),
         true,
     ));
-    controls.push(OptionControlSpec::Toggle {
-        id: "dodge.protect_tones".to_string(),
-        label: tr("painter.retouch.protect_tones"),
-        command_id: "painter.retouch.options.set".to_string(),
-        params: json!({ "dodge_protect_tones": !retouch.dodge_protect_tones }),
-        checked: retouch.dodge_protect_tones,
-        enabled: retouch.dodge_mode != ToneMode::Sponge,
-    });
+    if retouch.dodge_mode == ToneMode::Sponge {
+        controls.push(OptionControlSpec::Dropdown {
+            id: "dodge.sponge_mode".to_string(),
+            options: vec![
+                ("desaturate".to_string(), tr("painter.retouch.desaturate")),
+                ("saturate".to_string(), tr("painter.retouch.saturate")),
+            ],
+            selected: retouch.sponge_mode.id().to_string(),
+            command_id: "painter.retouch.options.set".to_string(),
+            param_key: "sponge_mode".to_string(),
+            width: 124.0,
+            tooltip: tr("painter.retouch.sponge_mode"),
+            enabled: true,
+        });
+    } else {
+        controls.push(OptionControlSpec::Toggle {
+            id: "dodge.protect_tones".to_string(),
+            label: tr("painter.retouch.protect_tones"),
+            command_id: "painter.retouch.options.set".to_string(),
+            params: json!({ "dodge_protect_tones": !retouch.dodge_protect_tones }),
+            checked: retouch.dodge_protect_tones,
+            enabled: true,
+        });
+    }
     controls
 }
 

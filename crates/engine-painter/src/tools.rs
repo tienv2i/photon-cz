@@ -1412,6 +1412,20 @@ pub struct PainterState {
     pub active_gradient_preset_id: Option<String>,
     #[serde(default = "default_quick_select_tolerance")]
     pub quick_select_tolerance: u8,
+    #[serde(default = "default_fill_tolerance")]
+    pub fill_tolerance: u8,
+    #[serde(default = "default_true")]
+    pub fill_contiguous: bool,
+    #[serde(default = "default_true")]
+    pub fill_anti_alias: bool,
+    #[serde(default)]
+    pub fill_sample_all_layers: bool,
+    #[serde(default = "default_one_u8")]
+    pub eyedrop_sample_size: u8,
+    #[serde(default = "default_true")]
+    pub eyedrop_sample_all_layers: bool,
+    #[serde(default = "default_crop_ratio")]
+    pub crop_ratio: String,
     #[serde(default = "default_true")]
     pub quick_select_contiguous: bool,
     #[serde(default = "default_true")]
@@ -1540,6 +1554,18 @@ fn default_gradient_alpha_stops() -> Vec<AlphaStop> {
 
 const fn default_quick_select_tolerance() -> u8 {
     32
+}
+
+const fn default_fill_tolerance() -> u8 {
+    24
+}
+
+const fn default_one_u8() -> u8 {
+    1
+}
+
+fn default_crop_ratio() -> String {
+    "free".to_string()
 }
 
 const fn default_brush_roundness() -> f32 {
@@ -1756,6 +1782,13 @@ impl Default for PainterState {
             gradient_presets: default_gradient_presets(),
             active_gradient_preset_id: Some("fg_bg".to_string()),
             quick_select_tolerance: default_quick_select_tolerance(),
+            fill_tolerance: default_fill_tolerance(),
+            fill_contiguous: true,
+            fill_anti_alias: true,
+            fill_sample_all_layers: false,
+            eyedrop_sample_size: 1,
+            eyedrop_sample_all_layers: true,
+            crop_ratio: default_crop_ratio(),
             quick_select_contiguous: true,
             selection_anti_alias: true,
             quick_select_sample_all: false,

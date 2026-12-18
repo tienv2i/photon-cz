@@ -199,6 +199,31 @@ impl ToneRange {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpongeMode {
+    #[default]
+    Desaturate,
+    Saturate,
+}
+
+impl SpongeMode {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Desaturate => "desaturate",
+            Self::Saturate => "saturate",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "desaturate" => Some(Self::Desaturate),
+            "saturate" => Some(Self::Saturate),
+            _ => None,
+        }
+    }
+}
+
 /// Standalone `Session` slot holding all retouch tool options and any in-progress retouch stroke.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RetouchState {
@@ -216,6 +241,8 @@ pub struct RetouchState {
     pub dodge_range: ToneRange,
     pub dodge_exposure: f32,
     pub dodge_protect_tones: bool,
+    #[serde(default)]
+    pub sponge_mode: SpongeMode,
     #[serde(skip)]
     pub active: Option<ActiveRetouchSession>,
 }
@@ -237,6 +264,7 @@ impl Default for RetouchState {
             dodge_range: ToneRange::Midtones,
             dodge_exposure: 0.5,
             dodge_protect_tones: true,
+            sponge_mode: SpongeMode::Desaturate,
             active: None,
         }
     }
@@ -299,6 +327,7 @@ pub struct RetouchStrokeConfig {
     pub dodge_range: ToneRange,
     pub dodge_exposure: f32,
     pub dodge_protect_tones: bool,
+    pub sponge_mode: SpongeMode,
 }
 
 impl RetouchStrokeConfig {
@@ -318,6 +347,7 @@ impl RetouchStrokeConfig {
             dodge_range: state.dodge_range,
             dodge_exposure: state.dodge_exposure.clamp(0.01, 1.0),
             dodge_protect_tones: state.dodge_protect_tones,
+            sponge_mode: state.sponge_mode,
         }
     }
 
@@ -1061,7 +1091,11 @@ impl ActiveRetouchSession {
                 let toned = match mode {
                     ToneMode::Dodge => dodge_burn_rgb([orig[0], orig[1], orig[2]], exposure, range, false, protect),
                     ToneMode::Burn => dodge_burn_rgb([orig[0], orig[1], orig[2]], exposure, range, true, protect),
-                    ToneMode::Sponge => sponge_rgb([orig[0], orig[1], orig[2]], exposure),
+                    ToneMode::Sponge => sponge_rgb_mode(
+                        [orig[0], orig[1], orig[2]],
+                        exposure,
+                        self.config.sponge_mode == SpongeMode::Saturate,
+                    ),
                 };
                 let out = [
                     orig[0] + (toned[0] - orig[0]) * cov,
@@ -1342,12 +1376,18 @@ pub fn dodge_burn_rgb(c: [f32; 3], exposure: f32, range: ToneRange, burn: bool, 
 
 /// Applies Sponge desaturation toward Rec.601 luma at `exposure`.
 pub fn sponge_rgb(c: [f32; 3], exposure: f32) -> [f32; 3] {
+    sponge_rgb_mode(c, exposure, false)
+}
+
+/// Applies Sponge desaturation (`saturate = false`) or saturation boost (`saturate = true`) around Rec.601 luma.
+pub fn sponge_rgb_mode(c: [f32; 3], exposure: f32, saturate: bool) -> [f32; 3] {
     let e = exposure.clamp(0.0, 1.0);
     let l = rec601_luma(c);
+    let factor = if saturate { 1.0 + e } else { 1.0 - e };
     [
-        (c[0] + (l - c[0]) * e).clamp(0.0, 1.0),
-        (c[1] + (l - c[1]) * e).clamp(0.0, 1.0),
-        (c[2] + (l - c[2]) * e).clamp(0.0, 1.0),
+        (l + (c[0] - l) * factor).clamp(0.0, 1.0),
+        (l + (c[1] - l) * factor).clamp(0.0, 1.0),
+        (l + (c[2] - l) * factor).clamp(0.0, 1.0),
     ]
 }
 
