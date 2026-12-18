@@ -1083,6 +1083,7 @@ pub(crate) fn build_right_sidebar(
     ws: &PainterState,
     history_entries: &[photon_painter_engine::HistoryEntryInfo],
     cached_histogram: Option<&RgbHistogram256>,
+    brushes_spec: BrushesPanelSpec,
     tr: &dyn Fn(&str) -> String,
 ) -> RightSidebarSpec {
     let active_color = if ws.picker_target_bg { ws.bg_color } else { ws.fg_color };
@@ -1133,7 +1134,6 @@ pub(crate) fn build_right_sidebar(
         ..summary_tab("layers", tr("painter.panel.layers"), IconId::Layers, Vec::new())
     };
 
-    let brushes_spec = build_brushes_spec(ws, tr);
     let brush_settings_tab = SidebarPanelTab {
         brush_settings_panel: Some(brushes_spec.dynamics.clone()),
         ..summary_tab("brush_settings", tr("painter.panel.brush_settings"), IconId::Settings, Vec::new())

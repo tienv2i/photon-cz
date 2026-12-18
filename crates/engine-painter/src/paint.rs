@@ -1001,7 +1001,7 @@ impl ActiveStrokeSession {
                 let iy0 = y0.max(tile_top);
                 let ix1 = x1.min(tile_left + side);
                 let iy1 = y1.min(tile_top + side);
-                let mut buf = target.tile(tx, ty).map_or_else(|| vec![0u8; TILE_BYTES], |t| (**t).clone());
+                let buf = target.tile_mut(tx, ty);
                 for py in iy0..iy1 {
                     let dy = (f64::from(py) + 0.5 - cy) / r;
                     for px in ix0..ix1 {
@@ -1039,7 +1039,6 @@ impl ActiveStrokeSession {
                         buf[off..off + 4].copy_from_slice(&out);
                     }
                 }
-                target.set_tile(tx, ty, Some(Arc::new(buf)));
             }
         }
         dirty

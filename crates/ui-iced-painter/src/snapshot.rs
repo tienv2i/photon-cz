@@ -517,6 +517,7 @@ fn deferred_move_offsets(
 pub(crate) struct SnapshotCacheHints<'a> {
     pub histogram: Option<&'a photon_painter_engine::RgbHistogram256>,
     pub color_range_handles: Option<(Option<Handle>, Option<Handle>)>,
+    pub skip_reference_images: bool,
 }
 
 fn slot_or<'a, T: Default + 'static>(session: &'a CoreSession, fallback: &'a mut Option<T>) -> &'a T {
@@ -888,7 +889,8 @@ impl PainterSnapshot {
         } else {
             (Vec::new(), Vec::new())
         };
-        let reference_images = if doc_visible
+        let reference_images = if !cache_hints.skip_reference_images
+            && doc_visible
             && let Some(d) = docs.active_doc()
             && !d.reference_images.is_empty()
         {
@@ -1035,8 +1037,10 @@ impl PainterSnapshot {
             Vec::new()
         };
         let tool_rail = build_tool_rail(ws, retouch, ui.canvas_control_scheme, &tr);
-        let right_sidebar = build_right_sidebar(docs, ws, &session.history_entries(), cache_hints.histogram, &tr);
-        let brushes_panel = crate::sidebar_snapshot::build_brushes_spec(ws, &tr);
+        let brushes_spec = crate::sidebar_snapshot::build_brushes_spec(ws, &tr);
+        let right_sidebar =
+            build_right_sidebar(docs, ws, &session.history_entries(), cache_hints.histogram, brushes_spec.clone(), &tr);
+        let brushes_panel = brushes_spec.clone();
 
         let window_title = match &active_doc {
             Some(doc) if !splash_open => {
@@ -1095,7 +1099,7 @@ impl PainterSnapshot {
             brush_picker_anchor: None,
             popup_palette_open: doc_visible && ws.popup_palette_open,
             popup_palette: build_popup_palette_spec(ws, docs.active_doc(), &tr),
-            brushes_spec: crate::sidebar_snapshot::build_brushes_spec(ws, &tr),
+            brushes_spec,
             brush_popover_spec: BrushPopoverSpec {
                 search_query: String::new(),
                 search_placeholder: tr("painter.brush.popover.search_placeholder"),

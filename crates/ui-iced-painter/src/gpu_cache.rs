@@ -119,6 +119,7 @@ pub(crate) struct CachedGpuDocument {
     pub(crate) transform_sel_runs: Option<Vec<([f32; 2], [f32; 2])>>,
     pub(crate) histogram: Option<(u64, u64, RgbHistogram256)>,
     color_range_handles: Option<CachedColorRangeHandles>,
+    reference_handles: BTreeMap<u64, (usize, Handle)>,
     thumbs_dirty: bool,
 }
 
@@ -319,6 +320,7 @@ pub(crate) fn sync_snapshot_with_cache(
     let color_range_active = guard
         .slot::<UiState>()
         .is_ok_and(|ui| ui.dialogs.last().is_some_and(|d| d.kind == "painter.select.colorRange"));
+    let has_gpu_cache = gpu_cache.is_some();
     let (cached_histogram, cached_color_range) = if let Some(c) = gpu_cache.as_mut() {
         if c.selection_tint.is_some()
             && ws_state.is_none_or(|ws| ws.active_tool != photon_painter_engine::PainterTool::SelectionBrush)
@@ -347,10 +349,15 @@ pub(crate) fn sync_snapshot_with_cache(
         hovered_submenu_id,
         open_tool_flyout_id,
         status_message,
-        SnapshotCacheHints { histogram: cached_histogram, color_range_handles: cached_color_range },
+        SnapshotCacheHints {
+            histogram: cached_histogram,
+            color_range_handles: cached_color_range,
+            skip_reference_images: has_gpu_cache,
+        },
     );
 
     if let Some(c) = gpu_cache.as_mut() {
+        sync_reference_image_handles(c, doc, &mut snap);
         snap.selection_tint = c.selection_tint.as_ref().map(|tint| tint.overlay.clone());
         if let Some(sess) = active_transform
             && live_preview
@@ -864,8 +871,37 @@ pub(crate) fn build_cached_gpu_doc(doc: &PainterDocument, quick_mask_active: boo
         transform_sel_runs: None,
         histogram: None,
         color_range_handles: None,
+        reference_handles: BTreeMap::new(),
         thumbs_dirty: false,
     }
+}
+
+fn sync_reference_image_handles(c: &mut CachedGpuDocument, doc: &PainterDocument, snap: &mut PainterSnapshot) {
+    if snap.splash_open || doc.reference_images.is_empty() {
+        c.reference_handles.clear();
+        snap.reference_images.clear();
+        return;
+    }
+    let live_ids: std::collections::BTreeSet<u64> = doc.reference_images.iter().map(|r| r.id).collect();
+    c.reference_handles.retain(|id, _| live_ids.contains(id));
+    let mut out = Vec::with_capacity(doc.reference_images.len());
+    for r in doc.reference_images.iter().filter(|r| r.visible && !r.rgba.is_empty()) {
+        let ptr = Arc::as_ptr(&r.rgba) as usize;
+        let handle = match c.reference_handles.get(&r.id) {
+            Some((cached_ptr, h)) if *cached_ptr == ptr => h.clone(),
+            _ => {
+                let h = Handle::from_rgba(r.width, r.height, r.rgba.as_ref().clone());
+                c.reference_handles.insert(r.id, (ptr, h.clone()));
+                h
+            }
+        };
+        out.push(photon_painter_ui_iced_kit::StageReferenceImage {
+            handle,
+            rect_uv: r.rect_uv(doc.size.width, doc.size.height),
+            opacity: r.opacity,
+        });
+    }
+    snap.reference_images = out;
 }
 
 /// Renders compact 24×24 thumbnails for Composite, R/G/B, active Layer Mask, Quick Mask, and Alpha channels.

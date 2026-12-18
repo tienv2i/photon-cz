@@ -31,13 +31,13 @@
 
 ## Phase 2 — Hot-Path Performance & Cache Hygiene
 
-- [ ] **Deduplicate `build_brushes_spec()`** (`snapshot.rs`, `sidebar_snapshot.rs`):
+- [x] **Deduplicate `build_brushes_spec()`** (`snapshot.rs`, `sidebar_snapshot.rs`):
   - Build once per snapshot instead of 3×.
-- [ ] **Cache Reference Image GPU handles in `L6`** (`gpu_cache.rs`, `snapshot.rs`):
+- [x] **Cache Reference Image GPU handles in `L6`** (`gpu_cache.rs`, `snapshot.rs`):
   - Avoid cloning full RGBA buffers on every `refresh_snapshot()`.
-- [ ] **Avoid full `refresh_snapshot()` on pure UI chrome toggles** (`studio_handlers.rs`):
+- [x] **Avoid full `refresh_snapshot()` on pure UI chrome toggles** (`studio_handlers.rs`):
   - Mutate `self.snapshot` directly for `ToggleMenu`, `CloseMenu`, `ToggleToolFlyout`, `ToggleLayerFilter`, `LayerFilterChanged`, `LayerRenameChanged`.
-- [ ] **Color Smudge COW tile mutation** (`crates/engine-painter/src/paint.rs`):
+- [x] **Color Smudge COW tile mutation** (`crates/engine-painter/src/paint.rs`):
   - Use `target.tile_mut(...)` instead of cloning 256 KB tiles on every dab.
 
 **DoD**: `cargo xtask ci` passes + atomic commit + archive plan to `docs/plans/archive/`.
