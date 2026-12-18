@@ -5,7 +5,7 @@
 
 use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Element, Length, Point, Size, Task, keyboard, mouse};
-use photon_painter_engine::painter::ai_runtime_slot::{AiRuntimeSlot, warmup_state_i18n};
+use photon_painter_engine::painter::ai_runtime_slot::{AiModelLifecycle, AiRuntimeSlot, collect_ai_model_rows};
 use photon_painter_engine::painter::ai_studio_session::{AiStudioMode, AiStudioTool};
 use photon_painter_engine::painter::gemini_dewatermark::GeminiDetectionReport;
 use photon_painter_engine::painter::watermark_remover::render_ai_mask_tile_rgba8;
@@ -57,6 +57,8 @@ pub(crate) struct AiStudioUiState {
     pub last_gemini_report: Option<GeminiDetectionReport>,
     pub active_model_id: Option<String>,
     pub model_status_line: String,
+    pub model_can_warmup: bool,
+    pub model_can_unload: bool,
     pub dragging_mask: bool,
     pub last_doc_pt: Option<[f64; 2]>,
     pub panning: bool,
@@ -96,7 +98,7 @@ impl AiStudioUiState {
             return self.model_status_line.clone();
         }
         match self.last_gemini_report {
-            Some(r) if r.applied => format!("{} ({} px)", self.labels.status_applied, r.resolved_size.metrics().0),
+            Some(r) if r.applied => format!("{} ({})", self.labels.status_applied, r.resolved_size.id()),
             Some(r) if r.detected => format!("{} ({:.0})", self.labels.status_detected, r.score),
             Some(_) => self.labels.status_not_detected.clone(),
             None => String::new(),
@@ -149,8 +151,15 @@ pub(crate) fn view_ai_studio_overlay<'a>(
     }
     .into();
 
-    let right_header =
-        build_quick_actions(tokens, &ai.labels, ai.active_mode, ai.active_model_id.is_some(), ai.status_text());
+    let right_header = build_quick_actions(
+        tokens,
+        &ai.labels,
+        ai.active_mode,
+        ai.active_model_id.is_some(),
+        ai.model_can_warmup,
+        ai.model_can_unload,
+        ai.status_text(),
+    );
 
     canvas_studio_dialog_overlay(
         tokens,
@@ -167,34 +176,38 @@ fn build_quick_actions<'a>(
     labels: &AiStudioQuickLabels,
     mode: AiStudioMode,
     has_model: bool,
+    can_warmup: bool,
+    can_unload: bool,
     status: String,
 ) -> Element<'a, PainterMsg> {
-    let quick_btn = |label: String, action: &'static str, variant: ButtonVariant| -> Element<'a, PainterMsg> {
-        let pad = ButtonSize::Compact.padding();
-        button(
-            container(text(label).size(ButtonSize::Compact.font_size(&tokens.raw)).wrapping(text::Wrapping::None))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(Alignment::Center)
-                .align_y(Alignment::Center),
-        )
-        .width(Length::FillPortion(1))
-        .height(Length::Fixed(ButtonSize::Compact.min_height()))
-        .padding([0, pad[0] as u16])
-        .style(move |_, st| tokens.button_style(st, variant, false))
-        .on_press(PainterMsg::AiStudioAction(action.to_string()))
-        .into()
-    };
+    let quick_btn =
+        |label: String, action: &'static str, variant: ButtonVariant, enabled: bool| -> Element<'a, PainterMsg> {
+            let pad = ButtonSize::Compact.padding();
+            button(
+                container(text(label).size(ButtonSize::Compact.font_size(&tokens.raw)).wrapping(text::Wrapping::None))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Center),
+            )
+            .width(Length::FillPortion(1))
+            .height(Length::Fixed(ButtonSize::Compact.min_height()))
+            .padding([0, pad[0] as u16])
+            .style(move |_, st| tokens.button_style(st, variant, false))
+            .on_press_maybe(enabled.then(|| PainterMsg::AiStudioAction(action.to_string())))
+            .into()
+        };
 
     let run_label = if mode == AiStudioMode::RemoveBackground { labels.run_rembg.clone() } else { labels.run.clone() };
-    let mut col =
-        column![row![quick_btn(run_label, "run", ButtonVariant::Primary)].spacing(4)].spacing(4).width(Length::Fill);
+    let mut col = column![row![quick_btn(run_label, "run", ButtonVariant::Primary, true)].spacing(4)]
+        .spacing(4)
+        .width(Length::Fill);
 
     if mode == AiStudioMode::WatermarkRemover {
         col = col.push(
             row![
-                quick_btn(labels.find_repeating.clone(), "find_repeating", ButtonVariant::Secondary),
-                quick_btn(labels.clear_mask.clone(), "clear_mask", ButtonVariant::Secondary),
+                quick_btn(labels.find_repeating.clone(), "find_repeating", ButtonVariant::Secondary, true),
+                quick_btn(labels.clear_mask.clone(), "clear_mask", ButtonVariant::Secondary, true),
             ]
             .spacing(4),
         );
@@ -202,16 +215,18 @@ fn build_quick_actions<'a>(
 
     if has_model {
         col = col.push(
-            row![quick_btn(labels.download_model.clone(), "model_download", ButtonVariant::Secondary)].spacing(4),
+            row![quick_btn(labels.download_model.clone(), "model_download", ButtonVariant::Secondary, true)].spacing(4),
         );
         col = col.push(
             row![
-                quick_btn(labels.warmup_model.clone(), "model_warmup", ButtonVariant::Secondary),
-                quick_btn(labels.unload_model.clone(), "model_unload", ButtonVariant::Secondary),
+                quick_btn(labels.warmup_model.clone(), "model_warmup", ButtonVariant::Secondary, can_warmup),
+                quick_btn(labels.unload_model.clone(), "model_unload", ButtonVariant::Secondary, can_unload),
             ]
             .spacing(4),
         );
-        col = col.push(row![quick_btn(labels.manage_models.clone(), "open_models", ButtonVariant::Ghost)].spacing(4));
+        col = col.push(
+            row![quick_btn(labels.manage_models.clone(), "open_models", ButtonVariant::Secondary, true)].spacing(4),
+        );
     }
 
     if !status.is_empty() {
@@ -224,8 +239,22 @@ fn build_quick_actions<'a>(
     col.into()
 }
 
+fn inspect_model_status(rt: &AiRuntimeSlot, mid: &str, tr: &dyn Fn(&str) -> String) -> (String, bool, bool) {
+    let Some(row) = collect_ai_model_rows(rt).into_iter().find(|r| r.id == mid) else {
+        return (String::new(), false, false);
+    };
+    let label = tr(row.status_key);
+    let line = match row.status_detail.as_deref() {
+        Some(d) => format!("{mid}: {label} ({d})"),
+        None => format!("{mid}: {label}"),
+    };
+    let can_warmup = matches!(row.lifecycle, AiModelLifecycle::Cold | AiModelLifecycle::Failed);
+    let can_unload = matches!(row.lifecycle, AiModelLifecycle::Ready);
+    (line, can_warmup, can_unload)
+}
+
 impl PainterApp {
-    /// Lightweight per-tick poll updating live model download % and warm-up status in AI Studio.
+    /// Lightweight per-tick poll updating live model download % and warm-up status in AI tool dialogs.
     pub(crate) fn poll_ai_studio_status(&mut self) {
         let Some(ai) = self.ai_studio_ui.as_mut() else { return };
         let Some(mid) = ai.active_model_id.as_deref() else { return };
@@ -233,21 +262,12 @@ impl PainterApp {
         let Ok(rt) = guard.slot::<AiRuntimeSlot>() else { return };
         let Ok(ui) = guard.slot::<UiState>() else { return };
         let tr = |k: &str| ui.i18n.tr(ui.locale, k);
-        let next = if let Some(dl) = rt.downloads.status(mid)
-            && dl.active
-        {
-            format!("{mid}: {}%", dl.percent)
-        } else {
-            let (key, detail) = warmup_state_i18n(&rt.runtime.model_state(mid));
-            let label = tr(key);
-            match detail {
-                Some(d) => format!("{mid}: {label} ({d})"),
-                None => format!("{mid}: {label}"),
-            }
-        };
+        let (next, can_warmup, can_unload) = inspect_model_status(rt, mid, &tr);
         if ai.model_status_line != next {
             ai.model_status_line = next;
         }
+        ai.model_can_warmup = can_warmup;
+        ai.model_can_unload = can_unload;
     }
 
     /// Synchronizes `self.ai_studio_ui` with `PainterState::active_ai_studio`.
@@ -281,24 +301,10 @@ impl PainterApp {
         };
 
         let active_model_id = sess.active_model_id().map(str::to_string);
-        let model_status_line = active_model_id
+        let (model_status_line, model_can_warmup, model_can_unload) = active_model_id
             .as_deref()
-            .and_then(|mid| {
-                let rt = guard.slot::<AiRuntimeSlot>().ok()?;
-                if let Some(dl) = rt.downloads.status(mid)
-                    && dl.active
-                {
-                    return Some(format!("{mid}: {}%", dl.percent));
-                }
-                let (key, detail) = warmup_state_i18n(&rt.runtime.model_state(mid));
-                let label = tr(key);
-                let st_text = match detail {
-                    Some(d) => format!("{label} ({d})"),
-                    None => label,
-                };
-                Some(format!("{mid}: {st_text}"))
-            })
-            .unwrap_or_default();
+            .and_then(|mid| guard.slot::<AiRuntimeSlot>().ok().map(|rt| inspect_model_status(rt, mid, &tr)))
+            .unwrap_or_else(|| (String::new(), false, false));
 
         let same_session = self.ai_studio_ui.as_ref().is_some_and(|a| {
             a.doc_id == sess.doc_id && a.layer_id == sess.layer_id && a.active_mode == sess.active_mode
@@ -323,6 +329,8 @@ impl PainterApp {
             existing.last_gemini_report = sess.last_gemini_report;
             existing.active_model_id = active_model_id;
             existing.model_status_line = model_status_line;
+            existing.model_can_warmup = model_can_warmup;
+            existing.model_can_unload = model_can_unload;
             return;
         }
 
@@ -350,6 +358,8 @@ impl PainterApp {
             last_gemini_report: sess.last_gemini_report,
             active_model_id,
             model_status_line,
+            model_can_warmup,
+            model_can_unload,
             dragging_mask: false,
             last_doc_pt: None,
             panning: false,

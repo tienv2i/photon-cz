@@ -8,7 +8,7 @@ use iced::{Alignment, Element, Length, Padding, Size, Task, keyboard};
 use photon_painter_engine::painter::ai_runtime_slot::{
     AiModelLifecycle, AiModelRow, AiRuntimeSlot, collect_ai_model_rows, warmup_policy_id,
 };
-use photon_painter_engine::{ButtonVariant, CommandInvocation, IconId, UiState, format_bytes_human};
+use photon_painter_engine::{ButtonVariant, CommandInvocation, IconId, UiState};
 use photon_painter_system_dialog::{SystemDialogKind, SystemDialogResult, SystemDialogSpec, run_open_file_async};
 use photon_painter_ui_iced_kit::{ThemeTokens, kit::modal_overlay, vector_icon_widget};
 use photon_painter_ui_kit::{ButtonSize, DialogMetrics};
@@ -49,7 +49,6 @@ struct AiModelsLabels {
     group_inpaint: String,
     policy_label: String,
     policy_on_open: String,
-    policy_idle: String,
     policy_on_demand: String,
     unload_all: String,
     download: String,
@@ -154,7 +153,7 @@ fn model_group<'a>(
         )
         .padding([8, 10])
         .width(Length::Fill)
-        .style(move |_| tokens.dialog_header_style());
+        .style(move |_| tokens.popup_style());
         col = col.push(card_row);
     }
     col.into()
@@ -170,7 +169,7 @@ pub(crate) fn view_ai_models_overlay<'a>(
     let max_w = (window_size.width - 24.0).max(280.0);
     let max_h = (window_size.height - 24.0).max(220.0);
     let dlg_w = (window_size.width - 48.0).min(640.0).max(320.0_f32.min(max_w)).min(max_w);
-    let dlg_h = (window_size.height - 48.0).min(520.0).max(260.0_f32.min(max_h)).min(max_h);
+    let dlg_h = (window_size.height - 48.0).min(620.0).max(260.0_f32.min(max_h)).min(max_h);
     let metrics = DialogMetrics::from_tokens(&tokens.raw);
 
     let close_icon = button(vector_icon_widget(IconId::Close, 14.0, tokens.text))
@@ -194,7 +193,6 @@ pub(crate) fn view_ai_models_overlay<'a>(
 
     let choices = vec![
         PolicyChoice { id: "on_studio_open", label: st.labels.policy_on_open.clone() },
-        PolicyChoice { id: "idle_after_startup", label: st.labels.policy_idle.clone() },
         PolicyChoice { id: "on_demand", label: st.labels.policy_on_demand.clone() },
     ];
     let selected = choices.iter().find(|c| c.id == st.policy_id).cloned();
@@ -274,7 +272,7 @@ fn render_rows(raw: &[AiModelRow], tr: &dyn Fn(&str) -> String) -> Vec<RenderedM
             RenderedModelRow {
                 id: r.id,
                 name: tr(r.name_key),
-                meta: format!("{} · {}", format_bytes_human(r.size_bytes), r.license),
+                meta: r.license.to_string(),
                 status,
                 is_rembg: r.is_rembg,
                 lifecycle: r.lifecycle,
@@ -290,7 +288,6 @@ fn build_labels(tr: &dyn Fn(&str) -> String) -> AiModelsLabels {
         group_inpaint: tr("painter.ai_models.group.inpaint"),
         policy_label: tr("painter.ai_studio.warmup.policy"),
         policy_on_open: tr("painter.ai_studio.warmup.on_studio_open"),
-        policy_idle: tr("painter.ai_studio.warmup.idle_after_startup"),
         policy_on_demand: tr("painter.ai_studio.warmup.on_demand"),
         unload_all: tr("painter.ai_models.unload_all"),
         download: tr("painter.ai_models.download"),

@@ -70,7 +70,8 @@ pub fn handle_ai_remove_background_open(session: &mut Session, _params: &Value) 
 /// Updates tool, mode, view, or field options on the active [`AiStudioSession`].
 pub fn handle_ai_studio_set_option(session: &mut Session, params: &Value) -> Result<Value> {
     let ps = session.slot_mut::<PainterState>()?;
-    let sess = ps.active_ai_studio.as_mut().ok_or_else(|| EngineError::Failed("AI Studio is not open".to_string()))?;
+    let sess =
+        ps.active_ai_studio.as_mut().ok_or_else(|| EngineError::Failed("AI tool dialog is not open".to_string()))?;
     if let Some(tool_id) = params.get("tool").and_then(Value::as_str)
         && let Some(tool) = AiStudioTool::from_id(tool_id)
     {
@@ -113,7 +114,8 @@ pub fn handle_ai_studio_action(session: &mut Session, params: &Value) -> Result<
     let action = params.get("action").and_then(Value::as_str).unwrap_or("run");
     let runtime = session.slot::<AiRuntimeSlot>().ok().map(|s| std::sync::Arc::clone(&s.runtime));
     let ps = session.slot_mut::<PainterState>()?;
-    let sess = ps.active_ai_studio.as_mut().ok_or_else(|| EngineError::Failed("AI Studio is not open".to_string()))?;
+    let sess =
+        ps.active_ai_studio.as_mut().ok_or_else(|| EngineError::Failed("AI tool dialog is not open".to_string()))?;
     match action {
         "run" => {
             let run_res = if let Some(rt) = runtime {
@@ -143,7 +145,7 @@ pub fn handle_ai_studio_action(session: &mut Session, params: &Value) -> Result<
         other => {
             return Err(EngineError::InvalidParams {
                 command: "painter.filter.aiStudio.action".into(),
-                message: format!("unknown AI Studio action `{other}`"),
+                message: format!("unknown AI tool action `{other}`"),
             });
         }
     }
@@ -159,7 +161,8 @@ pub fn handle_ai_studio_action(session: &mut Session, params: &Value) -> Result<
 /// Local Undo inside the active [`AiStudioSession`].
 pub fn handle_ai_studio_undo(session: &mut Session, _params: &Value) -> Result<Value> {
     let ps = session.slot_mut::<PainterState>()?;
-    let sess = ps.active_ai_studio.as_mut().ok_or_else(|| EngineError::Failed("AI Studio is not open".to_string()))?;
+    let sess =
+        ps.active_ai_studio.as_mut().ok_or_else(|| EngineError::Failed("AI tool dialog is not open".to_string()))?;
     let changed = sess.undo().is_some();
     Ok(json!({ "undone": changed, "can_undo": sess.can_undo(), "can_redo": sess.can_redo() }))
 }
@@ -167,7 +170,8 @@ pub fn handle_ai_studio_undo(session: &mut Session, _params: &Value) -> Result<V
 /// Local Redo inside the active [`AiStudioSession`].
 pub fn handle_ai_studio_redo(session: &mut Session, _params: &Value) -> Result<Value> {
     let ps = session.slot_mut::<PainterState>()?;
-    let sess = ps.active_ai_studio.as_mut().ok_or_else(|| EngineError::Failed("AI Studio is not open".to_string()))?;
+    let sess =
+        ps.active_ai_studio.as_mut().ok_or_else(|| EngineError::Failed("AI tool dialog is not open".to_string()))?;
     let changed = sess.redo().is_some();
     Ok(json!({ "redone": changed, "can_undo": sess.can_undo(), "can_redo": sess.can_redo() }))
 }
@@ -178,7 +182,7 @@ pub fn handle_ai_studio_apply(session: &mut Session, _params: &Value) -> Result<
         .slot_mut::<PainterState>()?
         .active_ai_studio
         .take()
-        .ok_or_else(|| EngineError::Failed("AI Studio is not open".to_string()))?;
+        .ok_or_else(|| EngineError::Failed("AI tool dialog is not open".to_string()))?;
 
     let applied = if sess.has_changes() {
         let new_surf = TiledSurface::from_rgba8(sess.doc_width, sess.doc_height, &sess.preview_rgba);
@@ -255,6 +259,9 @@ pub fn handle_gemini_dewatermark_direct(session: &mut Session, params: &Value) -
     }
     if let Some(v) = params.get("logo_value").and_then(Value::as_f64) {
         cfg.logo_value = (v as f32).clamp(128.0, 255.0);
+    }
+    if let Some(v) = params.get("alpha_scale").and_then(Value::as_f64) {
+        cfg.alpha_scale = (v as f32).clamp(0.5, 1.5);
     }
     if let Some(v) = params.get("offset_x").and_then(Value::as_i64) {
         cfg.offset_x = (v as i32).clamp(-64, 64);

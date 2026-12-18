@@ -59,19 +59,31 @@ pub fn collect_ai_model_rows(slot: &AiRuntimeSlot) -> Vec<AiModelRow> {
         .iter()
         .map(|spec| {
             let is_rembg = spec.category == AiModelCategory::Rembg;
-            if let Some(dl) = slot.downloads.status(spec.id)
-                && dl.active
-            {
-                return AiModelRow {
-                    id: spec.id,
-                    name_key: spec.name_key,
-                    is_rembg,
-                    size_bytes: spec.size_bytes,
-                    license: spec.license,
-                    status_key: "painter.ai_models.download",
-                    status_detail: Some(format!("{}%", dl.percent)),
-                    lifecycle: AiModelLifecycle::Downloading(dl.percent),
-                };
+            if let Some(dl) = slot.downloads.status(spec.id) {
+                if dl.active {
+                    return AiModelRow {
+                        id: spec.id,
+                        name_key: spec.name_key,
+                        is_rembg,
+                        size_bytes: spec.size_bytes,
+                        license: spec.license,
+                        status_key: "painter.ai_models.download",
+                        status_detail: Some(format!("{}%", dl.percent)),
+                        lifecycle: AiModelLifecycle::Downloading(dl.percent),
+                    };
+                }
+                if let Some(err) = dl.error {
+                    return AiModelRow {
+                        id: spec.id,
+                        name_key: spec.name_key,
+                        is_rembg,
+                        size_bytes: spec.size_bytes,
+                        license: spec.license,
+                        status_key: "painter.ai_studio.state.failed",
+                        status_detail: Some(err),
+                        lifecycle: AiModelLifecycle::Failed,
+                    };
+                }
             }
             let installed = is_model_installed(&models_dir, spec);
             let warmup = slot.runtime.model_state(spec.id);
@@ -117,6 +129,15 @@ pub fn handle_ai_models_open(session: &mut Session, _params: &Value) -> Result<V
         ui.bump_revision();
     }
     Ok(json!({ "open": true }))
+}
+
+/// Closes the standalone `AI Models…` manager dialog.
+pub fn handle_ai_models_close(session: &mut Session, _params: &Value) -> Result<Value> {
+    session.slot_mut::<AiRuntimeSlot>()?.dialog_open = false;
+    if let Ok(ui) = session.slot_mut::<UiState>() {
+        ui.bump_revision();
+    }
+    Ok(json!({ "open": false }))
 }
 
 /// Maps an [`AiWarmupState`] to its `(i18n_key, optional_detail)` for localized UI rendering.
@@ -278,7 +299,11 @@ mod tests {
 
         let open_dlg = s.execute(CommandInvocation::new("painter.dialog.aiModels", json!({})));
         assert!(open_dlg.is_ok());
+        assert!(s.slot::<super::AiRuntimeSlot>().is_ok_and(|rt| rt.dialog_open));
         let rows = s.slot::<super::AiRuntimeSlot>().ok().map(super::collect_ai_model_rows).unwrap_or_default();
         assert_eq!(rows.len(), super::AI_MODELS.len());
+        let close_dlg = s.execute(CommandInvocation::new("painter.dialog.aiModels.close", json!({})));
+        assert!(close_dlg.is_ok());
+        assert!(s.slot::<super::AiRuntimeSlot>().is_ok_and(|rt| !rt.dialog_open));
     }
 }
