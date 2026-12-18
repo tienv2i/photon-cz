@@ -1,17 +1,38 @@
 # Photon Painter (`v1.2.0-beta.1`)
 
-Engine-first, command-driven Rust painting studio with shared headless Engine Core (`L0`–`L3`), Media Codecs (`L1`), AI Runtime (`L1`), Pure UI-Kit (`L4`), Shared `iced` UI-Kit (`L5`), GPU-accelerated Painter shell (`L6`, `iced + wgpu`), headless CLI + MCP server (`photon-painter-cli`), and a single embedded **Noto Sans** font (`assets/fonts/NotoSans-Regular.ttf`, no system `fontdb`).
+Engine-first, command-driven Rust painting and vector studio built on `iced + wgpu` (`0%` `egui`, `unsafe_code = "forbid"`).
 
-## Highlights
-- **Layered Painting & Vector Studio (`Photon Painter`, `iced + wgpu`)**: `256×256` CoW tiles, 28 W3C/Photoshop blend modes, `.ora`/`.psd`/`.svg`/`.pdf` I/O, Hybrid Brush + Pen tools (`Brush`, `Vector Brush` with `LiveBrushStroke`, `Width / Taper`, context-aware `Vector Eraser` with Up-to-Intersection trimming, `QuickShape`), Krita-first `ToolRail` (promoted `Eraser` & `Transform` slots, dedicated tool icons, `E` eraser-mode toggle preserving brush tip/dynamics), `Outline Fill`, watercolor brush presets, `Copy SVG` (single vector layers & vector layer containers), `Edit > Content-Aware Fill…`, Shape flyout with per-corner rounding, boolean Vector Shapes/Pen paths & `Path` menu, Live Vector Blend, multi-select layers/objects with GPU multi-layer move preview, Krita painting aids (Pop-up Palette, Symmetry, Drawing Assistants, Reference Images, Stabilizer, Gamut Mask, Wrap-Around, Document Snapshots), Liquify Studio, Camera Raw Studio, scoped `Filter › AI` tools (`Gemini Dewatermark` with Banana 3 detector, `Watermark Remover`, non-blocking async `Remove Background`) + standalone `AI Models…` manager, 3-mode canvas controls (`Krita` / `Photoshop` / `Hybrid`), and TrueType/OpenType Text rasterization.
-- **Supported Image Formats**: `PNG`, `JPEG`, `WebP`, `GIF`, `BMP`, `TIFF`, `AVIF` (in-process `avif-native`/`dav1d`), `HEIC`/`HEIF`, `ICNS`, `ICO`, plus OpenRaster `.ora`, Photoshop `.psd`, `.svg`, and `.pdf` export with EXIF auto-orientation and IFD1 embedded thumbnail extraction.
-- **High-Speed Pipelined Decoding**: `BufReader` streaming, `Tier 2` `512x512` padded-tile mip pyramids for `> 4096 px` images, `Tier 3` low-RAM streaming overview (`> 512 MiB` raw PNG/TIFF/JPEG), and local GPU thumbnail LRU cache (`ThumbnailCoordinator`).
-- **Desktop Polish & CLI / MCP Automation**: Native Wayland `text-scaling-factor` scaling + GNOME-aware `window_titlebar`, single-instance tab-first file opening (`--new-window`, async bounded-worker multi-file open, auto-scrolling `DocumentTabBar`, `Alt+1..9` tab jump, LRU inactive GPU cache), custom SVG/PNG app icons (`assets/icons/photon-painter.*`), persistent open history (`~/.config/photon-painter/painter_history.json`), studio color/layers/histogram/brushes docks, EN/VI i18n, keyboard shortcuts, locked modal dialogs with Live Preview, and headless/attached automation via `photon-painter-cli` (`commands`, `run`, `batch`, `serve`, `mcp`, `--attach <addr> screenshot <path.png>`).
+All application state, history, i18n, and 500+ commands live in a headless, layered Rust engine (`L0`–`L3`) shared between the GPU-accelerated desktop app (`photon-painter`) and the headless CLI / MCP server (`photon-painter-cli`). Startup embeds a single **Noto Sans** font (`assets/fonts/NotoSans-Regular.ttf`, `0 ms` OS `fontdb` scan; system fonts load lazily only when using the `Type` tool).
+
+## Features
+
+- **Painting & Brushes**: `256×256` CoW tile surface, 28 W3C/Photoshop blend modes, Krita-first `ToolRail` (promoted `Eraser` and `Transform` slots, dedicated tool icons), `E` eraser-mode toggle (erases while preserving active brush tip and dynamics, including vector layers), `Outline Fill`, watercolor presets, and full Brush Settings (`F5` — tip shapes, scatter, jitter, taper, smudge, `Clear`/`Behind` brush modes, custom preset CRUD).
+- **Krita-Style Canvas & Aids**: Pop-up Palette, Symmetry (`Vertical`, `Horizontal`, `DualAxes`, `Radial`), Drawing Assistants (`Ruler`, `Parallel`, `Ellipse`, `VanishingPoint`), Reference Images, Stroke Stabilizer (`None` / `Basic` / `Weighted` with delay circle), Gamut Mask, Wrap-Around mode (`W`), Alpha Inheritance (`α`), Canvas-Only mode, Navigator panel, and Document Snapshots (`painter.snapshot.*`).
+- **Vector & Typography**: Hybrid `Vector Brush` (`LiveBrushStroke`, cubic Bézier fitting), `Width / Taper`, context-aware `Vector Eraser` (Up-to-Intersection trimming), `QuickShape`, parametric Shape flyout with per-corner rounding, Pen / Curvature Pen & boolean path ops (`Path` menu), Live Vector Blend, `Copy SVG` (single vector layers and vector layer containers), and TrueType/OpenType text rasterization.
+- **Retouch, Selections & Adjustments**: `Edit > Content-Aware Fill…`, Spot Healing, Clone Stamp, Blur/Sharpen/Smudge, Dodge/Burn/Sponge, Marquee / Lasso (Freehand, Poly, Magnetic) / Quick Select / Magic Wand / Object Selection / Selection Brush, Refine Edge (matting), Color Range, Quick Mask, Layer Styles, Blend-If, Clipping Masks, Liquify Studio, and Camera Raw Studio.
+- **Filter › AI Tools**: Scoped dialogs for **Gemini Dewatermark** (with Banana 3 multi-candidate detector), **Watermark Remover**, and non-blocking async **Remove Background**, backed by a standalone **AI Models…** manager (`ai-runtime` ONNX loader, resumable SHA-256 downloads).
+- **Formats & High-Speed I/O**: `PNG`, `JPEG`, `WebP`, `GIF`, `BMP`, `TIFF`, `AVIF` (in-process `avif-native`/`dav1d`), `HEIC`/`HEIF`, `ICNS`, `ICO`, plus OpenRaster `.ora`, Photoshop `.psd`, `.pcz` project/autosave, `.svg`, and `.pdf` export (EXIF auto-orientation and IFD1 thumbnail extraction). Streaming `BufReader` decode, `512×512` padded-tile mip pyramids (`> 4096 px`), low-RAM streaming overview (`> 512 MiB`), and LRU GPU thumbnail & inactive-document caches.
+- **Desktop UX & Automation**: Single-instance tab-first file opening (`--new-window`, async bounded-worker multi-file open, auto-scrolling `DocumentTabBar`, `Alt+1..9` tab jump), native Wayland `text-scaling-factor` scaling + GNOME CSD `window_titlebar`, `Dark` / `Light` / `HighContrast` themes, `En` / `Vi` i18n, persistent open history (`~/.config/photon-painter/painter_history.json`), locked modal dialogs with Live Preview, and headless/live automation via `photon-painter-cli`.
+
+## Canvas Control Schemes
+
+Switch between three built-in input schemes in Settings (`Krita` is default):
+
+| Scheme | Scroll / Zoom | Brush Resize | Color Sample | Eraser / Key Shortcuts |
+| :--- | :--- | :--- | :--- | :--- |
+| **Krita** *(default)* | Plain scroll zooms | `Shift+Left-Drag` | `Ctrl+Click` (on Brush/Eraser) | `E` eraser mode, `1/2/4/5/6` zoom/rotate, `M` mirror, `W` wrap-around, `Shift+Space/Middle` rotate |
+| **Photoshop** | Plain scroll pans, `Alt+Scroll` zooms | `Alt+Right-Drag` | `Alt+Click` | `Shift+Click` straight stroke, `Ctrl+Drag` temp-move, `1..0` opacity, `M` marquee |
+| **Hybrid** | Plain scroll zooms | `Shift+Left-Drag` | `Alt+Click` | `Shift+Click` straight stroke, `Ctrl+Drag` temp-move, `1..0` opacity, `M` marquee, `Shift+M` mirror |
 
 ## Apps
 
-- **Studio Painter (`Photon Painter`, `iced+wgpu`)**: `apps/photon-painter` (`crates/ui-iced-painter` + `crates/engine-painter` + `crates/ui-iced-kit`)
-- **Headless CLI & MCP Server (`photon-painter-cli`, `0%` GUI)**: `apps/photon-painter-cli` (`crates/automation` + `crates/mcp` + `crates/engine`)
+- **`photon-painter`** (`apps/photon-painter`): `iced + wgpu` desktop studio (`ui-iced-painter` + `engine-painter` + `ui-iced-kit`).
+- **`photon-painter-cli`** (`apps/photon-painter-cli`): Headless CLI & Rhai MCP Code Mode server, `0%` GUI (`automation` + `mcp` + `engine`).
+
+## Requirements
+
+- Rust **1.95+** (`edition = "2024"`)
+- A GPU backend supported by `wgpu` (Vulkan, Metal, DX12, or GL) for the desktop GUI
 
 ## Build, Test, Benchmark & Install
 
@@ -35,18 +56,31 @@ cargo xtask uninstall all
 ## Run
 
 ```sh
-# Launch Photon Painter (iced + wgpu, maximized)
-cargo run --release -p photon-painter
+# Launch Photon Painter (reuses running instance & opens files as tabs)
+cargo run --release -p photon-painter -- [FILES...]
 
-# Run headless CLI / MCP server
+# Launch an independent window on a custom live-control port
+cargo run --release -p photon-painter -- --new-window --control-port 7879
+
+# Headless CLI & MCP server
 cargo run --release -p photon-painter-cli -- commands
+cargo run --release -p photon-painter-cli -- run painter.doc.new --params '{"width":1920,"height":1080}'
 cargo run --release -p photon-painter-cli -- mcp
+
+# Attach to a running GUI instance and capture a screenshot
+cargo run --release -p photon-painter-cli -- --attach 127.0.0.1:7879 screenshot out.png
 ```
 
 ## Documentation
+
 - Architecture & shared layers: [docs/architecture.md](docs/architecture.md)
 - Active plan (Krita feature parity): [docs/plans/krita-feature-parity.md](docs/plans/krita-feature-parity.md)
 - Archived plans & roadmaps: [docs/plans/archive/](docs/plans/archive/)
-- AI coding rules & workflow: [AGENTS.md](AGENTS.md)
 - UI-Kit & visual design contract: [docs/UI_GUIDELINES.md](docs/UI_GUIDELINES.md)
+- Pure UI-Kit crate (`L4`): [crates/ui-kit/README.md](crates/ui-kit/README.md)
+- AI coding rules & workflow: [AGENTS.md](AGENTS.md)
 - Benchmark suite: [benchmark/README.md](benchmark/README.md)
+
+## License
+
+Dual-licensed under **MIT** or **Apache-2.0**.
