@@ -1,4 +1,4 @@
-# Photon Painter (`v1.4.1-beta`)
+# Photon Painter (`v1.5.0`)
 
 Engine-first, command-driven Rust painting and vector studio built on `iced + wgpu` (`0%` `egui`, `unsafe_code = "forbid"`).
 
@@ -13,7 +13,7 @@ Automatically detects your OS/distro (`deb`, `rpm`, `arch`, or user-local `tarba
 curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash
 
 # Fedora x86_64 · install the 1.4.1 beta RPM
-curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash -s -- --method rpm --version v1.4.1-beta
+curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash -s -- --method rpm --version v1.5.0
 
 # Update an existing installation (keeps current install method & checks version first)
 curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash -s -- --update

@@ -14,7 +14,7 @@ APP_NAME="photon-painter"
 APP_LABEL="Photon Painter"
 FLATPAK_ID="io.github.tienv2i.PhotonPainter"
 REPO="${PHOTON_PAINTER_REPO:-tienv2i/photon-painter}"
-DEFAULT_VERSION="v1.4.1-beta"
+DEFAULT_VERSION="v1.5.0"
 
 ACTION="install"
 METHOD="auto"
@@ -63,8 +63,8 @@ Actions:
 Options:
   --method <METHOD>      Install method: auto, deb, rpm, arch, flatpak, appimage, tarball
                          (default: auto — picks native package manager, else tarball)
-  --version <TAG>        Release tag to install (e.g. v1.4.1-beta). Defaults to latest
-                         GitHub release (falls back to latest prerelease / v1.4.1-beta).
+  --version <TAG>        Release tag to install (e.g. v1.5.0). Defaults to latest
+                         GitHub release (falls back to latest prerelease / v1.5.0).
   --pre                  Prefer the newest prerelease when --version is omitted
   --force                Reinstall/downgrade even if installed version matches or is newer
   --prefix <DIR>         Install prefix for tarball/appimage (default: ~/.local)
