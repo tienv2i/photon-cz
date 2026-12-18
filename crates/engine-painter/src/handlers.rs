@@ -1131,9 +1131,50 @@ pub fn handle_assistant_add(session: &mut Session, args: &Value) -> Result<Value
             ry: num("ry", h * 0.22).max(4.0),
             rotation_deg: num("rotation_deg", 0.0),
         },
+        "concentric_ellipse" => crate::assistants::AssistantKind::ConcentricEllipse {
+            cx: num("cx", w * 0.5),
+            cy: num("cy", h * 0.5),
+            rx: num("rx", w * 0.3).max(4.0),
+            ry: num("ry", h * 0.22).max(4.0),
+            rotation_deg: num("rotation_deg", 0.0),
+        },
+        "fisheye" => crate::assistants::AssistantKind::Fisheye {
+            cx: num("cx", w * 0.5),
+            cy: num("cy", h * 0.5),
+            rx: num("rx", w * 0.4).max(4.0),
+            ry: num("ry", h * 0.32).max(4.0),
+            rotation_deg: num("rotation_deg", 0.0),
+        },
         "vanishing_point" => {
             crate::assistants::AssistantKind::VanishingPoint { x: num("x", w * 0.5), y: num("y", h * 0.42) }
         }
+        "two_point" => crate::assistants::AssistantKind::TwoPoint {
+            x0: num("x0", w * 0.12),
+            y0: num("y0", h * 0.45),
+            x1: num("x1", w * 0.88),
+            y1: num("y1", h * 0.45),
+        },
+        "perspective" => crate::assistants::AssistantKind::Perspective {
+            x0: num("x0", w * 0.25),
+            y0: num("y0", h * 0.28),
+            x1: num("x1", w * 0.75),
+            y1: num("y1", h * 0.28),
+            x2: num("x2", w * 0.88),
+            y2: num("y2", h * 0.78),
+            x3: num("x3", w * 0.12),
+            y3: num("y3", h * 0.78),
+            subdivisions: args.get("subdivisions").and_then(Value::as_u64).unwrap_or(4).clamp(1, 16) as u8,
+        },
+        "spline" => crate::assistants::AssistantKind::Spline {
+            x0: num("x0", w * 0.18),
+            y0: num("y0", h * 0.65),
+            x1: num("x1", w * 0.38),
+            y1: num("y1", h * 0.2),
+            x2: num("x2", w * 0.62),
+            y2: num("y2", h * 0.8),
+            x3: num("x3", w * 0.82),
+            y3: num("y3", h * 0.35),
+        },
         other => {
             return Err(EngineError::InvalidParams {
                 command: "painter.assistant.add".to_string(),

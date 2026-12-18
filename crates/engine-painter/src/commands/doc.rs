@@ -352,21 +352,26 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.assistant.add",
             "Add Drawing Assistant",
-            "Add a geometric Krita-style drawing assistant (ruler, parallel, ellipse, vanishing_point)",
+            "Add a geometric Krita-style drawing assistant (ruler, parallel, ellipse, concentric_ellipse, fisheye, vanishing_point, two_point, perspective, spline)",
             json!({
                 "type": "object",
                 "required": ["kind"],
                 "properties": {
-                    "kind": { "type": "string", "enum": ["ruler", "parallel", "ellipse", "vanishing_point"] },
+                    "kind": { "type": "string", "enum": ["ruler", "parallel", "ellipse", "concentric_ellipse", "fisheye", "vanishing_point", "two_point", "perspective", "spline"] },
                     "x0": { "type": "number" },
                     "y0": { "type": "number" },
                     "x1": { "type": "number" },
                     "y1": { "type": "number" },
+                    "x2": { "type": "number" },
+                    "y2": { "type": "number" },
+                    "x3": { "type": "number" },
+                    "y3": { "type": "number" },
                     "cx": { "type": "number" },
                     "cy": { "type": "number" },
                     "rx": { "type": "number" },
                     "ry": { "type": "number" },
                     "rotation_deg": { "type": "number" },
+                    "subdivisions": { "type": "integer", "minimum": 1, "maximum": 16 },
                     "x": { "type": "number" },
                     "y": { "type": "number" }
                 }
