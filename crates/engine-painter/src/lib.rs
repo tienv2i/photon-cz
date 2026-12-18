@@ -118,6 +118,7 @@ pub mod svg_export;
 pub use selection_extra_handlers::can_reselect;
 pub use selection_stroke_fill::can_fill as can_fill_selection;
 pub mod path_paint_ops;
+pub mod recorder;
 #[cfg(test)]
 mod selection_tests;
 pub mod selection_wand;
@@ -276,6 +277,7 @@ pub fn register(install: &mut Install) {
     ));
     install.add_slot::<scratchpad::Scratchpad>();
     install.add_slot::<brush_material::PreparedPng>();
+    install.add_slot::<recorder::RecorderState>();
     install.add_slot::<PainterState>();
     install.add_slot::<selection_segment::ObjectFinderCache>();
     install.add_slot::<selection_color_range::PreviewWorker>();

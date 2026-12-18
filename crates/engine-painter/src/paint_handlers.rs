@@ -374,6 +374,9 @@ pub fn handle_stroke_end(session: &mut Session, _args: &Value) -> Result<Value> 
             }
         }
     }
+    if active.dab_count > 0 {
+        crate::recorder::on_stroke_committed(session);
+    }
     Ok(json!({
         "doc_id": active.doc_id,
         "layer_id": active.layer_id,

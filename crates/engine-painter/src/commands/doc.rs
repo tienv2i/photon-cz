@@ -753,6 +753,57 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             false,
         ),
         cmd_schema(
+            "painter.recorder.start",
+            "Start Timelapse Recorder",
+            "Start saving numbered PNG timelapse frames into a directory on stroke commit",
+            json!({
+                "type": "object",
+                "required": ["dir"],
+                "properties": {
+                    "dir": { "type": "string", "minLength": 1 },
+                    "max_side": { "type": "integer", "minimum": 64, "maximum": 4096 },
+                    "every_n_strokes": { "type": "integer", "minimum": 1, "maximum": 100 },
+                    "resume": { "type": "boolean" },
+                    "capture_initial": { "type": "boolean" }
+                }
+            }),
+            always_enabled,
+            crate::recorder::handle_recorder_start,
+            false,
+        ),
+        cmd_schema(
+            "painter.recorder.stop",
+            "Stop Timelapse Recorder",
+            "Stop automatic timelapse frame recording",
+            json!({ "type": "object" }),
+            always_enabled,
+            crate::recorder::handle_recorder_stop,
+            false,
+        ),
+        cmd_schema(
+            "painter.recorder.capture",
+            "Capture Timelapse Frame",
+            "Manually write one flattened PNG frame to the timelapse output directory",
+            json!({
+                "type": "object",
+                "properties": {
+                    "dir": { "type": "string", "minLength": 1 }
+                }
+            }),
+            has_active_doc,
+            crate::recorder::handle_recorder_capture,
+            false,
+        ),
+        cmd_schema(
+            "painter.recorder.status",
+            "Timelapse Recorder Status",
+            "Inspect current timelapse recording state, output directory, and frame count",
+            json!({ "type": "object" }),
+            always_enabled,
+            crate::recorder::handle_recorder_status,
+            false,
+        ),
+        cmd_schema(
             "painter.doc.setColorMode",
             "Set Color Mode",
             "Change active document color mode (RGB 8/16, CMYK, Grayscale)",
