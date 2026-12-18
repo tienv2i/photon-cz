@@ -581,6 +581,15 @@ pub enum OptionControlSpec {
         tooltip: String,
         enabled: bool,
     },
+    /// Compact trigger with a menu of choices and context-sensitive controls.
+    OptionGroup {
+        id: String,
+        icon: IconId,
+        active: bool,
+        open: bool,
+        enabled: bool,
+        controls: Vec<OptionControlSpec>,
+    },
     /// Generic Options Toolbar trigger that opens a rich toolbar popover (L4 data only).
     PopoverTrigger {
         id: String,
@@ -1281,6 +1290,10 @@ pub struct BrushDynamicsUiSpec {
     pub opacity_label: String,
     #[serde(default)]
     pub flow_label: String,
+    #[serde(default)]
+    pub smudge_label: String,
+    #[serde(default)]
+    pub smudge: f32,
     pub tip_label: String,
     pub spacing_label: String,
     pub angle_label: String,

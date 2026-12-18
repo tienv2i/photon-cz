@@ -1302,7 +1302,8 @@ impl PainterSnapshot {
         let open_id = active.as_ref().map(|(id, _, _)| id.as_str());
         for control in &mut self.options_bar.controls {
             match control {
-                OptionControlSpec::PopoverTrigger { id, open, .. }
+                OptionControlSpec::OptionGroup { id, open, .. }
+                | OptionControlSpec::PopoverTrigger { id, open, .. }
                 | OptionControlSpec::GradientSwatchTrigger { id, open, .. } => {
                     *open = open_id.is_some_and(|active_id| active_id == id);
                 }

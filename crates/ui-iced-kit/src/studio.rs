@@ -1057,6 +1057,10 @@ fn scrubber_release_params() -> Value {
     json!({ "preview": false })
 }
 
+mod option_group;
+use option_group::group_tip;
+pub use option_group::option_group_content;
+
 fn option_control_widget<'a>(tokens: ThemeTokens, ctrl: &'a OptionControlSpec) -> Element<'a, StudioEvent> {
     option_control_widget_with_tip(tokens, ctrl, tooltip::Position::Top, true)
 }
@@ -1268,6 +1272,33 @@ fn option_control_widget_with_tip<'a>(
             .style(move |_, st| tokens.pick_list_style(st))
             .menu_style(move |_| tokens.pick_menu_style());
             with_tip_pos_enabled(tokens, pl, tip, tip_pos, show_tooltips)
+        }
+        OptionControlSpec::OptionGroup { id, icon, active, open, enabled, controls } => {
+            let selected = *active || *open;
+            let color = if !enabled {
+                tokens.text_muted
+            } else if selected {
+                tokens.accent
+            } else {
+                tokens.text
+            };
+            let body: Element<'a, StudioEvent> = container(
+                row![vector_icon_widget(*icon, 16.0, color), vector_icon_widget(IconId::ChevronDown, 10.0, color)]
+                    .spacing(2)
+                    .align_y(Alignment::Center),
+            )
+            .center_x(36)
+            .center_y(24)
+            .style(move |_| container::Style {
+                background: tokens.button_style(button::Status::Active, ButtonVariant::Ghost, selected).background,
+                border: Border { radius: tokens.raw.radius_sm.into(), ..Default::default() },
+                ..Default::default()
+            })
+            .into();
+            let trigger: Element<'a, StudioEvent> =
+                if *enabled { PopoverTriggerWidget::new(id.clone(), body).into() } else { body };
+            let tip = group_tip(controls);
+            with_tip_pos_enabled(tokens, trigger, &tip, tip_pos, show_tooltips)
         }
         OptionControlSpec::PopoverTrigger { id, label, tooltip: tip, width, open, enabled, brush_tip } => {
             let mut parts = row![].spacing(5).height(Length::Fill).align_y(Alignment::Center);
@@ -2112,6 +2143,7 @@ fn properties_controls_body<'a>(
             }
             OptionControlSpec::Scrubber { .. }
             | OptionControlSpec::Dropdown { .. }
+            | OptionControlSpec::OptionGroup { .. }
             | OptionControlSpec::PopoverTrigger { .. }
             | OptionControlSpec::GradientSwatchTrigger { .. }
             | OptionControlSpec::SegmentedIcons { .. }

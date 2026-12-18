@@ -489,6 +489,15 @@ fn section_detail_controls<'a>(
                 "opacity_jitter",
                 1.0,
             ),
+            command_scrubber(
+                tokens,
+                &d.smudge_label,
+                format!("{:.0}%", d.smudge),
+                d.smudge,
+                (0.0, 100.0, 1.0),
+                "smudge_length",
+                1.0,
+            ),
             command_scrubber(tokens, &d.flow_label, format!("{:.0}%", d.flow), d.flow, (1.0, 100.0, 1.0), "flow", 1.0),
         ],
         BrushSettingsSection::Smoothing => vec![

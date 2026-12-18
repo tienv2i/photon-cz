@@ -75,7 +75,8 @@ Every new or modified modal dialog, menu, context menu, or popover MUST pass all
    - Vertical scroll when height is tight; FG/BG swatches (click opens/focuses Color Picker), Swap (`X`), Reset (`D`), Quick Mask (`Q`), Screen Mode (`F`) always pinned at bottom.
    - **Touchscreen parity**: `InteractiveImageStage`, `CompactScrubber`, and Color Picker `sv_box`/`hue_bar` must handle `iced::Event::Touch` directly before mouse guards.
 4. **Brush UI**:
-   - **Options Bar (Pattern A)**: `[Icon + Brush] | [Preset Picker ▾] [Brush Settings] [Eraser Mode (E)] | [Mode ▾] | [Size] [Hardness] [Opacity] [Flow] [Smoothing] | [Symmetry ▾] [Reset Axis]`.
+   - **Options Bar (Pattern A)** keeps `[Icon + Brush] | [Preset Picker ▾] [Brush Settings] [Eraser Mode (E)] | [Blend Mode ▾] | [Size] [Opacity] [Flow] | [Geometry ▾] [Stabilizer ▾] [Symmetry ▾]`. Use the ToolRail or Color panel for foreground color. Keep hardness in the preset picker and F5, and Smudge in F5 → Transfer.
+   - **Brush option groups** use fixed-width icon triggers. Show smoothing or weighted distance/delay inside Stabilizer, and radial segments plus visibility, lock and reset inside Symmetry. Preserve horizontal scroll when opening or closing a group.
    - **Shared Brush Preset Picker Popover**: Opened from both Options Bar trigger and canvas right-click (when painting tool active). Contains quick Size/Hardness/Angle/Roundness, Search, and `Built-in` (`Lock`) / `Custom` presets with vector tip previews.
    - **Brushes / Brush Settings (`F5`)**: Full dynamics (`Spacing`, `Scatter`, `Size/Opacity/Angle Jitter`, `Tip Shape`, `Blend Mode`, `Catch-up`) + live stroke preview + preset CRUD.
 5. **Invariants**:

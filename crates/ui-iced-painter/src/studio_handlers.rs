@@ -253,6 +253,18 @@ impl PainterApp {
         }
     }
 
+    fn dismiss_menus_for_command(&mut self, command_id: &str) {
+        if command_id == "painter.brush.geometry" {
+            self.close_toolbar_popover();
+        }
+        self.open_menu_id = None;
+        self.hovered_submenu_id = None;
+        self.open_tool_flyout_id = None;
+        self.open_tool_flyout_anchor = None;
+        self.tab_context_menu = None;
+        self.layer_context_menu = None;
+    }
+
     pub(crate) fn handle_studio_event(&mut self, ev: StudioEvent) -> Task<PainterMsg> {
         if self.system_dialogs.is_open() {
             return Task::none();
@@ -306,12 +318,7 @@ impl PainterApp {
                 Task::none()
             }
             StudioEvent::RunCommand { command_id, params } => {
-                self.open_menu_id = None;
-                self.hovered_submenu_id = None;
-                self.open_tool_flyout_id = None;
-                self.open_tool_flyout_anchor = None;
-                self.tab_context_menu = None;
-                self.layer_context_menu = None;
+                self.dismiss_menus_for_command(&command_id);
                 if command_id == "painter.layer.updateAdjustment" {
                     self.exec_adjustment_layer_hot(params);
                     return Task::none();

@@ -1210,6 +1210,7 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.symmetry.vertical", "Vertical", "Dọc"),
     ("painter.symmetry.horizontal", "Horizontal", "Ngang"),
     ("painter.symmetry.dual_axes", "Dual Axes", "Hai trục"),
+    ("painter.symmetry.segments", "Segments", "Số phần"),
     ("painter.symmetry.radial", "Radial", "Xuyên tâm"),
     ("painter.symmetry.radial_6", "Radial (6)", "Xuyên tâm (6)"),
     ("painter.symmetry.radial_8", "Radial (8)", "Xuyên tâm (8)"),

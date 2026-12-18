@@ -342,6 +342,18 @@ pub fn view<'a>(
                     window_size,
                     PainterMsg::Studio(StudioEvent::CloseToolbarPopover),
                 )
+            } else if let Some(content) = studio::option_group_content(tokens, &snap.options_bar, popover_id) {
+                toolbar_popover_overlay(
+                    tokens,
+                    base,
+                    *anchor,
+                    *anchor_h,
+                    224.0,
+                    max_popover_h,
+                    content.map(PainterMsg::Studio),
+                    window_size,
+                    PainterMsg::Studio(StudioEvent::CloseToolbarPopover),
+                )
             } else if popover_id == "grad.preset" {
                 toolbar_popover_overlay(
                     tokens,
@@ -363,7 +375,9 @@ pub fn view<'a>(
                 base
             }
         } else {
-            base
+            // Keep the workspace at the same tree depth so opening a toolbar
+            // popover preserves the horizontal scroll offset on compact windows.
+            stack![base].width(Length::Fill).height(Length::Fill).into()
         };
 
     if let Some(dialog_spec) = snap.new_doc_dialog.as_ref() {

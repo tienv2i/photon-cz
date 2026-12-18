@@ -4320,7 +4320,7 @@ mod tests {
         )));
         assert!(app.snapshot.options_bar.controls.iter().any(|c| matches!(
             c,
-            OptionControlSpec::Scrubber { id, value, .. } if id == "brush.hardness" && (*value - next_hardness).abs() < 1e-3
+            OptionControlSpec::PopoverTrigger { brush_tip:Some(tip), .. } if (tip.hardness - next_hardness/100.0).abs() < 1e-3
         )));
         let (anchor, label) = app.brush_resize_overlay();
         assert_eq!(anchor, Some([500.0, 400.0]));
@@ -4745,7 +4745,15 @@ mod tests {
             for &tool in PainterTool::ALL {
                 app.exec("t.sel", CommandInvocation::new("painter.tool.select", json!({ "tool": tool.id() })));
                 assert_no_raw_key(&app.snapshot.options_bar.active_tool_label, tool.id());
-                for ctrl in &app.snapshot.options_bar.controls {
+                let controls = &app.snapshot.options_bar.controls;
+                let nested = controls
+                    .iter()
+                    .filter_map(|control| match control {
+                        OptionControlSpec::OptionGroup { controls, .. } => Some(controls),
+                        _ => None,
+                    })
+                    .flatten();
+                for ctrl in controls.iter().chain(nested) {
                     assert!(
                         !matches!(ctrl, OptionControlSpec::Slider { .. }),
                         "legacy Slider forbidden on Options Toolbar for tool `{}`",
@@ -4877,7 +4885,7 @@ mod tests {
     }
 
     #[test]
-    fn brush_toolbar_uses_preset_popover_trigger_and_keeps_every_control() -> photon_painter_engine::Result<()> {
+    fn compact_brush_toolbar_keeps_contextual_controls_inside_groups() -> photon_painter_engine::Result<()> {
         use photon_painter_engine::EngineError;
         use photon_painter_ui_kit::OptionControlSpec;
 
@@ -4887,7 +4895,8 @@ mod tests {
                 .controls
                 .iter()
                 .filter_map(|c| match c {
-                    OptionControlSpec::PopoverTrigger { id, .. }
+                    OptionControlSpec::OptionGroup { id, .. }
+                    | OptionControlSpec::PopoverTrigger { id, .. }
                     | OptionControlSpec::GradientSwatchTrigger { id, .. }
                     | OptionControlSpec::SegmentedIcons { id, .. }
                     | OptionControlSpec::Action { id, .. }
@@ -4944,10 +4953,10 @@ mod tests {
             "brush.eraser_toggle",
             "brush.mode",
             "brush.size",
-            "brush.hardness",
+            "brush.geometry",
             "brush.opacity",
             "brush.flow",
-            "brush.smoothing",
+            "brush.stabilizer",
             "brush.symmetry",
         ] {
             assert!(ids.iter().any(|id| id == expected), "missing `{expected}` in {ids:?}");
@@ -4957,14 +4966,41 @@ mod tests {
             "radial segment scrubber only appears for radial symmetry"
         );
 
-        // Radial symmetry keeps the `N` scrubber and Reset center action.
+        assert!(!app.snapshot.options_bar.controls.iter().any(|c| matches!(c, OptionControlSpec::ColorSwatch { .. })));
         app.exec(
             "sym.radial",
             CommandInvocation::new("painter.symmetry.set", json!({ "mode": "radial", "segments": 6 })),
         );
-        let ids = control_ids(&app);
-        assert!(ids.iter().any(|id| id == "brush.symmetry_segments"), "radial N scrubber missing: {ids:?}");
-        assert!(ids.iter().any(|id| id == "brush.symmetry_reset"), "symmetry Reset center missing: {ids:?}");
+        app.exec(
+            "brush.weighted",
+            CommandInvocation::new("painter.brush.set", json!({ "stabilizer_mode": "weighted", "smudge_length": 28 })),
+        );
+        assert_eq!(ids, control_ids(&app));
+        assert_eq!(ids.len(), 10);
+        assert_eq!(app.snapshot.brushes_spec.dynamics.smudge, 28.0);
+        for (group, expected) in [
+            ("brush.symmetry", ["brush.symmetry_segments", "brush.symmetry_reset"]),
+            ("brush.stabilizer", ["brush.stabilizer_distance", "brush.stabilizer_delay"]),
+        ] {
+            let children = app
+                .snapshot
+                .options_bar
+                .controls
+                .iter()
+                .find_map(|control| match control {
+                    OptionControlSpec::OptionGroup { id, active: true, controls, .. } if id == group => Some(controls),
+                    _ => None,
+                })
+                .ok_or_else(|| EngineError::Failed(format!("missing active {group}")))?;
+            for key in expected {
+                assert!(
+                    children.iter().any(|item| matches!(item,
+                        OptionControlSpec::Scrubber {id,..} | OptionControlSpec::IconAction {id,..} if id==key
+                    )),
+                    "missing {key}"
+                );
+            }
+        }
 
         // Eraser keeps the same trigger with an eraser tip preview and no blend-mode dropdown.
         app.exec("t.eraser", CommandInvocation::new("painter.tool.select", json!({ "tool": "eraser" })));

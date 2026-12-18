@@ -1548,6 +1548,8 @@ pub(crate) fn build_brushes_spec(ws: &PainterState, tr: &dyn Fn(&str) -> String)
             size_label: tr("painter.options.size"),
             hardness_label: tr("painter.options.hardness"),
             opacity_label: tr("painter.options.opacity"),
+            smudge_label: tr("painter.options.smudge"),
+            smudge: ws.brush_smudge_length,
             flow_label: tr("painter.options.flow"),
             tip_label: tr("painter.brush.tip_shape"),
             spacing_label: tr("painter.brush.spacing"),
