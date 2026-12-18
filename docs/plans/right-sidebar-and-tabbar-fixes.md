@@ -27,11 +27,11 @@
 
 ## Phase 2 — Document Tab Bar Overflow, Shortcuts & Hot-Path Fixes
 
-- [ ] **Horizontal scrollable Document Tab Bar** (`crates/ui-iced-kit/src/studio.rs`):
+- [x] **Horizontal scrollable Document Tab Bar** (`crates/ui-iced-kit/src/studio.rs`):
   - Keep `[Home]` and `[+]` pinned while wrapping tabs in a clean horizontal `scrollable` so 8+ tabs never overflow off-screen; highlight full tab chip on hover.
-- [ ] **Unlock `Ctrl+Tab` / `Ctrl+Shift+Tab` & `Ctrl+W`/`Ctrl+Alt+W` on Home** (`crates/ui-iced-painter/src/shortcuts.rs`):
+- [x] **Unlock `Ctrl+Tab` / `Ctrl+Shift+Tab` & `Ctrl+W`/`Ctrl+Alt+W` on Home** (`crates/ui-iced-painter/src/shortcuts.rs`):
   - Allow switching back from Home to open documents via `Ctrl+Tab` and closing via `Ctrl+W` / `Ctrl+Alt+W` when tabs exist.
-- [ ] **Eliminate redundant `refresh_snapshot()` on context menus, Home click & sidebar sliders** (`crates/ui-iced-painter/src/studio_handlers.rs`, `snapshot.rs`):
+- [x] **Eliminate redundant `refresh_snapshot()` on context menus, Home click & sidebar sliders** (`crates/ui-iced-painter/src/studio_handlers.rs`, `snapshot.rs`):
   - Mutate `self.snapshot` directly on `OpenDocTabMenu`, `CloseTabContextMenu`, `OpenLayerContextMenu`, and skip `ShowHome` when already on Home.
   - Use hot-path updates for `SetLayerOpacity` and `SetColorRgba` slider drags instead of full snapshot rebuilds.
 

@@ -598,14 +598,17 @@ pub fn themed_document_tab_bar_with_tooltips<'a>(
         show_tooltips,
     );
 
-    let mut row_items =
-        row![home_btn, vertical_divider(tokens, m.tab_bar_height)].spacing(0).align_y(Alignment::Center);
-
+    let mut tabs_row = row![].spacing(0).align_y(Alignment::Center);
     for tab in &spec.tabs {
-        row_items = row_items
+        tabs_row = tabs_row
             .push(document_tab_chip(tokens, m, tab, show_tooltips))
             .push(vertical_divider(tokens, m.tab_bar_height));
     }
+
+    let tabs_scroll = scrollable(tabs_row)
+        .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::new().width(2).scroller_width(2)))
+        .width(Length::Fill)
+        .height(Length::Fixed(m.tab_bar_height));
 
     let plus_btn = with_tip_pos_enabled(
         tokens,
@@ -620,7 +623,15 @@ pub fn themed_document_tab_bar_with_tooltips<'a>(
         show_tooltips,
     );
 
-    row_items = row_items.push(plus_btn).push(space::horizontal());
+    let row_items = row![
+        home_btn,
+        vertical_divider(tokens, m.tab_bar_height),
+        tabs_scroll,
+        vertical_divider(tokens, m.tab_bar_height),
+        plus_btn,
+    ]
+    .spacing(0)
+    .align_y(Alignment::Center);
 
     let strip = container(row_items).width(Length::Fill).height(Length::Fixed(m.tab_bar_height)).style(move |_| {
         container::Style { background: Some(Background::Color(tokens.background)), ..container::Style::default() }

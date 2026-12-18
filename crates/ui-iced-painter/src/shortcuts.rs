@@ -47,20 +47,42 @@ impl PainterApp {
         self.handle_studio_event(photon_painter_ui_iced_kit::StudioEvent::OpenColorPicker { target_bg: false })
     }
 
+    fn try_close_doc_shortcut(
+        &mut self,
+        key: &keyboard::Key,
+        modifiers: keyboard::Modifiers,
+    ) -> Option<Task<PainterMsg>> {
+        let has_any_doc = self.snapshot.active_doc.is_some() || !self.snapshot.doc_tabs.tabs.is_empty();
+        if modifiers.command() && has_any_doc && matches!(key.as_ref(), keyboard::Key::Character("w" | "W")) {
+            let cmd = if modifiers.alt() {
+                CommandInvocation::new("painter.doc.closeAll", serde_json::json!({}))
+            } else {
+                CommandInvocation::new("painter.doc.close", serde_json::json!({}))
+            };
+            return Some(self.dispatch_resolved_shortcut(cmd));
+        }
+        None
+    }
+
     fn handle_tab_shortcut(&mut self, modifiers: keyboard::Modifiers) -> Task<PainterMsg> {
         if modifiers.command() {
             let tabs = &self.snapshot.doc_tabs.tabs;
-            if tabs.len() >= 2
-                && let Some(idx) = tabs.iter().position(|t| t.active)
-            {
-                let next = if modifiers.shift() { (idx + tabs.len() - 1) % tabs.len() } else { (idx + 1) % tabs.len() };
-                let target_id = tabs[next].id;
+            if !tabs.is_empty() {
+                let target_id = if let Some(idx) = tabs.iter().position(|t| t.active) {
+                    let next =
+                        if modifiers.shift() { (idx + tabs.len() - 1) % tabs.len() } else { (idx + 1) % tabs.len() };
+                    tabs[next].id
+                } else if modifiers.shift() {
+                    tabs[tabs.len() - 1].id
+                } else {
+                    tabs[0].id
+                };
                 self.exec(
                     "key.ctrl_tab",
                     CommandInvocation::new("painter.doc.select", serde_json::json!({ "id": target_id })),
                 );
             }
-        } else if !modifiers.alt() && !modifiers.shift() {
+        } else if !self.snapshot.splash_open && !modifiers.alt() && !modifiers.shift() {
             self.exec("key.tab", CommandInvocation::new("painter.view.canvasOnly", serde_json::json!({})));
         }
         Task::none()
@@ -326,7 +348,7 @@ impl PainterApp {
                     self.exec("key.f7", CommandInvocation::new("painter.view.toggleSidebar", serde_json::json!({})));
                     return Task::none();
                 }
-                keyboard::key::Named::Tab if !self.snapshot.splash_open => {
+                keyboard::key::Named::Tab if !self.snapshot.splash_open || modifiers.command() => {
                     return self.handle_tab_shortcut(modifiers);
                 }
                 keyboard::key::Named::ArrowUp
@@ -347,6 +369,9 @@ impl PainterApp {
                 }
                 _ => {}
             }
+        }
+        if let Some(task) = self.try_close_doc_shortcut(&key, modifiers) {
+            return task;
         }
         let doc_visible = self.snapshot.active_doc.is_some() && !self.snapshot.splash_open;
         if let Some(cmd) = resolve_custom_shortcut(&key, modifiers, &self.snapshot.shortcut_overrides, doc_visible) {

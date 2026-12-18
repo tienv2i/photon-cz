@@ -102,6 +102,114 @@ impl PainterApp {
         true
     }
 
+    fn open_doc_tab_menu_hot(&mut self, id: u64) {
+        self.open_menu_id = None;
+        self.hovered_submenu_id = None;
+        self.snapshot.open_menu_id = None;
+        self.snapshot.hovered_submenu_id = None;
+        let anchor = self.window_pointer.map_or(Point::new(160.0, 96.0), |p| Point::new(p.x, p.y.max(0.0)));
+        self.tab_context_menu = Some((id, anchor));
+        self.snapshot.apply_tab_context(self.tab_context_menu);
+        self.tab_context_menu = self.snapshot.tab_context_menu;
+    }
+
+    fn close_context_menus_hot(&mut self) {
+        self.tab_context_menu = None;
+        self.layer_context_menu = None;
+        self.hovered_submenu_id = None;
+        self.snapshot.hovered_submenu_id = None;
+        self.snapshot.apply_tab_context(None);
+        self.snapshot.apply_layer_context(None);
+    }
+
+    fn show_home_or_noop(&mut self) {
+        self.open_menu_id = None;
+        self.hovered_submenu_id = None;
+        self.tab_context_menu = None;
+        if self.snapshot.splash_open {
+            self.snapshot.open_menu_id = None;
+            self.snapshot.hovered_submenu_id = None;
+            self.snapshot.apply_tab_context(None);
+            return;
+        }
+        self.exec("tabs.home", CommandInvocation::new("painter.doc.openSplash", serde_json::json!({})));
+    }
+
+    fn exec_layer_opacity_hot(&mut self, opacity: f32) {
+        if let Ok(mut guard) = self.session.lock() {
+            let _ = guard
+                .execute(CommandInvocation::new("painter.layer.setOpacity", serde_json::json!({ "opacity": opacity })));
+            if let Ok(docs) = guard.slot::<photon_painter_engine::PainterDocumentSlot>()
+                && let Some(doc) = docs.active_doc()
+                && let Some(lid) = doc.active_layer_id
+                && let Some(layer) = doc.layer(lid)
+            {
+                let pct = (layer.opacity * 100.0).round().clamp(0.0, 100.0) as u8;
+                let update_lp = |lp: &mut photon_painter_ui_kit::LayersPanelSpec| {
+                    lp.active_opacity_pct = pct;
+                    if let Some(row) = lp.rows.iter_mut().find(|r| r.id == lid) {
+                        row.opacity_pct = pct;
+                    }
+                };
+                for grp in &mut self.snapshot.right_sidebar.expanded_groups {
+                    for tab in &mut grp.tabs {
+                        if let Some(lp) = tab.layers_panel.as_mut() {
+                            update_lp(lp);
+                        }
+                    }
+                }
+                for tab in &mut self.snapshot.right_sidebar.collapsed_icons {
+                    if let Some(lp) = tab.layers_panel.as_mut() {
+                        update_lp(lp);
+                    }
+                }
+                if let Some(row) = self.snapshot.all_layer_rows.iter_mut().find(|r| r.id == lid) {
+                    row.opacity_pct = pct;
+                }
+            }
+        }
+        crate::gpu_cache::sync_stroke_canvas_only(&self.session, &mut self.gpu_cache, &mut self.snapshot);
+    }
+
+    fn exec_color_hot(&mut self, params: serde_json::Value) {
+        if let Ok(mut guard) = self.session.lock() {
+            let _ = guard.execute(CommandInvocation::new("painter.colors.set", params));
+            if let (Ok(ws), Ok(docs)) = (
+                guard.slot::<photon_painter_engine::PainterState>(),
+                guard.slot::<photon_painter_engine::PainterDocumentSlot>(),
+            ) {
+                let fg = ws.fg_color;
+                let bg = ws.bg_color;
+                let active_color = if ws.picker_target_bg { bg } else { fg };
+                let [_, sat, val] = photon_painter_ui_kit::rgb_to_hsv(active_color);
+                let hex = format!("#{:02X}{:02X}{:02X}", active_color.r, active_color.g, active_color.b);
+                self.snapshot.tool_rail.fg_color = fg;
+                self.snapshot.tool_rail.bg_color = bg;
+                self.snapshot.popup_palette.fg_color = fg;
+                self.snapshot.popup_palette.bg_color = bg;
+                self.snapshot.popup_palette.recent_colors = ws.recent_colors.iter().copied().take(8).collect();
+                for grp in &mut self.snapshot.right_sidebar.expanded_groups {
+                    for tab in &mut grp.tabs {
+                        if let Some(cp) = tab.color_panel.as_mut() {
+                            cp.fg_color = fg;
+                            cp.bg_color = bg;
+                            cp.target_bg = ws.picker_target_bg;
+                            cp.hue_deg = ws.picker_hue_deg;
+                            cp.sat = sat;
+                            cp.val = val;
+                            cp.hex_label = hex.clone();
+                            cp.recent_colors = ws.recent_colors.iter().copied().take(8).collect();
+                        }
+                        if let Some(sp) = tab.swatches_panel.as_mut() {
+                            sp.active_fg = fg;
+                        }
+                    }
+                }
+                crate::gpu_cache::refresh_options_bar_from_session(&guard, docs, ws, &mut self.snapshot);
+            }
+        }
+    }
+
     fn exec_adjustment_layer_hot(&mut self, params: serde_json::Value) {
         if let Ok(mut guard) = self.session.lock() {
             let _ = guard.execute(CommandInvocation::new("painter.layer.updateAdjustment", params));
@@ -528,7 +636,7 @@ impl PainterApp {
                 {
                     obj.insert("hue_deg".to_string(), serde_json::json!(h));
                 }
-                self.exec("color.picker", CommandInvocation::new("painter.colors.set", params));
+                self.exec_color_hot(params);
                 Task::none()
             }
             StudioEvent::SelectSwatch(color) => {
@@ -652,25 +760,15 @@ impl PainterApp {
                 Task::none()
             }
             StudioEvent::OpenDocTabMenu(id) => {
-                self.open_menu_id = None;
-                self.hovered_submenu_id = None;
-                let anchor = self.window_pointer.map_or(Point::new(160.0, 96.0), |p| Point::new(p.x, p.y.max(0.0)));
-                self.tab_context_menu = Some((id, anchor));
-                self.refresh_snapshot();
+                self.open_doc_tab_menu_hot(id);
                 Task::none()
             }
             StudioEvent::CloseTabContextMenu => {
-                self.tab_context_menu = None;
-                self.layer_context_menu = None;
-                self.hovered_submenu_id = None;
-                self.refresh_snapshot();
+                self.close_context_menus_hot();
                 Task::none()
             }
             StudioEvent::ShowHome => {
-                self.open_menu_id = None;
-                self.hovered_submenu_id = None;
-                self.tab_context_menu = None;
-                self.exec("tabs.home", CommandInvocation::new("painter.doc.openSplash", serde_json::json!({})));
+                self.show_home_or_noop();
                 Task::none()
             }
             StudioEvent::SelectLayer(_)
@@ -870,18 +968,19 @@ impl PainterApp {
                 );
             }
             StudioEvent::SetLayerOpacity(opacity) => {
-                self.exec(
-                    "layers.opacity",
-                    CommandInvocation::new("painter.layer.setOpacity", serde_json::json!({ "opacity": opacity })),
-                );
+                self.exec_layer_opacity_hot(opacity);
             }
             StudioEvent::OpenLayerContextMenu(id) => {
                 self.open_menu_id = None;
                 self.hovered_submenu_id = None;
                 self.tab_context_menu = None;
+                self.snapshot.open_menu_id = None;
+                self.snapshot.hovered_submenu_id = None;
+                self.snapshot.apply_tab_context(None);
                 let anchor = self.window_pointer.map_or(Point::new(1100.0, 420.0), |p| Point::new(p.x, p.y.max(0.0)));
                 self.layer_context_menu = Some((id, anchor));
-                self.refresh_snapshot();
+                self.snapshot.apply_layer_context(self.layer_context_menu);
+                self.layer_context_menu = self.snapshot.layer_context_menu;
             }
             StudioEvent::ToggleBackgroundPopup | StudioEvent::OpenBackgroundContextMenu => {
                 self.bg_popup_open = !self.bg_popup_open;

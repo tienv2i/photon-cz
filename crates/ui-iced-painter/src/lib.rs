@@ -1977,6 +1977,22 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_tab_from_home_switches_back_to_open_document() {
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(session, 0, [1400.0, 900.0]);
+        app.exec("t.new1", CommandInvocation::new("painter.doc.new", json!({ "title": "First" })));
+        app.exec("t.new2", CommandInvocation::new("painter.doc.new", json!({ "title": "Second" })));
+        let _ = app.handle_studio_event(StudioEvent::ShowHome);
+        assert!(app.snapshot.splash_open);
+        let _ = app.handle_key_shortcut(
+            iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab),
+            iced::keyboard::Modifiers::CTRL,
+        );
+        assert!(!app.snapshot.splash_open);
+        assert!(app.snapshot.active_doc.is_some());
+    }
+
+    #[test]
     fn file_open_from_menu_closes_menu_and_locks_ui_via_system_dialog() {
         let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(session, 0, [1400.0, 900.0]);
@@ -2367,12 +2383,25 @@ mod tests {
             .unwrap_or_default();
         assert!(rows.iter().any(|r| r.id == active_id && r.name == "Clean Ink"));
 
-        // Layer filter narrows visible rows
+        // Layer filter narrows visible rows and reversibly restores on clear (and syncs flyout/floating clone)
         let _ = app.handle_studio_event(StudioEvent::ToggleLayerFilter);
         let _ = app.handle_studio_event(StudioEvent::LayerFilterChanged("ink".to_string()));
         let filtered_count =
             app.snapshot.right_sidebar.expanded_groups[1].tabs[0].layers_panel.as_ref().map_or(0, |p| p.rows.len());
         assert_eq!(filtered_count, 1);
+        let flyout_filtered = app
+            .snapshot
+            .right_sidebar
+            .collapsed_icons
+            .iter()
+            .find(|t| t.id == "layers")
+            .and_then(|t| t.layers_panel.as_ref())
+            .map_or(0, |p| p.rows.len());
+        assert_eq!(flyout_filtered, 1);
+        let _ = app.handle_studio_event(StudioEvent::LayerFilterChanged(String::new()));
+        let restored_count =
+            app.snapshot.right_sidebar.expanded_groups[1].tabs[0].layers_panel.as_ref().map_or(0, |p| p.rows.len());
+        assert_eq!(restored_count, 2);
 
         // Clipping mask base layer gets underlined (#20388)
         let _ = app.handle_studio_event(StudioEvent::ToggleLayerFilter);

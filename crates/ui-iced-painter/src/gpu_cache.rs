@@ -432,7 +432,7 @@ pub(crate) fn sync_snapshot_with_cache(
     snap
 }
 
-fn refresh_options_bar_from_session(
+pub(crate) fn refresh_options_bar_from_session(
     guard: &photon_painter_engine::Session,
     docs: &PainterDocumentSlot,
     ws: &PainterState,
