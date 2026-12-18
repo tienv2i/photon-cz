@@ -414,4 +414,41 @@ mod tests {
         assert_eq!(got, vec!["/tmp/x.png", "/tmp/y.png"]);
         Ok(())
     }
+
+    #[test]
+    fn alt_digit_jumps_tabs_across_all_control_schemes_and_queues_scroll() -> photon_painter_engine::Result<()> {
+        use iced::keyboard::{Key, Modifiers};
+        use photon_painter_engine::CanvasControlScheme;
+
+        let session = Arc::new(Mutex::new(Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
+        for title in ["t1", "t2", "t3"] {
+            app.exec(
+                "test.new",
+                CommandInvocation::new("painter.doc.new", json!({ "title": title, "width": 16, "height": 16 })),
+            );
+        }
+        let ids: Vec<u64> = {
+            let g = session.lock().map_err(|_| EngineError::Failed("lock".into()))?;
+            g.slot::<PainterDocumentSlot>()?.documents.iter().map(|d| d.id).collect()
+        };
+        assert_eq!(ids.len(), 3);
+
+        for scheme in [CanvasControlScheme::Photoshop, CanvasControlScheme::Krita, CanvasControlScheme::Hybrid] {
+            app.snapshot.canvas_control_scheme = scheme;
+            app.pending_tab_bar_scroll = None;
+            let _ = app.handle_key_shortcut(Key::Character("1".into()), Modifiers::ALT);
+            assert_eq!(app.snapshot.active_doc.as_ref().map(|d| d.id), Some(ids[0]));
+            assert_eq!(app.pending_tab_bar_scroll, Some(0.0));
+
+            let _ = app.handle_key_shortcut(Key::Character("9".into()), Modifiers::ALT);
+            assert_eq!(app.snapshot.active_doc.as_ref().map(|d| d.id), Some(ids[2]));
+            assert_eq!(app.pending_tab_bar_scroll, Some(1.0));
+
+            let _ = app.handle_key_shortcut(Key::Character("2".into()), Modifiers::ALT);
+            assert_eq!(app.snapshot.active_doc.as_ref().map(|d| d.id), Some(ids[1]));
+            assert_eq!(app.pending_tab_bar_scroll, Some(0.5));
+        }
+        Ok(())
+    }
 }

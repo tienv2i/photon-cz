@@ -47,6 +47,41 @@ impl PainterApp {
         self.handle_studio_event(photon_painter_ui_iced_kit::StudioEvent::OpenColorPicker { target_bg: false })
     }
 
+    fn try_jump_tab_shortcut(
+        &mut self,
+        key: &keyboard::Key,
+        modifiers: keyboard::Modifiers,
+    ) -> Option<Task<PainterMsg>> {
+        if !modifiers.alt() || modifiers.command() || modifiers.shift() {
+            return None;
+        }
+        let digit = match key.as_ref() {
+            keyboard::Key::Character(c) => match c {
+                "1" => 0usize,
+                "2" => 1,
+                "3" => 2,
+                "4" => 3,
+                "5" => 4,
+                "6" => 5,
+                "7" => 6,
+                "8" => 7,
+                "9" => usize::MAX,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let tabs = &self.snapshot.doc_tabs.tabs;
+        if tabs.is_empty() {
+            return None;
+        }
+        let target_id = if digit == usize::MAX { tabs[tabs.len() - 1].id } else { tabs.get(digit)?.id };
+        self.exec(
+            "key.alt_tab_jump",
+            CommandInvocation::new("painter.doc.select", serde_json::json!({ "id": target_id })),
+        );
+        Some(Task::none())
+    }
+
     fn try_close_doc_shortcut(
         &mut self,
         key: &keyboard::Key,
@@ -369,6 +404,9 @@ impl PainterApp {
                 }
                 _ => {}
             }
+        }
+        if let Some(task) = self.try_jump_tab_shortcut(&key, modifiers) {
+            return task;
         }
         if let Some(task) = self.try_close_doc_shortcut(&key, modifiers) {
             return task;

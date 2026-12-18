@@ -873,6 +873,13 @@ impl PainterApp {
             self.magnetic_lasso = Default::default();
         }
         if prev_active != next_active {
+            if let Some(active_id) = next_active {
+                let tabs = &self.snapshot.doc_tabs.tabs;
+                if let Some(idx) = tabs.iter().position(|t| t.id == active_id) {
+                    let rel_x = if tabs.len() <= 1 { 0.0 } else { (idx as f32) / ((tabs.len() - 1) as f32) };
+                    self.pending_tab_bar_scroll = Some(rel_x.clamp(0.0, 1.0));
+                }
+            }
             self.move_start_doc_pos = None;
             self.moving_layer = false;
             self.moving_selection_float = false;

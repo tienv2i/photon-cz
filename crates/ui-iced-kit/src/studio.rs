@@ -577,6 +577,11 @@ pub fn themed_document_tab_bar<'a>(tokens: ThemeTokens, spec: &'a DocumentTabBar
     themed_document_tab_bar_with_tooltips(tokens, spec, true)
 }
 
+/// Stable `iced` widget ID for the horizontal [`themed_document_tab_bar`] scrollable strip.
+pub fn document_tab_bar_scroll_id() -> iced::widget::Id {
+    iced::widget::Id::new("photon-painter-doc-tabs-scroll")
+}
+
 /// Renders the horizontal Document Tab Bar, optionally suppressing tooltips while a popup/menu is open.
 pub fn themed_document_tab_bar_with_tooltips<'a>(
     tokens: ThemeTokens,
@@ -606,6 +611,7 @@ pub fn themed_document_tab_bar_with_tooltips<'a>(
     }
 
     let tabs_scroll = scrollable(tabs_row)
+        .id(document_tab_bar_scroll_id())
         .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::new().width(2).scroller_width(2)))
         .width(Length::Fill)
         .height(Length::Fixed(m.tab_bar_height));

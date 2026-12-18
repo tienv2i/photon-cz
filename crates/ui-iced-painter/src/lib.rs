@@ -176,6 +176,7 @@ struct PainterApp {
     instance_guard: Option<InstanceGuard>,
     pending_dropped_files: Vec<PathBuf>,
     drop_flush_seq: u64,
+    pending_tab_bar_scroll: Option<f32>,
     snapshot: PainterSnapshot,
     gpu_cache: Option<CachedGpuDocument>,
     inactive_gpu_cache: gpu_cache::lru::InactiveGpuCache,
@@ -316,6 +317,7 @@ impl PainterApp {
             instance_guard: None,
             pending_dropped_files: Vec::new(),
             drop_flush_seq: 0,
+            pending_tab_bar_scroll: None,
             snapshot,
             gpu_cache: cache,
             inactive_gpu_cache: gpu_cache::lru::InactiveGpuCache::default(),
@@ -834,6 +836,18 @@ impl PainterApp {
     }
 
     fn update(&mut self, msg: PainterMsg) -> Task<PainterMsg> {
+        let task = self.update_inner(msg);
+        let Some(rel_x) = self.pending_tab_bar_scroll.take() else {
+            return task;
+        };
+        let scroll = iced::widget::operation::snap_to(
+            photon_painter_ui_iced_kit::studio::document_tab_bar_scroll_id(),
+            widget::scrollable::RelativeOffset { x: Some(rel_x), y: None },
+        );
+        Task::batch([task, scroll])
+    }
+
+    fn update_inner(&mut self, msg: PainterMsg) -> Task<PainterMsg> {
         let _ = &self.control_server;
         let _ = self.control_port;
         if let Some(pos) = unpack_pointer_bits(self.pointer_bits.load(Ordering::Relaxed)) {

@@ -39,7 +39,7 @@
 - [x] **DoD**: Tests cover LRU hit/eviction/close cleanup and partial-failure batch open; `cargo xtask ci` green; atomic commit.
 
 ## Phase 4 — Tab Bar UX & Polish (`L5` + `L6`)
-- [ ] Assign a stable `widget::Id` to `DocumentTabBar`'s horizontal `scrollable` and auto-scroll to keep the active tab visible on open, `already_open`, `Ctrl+Tab`, and `Ctrl+1..9`.
-- [ ] Add `Ctrl+1..9` tab-jump shortcuts (`Ctrl+9` = last tab) respecting modal guards and all 3 `CanvasControlScheme` modes.
-- [ ] Verify i18n parity (`En`/`Vi`) for all new keys and archive this plan to `docs/plans/archive/tab-first-file-open.md`.
-- [ ] **DoD**: Tests cover `Ctrl+1..9` across all 3 control schemes and i18n parity; `cargo xtask ci` green; atomic commit.
+- [x] Assign a stable `widget::Id` to `DocumentTabBar`'s horizontal `scrollable` and auto-scroll to keep the active tab visible on open, `already_open`, `Ctrl+Tab`, and `Alt+1..9`.
+- [x] Add `Alt+1..9` tab-jump shortcuts (`Alt+9` = last tab) respecting modal guards and all 3 `CanvasControlScheme` modes (uses `Alt+` instead of `Ctrl+` to preserve existing `Ctrl+1` zoom 100% and `Ctrl+2..7` channel-target shortcuts).
+- [x] Verify i18n parity (`En`/`Vi`) for all new keys and archive this plan to `docs/plans/archive/tab-first-file-open.md`.
+- [x] **DoD**: Tests cover `Alt+1..9` across all 3 control schemes and i18n parity; `cargo xtask ci` green; atomic commit.
