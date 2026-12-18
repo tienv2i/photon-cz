@@ -13,7 +13,7 @@ APP_NAME="photon-painter"
 APP_LABEL="Photon Painter"
 FLATPAK_ID="io.github.tienv2i.PhotonPainter"
 REPO="${PHOTON_PAINTER_REPO:-tienv2i/photon-painter}"
-DEFAULT_VERSION="v1.3.1-beta"
+DEFAULT_VERSION="v1.3.2"
 
 ACTION="install"
 METHOD="auto"
@@ -54,8 +54,8 @@ Actions:
 Options:
   --method <METHOD>      Install method: auto, deb, rpm, arch, flatpak, appimage, tarball
                          (default: auto — picks native package manager, else tarball)
-  --version <TAG>        Release tag to install (e.g. v1.3.1-beta). Defaults to latest
-                         GitHub release (falls back to latest prerelease / v1.3.1-beta).
+  --version <TAG>        Release tag to install (e.g. v1.3.2). Defaults to latest
+                         GitHub release (falls back to latest prerelease / v1.3.2).
   --pre                  Prefer the newest prerelease when --version is omitted
   --prefix <DIR>         Install prefix for tarball/appimage (default: ~/.local)
   --no-desktop           Skip .desktop launcher and icon for tarball/appimage
