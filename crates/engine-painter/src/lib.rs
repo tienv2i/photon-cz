@@ -7,6 +7,7 @@ pub mod adjustments_pack;
 pub mod ai_runtime_slot;
 pub mod ai_studio_handlers;
 pub mod ai_studio_session;
+pub mod ai_tools;
 pub mod alpha_channel_handlers;
 pub mod alpha_channels;
 pub mod assistants;

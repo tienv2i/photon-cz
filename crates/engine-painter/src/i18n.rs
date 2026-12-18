@@ -1427,6 +1427,9 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.camera_raw.preset.soft_portrait", "Soft Portrait", "Chân dung dịu"),
     // AI Studio (Gemini Dewatermark, Normal Watermark Remover, Remove Background)
     ("painter.menu.filter.ai_studio", "AI Studio…", "Xưởng AI (AI Studio)…"),
+    ("painter.ai_tool.gemini.title", "Gemini Dewatermark", "Xóa dấu Gemini"),
+    ("painter.ai_tool.watermark.title", "Watermark Remover", "Xóa watermark"),
+    ("painter.ai_tool.rembg.title", "AI Background Remover", "Xóa nền bằng AI"),
     ("painter.ai_studio.title", "AI Studio", "Xưởng AI"),
     ("painter.ai_studio.tool.gemini", "Gemini Dewatermark", "Xóa dấu Gemini"),
     ("painter.ai_studio.tool.watermark_brush", "Watermark Mask Brush", "Cọ chọn watermark"),

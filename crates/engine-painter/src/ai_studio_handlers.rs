@@ -12,8 +12,8 @@ use crate::mask::LayerMask;
 use crate::surface::TiledSurface;
 use crate::tools::PainterState;
 
-/// Opens an interactive [`AiStudioSession`] for the active raster layer.
-pub fn handle_ai_studio_open(session: &mut Session, params: &Value) -> Result<Value> {
+/// Opens a standalone interactive AI tool dialog locked to `mode` for the active raster layer.
+pub fn open_ai_tool_with_mode(session: &mut Session, mode: AiStudioMode) -> Result<Value> {
     let (doc_id, layer_id, doc_w, doc_h, source_rgba) = {
         let slot = session.slot::<PainterDocumentSlot>()?;
         let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
@@ -23,24 +23,14 @@ pub fn handle_ai_studio_open(session: &mut Session, params: &Value) -> Result<Va
             return Err(EngineError::Failed("active layer is locked".to_string()));
         }
         let LayerKind::Raster(surf) = &layer.kind else {
-            return Err(EngineError::Failed("AI Studio requires a raster layer".to_string()));
+            return Err(EngineError::Failed("AI tool requires a raster layer".to_string()));
         };
         (doc.id, layer_id, doc.size.width, doc.size.height, surf.to_rgba8(doc.size.width, doc.size.height))
     };
-    let mut ai_sess = AiStudioSession::new(doc_id, layer_id, doc_w, doc_h, source_rgba);
-    if let Some(mode_id) = params.get("mode").and_then(Value::as_str)
-        && let Some(mode) = AiStudioMode::from_id(mode_id)
-    {
-        ai_sess.active_mode = mode;
-        ai_sess.active_tool = match mode {
-            AiStudioMode::GeminiDewatermark => AiStudioTool::GeminiAuto,
-            AiStudioMode::WatermarkRemover => AiStudioTool::WatermarkBrush,
-            AiStudioMode::RemoveBackground => AiStudioTool::RemoveBgAuto,
-        };
-    }
+    let mut ai_sess = AiStudioSession::new_for_mode(mode, doc_id, layer_id, doc_w, doc_h, source_rgba);
     let detected = ai_sess.last_gemini_report.is_some_and(|r| r.detected);
     let prewarm_model = ai_sess.active_model_id().map(str::to_string);
-    if let Ok(rt_slot) = session.slot::<crate::ai_runtime_slot::AiRuntimeSlot>() {
+    if let Ok(rt_slot) = session.slot::<AiRuntimeSlot>() {
         ai_sess.warmup_policy = rt_slot.runtime.policy();
         if ai_sess.warmup_policy == photon_painter_ai_runtime::WarmupPolicy::OnStudioOpen
             && let Some(mid) = prewarm_model.as_deref()
@@ -53,7 +43,28 @@ pub fn handle_ai_studio_open(session: &mut Session, params: &Value) -> Result<Va
     if let Ok(ui) = session.slot_mut::<UiState>() {
         ui.bump_revision();
     }
-    Ok(json!({ "open": true, "doc_id": doc_id, "layer_id": layer_id, "gemini_detected": detected }))
+    Ok(json!({ "open": true, "mode": mode.id(), "doc_id": doc_id, "layer_id": layer_id, "gemini_detected": detected }))
+}
+
+/// Backward-compatible alias opening an AI tool dialog by optional `mode` parameter.
+pub fn handle_ai_studio_open(session: &mut Session, params: &Value) -> Result<Value> {
+    let mode = params.get("mode").and_then(Value::as_str).and_then(AiStudioMode::from_id).unwrap_or_default();
+    open_ai_tool_with_mode(session, mode)
+}
+
+/// Opens the standalone `Gemini Dewatermark` dialog.
+pub fn handle_gemini_dewatermark_open(session: &mut Session, _params: &Value) -> Result<Value> {
+    open_ai_tool_with_mode(session, AiStudioMode::GeminiDewatermark)
+}
+
+/// Opens the standalone `Watermark Remover` dialog.
+pub fn handle_watermark_remover_open(session: &mut Session, _params: &Value) -> Result<Value> {
+    open_ai_tool_with_mode(session, AiStudioMode::WatermarkRemover)
+}
+
+/// Opens the standalone `AI Background Remover` dialog.
+pub fn handle_ai_remove_background_open(session: &mut Session, _params: &Value) -> Result<Value> {
+    open_ai_tool_with_mode(session, AiStudioMode::RemoveBackground)
 }
 
 /// Updates tool, mode, view, or field options on the active [`AiStudioSession`].
@@ -63,12 +74,7 @@ pub fn handle_ai_studio_set_option(session: &mut Session, params: &Value) -> Res
     if let Some(tool_id) = params.get("tool").and_then(Value::as_str)
         && let Some(tool) = AiStudioTool::from_id(tool_id)
     {
-        sess.select_tool(tool);
-    }
-    if let Some(mode_id) = params.get("mode").and_then(Value::as_str)
-        && let Some(mode) = AiStudioMode::from_id(mode_id)
-    {
-        sess.active_mode = mode;
+        let _ = sess.select_tool(tool);
     }
     if let Some(vm_id) = params.get("view_mode").and_then(Value::as_str)
         && let Some(vm) = StudioViewMode::from_id(vm_id)
@@ -386,5 +392,68 @@ mod tests {
             .unwrap_or_default();
         let max_err = clean.iter().zip(after.iter()).map(|(&a, &b)| a.abs_diff(b)).max().unwrap_or(255);
         assert!(max_err <= 2, "direct command max_err={max_err}");
+    }
+
+    #[test]
+    fn ai_remove_background_dialog_is_isolated_and_lazy() {
+        use crate::ai_studio_session::{AiOutputMode, AiStudioMode, AiStudioTool};
+
+        let (mut s, _clean) = make_watermarked_session();
+        assert!(s.execute(CommandInvocation::new("painter.filter.aiRemoveBackground.open", json!({}))).is_ok());
+        let ps = s.slot_mut::<PainterState>().ok();
+        assert!(ps.is_some());
+        if let Some(sess) = ps.and_then(|p| p.active_ai_studio.as_mut()) {
+            assert_eq!(sess.active_mode, AiStudioMode::RemoveBackground);
+            assert!(sess.mask_alpha.is_empty());
+            assert!(sess.last_gemini_report.is_none());
+            assert!(!sess.has_changes());
+            assert_eq!(sess.output_mode, AiOutputMode::LayerMask);
+            assert!(sess.left_collapsed);
+            assert!(!sess.select_tool(AiStudioTool::WatermarkBrush));
+            let st = sess.to_studio_dialog_state();
+            assert_eq!(st.kind, "ai_remove_background");
+            assert_eq!(st.tools.len(), 2);
+            assert_eq!(st.sections.len(), 2);
+            assert_eq!(st.sections[0].id, "rembg");
+        }
+    }
+
+    #[test]
+    fn watermark_remover_dialog_is_isolated_and_lazy() {
+        use crate::ai_studio_session::{AiOutputMode, AiStudioMode, AiStudioTool};
+
+        let (mut s, _clean) = make_watermarked_session();
+        assert!(s.execute(CommandInvocation::new("painter.filter.watermarkRemover.open", json!({}))).is_ok());
+        let sess = s.slot_mut::<PainterState>().ok().and_then(|p| p.active_ai_studio.as_mut());
+        assert!(sess.is_some());
+        if let Some(sess) = sess {
+            assert_eq!(sess.active_mode, AiStudioMode::WatermarkRemover);
+            assert_eq!(sess.mask_alpha.len(), 256 * 256);
+            assert_eq!(sess.active_tool, AiStudioTool::WatermarkBrush);
+            assert!(!sess.left_collapsed);
+            assert!(sess.active_model_id().is_none());
+            assert_eq!(sess.output_mode, AiOutputMode::ReplaceLayer);
+            let _ = sess.apply_field_value("output_mode", &json!("layer_mask"));
+            assert_eq!(sess.output_mode, AiOutputMode::ReplaceLayer);
+            let _ = sess.apply_field_value("wm_algorithm", &json!("ai_onnx_inpaint"));
+            assert_eq!(sess.active_model_id(), Some("migan-512"));
+        }
+    }
+
+    #[test]
+    fn gemini_dewatermark_dialog_is_isolated_and_lazy() {
+        use crate::ai_studio_session::{AiStudioMode, AiStudioTool};
+
+        let (mut s, _clean) = make_watermarked_session();
+        assert!(s.execute(CommandInvocation::new("painter.filter.geminiDewatermark.open", json!({}))).is_ok());
+        let sess = s.slot_mut::<PainterState>().ok().and_then(|p| p.active_ai_studio.as_mut());
+        assert!(sess.is_some());
+        if let Some(sess) = sess {
+            assert_eq!(sess.active_mode, AiStudioMode::GeminiDewatermark);
+            assert!(sess.mask_alpha.is_empty());
+            assert!(sess.last_gemini_report.is_some_and(|r| r.detected));
+            assert!(!sess.select_tool(AiStudioTool::WatermarkBrush));
+            assert_eq!(sess.to_studio_dialog_state().tools.len(), 2);
+        }
     }
 }
