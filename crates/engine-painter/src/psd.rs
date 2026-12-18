@@ -960,15 +960,26 @@ fn encode_psd_adjustment_block(adj: &AdjustmentData) -> (&'static [u8; 4], Vec<u
             (b"hue2", d)
         }
         AdjustmentData::Curves { points, .. } => {
-            let mut d = Vec::with_capacity(9 + points.len() * 4);
+            let count = points.len().min(19);
+            let write_points = |out: &mut Vec<u8>| {
+                push_u16(out, count as u16);
+                for p in points.iter().take(count) {
+                    push_u16(out, (p[1].clamp(0.0, 1.0) * 255.0).round() as u16);
+                    push_u16(out, (p[0].clamp(0.0, 1.0) * 255.0).round() as u16);
+                }
+            };
+            let mut d = Vec::with_capacity(9 + count * 4 + 12 + count * 4);
             d.push(0); // points mode
-            push_u16(&mut d, 4); // version
+            push_u16(&mut d, 1); // legacy version
             push_u32(&mut d, 1); // master channel bitmask
-            push_u16(&mut d, points.len() as u16);
-            for p in points {
-                push_u16(&mut d, (p[1].clamp(0.0, 1.0) * 255.0).round() as u16);
-                push_u16(&mut d, (p[0].clamp(0.0, 1.0) * 255.0).round() as u16);
-            }
+            write_points(&mut d);
+            // Photoshop follows legacy point lists with a `Crv ` extra section (version 4)
+            // repeating each curve after its channel index; strict readers require it.
+            d.extend_from_slice(b"Crv ");
+            push_u16(&mut d, 4);
+            push_u32(&mut d, 1); // channel count (master)
+            push_u16(&mut d, 0); // channel index (master)
+            write_points(&mut d);
             (b"curv", d)
         }
         AdjustmentData::Vibrance { vibrance, saturation, .. } => {
@@ -1747,6 +1758,35 @@ mod tests {
         assert_eq!(c1.surface.raw_byte_at(7, 8), 180);
 
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn curves_psd_block_writes_crv_extra_section_and_round_trips() -> Result<()> {
+        let adj = AdjustmentData::Curves {
+            points: vec![[0.0, 0.0], [0.5, 0.75], [1.0, 1.0]],
+            pencil: false,
+            red: None,
+            green: None,
+            blue: None,
+        };
+        let (key, data) = encode_psd_adjustment_block(&adj);
+        assert_eq!(key, b"curv");
+        let crv_pos = 9 + 3 * 4;
+        assert_eq!(&data[crv_pos..crv_pos + 4], b"Crv ");
+        assert_eq!(u16::from_be_bytes([data[crv_pos + 4], data[crv_pos + 5]]), 4);
+        assert_eq!(u32::from_be_bytes([data[crv_pos + 6], data[crv_pos + 7], data[crv_pos + 8], data[crv_pos + 9]]), 1);
+        assert_eq!(u16::from_be_bytes([data[crv_pos + 10], data[crv_pos + 11]]), 0);
+        assert_eq!(u16::from_be_bytes([data[crv_pos + 12], data[crv_pos + 13]]), 3);
+        let decoded =
+            decode_psd_adjustment_block(key, &data).ok_or_else(|| EngineError::Failed("decode failed".to_string()))?;
+        if let AdjustmentData::Curves { points, .. } = decoded {
+            assert_eq!(points.len(), 3);
+            assert!((points[1][0] - 0.5).abs() < 0.01);
+            assert!((points[1][1] - 0.75).abs() < 0.01);
+        } else {
+            return Err(EngineError::Failed("expected Curves".to_string()));
+        }
         Ok(())
     }
 }

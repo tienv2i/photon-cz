@@ -86,13 +86,13 @@ pub(crate) fn insert_layer_above_active(doc: &mut PainterDocument, mut layer: La
         if let Some(container) = children_vec_mut(&mut doc.layers, parent_id) {
             container.insert(idx + 1, layer);
             doc.active_layer_id = Some(new_id);
-            doc.edit_target = LayerEditTarget::Content;
+            doc.set_edit_target(LayerEditTarget::Content);
             return new_id;
         }
     }
     doc.layers.push(layer);
     doc.active_layer_id = Some(new_id);
-    doc.edit_target = LayerEditTarget::Content;
+    doc.set_edit_target(LayerEditTarget::Content);
     new_id
 }
 

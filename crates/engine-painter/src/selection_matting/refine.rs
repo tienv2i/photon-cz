@@ -209,7 +209,7 @@ pub(super) fn refine(
         }
         let ext = tile.bounds.inflate(halo).intersect(&canvas);
         let coverage = values(ext, |x, y| base.coverage_at(x, y));
-        let has_edge_brush = !tile.bounds.intersect(&edge.bounds).is_empty();
+        let has_edge_brush = edge.has_tile_in(tile.bounds);
         if !has_edge_brush && (coverage.iter().all(|&v| v == 0.0) || coverage.iter().all(|&v| v == 1.0)) {
             continue;
         }

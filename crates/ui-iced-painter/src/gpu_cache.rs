@@ -998,45 +998,98 @@ fn build_layer_thumbs(doc: &PainterDocument) -> LayerThumbMap {
     map
 }
 
-fn sample_surface_thumb(surface: &photon_painter_engine::TiledSurface, doc_w: u32, doc_h: u32) -> Handle {
-    const THUMB_SIDE: u32 = 24;
+const THUMB_SIDE: u32 = 24;
+/// Maximum source samples per thumbnail texel along each axis (bounded to keep 8K+ thumbs fast).
+const THUMB_SAMPLES: u32 = 4;
+
+fn thumb_sample_coords(len: u32, count: u32, n: u32) -> Vec<i32> {
+    let total = u64::from(count) * u64::from(n);
+    let len_u = u64::from(len.max(1));
+    (0..total).map(|s| (((2 * s + 1) * len_u) / (2 * total)).min(len_u - 1) as i32).collect()
+}
+
+fn thumb_samples_per_axis(doc_w: u32, doc_h: u32) -> u32 {
+    let side = u64::from(THUMB_SIDE);
+    let sx = u64::from(doc_w.max(1)).div_ceil(side);
+    let sy = u64::from(doc_h.max(1)).div_ceil(side);
+    sx.max(sy).clamp(1, u64::from(THUMB_SAMPLES)) as u32
+}
+
+fn sample_surface_thumb_rgba(surface: &photon_painter_engine::TiledSurface, doc_w: u32, doc_h: u32) -> Vec<u8> {
+    let n = thumb_samples_per_axis(doc_w, doc_h);
+    let nu = n as usize;
+    let denom = u32::from(n as u16 * n as u16);
+    let xs = thumb_sample_coords(doc_w, THUMB_SIDE, n);
+    let ys = thumb_sample_coords(doc_h, THUMB_SIDE, n);
     let mut rgba = vec![0u8; (THUMB_SIDE * THUMB_SIDE * 4) as usize];
-    for ty in 0..THUMB_SIDE {
-        let sy = ((u64::from(ty) * u64::from(doc_h)) / u64::from(THUMB_SIDE)) as i32;
-        for tx in 0..THUMB_SIDE {
-            let sx = ((u64::from(tx) * u64::from(doc_w)) / u64::from(THUMB_SIDE)) as i32;
-            let px = surface.read_pixel(sx, sy);
+    for (ty, rows) in ys.chunks_exact(nu).enumerate() {
+        for (tx, cols) in xs.chunks_exact(nu).enumerate() {
+            let (mut sr, mut sg, mut sb, mut sa) = (0u32, 0u32, 0u32, 0u32);
+            for &sy in rows {
+                for &sx in cols {
+                    let px = surface.read_pixel(sx, sy);
+                    let a = u32::from(px[3]);
+                    if a > 0 {
+                        sr += u32::from(px[0]) * a;
+                        sg += u32::from(px[1]) * a;
+                        sb += u32::from(px[2]) * a;
+                        sa += a;
+                    }
+                }
+            }
             let dark = ((tx / 4) + (ty / 4)) % 2 == 0;
-            let bg = if dark { 72u16 } else { 104u16 };
-            let a = u16::from(px[3]);
-            let inv = 255 - a;
-            let idx = ((ty * THUMB_SIDE + tx) * 4) as usize;
-            rgba[idx] = ((u16::from(px[0]) * a + bg * inv) / 255) as u8;
-            rgba[idx + 1] = ((u16::from(px[1]) * a + bg * inv) / 255) as u8;
-            rgba[idx + 2] = ((u16::from(px[2]) * a + bg * inv) / 255) as u8;
+            let bg = if dark { 72u32 } else { 104u32 };
+            let avg_a = (sa + denom / 2) / denom;
+            let half = sa / 2;
+            let (r, g, b) = (
+                (sr + half).checked_div(sa).unwrap_or(0),
+                (sg + half).checked_div(sa).unwrap_or(0),
+                (sb + half).checked_div(sa).unwrap_or(0),
+            );
+            let inv = 255 - avg_a;
+            let idx = (ty * THUMB_SIDE as usize + tx) * 4;
+            rgba[idx] = ((r * avg_a + bg * inv) / 255) as u8;
+            rgba[idx + 1] = ((g * avg_a + bg * inv) / 255) as u8;
+            rgba[idx + 2] = ((b * avg_a + bg * inv) / 255) as u8;
             rgba[idx + 3] = 255;
         }
     }
-    Handle::from_rgba(THUMB_SIDE, THUMB_SIDE, rgba)
+    rgba
 }
 
-fn sample_mask_thumb(mask: &LayerMask, doc_w: u32, doc_h: u32) -> Handle {
-    const THUMB_SIDE: u32 = 24;
+fn sample_surface_thumb(surface: &photon_painter_engine::TiledSurface, doc_w: u32, doc_h: u32) -> Handle {
+    Handle::from_rgba(THUMB_SIDE, THUMB_SIDE, sample_surface_thumb_rgba(surface, doc_w, doc_h))
+}
+
+fn sample_mask_thumb_rgba(mask: &LayerMask, doc_w: u32, doc_h: u32) -> Vec<u8> {
+    let n = thumb_samples_per_axis(doc_w, doc_h);
+    let nu = n as usize;
+    let denom = u32::from(n as u16 * n as u16);
+    let xs = thumb_sample_coords(doc_w, THUMB_SIDE, n);
+    let ys = thumb_sample_coords(doc_h, THUMB_SIDE, n);
     let mut rgba = vec![0u8; (THUMB_SIDE * THUMB_SIDE * 4) as usize];
-    for ty in 0..THUMB_SIDE {
-        let sy = ((u64::from(ty) * u64::from(doc_h)) / u64::from(THUMB_SIDE)) as i32;
-        for tx in 0..THUMB_SIDE {
-            let sx = ((u64::from(tx) * u64::from(doc_w)) / u64::from(THUMB_SIDE)) as i32;
-            let raw = mask.raw_byte_at(sx, sy);
-            let v = if mask.inverted { 255 - raw } else { raw };
-            let idx = ((ty * THUMB_SIDE + tx) * 4) as usize;
+    for (ty, rows) in ys.chunks_exact(nu).enumerate() {
+        for (tx, cols) in xs.chunks_exact(nu).enumerate() {
+            let mut sum = 0u32;
+            for &sy in rows {
+                for &sx in cols {
+                    let raw = mask.raw_byte_at(sx, sy);
+                    sum += u32::from(if mask.inverted { 255 - raw } else { raw });
+                }
+            }
+            let v = ((sum + denom / 2) / denom) as u8;
+            let idx = (ty * THUMB_SIDE as usize + tx) * 4;
             rgba[idx] = v;
             rgba[idx + 1] = v;
             rgba[idx + 2] = v;
             rgba[idx + 3] = 255;
         }
     }
-    Handle::from_rgba(THUMB_SIDE, THUMB_SIDE, rgba)
+    rgba
+}
+
+fn sample_mask_thumb(mask: &LayerMask, doc_w: u32, doc_h: u32) -> Handle {
+    Handle::from_rgba(THUMB_SIDE, THUMB_SIDE, sample_mask_thumb_rgba(mask, doc_w, doc_h))
 }
 
 fn collect_layer_thumbs(layers: &[LayerNode], doc_w: u32, doc_h: u32, out: &mut LayerThumbMap) {
@@ -2212,4 +2265,34 @@ pub(crate) fn color_range_handles(
         Some(Handle::from_rgba(preview.size.width, preview.size.height, color)),
         Some(Handle::from_rgba(preview.size.width, preview.size.height, gray)),
     )
+}
+
+#[cfg(test)]
+mod thumb_tests {
+    use super::*;
+
+    #[test]
+    fn surface_and_mask_thumbs_average_subpixels_instead_of_dropping_thin_lines() {
+        // 96x96 -> 24x24 (4x4 block per texel). Paint only a 1px vertical stripe at x=1 (missed by old x=0 top-left).
+        let (w, h) = (96u32, 96u32);
+        let mut src = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            let i = ((y * w + 1) * 4) as usize;
+            src[i] = 255;
+            src[i + 3] = 255;
+        }
+        let surf = photon_painter_engine::TiledSurface::from_rgba8(w, h, &src);
+        let thumb = sample_surface_thumb_rgba(&surf, w, h);
+        // Texel (0, 0) covers x=0..4; 1/4 red over dark checker (72) -> R noticeably above 72.
+        assert!(thumb[0] > 105, "expected averaged red contribution, got {}", thumb[0]);
+        assert!(thumb[1] < 72, "expected green dimmed by red coverage, got {}", thumb[1]);
+
+        let mut gray = vec![0u8; (w * h) as usize];
+        for y in 0..h {
+            gray[(y * w + 1) as usize] = 255;
+        }
+        let mask = LayerMask::from_gray_offset(0, 0, w, h, &gray, 0);
+        let mthumb = sample_mask_thumb_rgba(&mask, w, h);
+        assert!(mthumb[0] >= 60 && mthumb[0] <= 68, "expected ~64 mask avg, got {}", mthumb[0]);
+    }
 }

@@ -42,6 +42,33 @@ impl EdgeBrush {
         let offset = (y.rem_euclid(side) * side + x.rem_euclid(side)) as usize;
         self.tiles.get(&(x.div_euclid(side), y.div_euclid(side))).map_or(0.0, |tile| f32::from(tile[offset]) / 127.0)
     }
+
+    /// Returns whether any painted brush tile overlaps `window`, checking the smaller of the
+    /// window's tile span and `self.tiles.len()`.
+    pub fn has_tile_in(&self, window: PixelRect) -> bool {
+        if window.is_empty() || self.tiles.is_empty() || window.intersect(&self.bounds).is_empty() {
+            return false;
+        }
+        let side = TILE_SIZE as i32;
+        let tx0 = window.x0.div_euclid(side);
+        let ty0 = window.y0.div_euclid(side);
+        let tx1 = (window.x1 - 1).div_euclid(side);
+        let ty1 = (window.y1 - 1).div_euclid(side);
+        let span = u64::try_from((i64::from(tx1) - i64::from(tx0) + 1) * (i64::from(ty1) - i64::from(ty0) + 1))
+            .unwrap_or(u64::MAX);
+        if span <= self.tiles.len() as u64 {
+            for ty in ty0..=ty1 {
+                for tx in tx0..=tx1 {
+                    if self.tiles.contains_key(&(tx, ty)) {
+                        return true;
+                    }
+                }
+            }
+            false
+        } else {
+            self.tiles.keys().any(|&(tx, ty)| tx >= tx0 && tx <= tx1 && ty >= ty0 && ty <= ty1)
+        }
+    }
 }
 
 pub(super) fn brush_coverage(points: &[[f64; 2]], diameter: f32, size: PixelSize) -> (ActiveStrokeSession, PixelRect) {
@@ -106,4 +133,24 @@ pub(super) fn estimate(img: &RgbImage, m: &[f32], brush: &[f32], w: usize, h: us
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn has_tile_in_matches_painted_tiles_without_bbox_false_positives() {
+        let size = PixelSize::new(2048, 2048);
+        let mut brush = EdgeBrush::default();
+        brush.stroke(&[[10.0, 10.0]], 4.0, false, size);
+        brush.stroke(&[[1800.0, 1800.0]], 4.0, true, size);
+        assert!(brush.has_tile_in(PixelRect::new(0, 0, 256, 256)));
+        assert!(brush.has_tile_in(PixelRect::new(1792, 1792, 2048, 2048)));
+        // Middle tile lies inside `brush.bounds` but has no painted tile.
+        assert!(!brush.has_tile_in(PixelRect::new(512, 512, 768, 768)));
+        assert!(!brush.has_tile_in(PixelRect::new(256, 0, 512, 256)));
+        assert!(!brush.has_tile_in(PixelRect::new(10, 10, 10, 20)));
+        assert!(brush.has_tile_in(PixelRect::new(0, 0, 2048, 2048)));
+    }
 }

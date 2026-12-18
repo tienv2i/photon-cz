@@ -3,6 +3,7 @@
 use photon_painter_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
+use crate::channels::ChannelTarget;
 use crate::compose::flatten_slice_region;
 use crate::doc::{ColorMode, LayerKind, LayerNode, PainterDocument, PainterDocumentSlot};
 use crate::geom::PixelRect;
@@ -185,6 +186,9 @@ fn paste_impl(session: &mut Session, in_place: bool) -> Result<Value> {
     let id = doc.alloc_layer_id();
     let layer = LayerNode::new(id, format!("Pasted Layer {id}"), LayerKind::Raster(surf));
     insert_layer_above_active(doc, layer);
+    if matches!(doc.channel_target, ChannelTarget::LayerMask | ChannelTarget::Alpha(_)) {
+        doc.channel_target = ChannelTarget::Composite;
+    }
     if clear_sel {
         doc.selection = None;
     }
@@ -248,4 +252,65 @@ pub fn handle_clipboard_set(session: &mut Session, args: &Value) -> Result<Value
     let hash = clip.content_hash;
     session.slot_mut::<PainterState>()?.clipboard = Some(clip);
     Ok(json!({ "width": width, "height": height, "content_hash": hash }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AlphaChannel;
+    use crate::mask::{LayerEditTarget, LayerMask};
+    use crate::register;
+    use photon_painter_engine_core::{CommandInvocation, Install};
+
+    fn test_session() -> Result<Session> {
+        let mut install = Install::new();
+        register(&mut install);
+        let mut session = Session::from_install(install);
+        session.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 32, "height": 32 })))?;
+        Ok(session)
+    }
+
+    #[test]
+    fn paste_resets_mask_and_alpha_targets_to_content_composite() -> Result<()> {
+        let mut session = test_session()?;
+        let rgba = vec![255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255];
+        session.slot_mut::<PainterState>()?.clipboard = Some(ClipboardBuffer::new(2, 2, 0, 0, rgba, false));
+        {
+            let doc = session
+                .slot_mut::<PainterDocumentSlot>()?
+                .active_doc_mut()
+                .ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+            let lid = doc.active_layer_id.ok_or_else(|| EngineError::Failed("missing layer".into()))?;
+            if let Some(layer) = doc.layer_mut(lid) {
+                layer.mask = Some(LayerMask::reveal_all());
+            }
+            doc.set_edit_target(LayerEditTarget::Mask);
+            assert_eq!(doc.channel_target, ChannelTarget::LayerMask);
+        }
+        handle_edit_paste(&mut session, &json!({}))?;
+        {
+            let doc = session
+                .slot::<PainterDocumentSlot>()?
+                .active_doc()
+                .ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+            assert_eq!(doc.edit_target, LayerEditTarget::Content);
+            assert_eq!(doc.channel_target, ChannelTarget::Composite);
+        }
+        {
+            let doc = session
+                .slot_mut::<PainterDocumentSlot>()?
+                .active_doc_mut()
+                .ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+            doc.alpha_channels.push(AlphaChannel::new(1, "Alpha 1", LayerMask::hide_all()));
+            doc.channel_target = ChannelTarget::Alpha(0);
+        }
+        handle_edit_paste_in_place(&mut session, &json!({}))?;
+        let doc = session
+            .slot::<PainterDocumentSlot>()?
+            .active_doc()
+            .ok_or_else(|| EngineError::Failed("missing doc".into()))?;
+        assert_eq!(doc.edit_target, LayerEditTarget::Content);
+        assert_eq!(doc.channel_target, ChannelTarget::Composite);
+        Ok(())
+    }
 }
