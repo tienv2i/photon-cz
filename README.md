@@ -4,6 +4,23 @@ Engine-first, command-driven Rust painting and vector studio built on `iced + wg
 
 All application state, history, i18n, and 500+ commands live in a headless, layered Rust engine (`L0`–`L3`) shared between the GPU-accelerated desktop app (`photon-painter`) and the headless CLI / MCP server (`photon-painter-cli`). Startup embeds a single **Noto Sans** font (`assets/fonts/NotoSans-Regular.ttf`, `0 ms` OS `fontdb` scan; system fonts load lazily only when using the `Type` tool).
 
+## Quick Install (Linux `x86_64`)
+
+Automatically detects your OS/distro (`deb`, `rpm`, `arch`, or user-local `tarball` fallback), verifies `SHA256SUMS.txt`, and installs from GitHub Releases:
+
+```sh
+# Install (latest release)
+curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash
+
+# Uninstall (auto-detects native package, Flatpak, AppImage, or ~/.local install)
+curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash -s -- --uninstall
+
+# Pick a specific method (auto|deb|rpm|arch|flatpak|appimage|tarball) or preview with --dry-run
+curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash -s -- --method tarball --prefix ~/.local
+```
+
+> **Note**: Prebuilt GitHub releases currently target Linux `x86_64`. On macOS, Windows, or `arm64`, build from source via `cargo xtask install all`.
+
 ## Features
 
 - **Painting & Brushes**: `256×256` CoW tile surface, 28 W3C/Photoshop blend modes, Krita-first `ToolRail` (promoted `Eraser` and `Transform` slots, dedicated tool icons), `E` eraser-mode toggle (erases while preserving active brush tip and dynamics, including vector layers), `Outline Fill`, watercolor presets, and full Brush Settings (`F5` — tip shapes, scatter, jitter, taper, smudge, `Clear`/`Behind` brush modes, custom preset CRUD).
