@@ -535,6 +535,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let symmetry_center_uv = snap.symmetry_center_uv;
             let assistant_polylines_uv = snap.assistant_polylines_uv.clone();
             let assistant_handles_uv = snap.assistant_handles_uv.clone();
+            let (pixel_grid, iso_grid) = (snap.pixel_grid, snap.iso_grid);
             let wrap_around = snap.wrap_around;
             let reference_images = snap.reference_images.clone();
             let stabilizer_tether = snap.stabilizer_tether;
@@ -591,6 +592,8 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     symmetry_center_uv,
                     assistant_polylines_uv: assistant_polylines_uv.clone(),
                     assistant_handles_uv: assistant_handles_uv.clone(),
+                    pixel_grid,
+                    iso_grid,
                     wrap_around,
                     reference_images: reference_images.clone(),
                     stabilizer_tether,

@@ -605,7 +605,7 @@ fn reassign_ids_rec(doc: &mut PainterDocument, node: &mut LayerNode) {
     }
 }
 
-fn find_parent_and_index(layers: &[LayerNode], id: u64) -> Option<(Option<u64>, usize)> {
+pub(crate) fn find_parent_and_index(layers: &[LayerNode], id: u64) -> Option<(Option<u64>, usize)> {
     find_parent_and_index_rec(layers, None, id)
 }
 

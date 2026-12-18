@@ -2565,6 +2565,28 @@ mod tests {
     }
 
     #[test]
+    fn layer_eye_alt_click_and_color_filter_work_in_both_locales() {
+        for locale in ["en", "vi"] {
+            let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
+            let (mut app, _) = PainterApp::boot(session, 0, [1440.0, 900.0]);
+            app.exec("locale", CommandInvocation::new("ui.locale.set", json!({"locale":locale})));
+            app.exec("new", CommandInvocation::new("painter.doc.new", json!({"width":32,"height":32})));
+            app.exec("add", CommandInvocation::new("painter.layer.add", json!({"name":"Ink"})));
+            let id = app.snapshot.all_layer_rows[0].id;
+            app.modifiers = iced::keyboard::Modifiers::ALT;
+            for restored in [false, true] {
+                let _ = app.handle_studio_event(StudioEvent::ToggleLayerVisibility(id));
+                assert!(app.snapshot.all_layer_rows[0].visible);
+                assert_eq!(app.snapshot.all_layer_rows[1].visible, restored);
+            }
+            app.exec("label", CommandInvocation::new("painter.layer.setLabelColor", json!({"id":id,"color":"blue"})));
+            app.exec("filter", CommandInvocation::new("painter.layer.filterLabel", json!({"color":"blue"})));
+            assert_eq!(app.snapshot.all_layer_rows.len(), 1);
+            assert_eq!(app.snapshot.all_layer_rows[0].id, id);
+        }
+    }
+
+    #[test]
     fn photocraft_layers_panel_context_menu_filter_rename_and_blend() {
         let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1440.0, 900.0]);

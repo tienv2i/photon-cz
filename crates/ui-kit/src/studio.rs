@@ -798,6 +798,10 @@ pub struct LayersPanelSpec {
     pub active_layer_id: Option<u64>,
     pub can_delete: bool,
     #[serde(default)]
+    pub label_options: Vec<(String, String)>,
+    #[serde(default)]
+    pub filter_label: String,
+    #[serde(default)]
     pub filter_query: String,
     #[serde(default)]
     pub show_filter: bool,

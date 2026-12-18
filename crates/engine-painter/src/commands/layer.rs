@@ -9,6 +9,24 @@ use crate::{
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
+        cmd_schema(
+            "painter.layer.isolate",
+            "Isolate layer",
+            "Solo a layer or group and its ancestors, repeat to restore visibility",
+            json!({"type":"object","properties":{"id":{"type":"integer","minimum":1}}}),
+            has_active_doc,
+            crate::canvas_options::isolate,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.filterLabel",
+            "Filter layer labels",
+            "Filter layers by color label and return matching IDs",
+            json!({"type":"object","required":["color"],"properties":{"color":{"type":"string","enum":["all","none","red","orange","yellow","green","blue","violet","gray"]}}}),
+            has_active_doc,
+            crate::canvas_options::filter,
+            false,
+        ),
         cmd(
             "painter.layer.add",
             "New Layer",
@@ -450,7 +468,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.layer.reorder",
             "Reorder Layer",
-            "Move a layer up, down, to front/back, or into/out of a layer group",
+            "Move a layer up, down, to front/back, into/out of a group or drop at another layer position",
             json!({
                 "type": "object",
                 "properties": {
@@ -459,6 +477,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                         "type": "string",
                         "enum": ["up", "down", "top", "bottom", "into_group", "out_of_group"]
                     },
+                    "drop_above": {"type":"boolean","description":"Place above drop_at, including across groups"},
+                    "drop_at": {"type":"integer","minimum":1},
                     "target_group_id": { "type": "integer" },
                     "parent_id": { "type": ["integer", "null"] },
                     "index": { "type": "integer" }

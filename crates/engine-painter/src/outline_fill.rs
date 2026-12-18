@@ -86,6 +86,9 @@ pub(crate) fn handle_outline_fill(session: &mut Session, args: &Value) -> Result
         let mask_target = doc.is_editing_mask();
         let channels = doc.channel_write_mask();
         let mut poly = SelectionMask::polygon_ex(&pts, size, anti_alias);
+        if mode == OutlineFillMode::Enclose {
+            poly = crate::lineart::enclosed(doc, &poly);
+        }
         if feather > 0.0 {
             poly = poly.feathered(feather, size);
         }
@@ -102,7 +105,7 @@ pub(crate) fn handle_outline_fill(session: &mut Session, args: &Value) -> Result
             return Err(EngineError::Failed("active layer is not raster".to_string()));
         };
         let mut dirty = PixelRect::EMPTY;
-        if matches!(mode, OutlineFillMode::Fill | OutlineFillMode::FillAndStroke)
+        if matches!(mode, OutlineFillMode::Fill | OutlineFillMode::Enclose | OutlineFillMode::FillAndStroke)
             && let Some(bounds) = poly.bounds()
         {
             let ink = Composite { color: fill_color, opacity, blend: BrushBlendMode::Normal, lock_alpha, channels };

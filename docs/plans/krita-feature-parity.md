@@ -1,6 +1,6 @@
 # Plan: Krita Feature Parity & Painting Workflow
 
-> **Status**: Planned (backlog — saved for staged execution after real-usage QA).
+> **Status**: Wave 1 implemented. Waves 2–4 remain in the backlog.
 > **Baseline**: `main` @ `3c6b1ec`.
 
 ## Baseline Already Implemented
@@ -14,15 +14,15 @@
 
 ---
 
-## Wave 1 — Lineart, Fill & Layer UX (High ROI)
+## Wave 1 — Lineart, Fill & Layer UX (implemented)
 
-1. **Fill Expand/Shrink & Feather**: Add `fill_grow_px` (signed expand/shrink) and `fill_feather_px` to `FillBucket` options, `options_snapshot`, and EN/VI i18n.
-2. **Enclose & Fill**: Lasso/enclose region mode that detects and fills enclosed lineart regions (reusing `OutlineFill` stroke capture + flood/region detection).
-3. **Grid Enhancements**: Pixel Grid (auto-shown above zoom threshold) and Isometric Grid overlay.
-4. **Isolate Active Layer**: `Alt+Click` layer eye icon to solo/restore active layer/group visibility (non-destructive, undo-safe).
-5. **Layer Drag-and-Drop Reorder**: Interactive drag-to-reorder in `ui-iced-kit::layers_panel` wired to existing `reorder_layer` command, plus Color Label filter.
+1. Paint Bucket accepts signed `grow_px` (−250 to 250) and `feather_px` (0 to 250) through `painter.fill.set` and `painter.tool.fill`. The bucket adjusts the region before clipping to the active selection.
+2. Outline Fill → Enclose & Fill (`painter.tool.outlineFill`, `mode: "enclose"`) detects dark outlines across visible layers. Light or transparent areas connected to the lasso edge stay unfilled. Gaps in the lineart can let a region connect to the outside.
+3. View → Pixel Grid appears automatically at 800% and higher. View → Isometric Grid adds vertical and ±30° guides. Use `painter.view.grid` with `pixel` and `isometric` for automation.
+4. Alt+click a layer or group eye to isolate it. Repeat to restore visibility. Both operations support undo through `painter.layer.isolate`.
+5. Drag a layer name onto another row to reorder it (`painter.layer.reorder` with `drop_at` and `drop_above`). Use the Layers search button to filter by color label (`painter.layer.filterLabel`).
 
-**DoD**: Headless tests for fill expand/shrink, enclose-fill, isolate/restore; EN/VI parity; `cargo xtask ci` green; 1 atomic commit.
+**DoD** — Headless tests for bucket edges, enclose-fill, isolation and restore, layer order, label filtering and grids. EN/VI parity, `cargo xtask ci` green and one atomic commit.
 
 ---
 

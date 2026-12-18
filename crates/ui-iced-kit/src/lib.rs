@@ -9,6 +9,7 @@ pub mod brush_settings;
 mod brush_settings_controls;
 mod brush_settings_preview;
 pub mod canvas_gpu;
+mod canvas_grid;
 pub mod canvas_studio_dialog;
 pub mod color_picker;
 pub mod floating_sidebar;

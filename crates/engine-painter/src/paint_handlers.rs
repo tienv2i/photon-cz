@@ -484,6 +484,7 @@ pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value>
 }
 
 pub fn handle_tool_fill(session: &mut Session, args: &Value) -> Result<Value> {
+    let edge = crate::lineart::Edge::parse(session, args, "painter.tool.fill")?;
     let pt = parse_point_value(args, "painter.tool.fill")?;
     let (doc_id, layer_id) = active_doc_and_layer(session)?;
 
@@ -506,52 +507,35 @@ pub fn handle_tool_fill(session: &mut Session, args: &Value) -> Result<Value> {
         let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let doc_size = doc.size;
         let sel = doc.selection.clone();
-        if let Some(ch) = doc.active_alpha_channel_mut() {
+        let cfg = FillConfig {
+            color,
+            opacity,
+            tolerance,
+            lock_alpha: doc.layer(layer_id).is_some_and(|l| l.lock_alpha),
+            channel_mask: doc.channel_write_mask(),
+        };
+        let seed = (pt.x.floor() as i32, pt.y.floor() as i32);
+        let (count, rect) = if edge.enabled() || sample_all {
+            crate::lineart::bucket(doc, layer_id, seed, cfg, contiguous, sample_all, edge)?
+        } else if let Some(ch) = doc.active_alpha_channel_mut() {
             let rect = ch.surface.fill_rect(doc_size, color, opacity, sel.as_ref());
-            let count = (rect.width() as u64).saturating_mul(rect.height() as u64);
-            if count > 0 {
-                doc.touch();
-            }
-            (count, rect, doc.revision)
+            (rect.width() as u64 * rect.height() as u64, rect)
         } else if doc.is_editing_mask() {
-            let layer =
-                doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed(format!("layer {layer_id} not found")))?;
+            let layer = doc.layer_mut(layer_id).ok_or_else(|| EngineError::Failed("missing layer".into()))?;
             if layer.locked {
-                return Err(EngineError::Failed(format!("layer `{}` is locked", layer.name)));
+                return Err(EngineError::Failed("locked layer".into()));
             }
-            let mask = layer
-                .mask
-                .as_mut()
-                .ok_or_else(|| EngineError::Failed(format!("layer `{}` has no layer mask", layer.name)))?;
+            let mask = layer.mask.as_mut().ok_or_else(|| EngineError::Failed("missing mask".into()))?;
             let rect = mask.fill_rect(doc_size, color, opacity, sel.as_ref());
-            let count = (rect.width() as u64).saturating_mul(rect.height() as u64);
-            if count > 0 {
-                doc.touch();
-            }
-            (count, rect, doc.revision)
+            (rect.width() as u64 * rect.height() as u64, rect)
         } else {
-            let sample_surf = sample_all.then(|| {
-                let flat = crate::compose::flatten_document(doc);
-                crate::surface::TiledSurface::from_rgba8(doc_size.width, doc_size.height, &flat)
-            });
-            let lock_alpha = doc.layer(layer_id).is_some_and(|l| l.lock_alpha);
-            let channel_mask = doc.channel_write_mask();
             let surf = doc.raster_surface_mut(layer_id).map_err(EngineError::Failed)?;
-            let cfg = FillConfig { color, opacity, tolerance, lock_alpha, channel_mask };
-            let (count, rect) = flood_fill_surface_with_options(
-                surf,
-                sample_surf.as_ref(),
-                doc_size,
-                (pt.x.floor() as i32, pt.y.floor() as i32),
-                cfg,
-                contiguous,
-                sel.as_ref(),
-            );
-            if count > 0 {
-                doc.touch();
-            }
-            (count, rect, doc.revision)
+            flood_fill_surface_with_options(surf, None, doc_size, seed, cfg, contiguous, sel.as_ref())
+        };
+        if count > 0 {
+            doc.touch();
         }
+        (count, rect, doc.revision)
     };
 
     let ws = session.slot_mut::<PainterState>()?;
@@ -567,7 +551,10 @@ pub fn handle_tool_fill(session: &mut Session, args: &Value) -> Result<Value> {
 }
 
 pub fn handle_fill_options_set(session: &mut Session, args: &Value) -> Result<Value> {
+    let edge = crate::lineart::Edge::parse(session, args, "painter.fill.set")?;
     let ws = session.slot_mut::<PainterState>()?;
+    ws.fill_grow_px = edge.grow;
+    ws.fill_feather_px = edge.feather;
     if let Some(tol) = args.get("tolerance").and_then(Value::as_f64) {
         ws.fill_tolerance = tol.round().clamp(0.0, 255.0) as u8;
     }
@@ -581,6 +568,7 @@ pub fn handle_fill_options_set(session: &mut Session, args: &Value) -> Result<Va
         ws.fill_sample_all_layers = all;
     }
     Ok(json!({
+        "grow_px":ws.fill_grow_px,"feather_px":ws.fill_feather_px,
         "tolerance": ws.fill_tolerance,
         "contiguous": ws.fill_contiguous,
         "anti_alias": ws.fill_anti_alias,

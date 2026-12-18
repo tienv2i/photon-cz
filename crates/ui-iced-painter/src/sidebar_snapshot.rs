@@ -355,6 +355,15 @@ fn format_background_tag(bg: [u8; 4], tr: &dyn Fn(&str) -> String) -> String {
     }
 }
 
+fn label_options(tr: &dyn Fn(&str) -> String) -> Vec<(String, String)> {
+    let mut items = vec![("all".into(), tr("painter.layers.all_colors"))];
+    items.extend(
+        photon_painter_engine::LayerLabelColor::ALL
+            .map(|v| (v.key().into(), tr(&format!("painter.layers.color.{}", v.key())))),
+    );
+    items
+}
+
 pub(crate) fn build_layers_panel(
     doc: Option<&PainterDocument>,
     ws: &PainterState,
@@ -403,6 +412,8 @@ pub(crate) fn build_layers_panel(
             active_layer_id: None,
             can_delete: false,
             filter_query: String::new(),
+            label_options: label_options(tr),
+            filter_label: ws.layer_label_filter.map_or("all", |v| v.key()).into(),
             show_filter: false,
             renaming_layer_id: None,
             rename_draft: String::new(),
@@ -435,7 +446,10 @@ pub(crate) fn build_layers_panel(
     let active_can_ungroup = active_is_group
         || doc.active_layer_id.is_some_and(|id| photon_painter_engine::painter::is_layer_in_group(doc, id));
     let mut rows = Vec::new();
-    collect_layer_rows(doc, &doc.layers, doc.active_layer_id, editing_mask, 0, tr, &mut rows);
+    collect_layer_rows(doc, &doc.layers, ws.layer_label_filter.is_some(), editing_mask, 0, tr, &mut rows);
+    if let Some(label) = ws.layer_label_filter {
+        rows.retain(|row| row.label_color == label.rgba());
+    }
 
     LayersPanelSpec {
         add_label: tr("painter.layers.add"),
@@ -478,6 +492,8 @@ pub(crate) fn build_layers_panel(
         active_layer_id: doc.active_layer_id,
         can_delete: doc.layers.len() > 1 && doc.active_layer_id.is_some() && !active_layer.is_some_and(|l| l.locked),
         filter_query: String::new(),
+        label_options: label_options(tr),
+        filter_label: ws.layer_label_filter.map_or("all", |v| v.key()).into(),
         show_filter: false,
         renaming_layer_id: None,
         rename_draft: String::new(),
@@ -509,7 +525,7 @@ fn has_selected_descendant(node: &LayerNode, selected: &[u64]) -> bool {
 pub(crate) fn collect_layer_rows(
     doc: &PainterDocument,
     layers: &[LayerNode],
-    active_id: Option<u64>,
+    include_collapsed: bool,
     editing_mask: bool,
     depth: usize,
     tr: &dyn Fn(&str) -> String,
@@ -519,7 +535,7 @@ pub(crate) fn collect_layer_rows(
         let orig_idx = layers.len() - 1 - rev_idx;
         let above = layers.get(orig_idx + 1);
         let is_clipping_base = !l.clip_to_below && above.is_some_and(|a| a.clip_to_below);
-        let is_active = Some(l.id) == active_id;
+        let is_active = Some(l.id) == doc.active_layer_id;
         let is_group = matches!(l.kind, LayerKind::Group { .. } | LayerKind::Blend(_));
         let is_vector_layer = l.kind.is_vector_layer();
         let child_count = match &l.kind {
@@ -587,11 +603,11 @@ pub(crate) fn collect_layer_rows(
             can_merge_down: photon_painter_engine::painter::can_merge_down(doc, l.id),
         });
         match &l.kind {
-            LayerKind::Group { children, .. } if l.expanded => {
-                collect_layer_rows(doc, children, active_id, editing_mask, depth + 1, tr, out);
+            LayerKind::Group { children, .. } if l.expanded || include_collapsed => {
+                collect_layer_rows(doc, children, include_collapsed, editing_mask, depth + 1, tr, out);
             }
-            LayerKind::Blend(blend) if l.expanded => {
-                collect_layer_rows(doc, &blend.keys, active_id, editing_mask, depth + 1, tr, out);
+            LayerKind::Blend(blend) if l.expanded || include_collapsed => {
+                collect_layer_rows(doc, &blend.keys, include_collapsed, editing_mask, depth + 1, tr, out);
             }
             _ => {}
         }

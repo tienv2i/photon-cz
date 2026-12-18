@@ -298,6 +298,8 @@ pub struct PainterDocument {
     #[serde(default)]
     pub wrap_around: bool,
     #[serde(default)]
+    pub(crate) isolation: Option<(u64, Vec<(u64, bool)>)>,
+    #[serde(default)]
     pub channel_mask: ChannelMask,
     #[serde(default)]
     pub channel_target: ChannelTarget,
@@ -428,6 +430,7 @@ impl PainterDocument {
             view_rotation_deg: 0.0,
             view_mirror_h: false,
             wrap_around: false,
+            isolation: None,
             channel_mask: ChannelMask::all(),
             channel_target: ChannelTarget::Composite,
             alpha_channels: Vec::new(),
@@ -515,6 +518,7 @@ impl PainterDocument {
             view_rotation_deg: 0.0,
             view_mirror_h: false,
             wrap_around: false,
+            isolation: None,
             channel_mask: ChannelMask::all(),
             channel_target: ChannelTarget::Composite,
             alpha_channels: Vec::new(),

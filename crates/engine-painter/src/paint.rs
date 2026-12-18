@@ -1484,7 +1484,7 @@ impl BitSet {
     }
 }
 
-fn color_within_tolerance(a: [u8; 4], b: [u8; 4], tol: u8) -> bool {
+pub(crate) fn color_within_tolerance(a: [u8; 4], b: [u8; 4], tol: u8) -> bool {
     a[0].abs_diff(b[0]) <= tol && a[1].abs_diff(b[1]) <= tol && a[2].abs_diff(b[2]) <= tol && a[3].abs_diff(b[3]) <= tol
 }
 

@@ -926,7 +926,10 @@ impl PainterApp {
             StudioEvent::ToggleLayerVisibility(id) => {
                 self.exec(
                     "layers.vis",
-                    CommandInvocation::new("painter.layer.setVisibility", serde_json::json!({ "id": id })),
+                    CommandInvocation::new(
+                        if self.modifiers.alt() { "painter.layer.isolate" } else { "painter.layer.setVisibility" },
+                        serde_json::json!({ "id": id }),
+                    ),
                 );
             }
             StudioEvent::AddLayer => {

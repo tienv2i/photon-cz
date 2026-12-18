@@ -311,6 +311,7 @@ pub enum OutlineFillMode {
     #[default]
     Fill,
     Stroke,
+    Enclose,
     FillAndStroke,
 }
 
@@ -319,6 +320,7 @@ impl OutlineFillMode {
         match self {
             Self::Fill => "fill",
             Self::Stroke => "stroke",
+            Self::Enclose => "enclose",
             Self::FillAndStroke => "fill_and_stroke",
         }
     }
@@ -327,6 +329,7 @@ impl OutlineFillMode {
         match raw.trim().to_ascii_lowercase().as_str() {
             "fill" => Some(Self::Fill),
             "stroke" => Some(Self::Stroke),
+            "enclose" => Some(Self::Enclose),
             "fill_and_stroke" | "both" => Some(Self::FillAndStroke),
             _ => None,
         }
@@ -1414,6 +1417,10 @@ pub struct PainterState {
     pub group_tabs: BTreeMap<String, usize>,
     pub show_rulers: bool,
     pub show_grid: bool,
+    #[serde(default = "default_true")]
+    pub pixel_grid: bool,
+    #[serde(default)]
+    pub layer_label_filter: Option<crate::doc::LayerLabelColor>,
     pub show_guides: bool,
     pub snap_enabled: bool,
     pub zoom: f32,
@@ -1512,6 +1519,10 @@ pub struct PainterState {
     pub quick_select_tolerance: u8,
     #[serde(default = "default_fill_tolerance")]
     pub fill_tolerance: u8,
+    #[serde(default)]
+    pub fill_grow_px: i32,
+    #[serde(default)]
+    pub fill_feather_px: f32,
     #[serde(default = "default_true")]
     pub fill_contiguous: bool,
     #[serde(default = "default_true")]
@@ -1844,6 +1855,8 @@ impl Default for PainterState {
             group_tabs,
             show_rulers: false,
             show_grid: false,
+            pixel_grid: true,
+            layer_label_filter: None,
             show_guides: true,
             snap_enabled: true,
             zoom: 1.0,
@@ -1895,6 +1908,8 @@ impl Default for PainterState {
             gradient_presets: default_gradient_presets(),
             active_gradient_preset_id: Some("fg_bg".to_string()),
             quick_select_tolerance: default_quick_select_tolerance(),
+            fill_grow_px: 0,
+            fill_feather_px: 0.0,
             fill_tolerance: default_fill_tolerance(),
             fill_contiguous: true,
             fill_anti_alias: true,

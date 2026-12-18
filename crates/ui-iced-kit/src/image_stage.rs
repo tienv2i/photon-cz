@@ -581,6 +581,8 @@ pub struct StageOverlay {
     /// Geometric drawing assistant control handle markers in normalized image UVs.
     pub assistant_handles_uv: Vec<[f32; 2]>,
     /// Krita-style Wrap-Around Mode 3x3 tiled canvas preview around primary canvas.
+    pub pixel_grid: bool,
+    pub iso_grid: bool,
     pub wrap_around: bool,
     /// Floating on-canvas Krita-style reference images (never flattened or exported).
     pub reference_images: Vec<StageReferenceImage>,
@@ -877,6 +879,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
             draw_stage_base(&self.stage, renderer, bounds, clip, true);
         }
         if let Some(overlay) = &self.overlay {
+            crate::canvas_grid::draw(renderer, &self.stage, overlay, bounds, clip);
             draw_stage_overlay(renderer, &self.stage, overlay, bounds, clip, cursor);
         }
         if let Some(ants) = self.make_ants()

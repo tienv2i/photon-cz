@@ -20,6 +20,7 @@ mod brush_step4_tests;
 pub mod camera_raw;
 pub mod camera_raw_handlers;
 pub mod camera_raw_session;
+mod canvas_options;
 pub mod channels;
 pub mod color;
 pub mod color_mode_ops;
@@ -57,6 +58,7 @@ pub mod layer_ops;
 pub mod layer_ops_handlers;
 #[cfg(test)]
 mod layer_ops_tests;
+mod lineart;
 pub mod liquify;
 pub mod liquify_handlers;
 pub mod liquify_session;
@@ -311,3 +313,6 @@ fn init_painter_ui(session: &mut Session) -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod wave1_tests;

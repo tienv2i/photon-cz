@@ -140,7 +140,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.tool.fill",
             "Paint Bucket Fill",
-            "Flood fill contiguous pixels on the active raster layer",
+            "Flood fill with grow/shrink and feather on the active raster layer",
             json!({
                 "type": "object",
                 "required": ["x", "y"],
@@ -150,6 +150,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "color": { "type": "array", "description": "[r, g, b, a] RGBA8" },
                     "opacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
                     "tolerance": { "type": "integer", "minimum": 0, "maximum": 255 },
+                    "grow_px": {"type":"integer","minimum":-250,"maximum":250},
+                    "feather_px": {"type":"number","minimum":0,"maximum":250},
                     "contiguous": { "type": "boolean" },
                     "sample_all_layers": { "type": "boolean" }
                 }
@@ -161,11 +163,13 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.fill.set",
             "Set Fill Bucket Options",
-            "Configure Paint Bucket tolerance, contiguous, anti-alias, and sample-all-layers",
+            "Configure Paint Bucket grow/shrink, feather, tolerance, contiguous, anti-alias, and sample-all-layers",
             json!({
                 "type": "object",
                 "properties": {
                     "tolerance": { "type": "integer", "minimum": 0, "maximum": 255 },
+                    "grow_px": {"type":"integer","minimum":-250,"maximum":250},
+                    "feather_px": {"type":"number","minimum":0,"maximum":250},
                     "contiguous": { "type": "boolean" },
                     "anti_alias": { "type": "boolean" },
                     "sample_all_layers": { "type": "boolean" }
@@ -178,13 +182,13 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.tool.outlineFill",
             "Outline Fill",
-            "Fill and/or stroke a drawn polygon outline on the active raster layer or mask in one undoable step",
+            "Enclose and fill lineart regions or fill/stroke a drawn polygon outline on the active raster layer or mask in one undoable step",
             json!({
                 "type": "object",
                 "required": ["points"],
                 "properties": {
                     "points": { "type": "array", "description": "Array of {x, y} or [x, y] polygon vertices (min 3)" },
-                    "mode": { "type": "string", "enum": ["fill", "stroke", "fill_and_stroke"] },
+                    "mode": { "type": "string", "enum": ["fill", "stroke", "fill_and_stroke", "enclose"] },
                     "stroke_width": { "type": "number", "minimum": 1.0, "maximum": 250.0 },
                     "opacity": { "type": "number", "minimum": 1.0, "maximum": 100.0 },
                     "feather": { "type": "number", "minimum": 0.0, "maximum": 250.0 },
@@ -200,11 +204,11 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.outlineFill.set",
             "Set Outline Fill Options",
-            "Configure Outline Fill mode (fill, stroke, fill_and_stroke), stroke width, feather, and anti-alias",
+            "Configure Outline Fill mode (fill, stroke, fill_and_stroke, enclose), stroke width, feather, and anti-alias",
             json!({
                 "type": "object",
                 "properties": {
-                    "mode": { "type": "string", "enum": ["fill", "stroke", "fill_and_stroke"] },
+                    "mode": { "type": "string", "enum": ["fill", "stroke", "fill_and_stroke", "enclose"] },
                     "stroke_width": { "type": "number", "minimum": 1.0, "maximum": 250.0 },
                     "feather": { "type": "number", "minimum": 0.0, "maximum": 250.0 },
                     "anti_alias": { "type": "boolean" }

@@ -9,6 +9,7 @@
 //!   clipping mask arrows, mask target badges, `fx` badges, and right-click context menu
 //! - PhotoCraft-ordered footer action bar (`fx`, `Mask`, `Adjustment`, `New Group`, `New Layer`, `Trash`)
 
+mod drag;
 use std::collections::HashMap;
 
 use iced::widget::{
@@ -116,10 +117,14 @@ pub fn layers_panel_body<'a>(
     let footer = layers_footer(tokens, layers);
     let has_doc = !layers.rows.is_empty() || layers.active_layer_id.is_some();
 
-    let mut body = column![header, divider(tokens), scrollable(rows_col).width(Length::Fill).height(Length::Fill),]
-        .spacing(0)
-        .width(Length::Fill)
-        .height(Length::Fill);
+    let mut body = column![
+        header,
+        divider(tokens),
+        scrollable(drag::list(rows_col.into(), &layers.rows, tokens.accent)).width(Length::Fill).height(Length::Fill),
+    ]
+    .spacing(0)
+    .width(Length::Fill)
+    .height(Length::Fill);
 
     if has_doc {
         let bg_row = background_layer_row(tokens, layers);
@@ -158,6 +163,21 @@ fn layers_header<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Elemen
         );
     }
 
+    if layers.show_filter || layers.filter_label != "all" {
+        let options = &layers.label_options;
+        let selected = options.iter().find(|(id, _)| *id == layers.filter_label).map(|(_, name)| name.clone());
+        col = col.push(
+            pick_list(options.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>(), selected, move |name| {
+                let key = options.iter().find(|(_, label)| *label == name).map_or("all", |(id, _)| id.as_str());
+                StudioEvent::RunCommand { command_id: "painter.layer.filterLabel".into(), params: json!({"color":key}) }
+            })
+            .width(Length::Fill)
+            .text_size(tokens.raw.font_size_sm)
+            .padding([3, 6])
+            .style(move |_, st| tokens.pick_list_style(st))
+            .menu_style(move |_| tokens.pick_menu_style()),
+        );
+    }
     // Row 1: Blend Mode pick_list + Opacity slider
     let blend_widget: Element<'a, StudioEvent> = if has_active && !layers.blend_options.is_empty() {
         let selected = layers
@@ -421,7 +441,7 @@ fn layer_row_widget<'a>(
     }
 
     // Name / Inline Rename
-    let content_focused = item.active && !item.editing_mask;
+
     let is_renaming = layers.renaming_layer_id == Some(lid);
     let center_el: Element<'a, StudioEvent> = if is_renaming {
         text_input(&item.name, &layers.rename_draft)
@@ -464,10 +484,8 @@ fn layer_row_widget<'a>(
         .width(Length::Fill);
 
         let full_tip = format!("{} ({} · {}%)", item.name, item.blend_label, item.opacity_pct);
-        let select_btn = button(container(label_col).width(Length::Fill).clip(true).padding([2, 5]))
-            .width(Length::Fill)
-            .padding(0)
-            .style(flat_row_style(tokens, content_focused))
+        let select_btn = mouse_area(container(label_col).width(Length::Fill).clip(true).padding([2, 5]))
+            .interaction(iced::mouse::Interaction::Grab)
             .on_press(StudioEvent::SelectLayer(lid));
         container(with_tip(tokens, select_btn, &full_tip)).width(Length::Fill).clip(true).into()
     };

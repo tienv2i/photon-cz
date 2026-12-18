@@ -132,10 +132,27 @@ pub fn handle_layer_toggle_lock_alpha(session: &mut Session, args: &Value) -> Re
 }
 
 pub fn handle_layer_reorder(session: &mut Session, args: &Value) -> Result<Value> {
-    let action = parse_reorder_action(args)?;
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".into()))?;
     let id = resolve_target_id(args, doc.active_layer_id)?;
+    let action = if let Some(value) = args.get("drop_at") {
+        let (parent_id, index) = value
+            .as_u64()
+            .and_then(|target| crate::layer_ops::find_parent_and_index(&doc.layers, target))
+            .ok_or_else(|| invalid("painter.layer.reorder", "invalid drop target"))?;
+        let index = if let Some(above) = args.get("drop_above") {
+            let above =
+                above.as_bool().ok_or_else(|| invalid("painter.layer.reorder", "drop_above must be boolean"))?;
+            let shift = crate::layer_ops::find_parent_and_index(&doc.layers, id)
+                .is_some_and(|(parent, i)| parent == parent_id && i < index);
+            index - usize::from(shift) + usize::from(above)
+        } else {
+            index
+        };
+        ReorderAction::MoveTo { parent_id, index: Some(index) }
+    } else {
+        parse_reorder_action(args)?
+    };
     let moved = reorder_layer(doc, id, action).map_err(EngineError::Failed)?;
     Ok(json!({ "layer_id": id, "moved": moved }))
 }

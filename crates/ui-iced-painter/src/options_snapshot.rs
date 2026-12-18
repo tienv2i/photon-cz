@@ -75,6 +75,24 @@ pub(crate) fn build_options_bar(
                 ("painter.fill.set", "tolerance"),
                 true,
             ),
+            sized_scrubber(
+                "fill.grow",
+                tr("painter.fill.grow"),
+                format!("{} px", ws.fill_grow_px),
+                (ws.fill_grow_px as f32, -250.0, 250.0, 1.0),
+                96.0,
+                ("painter.fill.set", "grow_px"),
+                true,
+            ),
+            sized_scrubber(
+                "fill.feather",
+                tr("painter.fill.feather"),
+                format!("{:.0} px", ws.fill_feather_px),
+                (ws.fill_feather_px, 0.0, 250.0, 1.0),
+                96.0,
+                ("painter.fill.set", "feather_px"),
+                true,
+            ),
             OptionControlSpec::Toggle {
                 id: "fill.contiguous".to_string(),
                 label: tr("painter.select.contiguous"),
@@ -108,12 +126,13 @@ pub(crate) fn build_options_bar(
                 options: vec![
                     ("fill".to_string(), tr("painter.outline_fill.fill")),
                     ("stroke".to_string(), tr("painter.outline_fill.stroke")),
+                    ("enclose".to_string(), tr("painter.outline_fill.enclose")),
                     ("fill_and_stroke".to_string(), tr("painter.outline_fill.fill_and_stroke")),
                 ],
                 selected: ws.outline_fill_mode.id().to_string(),
                 command_id: "painter.outlineFill.set".to_string(),
                 param_key: "mode".to_string(),
-                width: 132.0,
+                width: 176.0,
                 tooltip: tr("painter.outline_fill.mode"),
                 enabled: true,
             },
@@ -133,7 +152,11 @@ pub(crate) fn build_options_bar(
                 (ws.outline_fill_stroke_width, 1.0, 250.0, 1.0),
                 96.0,
                 ("painter.outlineFill.set", "stroke_width"),
-                ws.outline_fill_mode != photon_painter_engine::OutlineFillMode::Fill,
+                matches!(
+                    ws.outline_fill_mode,
+                    photon_painter_engine::OutlineFillMode::Stroke
+                        | photon_painter_engine::OutlineFillMode::FillAndStroke
+                ),
             ),
             sized_scrubber(
                 "outline_fill.feather",

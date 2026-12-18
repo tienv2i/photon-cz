@@ -7,6 +7,15 @@ use crate::{handlers, new_doc_handlers, selection_handlers, sidebar_ops_handlers
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
         cmd_schema(
+            "painter.view.grid",
+            "Canvas grids",
+            "Toggle automatic pixel grid at 800% zoom and isometric grid overlays",
+            json!({"type":"object","properties":{"pixel":{"type":"boolean"},"isometric":{"type":"boolean"}}}),
+            always_enabled,
+            crate::canvas_options::grid,
+            false,
+        ),
+        cmd_schema(
             "painter.doc.new",
             "New Document",
             "Create a new layered document",
