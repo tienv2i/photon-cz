@@ -26,6 +26,7 @@ use crate::studio_dialog_cache::StudioDialogGpuCache;
 #[derive(Clone, Debug)]
 pub(crate) struct AiStudioQuickLabels {
     pub run: String,
+    pub run_rembg: String,
     pub clear_mask: String,
     pub find_repeating: String,
     pub download_model: String,
@@ -64,6 +65,9 @@ pub(crate) struct AiStudioUiState {
 
 impl AiStudioUiState {
     fn sync_mask_tiles(&mut self, mask: &[u8], doc_w: u32, doc_h: u32, dirty: PixelRect) {
+        if mask.is_empty() {
+            return;
+        }
         let bounds = PixelRect::new(0, 0, doc_w as i32, doc_h as i32);
         let clipped = dirty.intersect(&bounds);
         if clipped.is_empty() {
@@ -144,7 +148,8 @@ pub(crate) fn view_ai_studio_overlay<'a>(
     }
     .into();
 
-    let right_header = build_quick_actions(tokens, &ai.labels, ai.active_mode, ai.status_text());
+    let right_header =
+        build_quick_actions(tokens, &ai.labels, ai.active_mode, ai.active_model_id.is_some(), ai.status_text());
 
     canvas_studio_dialog_overlay(
         tokens,
@@ -160,6 +165,7 @@ fn build_quick_actions<'a>(
     tokens: ThemeTokens,
     labels: &AiStudioQuickLabels,
     mode: AiStudioMode,
+    has_model: bool,
     status: String,
 ) -> Element<'a, PainterMsg> {
     let quick_btn = |label: String, action: &'static str, variant: ButtonVariant| -> Element<'a, PainterMsg> {
@@ -179,9 +185,9 @@ fn build_quick_actions<'a>(
         .into()
     };
 
-    let mut col = column![row![quick_btn(labels.run.clone(), "run", ButtonVariant::Primary)].spacing(4)]
-        .spacing(4)
-        .width(Length::Fill);
+    let run_label = if mode == AiStudioMode::RemoveBackground { labels.run_rembg.clone() } else { labels.run.clone() };
+    let mut col =
+        column![row![quick_btn(run_label, "run", ButtonVariant::Primary)].spacing(4)].spacing(4).width(Length::Fill);
 
     if mode == AiStudioMode::WatermarkRemover {
         col = col.push(
@@ -193,7 +199,7 @@ fn build_quick_actions<'a>(
         );
     }
 
-    if mode != AiStudioMode::GeminiDewatermark {
+    if has_model {
         col = col.push(
             row![quick_btn(labels.download_model.clone(), "model_download", ButtonVariant::Secondary)].spacing(4),
         );
@@ -260,6 +266,7 @@ impl PainterApp {
         let vm = StudioDialogViewModel::from_state(&state, &ui.i18n, ui.locale);
         let labels = AiStudioQuickLabels {
             run: tr("painter.ai_studio.run"),
+            run_rembg: tr("painter.ai_tool.rembg.run"),
             clear_mask: tr("painter.ai_studio.clear_mask"),
             find_repeating: tr("painter.ai_studio.find_repeating"),
             download_model: tr("painter.ai_studio.model.download"),
@@ -290,8 +297,9 @@ impl PainterApp {
             })
             .unwrap_or_default();
 
-        let same_session =
-            self.ai_studio_ui.as_ref().is_some_and(|a| a.doc_id == sess.doc_id && a.layer_id == sess.layer_id);
+        let same_session = self.ai_studio_ui.as_ref().is_some_and(|a| {
+            a.doc_id == sess.doc_id && a.layer_id == sess.layer_id && a.active_mode == sess.active_mode
+        });
 
         let full_rect = RectPx::new(0, 0, sess.doc_width as i32, sess.doc_height as i32);
         if let Some(existing) = self.ai_studio_ui.as_mut().filter(|_| same_session) {
@@ -398,7 +406,7 @@ impl PainterApp {
                     let prewarm = if let Ok(ps) = guard.slot_mut::<PainterState>()
                         && let Some(sess) = ps.active_ai_studio.as_mut()
                     {
-                        sess.select_tool(tool);
+                        let _ = sess.select_tool(tool);
                         sess.active_model_id().map(str::to_string)
                     } else {
                         None
@@ -418,7 +426,7 @@ impl PainterApp {
                         && let Some(sess) = ps.active_ai_studio.as_mut()
                     {
                         let _ = sess.apply_field_value(&key, &value);
-                        if key == "rembg_model" || key == "inpaint_model" {
+                        if matches!(key.as_str(), "rembg_model" | "inpaint_model" | "wm_algorithm") {
                             sess.active_model_id().map(str::to_string)
                         } else {
                             None
@@ -669,16 +677,16 @@ impl PainterApp {
                 }
                 if !modifiers.command() && !modifiers.alt() {
                     let tool = match ch.to_ascii_lowercase().as_str() {
-                        "g" => Some("gemini_auto"),
-                        "b" => Some("watermark_brush"),
-                        "e" => Some("watermark_eraser"),
-                        "r" => Some("remove_bg_auto"),
-                        "h" => Some("hand"),
-                        "z" => Some("zoom"),
+                        "b" => Some(AiStudioTool::WatermarkBrush),
+                        "e" => Some(AiStudioTool::WatermarkEraser),
+                        "h" => Some(AiStudioTool::Hand),
+                        "z" => Some(AiStudioTool::Zoom),
                         _ => None,
                     };
-                    if let Some(tid) = tool {
-                        let _ = self.handle_ai_studio_event(StudioDialogEvent::SelectTool(tid.to_string()));
+                    if let Some(t) = tool
+                        && self.ai_studio_ui.as_ref().is_some_and(|a| a.active_mode.allows_tool(t))
+                    {
+                        let _ = self.handle_ai_studio_event(StudioDialogEvent::SelectTool(t.id().to_string()));
                         return true;
                     }
                 }
