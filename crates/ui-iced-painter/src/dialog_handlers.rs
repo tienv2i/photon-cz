@@ -757,7 +757,33 @@ impl PainterApp {
         }
     }
 
+    fn sync_inactive_gpu_cache(&mut self) {
+        let Some((target_id, live_ids)) = self.session.lock().ok().and_then(|guard| {
+            let docs = guard.slot::<PainterDocumentSlot>().ok()?;
+            let live_ids: Vec<u64> = docs.documents.iter().map(|d| d.id).collect();
+            let target_id = (!docs.splash_open).then_some(docs.active_id).flatten();
+            Some((target_id, live_ids))
+        }) else {
+            return;
+        };
+        self.inactive_gpu_cache.retain_live(&live_ids);
+        if self.gpu_cache.as_ref().is_some_and(|c| Some(c.doc_id) != target_id)
+            && let Some(prev) = self.gpu_cache.take()
+            && live_ids.contains(&prev.doc_id)
+        {
+            self.inactive_gpu_cache.insert(prev, 0);
+        }
+        if self.gpu_cache.is_none()
+            && let Some(tid) = target_id
+        {
+            self.gpu_cache = self.inactive_gpu_cache.take(tid);
+        }
+        let active_bytes = self.gpu_cache.as_ref().map_or(0, crate::gpu_cache::lru::cached_doc_bytes);
+        self.inactive_gpu_cache.evict_for_active(active_bytes);
+    }
+
     pub(crate) fn refresh_snapshot(&mut self) {
+        self.sync_inactive_gpu_cache();
         let prev_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
         let was_object_finder = self.object_tool_active() && self.snapshot.object_finder;
         let was_showing_all = self.snapshot.object_show_all;

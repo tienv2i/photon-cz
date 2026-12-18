@@ -178,6 +178,7 @@ struct PainterApp {
     drop_flush_seq: u64,
     snapshot: PainterSnapshot,
     gpu_cache: Option<CachedGpuDocument>,
+    inactive_gpu_cache: gpu_cache::lru::InactiveGpuCache,
     window_size: Size,
     last_stage_size: Option<Size>,
     ui_scale_factor: f32,
@@ -317,6 +318,7 @@ impl PainterApp {
             drop_flush_seq: 0,
             snapshot,
             gpu_cache: cache,
+            inactive_gpu_cache: gpu_cache::lru::InactiveGpuCache::default(),
             window_size: Size::new(init_dims[0], init_dims[1]),
             last_stage_size: None,
             ui_scale_factor: effective_ui_scale_multiplier(),
@@ -987,6 +989,10 @@ impl PainterApp {
             PainterMsg::ExternalOpenFiles(paths) => self.open_paths_in_tabs(paths, true),
             PainterMsg::FileDropped(path) => self.handle_file_dropped(path),
             PainterMsg::FlushDroppedFiles(seq) => self.handle_flush_dropped_files(seq),
+            PainterMsg::BatchOpenFinished(batch) => {
+                self.apply_decoded_batch(batch);
+                Task::none()
+            }
             PainterMsg::WindowCloseRequested(win_id) => self.request_app_close(win_id),
             PainterMsg::StageResized(size) => {
                 self.window_size = size;

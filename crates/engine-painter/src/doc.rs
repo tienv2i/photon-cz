@@ -1610,12 +1610,10 @@ impl PainterDocumentSlot {
     }
 
     pub fn push_document_with_focus(&mut self, doc: PainterDocument, focus: bool) -> u64 {
-        let id = doc.id;
-        self.next_doc_id = self.next_doc_id.max(id.saturating_add(1));
-        if let Some(path) = doc.file_path.as_deref() {
-            self.record_recent(Path::new(path));
+        let id = self.push_document_batch_entry(doc);
+        if self.documents.last().and_then(|d| d.file_path.as_deref()).is_some() {
+            self.persist_history();
         }
-        self.documents.push(doc);
         if focus {
             self.active_id = Some(id);
             self.splash_open = false;
@@ -1623,14 +1621,30 @@ impl PainterDocumentSlot {
         id
     }
 
+    /// Appends `doc` without changing `active_id` or persisting history (caller calls [`Self::persist_history`] once).
+    pub fn push_document_batch_entry(&mut self, doc: PainterDocument) -> u64 {
+        let id = doc.id;
+        self.next_doc_id = self.next_doc_id.max(id.saturating_add(1));
+        if let Some(path) = doc.file_path.as_deref() {
+            self.record_recent_no_persist(Path::new(path));
+        }
+        self.documents.push(doc);
+        id
+    }
+
     pub fn record_recent(&mut self, path: &Path) {
+        self.record_recent_no_persist(path);
+        self.persist_history();
+    }
+
+    /// Updates in-memory MRU `recent_files` without flushing to disk (for batched multi-file opens).
+    pub fn record_recent_no_persist(&mut self, path: &Path) {
         let normalized = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let path_str = normalized.to_string_lossy().into_owned();
         let file_name = normalized.file_name().map_or_else(|| path_str.clone(), |n| n.to_string_lossy().into_owned());
         self.recent_files.retain(|e| e.path != path_str);
         self.recent_files.insert(0, RecentEntry { path: path_str, file_name });
         self.recent_files.truncate(MAX_RECENT_FILES);
-        self.persist_history();
     }
 
     pub fn open_splash(&mut self) {

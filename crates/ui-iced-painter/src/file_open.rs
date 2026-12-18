@@ -1,17 +1,78 @@
 //! Tab-first file-open routing, single-instance forwarding, and drag-and-drop batching (`L6`).
 
+use std::collections::HashSet;
+use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use iced::{Task, window};
 use photon_painter_automation::{RpcClient, default_instance_file, probe_live_instance};
-use photon_painter_engine::{CommandInvocation, CommandSource, PainterState, resolve_startup_path};
+use photon_painter_engine::painter::{ImportDocumentReport, open_document_from_path};
+use photon_painter_engine::{PainterDocumentSlot, PainterState, resolve_startup_path};
 use serde_json::json;
 
 use crate::PainterApp;
 use crate::components::workspace::PainterMsg;
 
+/// Maximum concurrent file-decode worker threads for multi-file batch opens.
+const MAX_DECODE_WORKERS: usize = 4;
+
 /// Default loopback TCP RPC port used by the primary `photon-painter` GUI instance.
 pub(crate) const DEFAULT_CONTROL_PORT: u16 = 7879;
+
+struct DecodedOpenItem {
+    path: PathBuf,
+    result: Result<ImportDocumentReport, String>,
+}
+
+struct DecodedOpenBatchInner {
+    items: Vec<DecodedOpenItem>,
+    last_already_open: Option<u64>,
+}
+
+/// Move-once, `Clone + Debug` payload carrying decoded documents from the background worker pool.
+#[derive(Clone)]
+pub struct DecodedOpenBatch(Arc<Mutex<Option<DecodedOpenBatchInner>>>);
+
+impl fmt::Debug for DecodedOpenBatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DecodedOpenBatch").finish_non_exhaustive()
+    }
+}
+
+/// Decodes `paths` outside `Mutex<Session>` using a bounded worker pool while preserving input order.
+pub(crate) fn decode_paths_parallel(paths: Vec<PathBuf>, last_already_open: Option<u64>) -> DecodedOpenBatch {
+    let count = paths.len();
+    let results: Mutex<Vec<Option<DecodedOpenItem>>> = Mutex::new((0..count).map(|_| None).collect());
+    let next_idx = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map_or(2, std::num::NonZeroUsize::get)
+        .clamp(1, MAX_DECODE_WORKERS)
+        .min(count.max(1));
+
+    if count > 0 {
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                        let Some(path) = paths.get(idx) else {
+                            break;
+                        };
+                        let result = open_document_from_path(path, 0).map_err(|e| e.to_string());
+                        if let Ok(mut guard) = results.lock() {
+                            guard[idx] = Some(DecodedOpenItem { path: path.clone(), result });
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    let items = results.into_inner().map(|v| v.into_iter().flatten().collect()).unwrap_or_default();
+    DecodedOpenBatch(Arc::new(Mutex::new(Some(DecodedOpenBatchInner { items, last_already_open }))))
+}
 
 /// Normalizes a CLI/drop path into an absolute filesystem path string (decoding `file://` URIs).
 pub(crate) fn normalize_absolute_path(raw: &Path) -> PathBuf {
@@ -109,7 +170,40 @@ impl PainterApp {
         })
     }
 
-    /// Opens `paths` as tabs, activating only the last tab (or none when a blocking overlay is active).
+    fn partition_open_paths(&self, paths: Vec<PathBuf>) -> (Vec<PathBuf>, Option<u64>) {
+        let mut to_decode = Vec::new();
+        let mut seen = HashSet::new();
+        let mut last_already_open = None;
+        let open_docs: Vec<(u64, PathBuf)> = self
+            .session
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.slot::<PainterDocumentSlot>().ok().map(|s| {
+                    s.documents
+                        .iter()
+                        .filter_map(|d| d.file_path.as_deref().map(|p| (d.id, normalize_absolute_path(Path::new(p)))))
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+
+        for raw in paths {
+            let norm = normalize_absolute_path(&raw);
+            if let Some((doc_id, _)) = open_docs.iter().find(|(_, p)| *p == norm) {
+                last_already_open = Some(*doc_id);
+                continue;
+            }
+            if seen.insert(norm.clone()) {
+                last_already_open = None;
+                to_decode.push(norm);
+            }
+        }
+        (to_decode, last_already_open)
+    }
+
+    /// Opens `paths` as tabs using a background worker pool, activating only the last tab
+    /// (or keeping all in background when a blocking modal/studio overlay is active).
     pub(crate) fn open_paths_in_tabs(&mut self, paths: Vec<PathBuf>, raise_window: bool) -> Task<PainterMsg> {
         let raise_task = if raise_window {
             window::oldest().then(|id| id.map_or_else(Task::none, window::gain_focus))
@@ -120,24 +214,109 @@ impl PainterApp {
             return raise_task;
         }
 
+        let (to_decode, last_already_open) = self.partition_open_paths(paths);
+        if to_decode.is_empty() {
+            if let Some(doc_id) = last_already_open {
+                let background = self.has_blocking_overlay_or_session();
+                self.activate_existing_tab(doc_id, background);
+            }
+            return raise_task;
+        }
+
+        let decode_task = Task::perform(
+            async move {
+                let (tx, rx) = iced::futures::channel::oneshot::channel();
+                let _ = std::thread::Builder::new().name("painter-batch-open".to_string()).spawn(move || {
+                    let _ = tx.send(decode_paths_parallel(to_decode, last_already_open));
+                });
+                rx.await.unwrap_or_else(|_| {
+                    DecodedOpenBatch(Arc::new(Mutex::new(Some(DecodedOpenBatchInner {
+                        items: Vec::new(),
+                        last_already_open,
+                    }))))
+                })
+            },
+            PainterMsg::BatchOpenFinished,
+        );
+        Task::batch([raise_task, decode_task])
+    }
+
+    fn activate_existing_tab(&mut self, doc_id: u64, background: bool) {
+        if let Ok(mut guard) = self.session.lock()
+            && let Ok(slot) = guard.slot_mut::<PainterDocumentSlot>()
+        {
+            let prev = slot.active_id;
+            if let Some(path) = slot.documents.iter().find(|d| d.id == doc_id).and_then(|d| d.file_path.clone()) {
+                slot.record_recent(Path::new(&path));
+            }
+            if !background {
+                slot.select_document(doc_id);
+                if prev != Some(doc_id)
+                    && let Ok(ws) = guard.slot_mut::<PainterState>()
+                {
+                    ws.selected_path_node = None;
+                    ws.active_path_edit = None;
+                    ws.quick_mask = false;
+                }
+            }
+        }
+        self.refresh_snapshot();
+    }
+
+    /// Commits a decoded batch under one short `Session` lock, persisting history and refreshing once.
+    pub(crate) fn apply_decoded_batch(&mut self, batch: DecodedOpenBatch) {
+        let Some(inner) = batch.0.lock().ok().and_then(|mut g| g.take()) else {
+            return;
+        };
         let background = self.has_blocking_overlay_or_session();
-        let total = paths.len();
         let mut opened = 0usize;
         let mut errors = Vec::new();
+        let mut last_target_id = inner.last_already_open;
+        let mut touched_recent = false;
 
         if let Ok(mut guard) = self.session.lock() {
-            for (idx, path) in paths.into_iter().enumerate() {
-                let focus = !background && idx + 1 == total;
-                let normalized = normalize_absolute_path(&path);
-                let src = CommandSource::Gui { window_id: "win:1".to_string(), control_id: "file.open".to_string() };
-                let cmd = CommandInvocation::new(
-                    "painter.doc.open",
-                    json!({ "path": normalized.to_string_lossy(), "focus": focus }),
-                );
-                match guard.execute_from(src, cmd) {
-                    Ok(_) => opened += 1,
-                    Err(err) => errors.push(err.to_string()),
+            let prev_active = guard.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_id);
+            if let Ok(slot) = guard.slot_mut::<PainterDocumentSlot>() {
+                for item in inner.items {
+                    let norm_str = item.path.to_string_lossy().into_owned();
+                    if let Some(existing_id) = slot
+                        .documents
+                        .iter()
+                        .find(|d| d.file_path.as_deref().is_some_and(|p| p == norm_str))
+                        .map(|d| d.id)
+                    {
+                        slot.record_recent_no_persist(&item.path);
+                        touched_recent = true;
+                        last_target_id = Some(existing_id);
+                        continue;
+                    }
+                    match item.result {
+                        Ok(mut report) => {
+                            report.document.id = slot.next_doc_id;
+                            report.document.file_path = Some(norm_str);
+                            let id = slot.push_document_batch_entry(report.document);
+                            touched_recent = true;
+                            opened += 1;
+                            last_target_id = Some(id);
+                        }
+                        Err(err) => errors.push(err),
+                    }
                 }
+                if touched_recent {
+                    slot.persist_history();
+                }
+                if !background && let Some(target) = last_target_id {
+                    slot.select_document(target);
+                }
+            }
+            let next_active = guard.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_id);
+            if !background
+                && next_active != prev_active
+                && let Ok(ws) = guard.slot_mut::<PainterState>()
+            {
+                ws.selected_path_node = None;
+                ws.active_path_edit = None;
+                ws.quick_mask = false;
             }
         }
 
@@ -152,7 +331,6 @@ impl PainterApp {
         }
 
         self.refresh_snapshot();
-        raise_task
     }
 }
 
@@ -164,17 +342,18 @@ mod tests {
     use photon_painter_engine::{CommandInvocation, EngineError, PainterDocumentSlot, Session};
     use serde_json::json;
 
+    use super::decode_paths_parallel;
     use crate::PainterApp;
-    use crate::components::workspace::PainterMsg;
 
     #[test]
-    fn open_paths_activates_last_tab_and_opens_in_background_when_modal_open() -> photon_painter_engine::Result<()> {
-        let dir = std::env::temp_dir().join(format!("photon_painter_file_open_p2_{}", std::process::id()));
+    fn batch_open_activates_last_tab_handles_partial_failure_and_respects_modal() -> photon_painter_engine::Result<()> {
+        let dir = std::env::temp_dir().join(format!("photon_painter_file_open_p3_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| EngineError::Failed(e.to_string()))?;
         let p1 = dir.join("a.png");
         let p2 = dir.join("b.png");
         let p3 = dir.join("c.png");
+        let missing = dir.join("does_not_exist.png");
         let rgba = vec![200u8; 4 * 4 * 4];
         photon_painter_engine::save_rgba8_png(&p1, 4, 4, &rgba)?;
         photon_painter_engine::save_rgba8_png(&p2, 4, 4, &rgba)?;
@@ -182,19 +361,24 @@ mod tests {
 
         let session = Arc::new(Mutex::new(Session::painter()));
         let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
-        let _ = app.open_paths_in_tabs(vec![p1, p2], false);
+        let (to_decode, last_existing) = app.partition_open_paths(vec![p1.clone(), missing, p2.clone(), p1.clone()]);
+        assert_eq!(to_decode.len(), 3, "duplicate path inside batch must be deduplicated");
+        let batch = decode_paths_parallel(to_decode, last_existing);
+        app.apply_decoded_batch(batch);
         let active_title = {
             let g = session.lock().map_err(|_| EngineError::Failed("lock".into()))?;
             let slot = g.slot::<PainterDocumentSlot>()?;
-            assert_eq!(slot.documents.len(), 2);
+            assert_eq!(slot.documents.len(), 2, "valid files must still open when one fails");
             slot.active_doc().map(|d| d.title.clone())
         };
-        assert_eq!(active_title.as_deref(), Some("b.png"), "batch open must activate the last tab");
+        assert_eq!(active_title.as_deref(), Some("b.png"), "batch open must activate the last valid tab");
+        assert!(app.status_message.is_some(), "partial failure must report status message");
 
-        // Open a blocking modal dialog, then send ExternalOpenFiles -> must open in background.
+        // Open a blocking modal dialog, then apply batch -> must open in background.
         app.exec("test.modal", CommandInvocation::new("painter.newDocDialog.open", json!({})));
         assert!(app.has_blocking_overlay_or_session());
-        let _ = app.update(PainterMsg::ExternalOpenFiles(vec![p3]));
+        let batch3 = decode_paths_parallel(vec![p3], None);
+        app.apply_decoded_batch(batch3);
         let after = {
             let g = session.lock().map_err(|_| EngineError::Failed("lock".into()))?;
             let slot = g.slot::<PainterDocumentSlot>()?;

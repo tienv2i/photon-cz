@@ -28,6 +28,7 @@ use crate::options_snapshot::build_options_bar;
 use crate::snapshot::{PainterSnapshot, SnapshotCacheHints, build_transform_overlay_snapshot, build_warp_overlay_spec};
 
 mod lod;
+pub(crate) mod lru;
 mod quick_mask;
 mod tint;
 pub(crate) mod tone_preview;

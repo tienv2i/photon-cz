@@ -54,6 +54,7 @@ pub enum PainterMsg {
     ExternalOpenFiles(Vec<PathBuf>),
     FileDropped(PathBuf),
     FlushDroppedFiles(u64),
+    BatchOpenFinished(crate::file_open::DecodedOpenBatch),
     ScreenColorPicked(Option<[u8; 4]>),
     RpcWakeReady(iced::futures::channel::mpsc::Sender<RpcWakeEvent>),
     EngineWake,

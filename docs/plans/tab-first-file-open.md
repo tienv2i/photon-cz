@@ -33,10 +33,10 @@
 - [x] **DoD**: Tests cover CLI parsing, stale `instance.json`, multi-file dialog/drop, modal background-open guard, PID-scoped autosave; `cargo xtask ci` green; atomic commit.
 
 ## Phase 3 — Async Batch Open & LRU GPU Cache (`L6` + `L2`)
-- [ ] Decode batches of files outside `Mutex<Session>` using a bounded `std::thread` pool (`<= 4` workers) triggered via `iced::Task`.
-- [ ] Insert decoded documents in a single short `Session` lock (deduplicating `already_open`, writing `recent_files` once, activating only the last tab unless backgrounded), surfacing a localized summary for any failed files, and running `refresh_snapshot()` once.
-- [ ] Replace `Option<CachedGpuDocument>` with `GpuDocumentCache` (LRU: up to 4 docs and soft byte cap ~384 MiB, always keeping at least the active doc); evict on tab close.
-- [ ] **DoD**: Tests cover LRU hit/eviction/close cleanup and partial-failure batch open; `cargo xtask ci` green; atomic commit.
+- [x] Decode batches of files outside `Mutex<Session>` using a bounded `std::thread` pool (`<= 4` workers) triggered via `iced::Task`.
+- [x] Insert decoded documents in a single short `Session` lock (deduplicating `already_open`, writing `recent_files` once, activating only the last tab unless backgrounded), surfacing a localized summary for any failed files, and running `refresh_snapshot()` once.
+- [x] Replace `Option<CachedGpuDocument>` with `GpuDocumentCache` (LRU: up to 4 docs and soft byte cap ~384 MiB, always keeping at least the active doc); evict on tab close.
+- [x] **DoD**: Tests cover LRU hit/eviction/close cleanup and partial-failure batch open; `cargo xtask ci` green; atomic commit.
 
 ## Phase 4 — Tab Bar UX & Polish (`L5` + `L6`)
 - [ ] Assign a stable `widget::Id` to `DocumentTabBar`'s horizontal `scrollable` and auto-scroll to keep the active tab visible on open, `already_open`, `Ctrl+Tab`, and `Ctrl+1..9`.
