@@ -572,6 +572,17 @@ impl PainterApp {
                 self.begin_brush_resize(ev.stage_pos, true, None);
                 return Task::none();
             }
+            let on_pasteboard = self.snapshot.active_doc.as_ref().is_some_and(|doc| {
+                let [dx, dy] = ev.doc_pos;
+                dx.is_finite()
+                    && dy.is_finite()
+                    && (dx < 0.0 || dy < 0.0 || dx >= f64::from(doc.width) || dy >= f64::from(doc.height))
+            });
+            if on_pasteboard {
+                self.brush_picker_anchor = None;
+                self.snapshot.brush_picker_anchor = None;
+                return Task::none();
+            }
             self.brush_picker_anchor = Some(self.last_pointer.unwrap_or(ev.stage_pos));
             self.snapshot.brush_picker_anchor = self.brush_picker_anchor;
             return Task::none();

@@ -5538,6 +5538,17 @@ mod tests {
         let _ = app.on_stage_press(mouse::Button::Right, make_ev(6.0, 120.0, 0.0, 50.0));
         assert!(app.brush_picker_anchor.is_none(), "left ruler right-click must not open brush picker");
 
+        // Right-click on pasteboard (outside 200x200 canvas) must NOT open Brush Picker.
+        let _ = app.on_stage_press(mouse::Button::Right, make_ev(300.0, 250.0, -10.0, 50.0));
+        assert!(app.brush_picker_anchor.is_none(), "pasteboard left right-click must not open brush picker");
+        let _ = app.on_stage_press(mouse::Button::Right, make_ev(300.0, 250.0, 220.0, 50.0));
+        assert!(app.brush_picker_anchor.is_none(), "pasteboard right right-click must not open brush picker");
+        // Right-click inside canvas opens Brush Picker.
+        let _ = app.on_stage_press(mouse::Button::Right, make_ev(300.0, 250.0, 100.0, 100.0));
+        assert!(app.brush_picker_anchor.is_some(), "canvas right-click must open brush picker");
+        app.brush_picker_anchor = None;
+        app.snapshot.brush_picker_anchor = None;
+
         // Left-drag from top ruler with Alt held flips horizontal -> vertical guide.
         let press_top = StagePointerEvent {
             kind: StagePointerKind::Pressed(mouse::Button::Left),

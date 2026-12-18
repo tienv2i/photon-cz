@@ -1454,4 +1454,27 @@ mod tests {
         let p1 = &pix[(15 * 32 + 15) * 4..(15 * 32 + 15) * 4 + 4];
         assert_eq!(p0, p1);
     }
+
+    #[test]
+    fn outside_stroke_is_continuous_across_256px_tile_border() {
+        let size = PixelSize::new(512, 64);
+        let fill =
+            TiledSurface::solid_rect(PixelRect { x0: 248, y0: 24, x1: 256, y1: 40 }, Rgba8::rgba(255, 0, 0, 255));
+        let mut layer = LayerNode::new(1, "Box", LayerKind::Raster(fill));
+        layer.effects.enabled = true;
+        layer.effects.stroke.enabled = true;
+        layer.effects.stroke.position = super::StrokePosition::Outside;
+        layer.effects.stroke.size = 6.0;
+        layer.effects.stroke.color = Rgba8::rgba(0, 0, 255, 255);
+        layer.effects.stroke.opacity = 1.0;
+
+        let layers = [layer];
+        let full = super::flatten_slice_region(size, &layers, PixelRect { x0: 0, y0: 0, x1: 512, y1: 64 });
+        let right_tile = super::flatten_slice_region(size, &layers, PixelRect { x0: 256, y0: 0, x1: 512, y1: 64 });
+        // Pixel at (258, 32) is in the right tile, 2px past the box edge -> must receive full blue stroke.
+        let full_px = &full[(32 * 512 + 258) * 4..(32 * 512 + 258) * 4 + 4];
+        let tile_px = &right_tile[(32 * 256 + 2) * 4..(32 * 256 + 2) * 4 + 4];
+        assert_eq!(full_px, [0, 0, 255, 255]);
+        assert_eq!(tile_px, full_px, "outside stroke must not clip at 256px tile border");
+    }
 }

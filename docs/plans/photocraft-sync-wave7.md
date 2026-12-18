@@ -15,10 +15,10 @@ Port selected bugfixes, retouch/transform polish, and painting features from `/h
 - **DoD**: Headless unit tests for each applicable fix; `cargo fmt --all && cargo xtask ci` passes; atomic commit.
 
 ## Wave 7B — Retouch, Transform & Canvas Polish
-- [ ] `0aca7721c9` — Content-Aware Fill: apply feathered and antialiased lasso edges (`#23792`).
-- [ ] `73917cbce1` — Free Transform: detach clips before hiding unmoving layers during preview.
-- [ ] `ccf1017aea` — Outside stroke continuous across `256×256` tile/chunk borders (`#25140`).
-- [ ] `94645b8904` — Painting tools: pasteboard right-click (outside canvas) opens pasteboard menu, not brush/color picker (`#25076`).
+- [x] *(skipped — N/A)* `0aca7721c9` — Content-Aware Fill feathered/AA lasso edges: `photon-painter` only has Spot Healing `HealMode::ContentAware`, no standalone Content-Aware Fill command/dialog with lasso options.
+- [x] *(skipped — already covered)* `73917cbce1` — Free Transform detach clips: `can_gpu_transform_preview` already returns `false` for clipped layers and clipping bases, falling back to full CPU `compose.rs`.
+- [x] *(verified + regression test)* `ccf1017aea` — Outside stroke continuous across `256×256` tile borders: upstream fix was for `photocraft`'s WGSL shader; `compose.rs` already pads by `fx.max_pad()`. Added regression test across `x = 256`.
+- [x] `94645b8904` — Painting tools: right-clicking outside the canvas (pasteboard) does not open the Brush Picker (keeps `Alt+Right-Drag` resize intact).
 - **DoD**: Regression tests for each applicable fix; `cargo fmt --all && cargo xtask ci` passes; atomic commit.
 
 ## Wave 7C — New Painting Features
