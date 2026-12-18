@@ -15,6 +15,7 @@ pub mod autosave;
 mod blend_eval;
 pub mod blend_spec;
 pub mod blend_tool;
+pub mod brush_material;
 #[cfg(test)]
 mod brush_step4_tests;
 pub mod brush_workflow;
@@ -271,6 +272,7 @@ pub fn register(install: &mut Install) {
         spill::restore_history_spilled,
     ));
     install.add_slot::<scratchpad::Scratchpad>();
+    install.add_slot::<brush_material::PreparedPng>();
     install.add_slot::<PainterState>();
     install.add_slot::<selection_segment::ObjectFinderCache>();
     install.add_slot::<selection_color_range::PreviewWorker>();

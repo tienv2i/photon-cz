@@ -142,6 +142,7 @@ pub enum StudioEvent {
     DeleteBrushPreset(String),
     ResetBrushPresets,
     CloseBrushPicker,
+    ImportBrushImage { target: &'static str, mode: &'static str, title: String },
     SetBrushPopoverFilter(String),
     SelectChannel { target: String, alpha_id: Option<u64> },
 }

@@ -555,7 +555,7 @@ pub struct ActiveLayerMaskStroke {
     pub pre_mask: LayerMask,
     pub target_gray: u8,
     pub dab_count: u32,
-    stroke: ActiveStrokeSession,
+    pub(crate) stroke: ActiveStrokeSession,
 }
 
 impl ActiveLayerMaskStroke {

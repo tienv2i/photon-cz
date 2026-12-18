@@ -1200,10 +1200,12 @@ pub enum BrushSettingsSection {
     ColorDynamics,
     Transfer,
     Smoothing,
+    Material,
+    Pressure,
 }
 
 impl BrushSettingsSection {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::TipShape,
         Self::Taper,
         Self::ShapeDynamics,
@@ -1211,12 +1213,31 @@ impl BrushSettingsSection {
         Self::ColorDynamics,
         Self::Transfer,
         Self::Smoothing,
+        Self::Material,
+        Self::Pressure,
     ];
+}
+
+/// Metadata only. Decoded images stay in the engine.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BrushMaterialSpec {
+    pub section: String,
+    pub pressure: String,
+    pub images: [String; 3],
+    pub load: String,
+    pub sample: String,
+    pub reset: String,
+    pub amounts: [(String, f32); 3],
+    pub curves: [(String, Option<[f32; 5]>); 4],
+    pub curve_tip: String,
+    pub loaded: [bool; 3],
 }
 
 /// Active brush tip & dynamics state + localized labels for the Brushes panel and right-click Picker (`L4`, zero GUI).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BrushDynamicsUiSpec {
+    #[serde(default)]
+    pub material: BrushMaterialSpec,
     pub size: f32,
     pub hardness: f32,
     #[serde(default)]

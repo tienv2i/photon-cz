@@ -49,6 +49,7 @@ pub(crate) fn run(session: &mut Session, args: &Value) -> Result<Value> {
                 PixelSize::new(WIDTH, HEIGHT),
                 None,
             );
+            stroke.material = session.slot::<PainterState>()?.material.clone();
             let pad = session.slot_mut::<Scratchpad>()?;
             stroke.push_points(&pts, &mut pad.surface);
             stroke.finish(&mut pad.surface);

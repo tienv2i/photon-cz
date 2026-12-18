@@ -1,7 +1,7 @@
 //! Photoshop-style floating 2-column Brush Studio panel (`F5`, `L5`, non-modal overlay).
 //!
 //! Renders `[Brush Settings | Brushes]` in a `~480×440 px` floating overlay anchored beside the
-//! Right Sidebar without blocking canvas painting, with 7 left-column sections (toggle checkboxes),
+//! Right Sidebar without blocking canvas painting, with scrollable left-column sections (toggle checkboxes),
 //! roomy right-column single-section controls, and a full-width live sine-wave stroke preview.
 
 use iced::widget::{button, center, column, container, opaque, row, scrollable, space, stack, text};
@@ -105,7 +105,7 @@ pub fn floating_brush_panel_overlay_with_right_inset<'a, Message: 'a>(
     active_tab: BrushPanelTab,
     active_section: BrushSettingsSection,
     window_size: Size,
-    scratch: Option<&'a iced::widget::image::Handle>,
+    scratch: Option<(&'a iced::widget::image::Handle, bool)>,
     right_inset: f32,
     map_event: fn(StudioEvent) -> Message,
 ) -> Element<'a, Message> {
@@ -218,7 +218,7 @@ fn brush_settings_two_col<'a>(
     tokens: ThemeTokens,
     brushes: &'a BrushesPanelSpec,
     active_section: BrushSettingsSection,
-    scratch: Option<&'a iced::widget::image::Handle>,
+    scratch: Option<(&'a iced::widget::image::Handle, bool)>,
 ) -> Element<'a, StudioEvent> {
     let d = &brushes.dynamics;
     let mut left_list = column![].spacing(2).padding([6, 4]).width(Length::Fill);
@@ -239,6 +239,8 @@ fn brush_settings_two_col<'a>(
     });
 
     let right_controls = section_detail_controls(tokens, d, active_section);
+    let right_controls =
+        container(right_controls).padding(Padding { right: 12.0, ..Default::default() }).width(Length::Fill);
     let right_col = container(scrollable(right_controls).width(Length::Fill).height(Length::Fill))
         .width(Length::Fill)
         .height(Length::Fill)
@@ -268,6 +270,8 @@ fn section_nav_row<'a>(
     selected: bool,
 ) -> Element<'a, StudioEvent> {
     let (label, toggle_info): (&str, Option<(&'static str, bool)>) = match sec {
+        BrushSettingsSection::Material => (&d.material.section, None),
+        BrushSettingsSection::Pressure => (&d.material.pressure, None),
         BrushSettingsSection::TipShape => (&d.sec_tip_label, None),
         BrushSettingsSection::Taper => (&d.sec_taper_label, Some(("taper_enabled", d.taper_enabled))),
         BrushSettingsSection::ShapeDynamics => {
@@ -331,6 +335,8 @@ fn section_detail_controls<'a>(
     sec: BrushSettingsSection,
 ) -> Element<'a, StudioEvent> {
     let items: Vec<Element<'a, StudioEvent>> = match sec {
+        BrushSettingsSection::Material => return crate::brush_material::controls(tokens, &d.material),
+        BrushSettingsSection::Pressure => return crate::brush_material::curves(tokens, &d.material),
         BrushSettingsSection::TipShape => vec![
             tip_picker(tokens, d),
             command_scrubber(

@@ -1500,6 +1500,31 @@ pub(crate) fn build_brushes_spec(ws: &PainterState, tr: &dyn Fn(&str) -> String)
             ws.brush_spacing * 100.0
         ),
         dynamics: BrushDynamicsUiSpec {
+            material: photon_painter_ui_kit::BrushMaterialSpec {
+                section: tr("painter.material.section"),
+                pressure: tr("painter.material.pressure"),
+                images: [tr("painter.material.gray"), tr("painter.material.rgba"), tr("painter.material.pattern")],
+                load: tr("painter.material.load"),
+                sample: tr("painter.material.sample"),
+                reset: tr("painter.material.reset"),
+                amounts: [
+                    (tr("painter.material.texture"), ws.material.texture),
+                    (tr("painter.material.wet"), ws.material.wet),
+                    (tr("painter.material.dual"), ws.material.dual),
+                ],
+                curves: [
+                    (tr("painter.options.size"), ws.material.curves[0]),
+                    (tr("painter.options.opacity"), ws.material.curves[1]),
+                    (tr("painter.options.flow"), ws.material.curves[2]),
+                    (tr("painter.brush.spacing"), ws.material.curves[3]),
+                ],
+                curve_tip: tr("painter.material.curve_tip"),
+                loaded: [
+                    ws.material.tip.as_ref().is_some_and(|im| !im.color),
+                    ws.material.tip.as_ref().is_some_and(|im| im.color),
+                    ws.material.pattern.is_some(),
+                ],
+            },
             size: ws.brush_size,
             hardness: ws.brush_hardness,
             opacity: ws.brush_opacity,

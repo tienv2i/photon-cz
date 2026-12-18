@@ -13,10 +13,10 @@ use serde_json::json;
 pub(crate) fn strip<'a>(
     tokens: ThemeTokens,
     spec: &BrushWorkflowSpec,
-    handle: Option<&image::Handle>,
+    handle: Option<(&image::Handle, bool)>,
     preview: Element<'a, StudioEvent>,
 ) -> Element<'a, StudioEvent> {
-    let base: Element<'a, StudioEvent> = if let Some(h) = handle {
+    let base: Element<'a, StudioEvent> = if let Some((h, _)) = handle {
         // A mid-tone paper keeps both light and dark ink visible in either theme.
         iced::widget::container(image(h.clone()).content_fit(ContentFit::Fill).width(Length::Fill).height(Length::Fill))
             .style(move |_| iced::widget::container::Style {
@@ -37,7 +37,7 @@ pub(crate) fn strip<'a>(
         tokens,
         IconId::Trash,
         ButtonVariant::Ghost,
-        handle.is_some(),
+        handle.is_some_and(|(_, editable)| editable),
         StudioEvent::RunCommand { command_id: "painter.brush.scratchpad".into(), params: json!({"action":"clear"}) },
     );
     row![with_tip(tokens, canvas, &spec.pad_tip), with_tip(tokens, clear, &spec.clear_tip)]

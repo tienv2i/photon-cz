@@ -262,6 +262,7 @@ pub(crate) fn begin_alpha_channel_stroke(
         (doc.id, ch.id, ch.surface.clone(), doc.size, doc.symmetry_mode, doc.symmetry_center_px())
     };
     let mut stroke = ActiveLayerMaskStroke::new(doc_id, 0, pre_mask, params, size, sym, sym_c).for_alpha(alpha_id);
+    stroke.stroke.material = session.slot::<crate::PainterState>()?.material.clone();
     let (dirty, revision) = apply_layer_mask_points(session, &mut stroke, &[pt])?;
     let dabs = stroke.dab_count;
     let ws = session.slot_mut::<PainterState>()?;
@@ -291,6 +292,7 @@ pub(crate) fn apply_alpha_channel_stroke_oneshot(
         (doc.id, ch.id, ch.surface.clone(), doc.size, doc.symmetry_mode, doc.symmetry_center_px())
     };
     let mut stroke = ActiveLayerMaskStroke::new(doc_id, 0, pre_mask, params, size, sym, sym_c).for_alpha(alpha_id);
+    stroke.stroke.material = session.slot::<crate::PainterState>()?.material.clone();
     let (mut dirty, mut revision) = apply_layer_mask_points(session, &mut stroke, pts)?;
     {
         let docs = session.slot_mut::<PainterDocumentSlot>()?;
@@ -333,6 +335,7 @@ pub(crate) fn begin_layer_mask_stroke(session: &mut Session, pt: StrokePoint, pa
         (doc.id, lid, mask, doc.size, doc.symmetry_mode, doc.symmetry_center_px())
     };
     let mut stroke = ActiveLayerMaskStroke::new(doc_id, layer_id, pre_mask, params, size, sym, sym_c);
+    stroke.stroke.material = session.slot::<crate::PainterState>()?.material.clone();
     let (dirty, revision) = apply_layer_mask_points(session, &mut stroke, &[pt])?;
     let dabs = stroke.dab_count;
     let ws = session.slot_mut::<PainterState>()?;
@@ -432,6 +435,7 @@ pub(crate) fn apply_layer_mask_stroke_oneshot(
         (doc.id, lid, mask, doc.size, doc.symmetry_mode, doc.symmetry_center_px())
     };
     let mut stroke = ActiveLayerMaskStroke::new(doc_id, layer_id, pre_mask, params, size, sym, sym_c);
+    stroke.stroke.material = session.slot::<crate::PainterState>()?.material.clone();
     let (mut dirty, mut revision) = apply_layer_mask_points(session, &mut stroke, pts)?;
     {
         let docs = session.slot_mut::<PainterDocumentSlot>()?;

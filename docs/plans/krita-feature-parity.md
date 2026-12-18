@@ -1,6 +1,6 @@
 # Plan: Krita Feature Parity & Painting Workflow
 
-> **Status**: Waves 1–2 implemented. Waves 3–4 remain in the backlog.
+> **Status**: Waves 1–3 implemented. Wave 4 remains in the backlog.
 > **Baseline**: `main` @ `3c6b1ec`.
 
 ## Baseline Already Implemented
@@ -37,13 +37,26 @@
 
 ---
 
-## Wave 3 — Brush Realism (High/Medium ROI)
+## Wave 3 — Brush Realism (implemented)
 
-1. **Custom Image Brush Tips**: Sampled/PNG grayscale & RGBA brush tips cached in `L6`/`L2`.
-2. **Brush Texture / Pattern Masking**: Optional tileable pattern masked onto dab alpha.
-3. **Wet Edges**: Edge-darkening alpha/accumulation pass for watercolor feel.
-4. **Dual Brush**: Secondary tip masking primary tip dab.
-5. **Multi-point Pressure Curves**: Per-attribute (`Size`, `Opacity`, `Flow`, `Spacing`) curve editor replacing single `gamma` scalar.
+1. **Custom image tips** — F5 → Brush material → Grayscale tip or RGBA tip. Use the folder to load PNG or the eyedropper to sample the active raster layer inside the selection (whole layer extent when unselected). Black deposits foreground ink in grayscale mode, white leaves a gap. RGBA preserves color and alpha. The two tips are mutually exclusive. Reset returns to the procedural tip.
+2. **Texture** — The pattern row uses the same sources. It tiles in document coordinates. A built-in crosshatch is available when no image is loaded. PNG input is limited to 16 MiB and 4096 pixels per side. Both sampled and imported resources are cached with a maximum side of 256 pixels.
+3. **Wet edges** — Accumulate a lighter wash in the interior, keeping pigment at the rim even across overlapping dabs.
+4. **Dual brush** — Blend in a second offset oval mask. F5 offers 0, 25, 50, 75 and 100% strengths for texture, wet edges and dual brush. Commands accept continuous strengths from 0 to 1.
+5. **Pressure curves** — F5 → Pressure curves has independent Size, Opacity, Flow and Spacing graphs. Drag a knot at 0, 25, 50, 75 or 100% input pressure. Release to apply. Gray graphs are inactive linear templates. Reset restores legacy defaults including gamma. Pointer events without pressure retain their previous behavior.
+
+Use the existing F5 scratchpad for a test stroke. Clear it to see the synthetic pressure sweep. Saving a custom preset includes the material and curves. The following CLI batch assumes a nonempty active raster layer and a local `ink.png`. MCP can run the same commands via `execute` in one session.
+
+```json
+[
+  {"id":"painter.brush.image","params":{"target":"tip","source":"png","path":"ink.png","mode":"rgba"}},
+  {"id":"painter.brush.image","params":{"target":"pattern","source":"sample"}},
+  {"id":"painter.brush.material","params":{"wet":0.65,"dual":0.3,"texture":0.4}},
+  {"id":"painter.brush.material","params":{"attribute":"size","curve":[0.1,0.2,0.5,0.85,1]}}
+]
+```
+
+Pass `{}` to `painter.brush.material` to inspect the current settings. Pass `null` for a curve to reset it. Use `source: "clear"` with a target to remove its image.
 
 **DoD**: Tile-boundary & dirty-rect invariant tests; performance check (no full-canvas scan); `cargo xtask ci` green; 1 atomic commit.
 

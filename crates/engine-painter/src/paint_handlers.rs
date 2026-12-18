@@ -78,15 +78,19 @@ pub(crate) fn parse_rgba(val: &Value) -> Option<Rgba8> {
 }
 
 pub(crate) fn resolve_brush_params(ws: &mut PainterState, args: &Value) -> BrushParams {
-    let erase_override = args.get("erase").and_then(Value::as_bool).or_else(|| {
-        args.get("tool").and_then(Value::as_str).and_then(PainterTool::from_id).map(|t| t == PainterTool::Eraser)
-    });
     let seed = if let Some(explicit) = args.get("seed").and_then(Value::as_u64) {
         explicit
     } else {
         ws.stroke_seed_counter = ws.stroke_seed_counter.wrapping_add(1);
         DEFAULT_BRUSH_SEED.wrapping_add(ws.stroke_seed_counter.wrapping_mul(0x9E37_79B9_7F4A_7C15))
     };
+    brush_params(ws, args, seed)
+}
+
+pub(crate) fn brush_params(ws: &PainterState, args: &Value, seed: u64) -> BrushParams {
+    let erase_override = args.get("erase").and_then(Value::as_bool).or_else(|| {
+        args.get("tool").and_then(Value::as_str).and_then(PainterTool::from_id).map(|t| t == PainterTool::Eraser)
+    });
     let tip_shape =
         args.get("tip_shape").and_then(Value::as_str).and_then(BrushTipShape::from_id).unwrap_or(ws.brush_tip_shape);
     let blend_mode =
@@ -269,6 +273,7 @@ pub fn handle_stroke_begin(session: &mut Session, args: &Value) -> Result<Value>
             .with_channel_mask(ch_mask)
             .with_assistants(&doc.assistants, doc.assistants_snap && doc.assistants_visible)
             .with_wrap_around(doc.wrap_around);
+        s.material = session.slot::<PainterState>()?.material.clone();
         s.lock_alpha = lock_alpha;
         (s, doc.size)
     };
@@ -454,6 +459,7 @@ pub(crate) fn apply_points(session: &mut Session, args: &Value, pts: &[StrokePoi
     }
     let (doc_id, layer_id) = active_doc_and_layer(session)?;
 
+    let material = session.slot::<PainterState>()?.material.clone();
     let (dirty, dab_count, revision) = {
         let docs = session.slot_mut::<PainterDocumentSlot>()?;
         let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
@@ -467,6 +473,7 @@ pub(crate) fn apply_points(session: &mut Session, args: &Value, pts: &[StrokePoi
         let mut stroke = ActiveStrokeSession::begin(doc_id, layer_id, tool, params, doc_size, sel)
             .with_symmetry(sym_mode, sym_center)
             .with_channel_mask(ch_mask);
+        stroke.material = material;
         stroke.lock_alpha = lock_alpha;
         let dirty = stroke.push_points(pts, surf).union(&stroke.finish(surf));
         doc.touch();

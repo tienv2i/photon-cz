@@ -3,6 +3,7 @@
 //! Provides unified [`ThemeTokens`], embedded `Noto Sans` font (zero system `fontdb`), [`ImageStage`],
 //! modal dialog chrome, floating capsule pill bar, and `ui-kit`-backed controls with zero Viewer/Editor coupling.
 
+mod brush_material;
 pub mod brush_panel;
 pub mod brush_popover;
 pub mod brush_settings;

@@ -554,6 +554,29 @@ pub fn compute_edge_nav_overlap(canvas_bounds: [f32; 4], image_bounds: [f32; 4],
     (left_overlaps, right_overlaps)
 }
 
+/// Decode a bounded PNG resource once, preserving aspect ratio for cached brush stamps.
+pub fn load_stamp_png(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+    use std::io::Read;
+    const LIMIT: u64 = 16 * 1024 * 1024;
+    let file = std::fs::File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut data = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut data).ok()?;
+    if data.len() as u64 > LIMIT {
+        return None;
+    }
+    let (w, h) =
+        image::ImageReader::with_format(std::io::Cursor::new(&data), ImageFormat::Png).into_dimensions().ok()?;
+    if w.max(h) > 4096 {
+        return None;
+    }
+    let im = image::load_from_memory_with_format(&data, ImageFormat::Png).ok()?;
+    let rgba = if w.max(h) > 256 { im.thumbnail(256, 256) } else { im }.to_rgba8();
+    Some((rgba.width(), rgba.height(), rgba.into_raw()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

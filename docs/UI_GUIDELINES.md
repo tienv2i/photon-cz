@@ -79,6 +79,7 @@ Every new or modified modal dialog, menu, context menu, or popover MUST pass all
    - **Brush option groups** use fixed-width icon triggers. Show smoothing or weighted distance/delay inside Stabilizer, and radial segments plus visibility, lock and reset inside Symmetry. Preserve horizontal scroll when opening or closing a group.
    - **Shared Brush Preset Picker Popover**: Opened from both Options Bar trigger and canvas right-click (when painting tool active). Contains quick Size/Hardness/Angle/Roundness, Search, and `Built-in` (`Lock`) / `Custom` presets with vector tip previews.
    - **Brushes / Brush Settings (`F5`)**: Full dynamics (`Spacing`, `Scatter`, `Size/Opacity/Angle Jitter`, `Tip Shape`, `Blend Mode`, `Catch-up`) + live stroke preview + preset CRUD.
+   - **Brush material & pressure (F5)** keep image import, pattern, wet edges, dual brush and pressure graphs inside Brush Settings. Curve edits use local vector feedback during drag and one command on release. The bounded preview uses the raster engine and yields to the scratchpad until cleared.
 5. **Invariants**:
    - **Never Overflow & No Layout Jumps**: Disabled controls stay in place with `text_muted`.
    - **Right-Click Isolation**: Right-click on canvas/tab opens context menu/picker only—never triggers left-click paint/selection/commit.

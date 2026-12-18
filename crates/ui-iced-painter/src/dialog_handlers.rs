@@ -494,6 +494,15 @@ impl PainterApp {
     }
 
     pub(crate) fn exec_with_output(&mut self, control_id: &str, cmd: CommandInvocation) -> Option<serde_json::Value> {
+        self.execute_prepared(control_id, cmd, None)
+    }
+
+    pub(crate) fn execute_prepared(
+        &mut self,
+        control_id: &str,
+        cmd: CommandInvocation,
+        png: Option<photon_painter_engine::painter::brush_material::PreparedPng>,
+    ) -> Option<serde_json::Value> {
         let cmd_id = cmd.id.clone();
         if matches!(
             cmd_id.as_str(),
@@ -506,6 +515,9 @@ impl PainterApp {
         }
         let output = if let Ok(mut guard) = self.session.lock() {
             let src = CommandSource::Gui { window_id: "win:1".to_string(), control_id: control_id.to_string() };
+            if let Some(prepared) = png {
+                *guard.slot_mut::<photon_painter_engine::painter::brush_material::PreparedPng>().ok()? = prepared;
+            }
             match guard.execute_from(src, cmd) {
                 Ok(out) => {
                     self.status_message =
@@ -800,6 +812,49 @@ impl PainterApp {
         self.inactive_gpu_cache.evict_for_active(active_bytes);
     }
 
+    pub(crate) fn import_brush_image(
+        &mut self,
+        target: &'static str,
+        mode: &'static str,
+        title: String,
+    ) -> Task<PainterMsg> {
+        use photon_painter_system_dialog::{FileFilterSpec, run_open_file_async};
+        let Some(id) = self.system_dialogs.begin(SystemDialogKind::OpenFile) else { return Task::none() };
+        let spec = SystemDialogSpec {
+            title: Some(title),
+            filters: vec![FileFilterSpec { name: "PNG", extensions: &["png"] }],
+            ..Default::default()
+        };
+        Task::perform(
+            async move {
+                let res = run_open_file_async(id, spec).await;
+                res.path.map(photon_painter_engine::painter::brush_material::PreparedPng::decode)
+            },
+            move |png| PainterMsg::BrushImageFinished(target, mode, id, png),
+        )
+    }
+
+    fn refresh_material_preview(&mut self) {
+        use photon_painter_engine::painter::{
+            brush_material::BrushPreview,
+            scratchpad::{HEIGHT, WIDTH},
+        };
+        if self.scratch_handle.is_some()
+            || self.snapshot.right_sidebar.active_flyout_id.as_deref()
+                != Some(photon_painter_ui_kit::BRUSH_SETTINGS_FLYOUT_ID)
+        {
+            self.brush_preview = None;
+            return;
+        }
+        let next = self.session.lock().ok().and_then(|s| BrushPreview::new(s.slot::<PainterState>().ok()?));
+        if self.brush_preview.as_ref().map(|(key, _)| key) != next.as_ref() {
+            self.brush_preview = next.map(|key| {
+                let handle = iced::widget::image::Handle::from_rgba(WIDTH, HEIGHT, key.render());
+                (key, handle)
+            });
+        }
+    }
+
     pub(crate) fn refresh_snapshot(&mut self) {
         if let Ok(guard) = self.session.lock() {
             use photon_painter_engine::painter::scratchpad::{HEIGHT, Scratchpad, WIDTH};
@@ -830,6 +885,7 @@ impl PainterApp {
             self.open_tool_flyout_id.clone(),
             self.status_message.clone(),
         );
+        self.refresh_material_preview();
         if prev_geometry != (self.snapshot.active_tool, self.snapshot.geometry)
             || prev_active != self.snapshot.active_doc.as_ref().map(|d| d.id)
             || self.snapshot.splash_open

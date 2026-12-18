@@ -14,7 +14,7 @@ pub use decode::{
     DecodeBudget, DecodedImageData, EDGE_NAV_ZONE_WIDTH, ImportedRgbaImage, MipLevel, PaddedTileRgba, TILE_CONTENT_PX,
     TILE_GUARD_PX, TILE_SIZE_PX, build_mip_pyramid, choose_lod, compute_edge_nav_overlap,
     decode_dynamic_image_from_path, decode_file_with_budget, decode_png_rgba8, decode_rgba8_for_import,
-    downsample_2x_region, downsample_2x_rgba8, extract_padded_tile_rgba8, probe_image_dimensions,
+    downsample_2x_region, downsample_2x_rgba8, extract_padded_tile_rgba8, load_stamp_png, probe_image_dimensions,
 };
 pub use encode::{
     EXPORT_FORMATS, encode_png_grayscale8, encode_png_rgba16, encode_rgba_image, rotate_and_encode_rgba,

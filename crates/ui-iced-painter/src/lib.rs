@@ -262,6 +262,7 @@ struct PainterApp {
     blend_widget_drag: Option<(photon_painter_engine::painter::BlendWidgetGeometry, &'static str, f64)>,
     move_ctrl_pending: Option<input::move_input::MoveCtrlPending>,
     drag_box: Option<input::selection::DragBox>,
+    brush_preview: Option<(photon_painter_engine::painter::brush_material::BrushPreview, iced::widget::image::Handle)>,
     scratch_handle: Option<(u64, iced::widget::image::Handle)>,
     geometry_points: Vec<[f64; 2]>,
     lasso_draft: input::selection::PointSelectDraft,
@@ -413,6 +414,7 @@ impl PainterApp {
             blend_widget_drag: None,
             move_ctrl_pending: None,
             drag_box: None,
+            brush_preview: None,
             scratch_handle: None,
             geometry_points: Vec::new(),
             lasso_draft: Default::default(),
@@ -769,7 +771,11 @@ impl PainterApp {
             };
         let (brush_resize_anchor_stage, brush_resize_label) = self.brush_resize_overlay();
         let gpu = CanvasGpuView {
-            scratch: self.scratch_handle.as_ref().map(|(_, h)| h),
+            scratch: self
+                .scratch_handle
+                .as_ref()
+                .map(|(_, h)| (h, true))
+                .or_else(|| self.brush_preview.as_ref().map(|(_, h)| (h, false))),
             mip_levels: self
                 .gpu_cache
                 .as_ref()
@@ -1156,6 +1162,19 @@ impl PainterApp {
             PainterMsg::AiStudioAction(action) => self.handle_ai_studio_action(action),
             PainterMsg::AiStudioStagePointer(ev) => self.handle_ai_studio_stage_pointer(ev),
             PainterMsg::AiModels(action) => self.handle_ai_models_action(action),
+            PainterMsg::BrushImageFinished(target, mode, id, result) => {
+                if self.system_dialogs.complete(id)
+                    && let Some(png) = result
+                {
+                    let args = serde_json::json!({"source":"png","target":target,"mode":mode,"path":png.path()});
+                    self.execute_prepared(
+                        "brush.image",
+                        CommandInvocation::new("painter.brush.image", args),
+                        Some(png),
+                    );
+                }
+                Task::none()
+            }
             PainterMsg::AiModelImportFinished(id, res) => {
                 self.handle_ai_model_import_finished(id, res);
                 Task::none()

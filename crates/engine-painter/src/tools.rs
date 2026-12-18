@@ -822,6 +822,8 @@ pub struct BrushPreset {
     pub taper_opacity: bool,
     #[serde(default)]
     pub smudge_length: f32,
+    #[serde(default)]
+    pub material: crate::brush_material::Material,
     #[serde(default = "default_smudge_color_rate")]
     pub smudge_color_rate: f32,
     #[serde(default)]
@@ -880,6 +882,7 @@ impl BrushPreset {
         ws.brush_taper_tip_size = self.taper_tip_size;
         ws.brush_taper_opacity = self.taper_opacity;
         ws.brush_smudge_length = self.smudge_length;
+        ws.material = self.material.clone();
         ws.brush_smudge_color_rate = self.smudge_color_rate;
         ws.workflow.visit(&self.id);
         ws.active_brush_preset_id = Some(self.id.clone());
@@ -915,6 +918,7 @@ impl BrushPreset {
             taper_tip_size: ws.brush_taper_tip_size,
             taper_opacity: ws.brush_taper_opacity,
             smudge_length: ws.brush_smudge_length,
+            material: ws.material.clone(),
             smudge_color_rate: ws.brush_smudge_color_rate,
             tags: if ws.brush_smudge_length > 0.0 {
                 vec!["smudge".to_string(), "paint".to_string()]
@@ -998,6 +1002,7 @@ pub fn default_brush_presets() -> Vec<BrushPreset> {
                     taper_tip_size: crate::taper::DEFAULT_TIP_SIZE,
                     taper_opacity: false,
                     smudge_length: 0.0,
+                    material: Default::default(),
                     smudge_color_rate: 50.0,
                     tags: default_tags_for_preset(id),
                     builtin: true,
@@ -1035,6 +1040,7 @@ pub fn default_brush_presets() -> Vec<BrushPreset> {
         taper_tip_size: crate::taper::DEFAULT_TIP_SIZE,
         taper_opacity: false,
         smudge_length: 0.0,
+        material: Default::default(),
         smudge_color_rate: 50.0,
         tags: vec!["ink".to_string(), "sketch".to_string()],
         builtin: true,
@@ -1067,6 +1073,7 @@ pub fn default_brush_presets() -> Vec<BrushPreset> {
         taper_tip_size: crate::taper::DEFAULT_TIP_SIZE,
         taper_opacity: false,
         smudge_length: 72.0,
+        material: Default::default(),
         smudge_color_rate: 45.0,
         tags: vec!["smudge".to_string(), "paint".to_string()],
         builtin: true,
@@ -1099,6 +1106,7 @@ pub fn default_brush_presets() -> Vec<BrushPreset> {
         taper_tip_size: crate::taper::DEFAULT_TIP_SIZE,
         taper_opacity: false,
         smudge_length: 85.0,
+        material: Default::default(),
         smudge_color_rate: 0.0,
         tags: vec!["smudge".to_string()],
         builtin: true,
@@ -1139,6 +1147,7 @@ pub fn default_brush_presets() -> Vec<BrushPreset> {
             taper_tip_size: crate::taper::DEFAULT_TIP_SIZE,
             taper_opacity: false,
             smudge_length: 0.0,
+            material: Default::default(),
             smudge_color_rate: 50.0,
             tags: vec!["watercolor".to_string(), "wet".to_string(), "paint".to_string()],
             builtin: true,
@@ -1351,6 +1360,8 @@ pub struct PainterState {
     pub brush_tilt_angle: bool,
     #[serde(default)]
     pub brush_smudge_length: f32,
+    #[serde(default)]
+    pub material: crate::brush_material::Material,
     #[serde(default = "default_smudge_color_rate")]
     pub brush_smudge_color_rate: f32,
     pub fg_color: Rgba8,
@@ -1812,6 +1823,7 @@ impl Default for PainterState {
             brush_pressure_opacity: false,
             brush_tilt_angle: true,
             brush_smudge_length: 0.0,
+            material: Default::default(),
             brush_smudge_color_rate: 50.0,
             fg_color: Rgba8::rgb(24, 24, 28),
             bg_color: Rgba8::rgb(255, 255, 255),

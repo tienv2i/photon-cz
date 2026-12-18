@@ -6,6 +6,7 @@ use std::sync::Arc;
 use photon_painter_engine_ui::Rgba8;
 use serde::{Deserialize, Serialize};
 
+use crate::brush_material::Material;
 use crate::channels::ChannelWriteMask;
 use crate::color::BlendMode;
 use crate::compose::{composite_u8, sample_document_pixel};
@@ -444,6 +445,7 @@ struct DabStamp {
     angle_rad: f32,
     hardness: f32,
     flow: f32,
+    ceiling: f32,
     tip_shape: BrushTipShape,
 }
 
@@ -459,18 +461,23 @@ struct RecordedDab {
 fn tapered_stamp(base: DabStamp, scale: f32, fade_opacity: bool) -> DabStamp {
     DabStamp {
         radius: (base.radius * scale).max(0.5),
-        flow: (base.flow * if fade_opacity { scale } else { 1.0 }).clamp(0.01, 1.0),
+        flow: (base.flow * if fade_opacity { scale } else { 1.0 }).clamp(0.0, 1.0),
         ..base
     }
 }
 
-fn stamp_cov_tiles(stamp: DabStamp) -> [(i32, i32); 4] {
-    let reach = stamp.radius.max(0.5) + 1.0;
+fn stamp_reach(stamp: DabStamp, material: &Material) -> f32 {
+    let (sin, cos) = stamp.angle_rad.sin_cos();
+    let extent = if material.tip.is_some() { sin.abs() + cos.abs() } else { 1.0 };
+    stamp.radius.max(0.5) * extent + 1.0
+}
+fn stamp_cov_tiles(stamp: DabStamp, material: &Material) -> impl Iterator<Item = (i32, i32)> {
+    let reach = stamp_reach(stamp, material);
     let x0 = ((stamp.x - f64::from(reach)).floor() as i32).div_euclid(COV_TILE);
     let y0 = ((stamp.y - f64::from(reach)).floor() as i32).div_euclid(COV_TILE);
     let x1 = ((stamp.x + f64::from(reach)).ceil() as i32).div_euclid(COV_TILE);
     let y1 = ((stamp.y + f64::from(reach)).ceil() as i32).div_euclid(COV_TILE);
-    [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
+    (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| (x, y)))
 }
 
 fn coverage_tile_rect((tx, ty): (i32, i32)) -> PixelRect {
@@ -483,17 +490,25 @@ struct DabWalker {
     last: StrokePoint,
     residual: f64,
     step_px: f64,
+    next_step: f64,
     started: bool,
 }
 
 impl DabWalker {
     fn new(step_px: f64) -> Self {
-        Self { last: StrokePoint::default(), residual: 0.0, step_px: step_px.max(0.5), started: false }
+        Self {
+            last: StrokePoint::default(),
+            residual: 0.0,
+            step_px: step_px.max(0.5),
+            next_step: step_px.max(0.5),
+            started: false,
+        }
     }
 
-    fn push(&mut self, pt: StrokePoint) -> Vec<StrokePoint> {
+    fn push(&mut self, pt: StrokePoint, material: &Material) -> Vec<StrokePoint> {
         if !self.started {
             self.started = true;
+            self.next_step = material.spacing(pt, self.step_px);
             self.last = pt;
             self.residual = 0.0;
             return vec![pt];
@@ -505,13 +520,17 @@ impl DabWalker {
             return Vec::new();
         }
         let mut out = Vec::new();
-        let mut d = self.step_px - self.residual;
+        let mut step = self.next_step;
+        let mut d = (step - self.residual).max(0.0);
         while d <= seg_len && out.len() < 4096 {
             let t = (d / seg_len).clamp(0.0, 1.0);
-            out.push(lerp_point(&self.last, &pt, t));
-            d += self.step_px;
+            let dab = lerp_point(&self.last, &pt, t);
+            out.push(dab);
+            step = material.spacing(dab, self.step_px);
+            d += step;
         }
-        let consumed = d - self.step_px;
+        self.next_step = step;
+        let consumed = d - step;
         self.residual = (seg_len - consumed).max(0.0);
         self.last = pt;
         out
@@ -533,6 +552,9 @@ fn lerp_point(a: &StrokePoint, b: &StrokePoint, t: f64) -> StrokePoint {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct CoverageBuffer {
     tiles: BTreeMap<(i32, i32), Vec<f32>>,
+    colors: BTreeMap<(i32, i32), Vec<[u8; 3]>>,
+    // Keep the innermost wash under overlapping dabs so the rim follows the stroke.
+    wash: BTreeMap<(i32, i32), Vec<u8>>,
 }
 
 impl CoverageBuffer {
@@ -547,9 +569,9 @@ impl CoverageBuffer {
         tile[ly * COV_TILE as usize + lx]
     }
 
-    fn accumulate_stamp(&mut self, stamp: DabStamp, bounds: PixelSize) -> PixelRect {
+    fn accumulate_stamp(&mut self, stamp: DabStamp, bounds: PixelSize, material: &Material) -> PixelRect {
         let radius = stamp.radius.max(0.5);
-        let reach = radius + 1.0;
+        let reach = stamp_reach(stamp, material);
         let x0 = ((stamp.x - f64::from(reach)).floor() as i32).max(0);
         let y0 = ((stamp.y - f64::from(reach)).floor() as i32).max(0);
         let x1 = ((stamp.x + f64::from(reach)).ceil() as i32 + 1).min(bounds.width as i32);
@@ -589,20 +611,48 @@ impl CoverageBuffer {
                 let tile_x0 = (tx * COV_TILE).max(x0);
                 let tile_x1 = ((tx + 1) * COV_TILE).min(x1);
                 let tile = self.tiles.entry((tx, ty)).or_insert_with(|| vec![0.0; COV_LEN]);
+                let mut colors =
+                    material.colored().then(|| self.colors.entry((tx, ty)).or_insert_with(|| vec![[0; 3]; COV_LEN]));
+                let mut wash =
+                    (material.wet > 0.0).then(|| self.wash.entry((tx, ty)).or_insert_with(|| vec![255; COV_LEN]));
+                let effects = material.enabled();
                 for wy in tile_y0..tile_y1 {
                     let py = wy as f32 + 0.5;
                     let dy = py - cy;
                     let row_off = (wy - ty * COV_TILE) as usize * COV_TILE as usize;
                     for wx in tile_x0..tile_x1 {
                         let px = wx as f32 + 0.5;
-                        let alpha = shape.alpha_at(px - cx, dy, wx, wy);
+                        let dx = px - cx;
+                        let base = if material.tip.is_none() { shape.alpha_at(dx, dy, wx, wy) } else { 1.0 };
+                        let (alpha, rgb, mut limit) = if effects {
+                            let u = (dx * cos_a + dy * sin_a) / radius;
+                            let v = (-dx * sin_a + dy * cos_a) * inv_roundness / radius;
+                            material.sample([u, v], [wx, wy], base)
+                        } else {
+                            (base, [0; 3], 1.0)
+                        };
                         if alpha <= 1e-4 {
                             continue;
                         }
                         let lx = (wx - tx * COV_TILE) as usize;
                         let cell = &mut tile[row_off + lx];
                         let dab_val = alpha * flow;
-                        *cell = (*cell + dab_val * (1.0 - *cell)).min(1.0);
+                        if let Some(buf) = wash.as_mut() {
+                            let previous = &mut buf[row_off + lx];
+                            *previous = (*previous).min((limit * 255.0).round() as u8);
+                            limit = *previous as f32 / 255.0;
+                            *cell = cell.min(limit);
+                        }
+                        let add = dab_val * (stamp.ceiling * limit - *cell).max(0.0);
+                        if let Some(buf) = colors.as_mut()
+                            && add > 0.0
+                        {
+                            let old = buf[row_off + lx];
+                            buf[row_off + lx] = std::array::from_fn(|i| {
+                                ((old[i] as f32 * *cell + rgb[i] as f32 * add) / (*cell + add)).round() as u8
+                            });
+                        }
+                        *cell = (*cell + add).min(1.0);
                     }
                 }
             }
@@ -705,6 +755,7 @@ pub struct ActiveStrokeSession {
     pub layer_id: u64,
     pub tool: PainterTool,
     pub params: BrushParams,
+    pub(crate) material: Material,
     pub doc_size: PixelSize,
     pub lock_alpha: bool,
     pub channel_mask: ChannelWriteMask,
@@ -753,6 +804,7 @@ impl ActiveStrokeSession {
             layer_id,
             tool,
             params,
+            material: Material::default(),
             doc_size,
             lock_alpha: false,
             channel_mask: ChannelWriteMask::ALL,
@@ -787,6 +839,7 @@ impl ActiveStrokeSession {
         self.params.size = size.clamp(1.0, 1000.0);
         self.params.hardness = hardness.clamp(0.0, 100.0);
         self.walker.step_px = (f64::from(self.params.size) * f64::from(self.params.spacing)).max(0.5);
+        self.walker.next_step = self.material.spacing(self.walker.last, self.walker.step_px);
     }
 
     /// Returns live stabilizer tether `(tip_doc_xy, raw_doc_xy, delay_radius_px)` for canvas overlay.
@@ -903,7 +956,7 @@ impl ActiveStrokeSession {
     fn push_smudge_stabilized(&mut self, points: &[StrokePoint], target: &mut TiledSurface) -> PixelRect {
         let mut step_dirty = PixelRect::EMPTY;
         for &pt in points {
-            for dab in self.walker.push(pt) {
+            for dab in self.walker.push(pt, &self.material) {
                 step_dirty = step_dirty.union(&self.stamp_smudge_dab(dab, target));
             }
         }
@@ -911,9 +964,10 @@ impl ActiveStrokeSession {
     }
 
     fn stamp_smudge_dab(&mut self, pt: StrokePoint, target: &mut TiledSurface) -> PixelRect {
-        let curved_p = eval_pressure_curve(pt.pressure, self.params.pressure_curve_gamma);
-        let press_scale = if pt.pressure_present && self.params.pressure_size { 0.25 + 0.75 * curved_p } else { 1.0 };
-        let press_op = if pt.pressure_present && self.params.pressure_opacity { 0.10 + 0.90 * curved_p } else { 1.0 };
+        let [press_scale, press_op, ceiling] = self.material.response(pt, &self.params);
+        if press_scale <= 0.0 || press_op <= 0.0 || ceiling <= 0.0 {
+            return PixelRect::EMPTY;
+        }
         let radius = (self.params.size * 0.5 * press_scale).max(1.0);
         let sampled = sample_dab_average_rgba(target, pt.x, pt.y, radius * 0.55, self.doc_size);
         let fg = [
@@ -952,7 +1006,7 @@ impl ActiveStrokeSession {
             (carry[2] * (1.0 - rate) + fg[2] * rate).round().clamp(0.0, 255.0) as u8,
             (carry[3] * (1.0 - rate) + fg[3] * rate).round().clamp(0.0, 255.0) as u8,
         );
-        let strength = (self.params.opacity * self.params.flow * press_op).clamp(0.01, 1.0);
+        let strength = (self.params.opacity * self.params.flow * press_op * ceiling).clamp(0.0, 1.0);
         let instances = transform_dab(self.symmetry_mode, self.symmetry_center, pt.x, pt.y, self.params.angle_deg);
         let mut rect = PixelRect::EMPTY;
         for inst in instances {
@@ -1017,7 +1071,9 @@ impl ActiveStrokeSession {
                             (1.0 - t * t) * (1.0 - t * t)
                         };
                         let sel = self.selection.as_ref().map_or(1.0, |s| s.coverage_at(px, py));
-                        let alpha = (falloff * strength * sel).clamp(0.0, 1.0);
+                        let (falloff, rgb, limit) = self.material.sample([dx as f32, dy as f32], [px, py], falloff);
+                        let src_px = if self.material.colored() { [rgb[0], rgb[1], rgb[2], src_px[3]] } else { src_px };
+                        let alpha = (falloff * strength * sel * limit).clamp(0.0, 1.0);
                         if alpha <= 0.001 {
                             continue;
                         }
@@ -1047,7 +1103,7 @@ impl ActiveStrokeSession {
     fn push_stabilized(&mut self, points: &[StrokePoint]) -> PixelRect {
         let mut step_dirty = PixelRect::EMPTY;
         for &pt in points {
-            for dab in self.walker.push(pt) {
+            for dab in self.walker.push(pt, &self.material) {
                 let step = self.last_dab_pos.map_or(0.0, |[px, py]| (dab.x - px).hypot(dab.y - py));
                 self.arc_len += step;
                 let arc_len = self.arc_len;
@@ -1070,7 +1126,7 @@ impl ActiveStrokeSession {
             let start = crate::taper::start_scale(dab.arc_len, self.params.taper_start, self.params.taper_tip_size);
             for base in dab.stamps {
                 let stamp = tapered_stamp(base, start, self.params.taper_opacity);
-                let _ = self.committed_coverage.accumulate_stamp(stamp, self.doc_size);
+                let _ = self.committed_coverage.accumulate_stamp(stamp, self.doc_size, &self.material);
             }
         }
     }
@@ -1087,10 +1143,10 @@ impl ActiveStrokeSession {
         };
         self.last_dab_pos = Some([pt.x, pt.y]);
 
-        let curved_p = eval_pressure_curve(pt.pressure, self.params.pressure_curve_gamma);
-        let press_scale = if pt.pressure_present && self.params.pressure_size { 0.25 + 0.75 * curved_p } else { 1.0 };
-        let press_opacity =
-            if pt.pressure_present && self.params.pressure_opacity { 0.10 + 0.90 * curved_p } else { 1.0 };
+        let [press_scale, press_opacity, ceiling] = self.material.response(pt, &self.params);
+        if press_scale <= 0.0 || press_opacity <= 0.0 || ceiling <= 0.0 {
+            return PixelRect::EMPTY;
+        }
         let tilt_mag = pt.tilt_x.hypot(pt.tilt_y).clamp(0.0, 1.0);
         let (tilt_deg, tilt_round_mul) = if self.params.tilt_angle && tilt_mag > 0.05 {
             (pt.tilt_y.atan2(pt.tilt_x).to_degrees(), (1.0 - 0.55 * tilt_mag).clamp(0.25, 1.0))
@@ -1136,7 +1192,7 @@ impl ActiveStrokeSession {
 
             let radius = (self.params.size * 0.5 * press_scale * size_jit).max(0.5);
             let roundness = (self.params.roundness * round_jit * tilt_round_mul).clamp(0.1, 1.0);
-            let flow = (self.params.flow * op_jit * press_opacity).clamp(0.01, 1.0);
+            let flow = (self.params.flow * op_jit * press_opacity).clamp(0.0, 1.0);
             let instances = transform_dab(self.symmetry_mode, self.symmetry_center, sx, sy, angle_deg);
             for inst in instances {
                 for [wx, wy] in wrapped_dab_positions(inst.x, inst.y, radius, self.doc_size, self.wrap_around) {
@@ -1149,10 +1205,11 @@ impl ActiveStrokeSession {
                         angle_rad: inst.angle_deg.to_radians(),
                         hardness: self.params.hardness,
                         flow,
+                        ceiling,
                         tip_shape: self.params.tip_shape,
                     };
                     let stamp = tapered_stamp(base, start_scale, self.params.taper_opacity);
-                    rect = rect.union(&self.coverage.accumulate_stamp(stamp, self.doc_size));
+                    rect = rect.union(&self.coverage.accumulate_stamp(stamp, self.doc_size, &self.material));
                     if track_tail {
                         recorded.push(base);
                     }
@@ -1183,7 +1240,7 @@ impl ActiveStrokeSession {
         let mut tiles = BTreeSet::new();
         for dab in &tail {
             for &base in &dab.stamps {
-                for coord in stamp_cov_tiles(base) {
+                for coord in stamp_cov_tiles(base, &self.material) {
                     tiles.insert(coord);
                 }
             }
@@ -1194,6 +1251,16 @@ impl ActiveStrokeSession {
 
         let mut dirty = PixelRect::EMPTY;
         for &coord in &tiles {
+            if let Some(wash) = self.committed_coverage.wash.get(&coord) {
+                self.coverage.wash.insert(coord, wash.clone());
+            } else {
+                self.coverage.wash.remove(&coord);
+            }
+            if let Some(colors) = self.committed_coverage.colors.get(&coord) {
+                self.coverage.colors.insert(coord, colors.clone());
+            } else {
+                self.coverage.colors.remove(&coord);
+            }
             match self.committed_coverage.tiles.get(&coord) {
                 Some(tile) => {
                     self.coverage.tiles.insert(coord, tile.clone());
@@ -1212,7 +1279,7 @@ impl ActiveStrokeSession {
             let scale = crate::taper::combined_scale(dab.arc_len, total, start, end, tip);
             for &base in &dab.stamps {
                 let stamp = tapered_stamp(base, scale, fade);
-                dirty = dirty.union(&self.coverage.accumulate_stamp(stamp, self.doc_size));
+                dirty = dirty.union(&self.coverage.accumulate_stamp(stamp, self.doc_size, &self.material));
             }
         }
         dirty
@@ -1252,7 +1319,14 @@ impl ActiveStrokeSession {
                     continue;
                 }
                 let pre = self.pre_tiles.entry((tx, ty)).or_insert_with(|| target.tile(tx, ty).cloned()).clone();
-                composite_single_tile((tx, ty), rect, src_ref, &blocks, pre.as_ref(), target);
+                let colors = self.material.colored().then(|| {
+                    std::array::from_fn(|i| {
+                        let bx = tx * BLOCKS as i32 + (i % BLOCKS) as i32;
+                        let by = ty * BLOCKS as i32 + (i / BLOCKS) as i32;
+                        self.coverage.colors.get(&(bx, by)).map(Vec::as_slice)
+                    })
+                });
+                composite_single_tile((tx, ty), rect, src_ref, &blocks, colors.as_ref(), pre.as_ref(), target);
             }
         }
     }
@@ -1300,6 +1374,7 @@ fn sample_dab_average_rgba(target: &TiledSurface, cx: f64, cy: f64, radius: f32,
 }
 
 const BLOCKS: usize = TILE_SIZE / COV_TILE as usize;
+type ColorBlocks<'a> = [Option<&'a [[u8; 3]]>; BLOCKS * BLOCKS];
 type CoverageBlocks<'a> = [Option<&'a [f32]>; BLOCKS * BLOCKS];
 
 #[derive(Clone, Copy)]
@@ -1315,6 +1390,7 @@ fn composite_single_tile(
     dirty: PixelRect,
     src: StrokeCompositeRef<'_>,
     blocks: &CoverageBlocks<'_>,
+    colors: Option<&ColorBlocks<'_>>,
     pre_tile: Option<&Arc<Vec<u8>>>,
     target: &mut TiledSurface,
 ) {
@@ -1372,6 +1448,10 @@ fn composite_single_tile(
                 any_written = true;
                 continue;
             }
+            let src_rgb = colors.and_then(|tiles| tiles[ly / block * BLOCKS + lx / block]).map_or(src_rgb, |buf| {
+                let [r, g, b] = buf[ly % block * block + lx % block];
+                [r, g, b, 255]
+            });
             if is_clear {
                 if src.lock_alpha || dst[3] == 0 {
                     continue;

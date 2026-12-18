@@ -265,6 +265,7 @@ fn sample_subpath_points(pts: &[(f64, f64)], closed: bool, step_px: f64, simulat
 pub fn handle_path_stroke_with_brush(session: &mut Session, args: &Value) -> Result<Value> {
     let simulate_pressure = args.get("simulate_pressure").and_then(Value::as_bool).unwrap_or(true);
     let force_new = args.get("new_layer").and_then(Value::as_bool).unwrap_or(false);
+    let material = session.slot::<PainterState>()?.material.clone();
     let (params, tool) = {
         let ws = session.slot_mut::<PainterState>()?;
         let p = resolve_brush_params(ws, args);
@@ -298,6 +299,7 @@ pub fn handle_path_stroke_with_brush(session: &mut Session, args: &Value) -> Res
             let mut stroke = ActiveStrokeSession::begin(doc_id, layer_id, tool, params, doc_size, sel.clone())
                 .with_symmetry(sym_mode, sym_center)
                 .with_channel_mask(ch_mask);
+            stroke.material = material.clone();
             stroke.lock_alpha = lock_alpha;
             let d = stroke.push_points(&pts, surf).union(&stroke.finish(surf));
             total_dirty = if total_dirty.is_empty() { d } else { total_dirty.union(&d) };

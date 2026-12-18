@@ -159,6 +159,7 @@ pub fn begin(session: &mut Session, pt: StrokePoint, params: &BrushParams) -> Re
         (doc.id, doc.selection.clone(), doc.size, doc.symmetry_mode, doc.symmetry_center_px())
     };
     let mut stroke = ActiveMaskStroke::new(doc_id, pre.clone(), params, size, sym, sym_c);
+    stroke.stroke.material = session.slot::<crate::PainterState>()?.material.clone();
     {
         // Painting "mask" with no selection starts from a fully selected canvas.
         let docs = session.slot_mut::<PainterDocumentSlot>()?;
@@ -217,6 +218,7 @@ pub fn apply_stroke(session: &mut Session, pts: &[StrokePoint], params: &BrushPa
         (doc.id, doc.selection.clone(), doc.size, doc.symmetry_mode, doc.symmetry_center_px())
     };
     let mut stroke = ActiveMaskStroke::new(doc_id, pre.clone(), params, size, sym, sym_c);
+    stroke.stroke.material = session.slot::<crate::PainterState>()?.material.clone();
     {
         let docs = session.slot_mut::<PainterDocumentSlot>()?;
         let doc = docs.active_doc_mut().ok_or_else(no_doc)?;

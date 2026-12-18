@@ -751,6 +751,7 @@ impl PainterApp {
                 );
                 Task::none()
             }
+            StudioEvent::ImportBrushImage { target, mode, title } => self.import_brush_image(target, mode, title),
             StudioEvent::OpenFileRequest => self.open_system_file_dialog(SystemDialogKind::OpenFile),
             StudioEvent::SelectDocTab(id) => {
                 self.open_menu_id = None;

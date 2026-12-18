@@ -35,8 +35,16 @@ pub enum PainterMsg {
     InlineTextAction(text_editor::Action),
     InlineTextCommit,
     InlineTextCancel,
-    KeyPressed { key: keyboard::Key, physical_key: keyboard::key::Physical, modifiers: keyboard::Modifiers },
-    KeyReleased { key: keyboard::Key, physical_key: keyboard::key::Physical, modifiers: keyboard::Modifiers },
+    KeyPressed {
+        key: keyboard::Key,
+        physical_key: keyboard::key::Physical,
+        modifiers: keyboard::Modifiers,
+    },
+    KeyReleased {
+        key: keyboard::Key,
+        physical_key: keyboard::key::Physical,
+        modifiers: keyboard::Modifiers,
+    },
     ModifiersChanged(keyboard::Modifiers),
     SelectionAnimationTick,
     AutosaveTick,
@@ -63,7 +71,10 @@ pub enum PainterMsg {
     DebugScreenshotDone(DebugScreenshotOutcome),
     GlobalPointerMove(Point),
     GlobalPointerReleased,
-    DialogPreviewDebounceTick { dialog_id: u64, seq: u64 },
+    DialogPreviewDebounceTick {
+        dialog_id: u64,
+        seq: u64,
+    },
     LevelsDialog(photon_painter_ui_iced_kit::LevelsDialogEvent),
     CurvesDialog(photon_painter_ui_iced_kit::CurvesDialogEvent),
     LiquifyDialog(photon_painter_ui_iced_kit::StudioDialogEvent),
@@ -76,6 +87,12 @@ pub enum PainterMsg {
     AiStudioAction(String),
     AiStudioStagePointer(StagePointerEvent),
     AiModels(crate::ai_models_dialog::AiModelsAction),
+    BrushImageFinished(
+        &'static str,
+        &'static str,
+        u64,
+        Option<photon_painter_engine::painter::brush_material::PreparedPng>,
+    ),
     AiModelImportFinished(&'static str, photon_painter_system_dialog::SystemDialogResult),
 }
 
@@ -84,7 +101,7 @@ pub type TileHandleMap = BTreeMap<(u8, u32, u32), (u32, u32, iced::widget::image
 
 /// Optional GPU tile pyramid and live rubber-band overlays passed to `workspace::view`.
 pub struct CanvasGpuView<'a> {
-    pub scratch: Option<&'a iced::widget::image::Handle>,
+    pub scratch: Option<(&'a iced::widget::image::Handle, bool)>,
     pub mip_levels: Option<&'a [MipLevel]>,
     pub tile_handles: Option<&'a TileHandleMap>,
     pub move_quads: Vec<StageLayerQuad>,
@@ -135,7 +152,7 @@ fn build_shell_column<'a>(
 fn wrap_brush_panel<'a>(
     tokens: ThemeTokens,
     center_with_overlay: Element<'a, PainterMsg>,
-    scratch: Option<&'a iced::widget::image::Handle>,
+    scratch: Option<(&'a iced::widget::image::Handle, bool)>,
     snap: &'a PainterSnapshot,
     window_size: Size,
 ) -> Element<'a, PainterMsg> {
