@@ -769,6 +769,12 @@ impl PainterSnapshot {
                 iso_grid: ws.show_grid,
                 split_view: ws.split_view,
                 split_view_horizontal: ws.split_view_horizontal,
+                recorder_recording: session
+                    .slot::<photon_painter_engine::painter::recorder::RecorderState>()
+                    .is_ok_and(|r| r.recording),
+                recorder_has_dir: session
+                    .slot::<photon_painter_engine::painter::recorder::RecorderState>()
+                    .is_ok_and(|r| r.output_dir.is_some()),
                 wrap_around: doc_visible && docs.active_doc().is_some_and(|d| d.wrap_around),
                 guides_locked,
                 has_guides,

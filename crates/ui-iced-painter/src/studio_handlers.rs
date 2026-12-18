@@ -340,14 +340,8 @@ impl PainterApp {
                     }
                     return Task::none();
                 }
-                if command_id == "painter.dialog.open" {
-                    return self.open_system_file_dialog(SystemDialogKind::OpenFile);
-                }
-                if command_id == "painter.dialog.export" {
-                    return self.open_system_file_dialog(SystemDialogKind::SaveFile);
-                }
-                if command_id == "painter.doc.save" && self.active_doc_has_no_path() {
-                    return self.open_system_file_dialog(SystemDialogKind::SaveFile);
+                if let Some(task) = self.try_intercept_file_dialog_command(&command_id, &params) {
+                    return task;
                 }
                 if command_id == "painter.session.commit" {
                     if self.snapshot.inline_text.is_some() {

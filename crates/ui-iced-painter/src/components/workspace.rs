@@ -100,6 +100,8 @@ pub enum PainterMsg {
         id: u64,
         path: Option<std::path::PathBuf>,
     },
+    RecorderFolderFinished(u64, Option<std::path::PathBuf>),
+    FileLayerOpenFinished(u64, Option<std::path::PathBuf>),
     AiModelImportFinished(&'static str, photon_painter_system_dialog::SystemDialogResult),
 }
 

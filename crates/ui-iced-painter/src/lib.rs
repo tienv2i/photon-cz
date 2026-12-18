@@ -1180,6 +1180,8 @@ impl PainterApp {
                 Task::none()
             }
             PainterMsg::SwatchesGplFinished { import, id, path } => self.handle_swatches_gpl_finished(import, id, path),
+            PainterMsg::RecorderFolderFinished(id, path) => self.handle_recorder_folder_finished(id, path),
+            PainterMsg::FileLayerOpenFinished(id, path) => self.handle_file_layer_open_finished(id, path),
             PainterMsg::AiModelImportFinished(id, res) => {
                 self.handle_ai_model_import_finished(id, res);
                 Task::none()

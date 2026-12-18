@@ -872,6 +872,78 @@ impl PainterApp {
         Task::none()
     }
 
+    pub(crate) fn try_intercept_file_dialog_command(
+        &mut self,
+        command_id: &str,
+        params: &serde_json::Value,
+    ) -> Option<Task<PainterMsg>> {
+        match command_id {
+            "painter.dialog.open" => Some(self.open_system_file_dialog(SystemDialogKind::OpenFile)),
+            "painter.dialog.export" => Some(self.open_system_file_dialog(SystemDialogKind::SaveFile)),
+            "painter.doc.save" if self.active_doc_has_no_path() => {
+                Some(self.open_system_file_dialog(SystemDialogKind::SaveFile))
+            }
+            "painter.recorder.start" if params.get("dir").is_none() => Some(self.open_recorder_folder_dialog()),
+            "painter.layer.addFile" if params.get("path").is_none() => Some(self.open_file_layer_dialog()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn open_recorder_folder_dialog(&mut self) -> Task<PainterMsg> {
+        use photon_painter_system_dialog::run_pick_folder_async;
+        let Some(id) = self.system_dialogs.begin(SystemDialogKind::PickFolder) else { return Task::none() };
+        Task::perform(async move { run_pick_folder_async(id, SystemDialogSpec::default()).await.path }, move |path| {
+            PainterMsg::RecorderFolderFinished(id, path)
+        })
+    }
+
+    pub(crate) fn handle_recorder_folder_finished(
+        &mut self,
+        id: u64,
+        path: Option<std::path::PathBuf>,
+    ) -> Task<PainterMsg> {
+        if self.system_dialogs.complete(id)
+            && let Some(path) = path
+        {
+            self.exec(
+                "recorder.start",
+                CommandInvocation::new("painter.recorder.start", serde_json::json!({ "dir": path.to_string_lossy() })),
+            );
+        }
+        Task::none()
+    }
+
+    pub(crate) fn open_file_layer_dialog(&mut self) -> Task<PainterMsg> {
+        use photon_painter_system_dialog::{FileFilterSpec, run_open_file_async};
+        let Some(id) = self.system_dialogs.begin(SystemDialogKind::OpenFile) else { return Task::none() };
+        let spec = SystemDialogSpec {
+            filters: vec![FileFilterSpec {
+                name: "Images",
+                extensions: &["png", "jpg", "jpeg", "webp", "bmp", "tiff"],
+            }],
+            ..Default::default()
+        };
+        Task::perform(async move { run_open_file_async(id, spec).await.path }, move |path| {
+            PainterMsg::FileLayerOpenFinished(id, path)
+        })
+    }
+
+    pub(crate) fn handle_file_layer_open_finished(
+        &mut self,
+        id: u64,
+        path: Option<std::path::PathBuf>,
+    ) -> Task<PainterMsg> {
+        if self.system_dialogs.complete(id)
+            && let Some(path) = path
+        {
+            self.exec(
+                "layer.addFile",
+                CommandInvocation::new("painter.layer.addFile", serde_json::json!({ "path": path.to_string_lossy() })),
+            );
+        }
+        Task::none()
+    }
+
     fn refresh_brush_preview(&mut self) {
         use photon_painter_engine::painter::{
             brush_material::BrushPreview,
