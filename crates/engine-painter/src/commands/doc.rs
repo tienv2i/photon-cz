@@ -728,6 +728,22 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             false,
         ),
         cmd_schema(
+            "painter.snapshot.rename",
+            "Rename Document Snapshot",
+            "Rename a saved in-session snapshot by id",
+            json!({
+                "type": "object",
+                "required": ["id", "name"],
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "name": { "type": "string", "minLength": 1 }
+                }
+            }),
+            has_active_doc,
+            crate::snapshots::handle_snapshot_rename,
+            false,
+        ),
+        cmd_schema(
             "painter.snapshot.list",
             "List Document Snapshots",
             "List all saved in-session snapshots for the active document",

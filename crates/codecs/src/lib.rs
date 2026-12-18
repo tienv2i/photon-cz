@@ -2,6 +2,7 @@
 //!
 //! Used by both `L2` domain engines (`engine-viewer`, future `engine-editor`) and `L5` GUI tile/thumbnail caches.
 
+pub mod brush;
 pub mod decode;
 pub mod encode;
 pub mod exif;
@@ -10,6 +11,7 @@ pub mod mime;
 pub mod stream;
 pub mod thumbnail;
 
+pub use brush::{load_stamp_image, parse_gbr, parse_gih_cell};
 pub use decode::{
     DecodeBudget, DecodedImageData, EDGE_NAV_ZONE_WIDTH, ImportedRgbaImage, MipLevel, PaddedTileRgba, TILE_CONTENT_PX,
     TILE_GUARD_PX, TILE_SIZE_PX, build_mip_pyramid, choose_lod, compute_edge_nav_overlap,

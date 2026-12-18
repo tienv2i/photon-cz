@@ -119,7 +119,7 @@ pub struct PreparedPng {
 }
 impl PreparedPng {
     pub fn decode(path: std::path::PathBuf) -> Self {
-        let image = photon_painter_codecs::load_stamp_png(&path)
+        let image = photon_painter_codecs::load_stamp_image(&path)
             .map(|(width, height, rgba)| Arc::new(StampImage { width, height, rgba, color: false }));
         Self { path, image }
     }
@@ -164,7 +164,7 @@ pub(crate) fn image(session: &mut Session, args: &Value) -> Result<Value> {
     let image = match (req.source.as_str(), req.path) {
         ("clear", None) if req.mode.is_none() => None,
         ("sample", None) => Some(sample(session, color)?),
-        ("png", Some(path)) if !path.is_empty() => {
+        ("png" | "gbr" | "gih" | "file", Some(path)) if !path.is_empty() => {
             let mut image = PreparedPng::take(session, path)?;
             image.color = color;
             Some(image)

@@ -822,7 +822,7 @@ impl PainterApp {
         let Some(id) = self.system_dialogs.begin(SystemDialogKind::OpenFile) else { return Task::none() };
         let spec = SystemDialogSpec {
             title: Some(title),
-            filters: vec![FileFilterSpec { name: "PNG", extensions: &["png"] }],
+            filters: vec![FileFilterSpec { name: "Brush / Image", extensions: &["png", "gbr", "gih"] }],
             ..Default::default()
         };
         Task::perform(

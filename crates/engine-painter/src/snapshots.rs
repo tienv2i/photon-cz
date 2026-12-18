@@ -94,6 +94,30 @@ pub fn handle_snapshot_delete(session: &mut Session, args: &Value) -> Result<Val
     Ok(json!({ "id": id, "deleted": true, "remaining": doc.snapshots.len() }))
 }
 
+/// Command `painter.snapshot.rename`: renames a saved snapshot by `id`.
+pub fn handle_snapshot_rename(session: &mut Session, args: &Value) -> Result<Value> {
+    let bad = |msg: &str| EngineError::InvalidParams { command: "painter.snapshot.rename".into(), message: msg.into() };
+    let id = args.get("id").and_then(Value::as_u64).ok_or_else(|| bad("missing integer `id`"))?;
+    let name = args
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| bad("missing non-empty string `name`"))?;
+    if id == ORIGINAL_SNAPSHOT_ID || id == LAST_SAVED_SNAPSHOT_ID {
+        return Err(bad("cannot rename built-in snapshot"));
+    }
+    let slot = session.slot_mut::<PainterDocumentSlot>()?;
+    let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
+    let snap = doc
+        .snapshots
+        .iter_mut()
+        .find(|s| s.id == id)
+        .ok_or_else(|| EngineError::Failed(format!("snapshot {id} not found")))?;
+    snap.name = name.to_string();
+    Ok(json!({ "id": id, "name": snap.name }))
+}
+
 /// Command `painter.snapshot.list`: lists all snapshots on the active document.
 pub fn handle_snapshot_list(session: &mut Session, _args: &Value) -> Result<Value> {
     let slot = session.slot::<PainterDocumentSlot>()?;
@@ -140,6 +164,22 @@ mod tests {
         s.undo()?;
         assert_eq!(s.slot::<PainterDocumentSlot>()?.active_doc().ok_or("doc")?.total_layer_count(), 3);
         assert_eq!(s.slot::<PainterDocumentSlot>()?.active_doc().ok_or("doc")?.snapshots.len(), 1);
+
+        // Rename snapshot and verify empty/built-in names are rejected
+        let renamed =
+            s.execute(CommandInvocation::new("painter.snapshot.rename", json!({ "id": snap_id, "name": "  Flat  " })))?;
+        assert_eq!(renamed.data["name"], "Flat");
+        assert!(
+            s.execute(CommandInvocation::new("painter.snapshot.rename", json!({ "id": snap_id, "name": " " })))
+                .is_err()
+        );
+        assert!(
+            s.execute(CommandInvocation::new(
+                "painter.snapshot.rename",
+                json!({ "id": super::ORIGINAL_SNAPSHOT_ID, "name": "Nope" })
+            ))
+            .is_err()
+        );
 
         // Delete snapshot
         s.execute(CommandInvocation::new("painter.snapshot.delete", json!({ "id": snap_id })))?;

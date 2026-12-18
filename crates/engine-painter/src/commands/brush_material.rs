@@ -21,11 +21,11 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             IMAGE,
             "Brush image",
-            "Load PNG or sample the active raster layer selection as a grayscale (black ink) or RGBA brush tip, or a tiling grayscale pattern. Clear restores defaults.",
+            "Load PNG, GIMP .gbr/.gih brush, or sample the active raster layer selection as a grayscale (black ink) or RGBA brush tip, or a tiling grayscale pattern. Clear restores defaults.",
             json!({"type":"object","additionalProperties":false,"required":["target","source"],"properties":{
-            "target":{"type":"string","enum":["tip","pattern"]},"source":{"type":"string","enum":["png","sample","clear"]},
+            "target":{"type":"string","enum":["tip","pattern"]},"source":{"type":"string","enum":["png","gbr","gih","file","sample","clear"]},
             "path":{"type":"string","minLength":1},"mode":{"type":"string","enum":["grayscale","rgba"]}
-        },"allOf":[{"if":{"properties":{"source":{"const":"png"}}},"then":{"required":["path"]},"else":{"not":{"required":["path"]}}},
+        },"allOf":[{"if":{"properties":{"source":{"enum":["png","gbr","gih","file"]}}},"then":{"required":["path"]},"else":{"not":{"required":["path"]}}},
         {"if":{"properties":{"target":{"const":"pattern"}}},"then":{"properties":{"mode":{"const":"grayscale"}}}},
         {"if":{"properties":{"source":{"const":"clear"}}},"then":{"not":{"required":["mode"]}}}]}),
             always_enabled,
