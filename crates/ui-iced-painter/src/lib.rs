@@ -7,6 +7,7 @@ mod color_picker_preview_tests;
 mod color_picker_snapshot;
 pub mod components;
 mod dialog_handlers;
+mod file_open;
 use crate::gpu_cache::{CachedGpuDocument, build_vector_overlay_uv, sync_snapshot_with_cache};
 mod gpu_cache;
 mod gradient_canvas_drag;
@@ -34,9 +35,10 @@ use iced::futures::sink::SinkExt;
 use iced::{
     Element, Event, Length, Point, Size, Subscription, Task, Theme, event, keyboard, mouse, stream, widget, window,
 };
-use photon_painter_automation::LiveControlServer;
+use photon_painter_automation::{InstanceGuard, LiveControlServer, default_instance_file};
 use photon_painter_engine::{
     CommandInvocation, CommandSource, EngineError, LassoMode, MarqueeMode, PainterTool, Session, resolve_startup_path,
+    set_autosave_instance_id,
 };
 use photon_painter_system_dialog::{SystemClipboard, SystemDialogKind, SystemDialogManager};
 use photon_painter_ui_iced_kit::{
@@ -46,7 +48,7 @@ use photon_painter_ui_iced_kit::{
     system_font_scale_subscription, ui_font, wrap_with_window_frame,
 };
 
-use crate::components::workspace::{CanvasGpuView, PainterMsg, view as workspace_view};
+use crate::components::workspace::{CanvasGpuView, PainterMsg, RpcWakeEvent, view as workspace_view};
 use crate::snapshot::PainterSnapshot;
 
 pub type SharedSession = Arc<Mutex<Session>>;
@@ -57,30 +59,60 @@ pub fn run_gui(
     initial_file: Option<PathBuf>,
     start_time: Instant,
 ) -> photon_painter_engine::Result<()> {
+    run_gui_with_options(Some(control_port), initial_file.into_iter().collect(), false, start_time)
+}
+
+/// Entry point supporting multiple startup files, single-instance forwarding, and `--new-window`.
+pub fn run_gui_with_options(
+    control_port: Option<u16>,
+    initial_files: Vec<PathBuf>,
+    new_window: bool,
+    start_time: Instant,
+) -> photon_painter_engine::Result<()> {
     let _ = start_time;
+    if !new_window && file_open::try_forward_to_existing_instance(&initial_files) {
+        return Ok(());
+    }
+    if new_window {
+        set_autosave_instance_id(std::process::id());
+    }
+    let effective_port = control_port.unwrap_or(if new_window { 0 } else { file_open::DEFAULT_CONTROL_PORT });
     let mut session = Session::painter_desktop();
-    let mut initial_status = None;
-    if let Some(path) = initial_file {
+    let total = initial_files.len();
+    let mut errors = Vec::new();
+    for (idx, path) in initial_files.into_iter().enumerate() {
         let resolved = resolve_startup_path(&path);
-        let cmd = CommandInvocation::new("painter.doc.open", serde_json::json!({ "path": resolved.to_string_lossy() }));
+        let focus = idx + 1 == total;
+        let cmd = CommandInvocation::new(
+            "painter.doc.open",
+            serde_json::json!({ "path": resolved.to_string_lossy(), "focus": focus }),
+        );
         if let Err(err) = session.execute(cmd) {
-            initial_status = Some(err.to_string());
+            errors.push(err.to_string());
         }
     }
-    run_painter_gui_with_status(Arc::new(Mutex::new(session)), control_port, [1440.0, 900.0], initial_status)
-        .map_err(|e| EngineError::Failed(format!("painter GUI runtime failed: {e}")))
+    let initial_status = if errors.is_empty() { None } else { Some(errors.join("; ")) };
+    run_painter_gui_with_options(
+        Arc::new(Mutex::new(session)),
+        effective_port,
+        [1440.0, 900.0],
+        initial_status,
+        new_window,
+    )
+    .map_err(|e| EngineError::Failed(format!("painter GUI runtime failed: {e}")))
 }
 
 /// Boots the maximized `photon-painter` Studio window.
 pub fn run_painter_gui(session: SharedSession, control_port: u16, init_dims: [f32; 2]) -> iced::Result {
-    run_painter_gui_with_status(session, control_port, init_dims, None)
+    run_painter_gui_with_options(session, control_port, init_dims, None, false)
 }
 
-fn run_painter_gui_with_status(
+fn run_painter_gui_with_options(
     session: SharedSession,
     control_port: u16,
     init_dims: [f32; 2],
     initial_status: Option<String>,
+    new_window: bool,
 ) -> iced::Result {
     let chrome = detect_window_chrome_config();
     let custom_titlebar = chrome.custom_titlebar;
@@ -97,6 +129,7 @@ fn run_painter_gui_with_status(
                 init_dims,
                 chrome.clone(),
                 initial_status.clone(),
+                new_window,
             )
         },
         PainterApp::update,
@@ -138,7 +171,11 @@ pub(crate) struct GuideDragState {
 struct PainterApp {
     session: SharedSession,
     control_port: u16,
+    new_window: bool,
     control_server: Option<LiveControlServer>,
+    instance_guard: Option<InstanceGuard>,
+    pending_dropped_files: Vec<PathBuf>,
+    drop_flush_seq: u64,
     snapshot: PainterSnapshot,
     gpu_cache: Option<CachedGpuDocument>,
     window_size: Size,
@@ -248,7 +285,7 @@ struct PainterApp {
 impl PainterApp {
     #[cfg_attr(not(test), allow(dead_code))]
     fn boot(session: SharedSession, control_port: u16, init_dims: [f32; 2]) -> (Self, Task<PainterMsg>) {
-        Self::boot_with_chrome(session, control_port, init_dims, WindowChromeConfig::default(), None)
+        Self::boot_with_chrome(session, control_port, init_dims, WindowChromeConfig::default(), None, false)
     }
 
     fn boot_with_chrome(
@@ -257,6 +294,7 @@ impl PainterApp {
         init_dims: [f32; 2],
         chrome: WindowChromeConfig,
         initial_status: Option<String>,
+        new_window: bool,
     ) -> (Self, Task<PainterMsg>) {
         let mut cache = None;
         let recovery_count = query_startup_recovery_count(&session);
@@ -272,7 +310,11 @@ impl PainterApp {
         let app = Self {
             session,
             control_port,
+            new_window,
             control_server: None,
+            instance_guard: None,
+            pending_dropped_files: Vec::new(),
+            drop_flush_seq: 0,
             snapshot,
             gpu_cache: cache,
             window_size: Size::new(init_dims[0], init_dims[1]),
@@ -941,6 +983,10 @@ impl PainterApp {
                     }
                 }
             }
+            PainterMsg::OpenFilesDialogFinished(res) => self.handle_open_files_dialog_finished(res),
+            PainterMsg::ExternalOpenFiles(paths) => self.open_paths_in_tabs(paths, true),
+            PainterMsg::FileDropped(path) => self.handle_file_dropped(path),
+            PainterMsg::FlushDroppedFiles(seq) => self.handle_flush_dropped_files(seq),
             PainterMsg::WindowCloseRequested(win_id) => self.request_app_close(win_id),
             PainterMsg::StageResized(size) => {
                 self.window_size = size;
@@ -995,12 +1041,28 @@ impl PainterApp {
             }
             PainterMsg::RpcWakeReady(tx) => {
                 if self.control_server.is_none() {
+                    let tx_change = tx.clone();
                     let wake_cb: Arc<dyn Fn(u64) + Send + Sync> = Arc::new(move |rev| {
-                        let mut sender = tx.clone();
-                        let _ = sender.try_send(rev);
+                        let mut sender = tx_change.clone();
+                        let _ = sender.try_send(RpcWakeEvent::SessionChanged(rev));
                     });
-                    self.control_server =
-                        LiveControlServer::start(self.control_port, Arc::clone(&self.session), wake_cb).ok();
+                    let open_cb: Arc<dyn Fn(Vec<String>) + Send + Sync> = Arc::new(move |paths| {
+                        let mut sender = tx.clone();
+                        let _ = sender.try_send(RpcWakeEvent::OpenFiles(paths));
+                    });
+                    self.control_server = LiveControlServer::start_with_open_handler(
+                        self.control_port,
+                        Arc::clone(&self.session),
+                        wake_cb,
+                        Some(open_cb),
+                    )
+                    .ok();
+                    if !self.new_window
+                        && let Some(server) = self.control_server.as_ref()
+                    {
+                        self.instance_guard =
+                            InstanceGuard::acquire(default_instance_file(), server.addr().port()).ok();
+                    }
                     if let Some(msg) = control_server_status(self.control_port, self.control_server.is_some()) {
                         self.status_message = Some(msg);
                     }
@@ -1180,6 +1242,7 @@ fn filter_subscription_event(ev: Event, id: window::Id, pointer_bits: &AtomicU64
         Event::Window(window::Event::Focused) => Some(PainterMsg::WindowFocused(true)),
         Event::Window(window::Event::Unfocused) => Some(PainterMsg::WindowFocused(false)),
         Event::Window(window::Event::Rescaled(_)) => Some(PainterMsg::WindowRescaled(id)),
+        Event::Window(window::Event::FileDropped(path)) => Some(PainterMsg::FileDropped(path)),
         _ => None,
     }
 }
@@ -1349,8 +1412,14 @@ fn rpc_wakeup_stream() -> impl Stream<Item = PainterMsg> {
         use iced::futures::StreamExt;
         let (tx, mut rx) = iced::futures::channel::mpsc::channel(64);
         let _ = output.send(PainterMsg::RpcWakeReady(tx)).await;
-        while rx.next().await.is_some() {
-            let _ = output.send(PainterMsg::EngineWake).await;
+        while let Some(ev) = rx.next().await {
+            let msg = match ev {
+                RpcWakeEvent::SessionChanged(_) => PainterMsg::EngineWake,
+                RpcWakeEvent::OpenFiles(paths) => {
+                    PainterMsg::ExternalOpenFiles(paths.into_iter().map(PathBuf::from).collect())
+                }
+            };
+            let _ = output.send(msg).await;
         }
     })
 }

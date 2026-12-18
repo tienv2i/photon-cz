@@ -23,7 +23,7 @@ struct Cli {
     /// Engine profile to run when running standalone (`painter`)
     #[arg(long, value_enum, default_value_t = Profile::Painter, global = true)]
     profile: Profile,
-    /// Attach to a running GUI/daemon control server (e.g. 127.0.0.1:7878) instead of running isolated
+    /// Attach to a running GUI/daemon control server (e.g. `127.0.0.1:7879` or `auto`) instead of running isolated
     #[arg(long, global = true)]
     attach: Option<String>,
     #[command(subcommand)]
@@ -93,7 +93,15 @@ fn dispatch<R: BufRead, W: Write>(
     out: &mut W,
 ) -> Result<(), String> {
     if let Some(addr) = attach {
-        return dispatch_remote(&addr, cmd, reader, out);
+        let resolved = if addr.eq_ignore_ascii_case("auto") {
+            let info =
+                photon_painter_automation::probe_live_instance(&photon_painter_automation::default_instance_file())
+                    .ok_or_else(|| "no live photon-painter instance found for `--attach auto`".to_string())?;
+            format!("127.0.0.1:{}", info.port)
+        } else {
+            addr
+        };
+        return dispatch_remote(&resolved, cmd, reader, out);
     }
 
     let runner = match profile {

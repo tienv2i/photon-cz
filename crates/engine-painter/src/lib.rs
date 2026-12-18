@@ -162,6 +162,7 @@ use serde_json::json;
 
 pub use adjustment_layer::{AdjustmentData, CompiledAdjustment};
 pub use alpha_channels::{AlphaChannel, ChannelIndicates, SpotInk, selection_from_composite_luminosity};
+pub use autosave::set_autosave_instance_id;
 pub use channels::{
     ChannelTarget, ChannelWriteMask, alpha_display_signature, apply_channel_view_pixel, apply_channel_view_region,
     apply_channel_view_to_rgba, compose_channel_display_pixel, flatten_display_rgba, sample_display_pixel,

@@ -8,7 +8,7 @@ use photon_painter_engine::{
     BlendMode, ClipboardBuffer, CommandInvocation, CommandSource, PainterDocumentSlot, PainterState, format_unit_dim,
     hash_rgba8_payload, unit_to_px,
 };
-use photon_painter_system_dialog::{SystemDialogKind, SystemDialogSpec, run_open_file_async, run_save_file_async};
+use photon_painter_system_dialog::{SystemDialogKind, SystemDialogSpec, run_open_files_async, run_save_file_async};
 use photon_painter_ui_iced_kit::{KitEvent, NewDocDraftInputs, StudioEvent, ThemeTokens};
 use photon_painter_ui_kit::DialogMetrics;
 
@@ -924,8 +924,8 @@ impl PainterApp {
         self.refresh_snapshot();
         match kind {
             SystemDialogKind::OpenFile => Task::perform(
-                run_open_file_async(id, SystemDialogSpec::painter_open()),
-                PainterMsg::SystemDialogFinished,
+                run_open_files_async(id, SystemDialogSpec::painter_open()),
+                PainterMsg::OpenFilesDialogFinished,
             ),
             SystemDialogKind::SaveFile => {
                 let mut spec = SystemDialogSpec::painter_export();

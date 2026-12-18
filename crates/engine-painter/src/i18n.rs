@@ -15,6 +15,8 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.hist.clip_sh", "Clip S/H", "Cháy Tối/Sáng"),
     ("painter.hist.empty", "Open a document to sample its luminance histogram.", "Mở tài liệu để xem biểu đồ độ sáng."),
     ("painter.status.missing_recent", "Missing recent file", "Không tìm thấy tệp gần đây"),
+    ("painter.status.opened_background", "Opened in background tab(s)", "Đã mở trong tab nền"),
+    ("painter.status.open_failed", "Failed to open", "Không thể mở"),
     ("painter.curves.custom_preset", "Custom Curve", "Đường cong tùy chỉnh"),
     ("painter.menu.image.adj_exposure", "Exposure…", "Phơi sáng…"),
     ("painter.menu.image.adj_color_balance", "Color Balance…", "Cân bằng màu…"),

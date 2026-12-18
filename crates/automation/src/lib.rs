@@ -13,7 +13,13 @@ use std::time::Duration;
 
 use photon_painter_engine::{CommandInvocation, CommandSource, EngineError, Session, UiState};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
+
+pub mod instance;
+pub use instance::{
+    InstanceGuard, InstanceInfo, default_instance_file, probe_live_instance, read_instance_file,
+    remove_instance_file_if_owned, write_instance_file,
+};
 
 /// Shared thread-safe handle to an engine [`Session`].
 pub type SharedSession = Arc<Mutex<Session>>;
@@ -167,6 +173,9 @@ fn run_batch(session: &mut Session, params: &Value) -> Result<Value, String> {
 /// Callback invoked when an RPC call mutates the shared engine session.
 pub type NotifyFn = Arc<dyn Fn(u64) + Send + Sync>;
 
+/// Callback invoked when an external launcher forwards file paths via `window.openFiles`.
+pub type OpenFilesFn = Arc<dyn Fn(Vec<String>) + Send + Sync>;
+
 /// Loopback TCP JSON-lines control server allowing CLI to drive a live GUI session through Engine Core.
 pub struct LiveControlServer {
     addr: SocketAddr,
@@ -177,6 +186,16 @@ pub struct LiveControlServer {
 impl LiveControlServer {
     /// Binds to `127.0.0.1:<port>` (pass `0` for an ephemeral port) and starts serving RPC clients.
     pub fn start(port: u16, session: SharedSession, on_change: NotifyFn) -> Result<Self, AutomationError> {
+        Self::start_with_open_handler(port, session, on_change, None)
+    }
+
+    /// Binds to `127.0.0.1:<port>` and forwards `window.openFiles` RPC requests to `on_open_files`.
+    pub fn start_with_open_handler(
+        port: u16,
+        session: SharedSession,
+        on_change: NotifyFn,
+        on_open_files: Option<OpenFilesFn>,
+    ) -> Result<Self, AutomationError> {
         let listener = TcpListener::bind(("127.0.0.1", port))?;
         listener.set_nonblocking(true)?;
         let addr = listener.local_addr()?;
@@ -190,8 +209,9 @@ impl LiveControlServer {
                     Ok((stream, _)) => {
                         let r = runner.clone();
                         let notify = Arc::clone(&on_change);
+                        let open_cb = on_open_files.clone();
                         let stop_client = Arc::clone(&stop_flag);
-                        thread::spawn(move || handle_tcp_client(stream, r, notify, stop_client));
+                        thread::spawn(move || handle_tcp_client(stream, r, notify, open_cb, stop_client));
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(15));
@@ -218,7 +238,35 @@ impl Drop for LiveControlServer {
     }
 }
 
-fn handle_tcp_client(stream: TcpStream, runner: HeadlessRunner, notify: NotifyFn, stop: Arc<AtomicBool>) {
+fn try_handle_open_files_line(trimmed: &str, open_cb: &Option<OpenFilesFn>) -> Option<String> {
+    let cb = open_cb.as_ref()?;
+    let req: RpcRequest = serde_json::from_str(trimmed).ok()?;
+    if req.method != "window.openFiles" {
+        return None;
+    }
+    #[derive(Deserialize)]
+    struct Params {
+        #[serde(default)]
+        paths: Vec<String>,
+    }
+    let resp = match serde_json::from_value::<Params>(req.params) {
+        Ok(parsed) => {
+            let count = parsed.paths.len();
+            cb(parsed.paths);
+            RpcResponse::success(req.id, json!({ "accepted": count }))
+        }
+        Err(e) => RpcResponse::failure(req.id, e.to_string()),
+    };
+    serde_json::to_string(&resp).ok()
+}
+
+fn handle_tcp_client(
+    stream: TcpStream,
+    runner: HeadlessRunner,
+    notify: NotifyFn,
+    open_cb: Option<OpenFilesFn>,
+    stop: Arc<AtomicBool>,
+) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let Ok(writer_stream) = stream.try_clone() else {
@@ -236,12 +284,17 @@ fn handle_tcp_client(stream: TcpStream, runner: HeadlessRunner, notify: NotifyFn
                 if trimmed.is_empty() {
                     continue;
                 }
-                let before_rev = current_revision(&runner.session);
-                let reply = runner.handle_line(trimmed);
-                let after_rev = current_revision(&runner.session);
-                if after_rev != before_rev {
-                    notify(after_rev);
-                }
+                let reply = if let Some(fast_reply) = try_handle_open_files_line(trimmed, &open_cb) {
+                    fast_reply
+                } else {
+                    let before_rev = current_revision(&runner.session);
+                    let reply = runner.handle_line(trimmed);
+                    let after_rev = current_revision(&runner.session);
+                    if after_rev != before_rev {
+                        notify(after_rev);
+                    }
+                    reply
+                };
                 if writeln!(writer, "{reply}").is_err() || writer.flush().is_err() {
                     break;
                 }

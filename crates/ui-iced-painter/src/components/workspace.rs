@@ -1,11 +1,12 @@
 //! Root Painter workspace layout shell (`L6`, assembling shared `ui-iced-kit::studio` & `ImageStage`).
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use iced::widget::{column, container, mouse_area, opaque, pin, responsive, row, space, stack, text, text_editor};
 use iced::{Alignment, Background, Element, Length, Point, Size, keyboard, mouse};
 use photon_painter_engine::{MipLevel, PainterTool, choose_lod};
-use photon_painter_system_dialog::SystemDialogResult;
+use photon_painter_system_dialog::{SystemDialogFilesResult, SystemDialogResult};
 use photon_painter_ui_iced_kit::{
     DebugScreenshotOutcome, GRADIENT_POPOVER_WIDTH, ImageStage, InteractiveImageStage, KitEvent, LayerThumbMap,
     NewDocDraftInputs, StageAnchorMarker, StageLayerQuad, StageOverlay, StagePointerEvent, StageTransformQuad,
@@ -17,6 +18,13 @@ use photon_painter_ui_iced_kit::{
 };
 
 use crate::snapshot::{ActiveDocSummary, PainterSnapshot};
+
+/// Events forwarded from [`photon_painter_automation::LiveControlServer`] into the `iced` loop.
+#[derive(Clone, Debug)]
+pub enum RpcWakeEvent {
+    SessionChanged(u64),
+    OpenFiles(Vec<String>),
+}
 
 /// High-level painter workspace messages (`no raw widgets outside ui-iced-kit`).
 #[derive(Clone, Debug)]
@@ -42,8 +50,12 @@ pub enum PainterMsg {
     SystemScaleChanged(f32),
     WindowChrome(photon_painter_ui_iced_kit::WindowChromeEvent),
     SystemDialogFinished(SystemDialogResult),
+    OpenFilesDialogFinished(SystemDialogFilesResult),
+    ExternalOpenFiles(Vec<PathBuf>),
+    FileDropped(PathBuf),
+    FlushDroppedFiles(u64),
     ScreenColorPicked(Option<[u8; 4]>),
-    RpcWakeReady(iced::futures::channel::mpsc::Sender<u64>),
+    RpcWakeReady(iced::futures::channel::mpsc::Sender<RpcWakeEvent>),
     EngineWake,
     DebugScreenshotDone(DebugScreenshotOutcome),
     GlobalPointerMove(Point),

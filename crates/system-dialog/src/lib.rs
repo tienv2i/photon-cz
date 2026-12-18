@@ -198,6 +198,19 @@ fn configure_sync_dialog(spec: &SystemDialogSpec) -> rfd::FileDialog {
     dlg
 }
 
+/// Outcome returned when a native multi-file open dialog closes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SystemDialogFilesResult {
+    pub id: u64,
+    pub paths: Vec<PathBuf>,
+}
+
+/// Runs a non-blocking async OS multi-file open dialog (`rfd::AsyncFileDialog::pick_files`).
+pub async fn run_open_files_async(id: u64, spec: SystemDialogSpec) -> SystemDialogFilesResult {
+    let handles = configure_async_dialog(&spec).pick_files().await.unwrap_or_default();
+    SystemDialogFilesResult { id, paths: handles.into_iter().map(|h| h.path().to_path_buf()).collect() }
+}
+
 /// Runs a non-blocking async OS file open dialog (`rfd::AsyncFileDialog`).
 pub async fn run_open_file_async(id: u64, spec: SystemDialogSpec) -> SystemDialogResult {
     let handle = configure_async_dialog(&spec).pick_file().await;

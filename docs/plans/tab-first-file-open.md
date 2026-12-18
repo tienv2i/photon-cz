@@ -21,16 +21,16 @@
 - [x] **DoD**: Headless tests pass for non-undoable open (new + `already_open`), `file://` URI, `focus: false`, `quick_mask`/path cleanup, oversized image error; `cargo xtask ci` green; atomic commit.
 
 ## Phase 2 — Single-Instance & Multi-File Entry Points (`L4`, `L5`, `L6`, `apps`, `packaging`)
-- [ ] Update `apps/photon-painter/src/main.rs` (`files: Vec<PathBuf>`, `--new-window`) and `packaging/desktop/photon-painter.desktop` (`Exec=photon-painter %F`).
-- [ ] Implement runtime instance metadata (`$XDG_RUNTIME_DIR/photon-painter/instance.json` with `pid`, `port`) and stale cleanup in `crates/automation`.
-- [ ] Forward paths from secondary launches (when `!new_window`) to the live instance via `RpcClient` and exit immediately without spawning `wgpu`.
-- [ ] Scope `--new-window` instances to ephemeral port `0` and PID-scoped autosave directory in `crates/engine-painter/src/autosave.rs`.
-- [ ] Raise/focus window (`window::gain_focus`) on external file-open activation (not on generic CLI/MCP wakeups).
-- [ ] Support `--attach auto` in `apps/photon-painter-cli` reading `instance.json`.
-- [ ] Add `run_open_files_async` (`pick_files()`) in `crates/system-dialog` for `Ctrl+O` / `File > Open`.
-- [ ] Handle `window::Event::FileDropped(path)` in `crates/ui-iced-painter` subscription (coalescing bursts into the tab-open pipeline).
-- [ ] Open incoming files in background (`focus: false`) when a modal/studio/transform/inline-text is active, showing a localized (`En`/`Vi`) status notice.
-- [ ] **DoD**: Tests cover CLI parsing, stale `instance.json`, multi-file dialog/drop, modal background-open guard, PID-scoped autosave; `cargo xtask ci` green; atomic commit.
+- [x] Update `apps/photon-painter/src/main.rs` (`files: Vec<PathBuf>`, `--new-window`) and `packaging/desktop/photon-painter.desktop` (`Exec=photon-painter %F`).
+- [x] Implement runtime instance metadata (`$XDG_RUNTIME_DIR/photon-painter/instance.json` with `pid`, `port`) and stale cleanup in `crates/automation`.
+- [x] Forward paths from secondary launches (when `!new_window`) to the live instance via `RpcClient` and exit immediately without spawning `wgpu`.
+- [x] Scope `--new-window` instances to ephemeral port `0` and PID-scoped autosave directory in `crates/engine-painter/src/autosave.rs`.
+- [x] Raise/focus window (`window::gain_focus`) on external file-open activation (not on generic CLI/MCP wakeups).
+- [x] Support `--attach auto` in `apps/photon-painter-cli` reading `instance.json`.
+- [x] Add `run_open_files_async` (`pick_files()`) in `crates/system-dialog` for `Ctrl+O` / `File > Open`.
+- [x] Handle `window::Event::FileDropped(path)` in `crates/ui-iced-painter` subscription (coalescing bursts into the tab-open pipeline).
+- [x] Open incoming files in background (`focus: false`) when a modal/studio/transform/inline-text is active, showing a localized (`En`/`Vi`) status notice.
+- [x] **DoD**: Tests cover CLI parsing, stale `instance.json`, multi-file dialog/drop, modal background-open guard, PID-scoped autosave; `cargo xtask ci` green; atomic commit.
 
 ## Phase 3 — Async Batch Open & LRU GPU Cache (`L6` + `L2`)
 - [ ] Decode batches of files outside `Mutex<Session>` using a bounded `std::thread` pool (`<= 4` workers) triggered via `iced::Task`.

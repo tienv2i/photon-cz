@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use photon_painter_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
@@ -9,24 +10,32 @@ use serde_json::{Value, json};
 use crate::doc::PainterDocumentSlot;
 use crate::pcz::write_pcz_file;
 
+static AUTOSAVE_INSTANCE_ID: AtomicU32 = AtomicU32::new(0);
+
+/// Scopes [`default_autosave_dir`] to a `win_<id>` subdirectory for isolated `--new-window` instances.
+pub fn set_autosave_instance_id(id: u32) {
+    AUTOSAVE_INSTANCE_ID.store(id, Ordering::Relaxed);
+}
+
 /// Resolves the default directory for crash-recovery `.pcz` snapshots.
 pub fn default_autosave_dir() -> PathBuf {
-    if let Ok(custom) = std::env::var("PHOTON_PAINTER_AUTOSAVE_DIR")
+    let base = if let Ok(custom) = std::env::var("PHOTON_PAINTER_AUTOSAVE_DIR")
         && !custom.trim().is_empty()
     {
-        return PathBuf::from(custom);
-    }
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
+        PathBuf::from(custom)
+    } else if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
         && !xdg.trim().is_empty()
     {
-        return PathBuf::from(xdg).join("photon-painter").join("autosave");
-    }
-    if let Ok(home) = std::env::var("HOME")
+        PathBuf::from(xdg).join("photon-painter").join("autosave")
+    } else if let Ok(home) = std::env::var("HOME")
         && !home.trim().is_empty()
     {
-        return PathBuf::from(home).join(".local").join("share").join("photon-painter").join("autosave");
-    }
-    std::env::temp_dir().join("photon-painter").join("autosave")
+        PathBuf::from(home).join(".local").join("share").join("photon-painter").join("autosave")
+    } else {
+        std::env::temp_dir().join("photon-painter").join("autosave")
+    };
+    let inst = AUTOSAVE_INSTANCE_ID.load(Ordering::Relaxed);
+    if inst != 0 { base.join(format!("win_{inst}")) } else { base }
 }
 
 /// Canonical recovery file path for `doc_id` inside `dir`.

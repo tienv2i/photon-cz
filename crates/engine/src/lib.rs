@@ -48,7 +48,7 @@ use photon_painter_engine_core::registry::{always_enabled, parse_params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub use photon_painter_engine_painter::resolve_startup_path;
+pub use photon_painter_engine_painter::{resolve_startup_path, set_autosave_instance_id};
 
 /// Domain-agnostic key/value configuration slot demonstrating undoable module state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
