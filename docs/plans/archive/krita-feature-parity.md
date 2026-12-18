@@ -1,6 +1,6 @@
 # Plan: Krita Feature Parity & Painting Workflow
 
-> **Status**: Waves 1–3 and Wave 4A–4H implemented. Remaining Wave 4I+ items are in the backlog.
+> **Status**: **Completed & Archived** (Waves 1–3 and Wave 4A–4L implemented).
 > **Baseline**: `main` @ `3c6b1ec`.
 
 ## Baseline Already Implemented
@@ -74,12 +74,10 @@ Pass `{}` to `painter.brush.material` to inspect the current settings. Pass `nul
 - **Wave 4F — `.gbr`/`.gih` Brush Import & Snapshot Rename** (`18cc1f9`): Added safe bounded `.gbr` (v1/v2, 1-bpp/4-bpp) and `.gih` cell parsers in `crates/codecs/src/brush.rs` (`load_stamp_image`), wired into `painter.brush.image` (`source`: `png`/`gbr`/`gih`/`file`) and the brush image open dialog filter, plus `painter.snapshot.rename` command.
 - **Wave 4G — `.abr` Brush Import** (`cdcb409`): Added safe bounded `.abr` (v1/v2 and v6+ `8BIMsamp`, raw & PackBits RLE, 8/16-bit) parser in `crates/codecs/src/abr.rs`, wired into `load_stamp_image`, `painter.brush.image`, and the open file dialog filter.
 - **Wave 4H — Timelapse Recorder** (`78e10ac`): Added session-local `RecorderState` slot, `painter.recorder.{start,stop,capture,status}` commands (numbered `frame_000001.png` with `downsample_2x_rgba8` scaling to `max_side`), and zero-cost-when-idle `on_stroke_committed` hook on `painter.stroke.end`.
-
-### Remaining Backlog
-
-1. **Non-Destructive Layer/Mask Types**: Filter Mask, Transform Mask, Clone Layer, File Layer.
-2. **Colorize Mask**: Lazy-brush / stroke-guided auto-flatting for lineart (async background worker).
-3. **Optional UI**: Recorder Docker UI (folder picker + start/stop/capture button over `painter.recorder.*`) and standalone Snapshot Docker.
+- **Wave 4I — Clone Layer & File Layer** (`decf14a`): Added `LayerKind::Clone { source_id }` (with recursion depth guard and `would_create_clone_cycle`) and `LayerKind::File(FileLayerData)` (persisted in `.pcz`), compositor evaluation, `painter.layer.{addClone,addFile,reloadFile}`, sidebar icons, EN/VI i18n, and `Layer → New → Clone Layer`.
+- **Wave 4J — Filter Mask & Transform Mask** (`f1e3ef2`): Added non-destructive `FilterMask` (reusing `AdjustmentData`) and `TransformMask` (dirty-rect bounded inverse bilinear map) on `LayerNode`, evaluated in `compose.rs`, `painter.mask.{filter,transform}.{set,remove}`, EN/VI i18n, and `Layer → Layer Mask` actions.
+- **Wave 4K — Colorize Mask** (`fc12fe1`): Added `colorize_mask.rs` (multi-label geodesic shortest-path auto-flatting with `gap_close` and `transparent_color`), async background `ColorizeWorker` slot, `painter.colorizeMask.{create,solve,status,apply}`, EN/VI i18n, and `Layer → Layer Mask` actions.
+- **Wave 4L — Recorder & File Layer Menu Dialogs** (`d300569`): Extracted `try_intercept_file_dialog_command`, wired `View → Timelapse Recorder` (`PickFolder`) and `Layer → New → File Layer…` (`OpenFile`) with EN/VI i18n.
 
 **DoD**: Split into focused sub-waves when scheduled; each sub-wave passes `cargo xtask ci` and visual verification (`En`/`Vi`, `Dark`/`Light`).
 
