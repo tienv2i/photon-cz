@@ -6,10 +6,24 @@ use crate::{handlers, new_doc_handlers, selection_handlers, sidebar_ops_handlers
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
-        cmd(
+        cmd_schema(
             "painter.doc.new",
             "New Document",
             "Create a new layered document",
+            json!({
+                "type": "object",
+                "properties": {
+                    "width": { "type": "integer", "minimum": 1, "maximum": 32768 },
+                    "height": { "type": "integer", "minimum": 1, "maximum": 32768 },
+                    "dpi": { "type": "integer", "minimum": 1, "maximum": 2400 },
+                    "title": { "type": "string" },
+                    "transparent": { "type": "boolean" },
+                    "bg_preset": { "type": "string", "enum": ["white", "black", "transparent", "custom"] },
+                    "bg_mode": { "type": "string", "enum": ["as_first_layer", "locked_background", "none"] },
+                    "color_mode": { "type": "string", "enum": ["rgb8", "rgb16", "cmyk", "grayscale"] },
+                    "add_empty_layer": { "type": "boolean" }
+                }
+            }),
             always_enabled,
             handlers::handle_doc_new,
             true,
@@ -22,10 +36,15 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             new_doc_handlers::handle_doc_new_from_clipboard,
             true,
         ),
-        cmd(
+        cmd_schema(
             "painter.doc.removeRecent",
             "Remove Recent Document",
             "Remove one path from the recent files list",
+            json!({
+                "type": "object",
+                "required": ["path"],
+                "properties": { "path": { "type": "string" } }
+            }),
             always_enabled,
             new_doc_handlers::handle_doc_remove_recent,
             false,
@@ -241,10 +260,15 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_doc_unsaved_cancel,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.doc.select",
             "Select Document Tab",
             "Switch active document tab and hide Home screen",
+            json!({
+                "type": "object",
+                "required": ["id"],
+                "properties": { "id": { "type": "integer", "minimum": 1 } }
+            }),
             always_enabled,
             handlers::handle_doc_select,
             false,
@@ -560,12 +584,13 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_fonts_load_system,
             false,
         ),
-        cmd(
-            "painter.menu.saveStub",
+        cmd_schema(
+            "painter.doc.save",
             "Save Document",
-            "Save document back to its source path",
+            "Save document back to its source path (fails if untitled; use `painter.doc.export` instead)",
+            json!({ "type": "object" }),
             has_active_doc,
-            handlers::handle_menu_save_stub,
+            handlers::handle_doc_save,
             false,
         ),
         cmd_schema(
@@ -672,18 +697,15 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             crate::snapshots::handle_snapshot_list,
             false,
         ),
-        cmd(
-            "painter.menu.placeholder",
-            "Menu Action",
-            "Placeholder menu item",
-            always_enabled,
-            handlers::handle_menu_placeholder,
-            false,
-        ),
-        cmd(
+        cmd_schema(
             "painter.doc.setColorMode",
             "Set Color Mode",
             "Change active document color mode (RGB 8/16, CMYK, Grayscale)",
+            json!({
+                "type": "object",
+                "required": ["mode"],
+                "properties": { "mode": { "type": "string", "enum": ["rgb8", "rgb16", "cmyk", "grayscale"] } }
+            }),
             has_active_doc,
             handlers::handle_doc_set_color_mode,
             true,
@@ -716,18 +738,34 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_doc_clone_background_to_layer,
             true,
         ),
-        cmd(
+        cmd_schema(
             "painter.doc.resize",
             "Image Size",
             "Resample active document layers and dimensions",
+            json!({
+                "type": "object",
+                "properties": {
+                    "width": { "type": "integer", "minimum": 1, "maximum": 32768 },
+                    "height": { "type": "integer", "minimum": 1, "maximum": 32768 },
+                    "dpi": { "type": "integer", "minimum": 1, "maximum": 2400 }
+                }
+            }),
             has_active_doc,
             handlers::handle_doc_resize,
             true,
         ),
-        cmd(
+        cmd_schema(
             "painter.doc.canvasSize",
             "Canvas Size",
             "Expand or crop canvas bounds without scaling pixels",
+            json!({
+                "type": "object",
+                "properties": {
+                    "width": { "type": "integer", "minimum": 1, "maximum": 32768 },
+                    "height": { "type": "integer", "minimum": 1, "maximum": 32768 },
+                    "anchor": { "type": "string", "enum": ["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right"] }
+                }
+            }),
             has_active_doc,
             handlers::handle_doc_canvas_size,
             true,
@@ -756,10 +794,19 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_dialog_about,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.doc.crop",
             "Crop Canvas",
-            "Crop canvas and all raster layers to rectangle",
+            "Crop canvas and all raster layers to rectangle (or active selection when omitted)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "x0": { "type": "integer" },
+                    "y0": { "type": "integer" },
+                    "x1": { "type": "integer" },
+                    "y1": { "type": "integer" }
+                }
+            }),
             has_active_doc,
             selection_handlers::handle_doc_crop,
             true,

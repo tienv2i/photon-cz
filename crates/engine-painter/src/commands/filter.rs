@@ -1,6 +1,7 @@
 use photon_painter_engine_core::registry::{CommandSpec, always_enabled};
+use serde_json::json;
 
-use super::{cmd, has_active_doc};
+use super::{cmd, cmd_schema, has_active_doc};
 use crate::{
     ai_runtime_slot, ai_studio_handlers, camera_raw_handlers, filter_handlers, filter_pack_handlers, liquify_handlers,
 };
@@ -751,10 +752,18 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             ai_studio_handlers::handle_ai_studio_cancel,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.ai.geminiDewatermark",
             "Gemini Dewatermark",
             "Losslessly remove Google Gemini / Imagen watermark via reverse alpha blending",
+            json!({
+                "type": "object",
+                "properties": {
+                    "size": { "type": "string", "enum": ["auto", "small", "large"] },
+                    "strength": { "type": "number", "minimum": 0.0, "maximum": 2.0 },
+                    "output_new_layer": { "type": "boolean" }
+                }
+            }),
             has_active_doc,
             ai_studio_handlers::handle_gemini_dewatermark_direct,
             true,
@@ -783,58 +792,94 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             ai_runtime_slot::handle_ai_status,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.ai.warmup",
             "Warm Up AI Model",
             "Asynchronously load and warm up an installed ONNX AI model",
+            json!({
+                "type": "object",
+                "properties": { "model_id": { "type": "string" } }
+            }),
             always_enabled,
             ai_runtime_slot::handle_ai_warmup,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.ai.unload",
             "Unload AI Model",
             "Unload one or all cached ONNX AI models from RAM/VRAM",
+            json!({
+                "type": "object",
+                "properties": { "model_id": { "type": "string" } }
+            }),
             always_enabled,
             ai_runtime_slot::handle_ai_unload,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.ai.setWarmupPolicy",
             "Set AI Warm-up Policy",
             "Configure when AI models warm up (on_studio_open, idle_after_startup, on_demand)",
+            json!({
+                "type": "object",
+                "required": ["policy"],
+                "properties": { "policy": { "type": "string", "enum": ["on_studio_open", "idle_after_startup", "on_demand"] } }
+            }),
             always_enabled,
             ai_runtime_slot::handle_ai_set_warmup_policy,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.ai.model.download",
             "Download AI Model",
             "Start resumable SHA-256 verified background download for an AI model",
+            json!({
+                "type": "object",
+                "required": ["model_id"],
+                "properties": { "model_id": { "type": "string" } }
+            }),
             always_enabled,
             ai_runtime_slot::handle_ai_model_download,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.ai.model.cancelDownload",
             "Cancel AI Model Download",
             "Cancel an in-flight AI model download",
+            json!({
+                "type": "object",
+                "required": ["model_id"],
+                "properties": { "model_id": { "type": "string" } }
+            }),
             always_enabled,
             ai_runtime_slot::handle_ai_model_cancel_download,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.ai.model.delete",
             "Delete AI Model",
             "Delete a downloaded AI model from disk and unload it from memory",
+            json!({
+                "type": "object",
+                "required": ["model_id"],
+                "properties": { "model_id": { "type": "string" } }
+            }),
             always_enabled,
             ai_runtime_slot::handle_ai_model_delete,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.ai.model.import",
             "Import Local AI Model",
             "Import a local .onnx model file into managed AI storage for offline use",
+            json!({
+                "type": "object",
+                "required": ["model_id", "path"],
+                "properties": {
+                    "model_id": { "type": "string" },
+                    "path": { "type": "string" }
+                }
+            }),
             always_enabled,
             ai_runtime_slot::handle_ai_model_import,
             false,

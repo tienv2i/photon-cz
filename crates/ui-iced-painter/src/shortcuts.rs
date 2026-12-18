@@ -15,7 +15,7 @@ impl PainterApp {
         if cmd.id == "painter.dialog.export" {
             return self.open_system_file_dialog(SystemDialogKind::SaveFile);
         }
-        if cmd.id == "painter.menu.saveStub" && self.active_doc_has_no_path() {
+        if cmd.id == "painter.doc.save" && self.active_doc_has_no_path() {
             return self.open_system_file_dialog(SystemDialogKind::SaveFile);
         }
         if cmd.id == "painter.brush.set" {
@@ -952,7 +952,7 @@ fn doc_modifier_shortcut(ch: &str, shift: bool, alt: bool) -> Option<(&'static s
         ("w", _, true) => ("painter.doc.closeAll", serde_json::json!({})),
         ("w", _, _) => ("painter.doc.close", serde_json::json!({})),
         ("s", true, _) => ("painter.dialog.export", serde_json::json!({})),
-        ("s", _, _) => ("painter.menu.saveStub", serde_json::json!({})),
+        ("s", _, _) => ("painter.doc.save", serde_json::json!({})),
         ("+" | "=", _, _) => ("painter.view.zoomStep", serde_json::json!({ "delta": 120.0 })),
         ("-", _, _) => ("painter.view.zoomStep", serde_json::json!({ "delta": -120.0 })),
         ("0", _, _) => ("painter.view.zoomReset", serde_json::json!({ "fit": true })),

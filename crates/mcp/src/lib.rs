@@ -48,14 +48,14 @@ mod tests {
         // 2. notification produces no response
         assert!(server.handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
 
-        // 3. tools/list returns strictly 2 Code Mode tools (`search`, `execute`)
+        // 3. tools/list returns strictly 3 Code Mode tools (`search`, `execute`, `screenshot`)
         let list_line = server
             .handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#)
             .ok_or_else(|| "expected tools/list response".to_string())?;
         let list: Value = serde_json::from_str(&list_line).map_err(|e| e.to_string())?;
         let tools = list["result"]["tools"].as_array().ok_or_else(|| "missing tools array".to_string())?;
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-        assert_eq!(names, vec!["search", "execute"]);
+        assert_eq!(names, vec!["search", "execute", "screenshot"]);
 
         // 4. `search` discovers layer commands on demand
         let search_req = json!({
@@ -122,6 +122,58 @@ mod tests {
         let (payload, is_err) = parse_tool_payload(lines[1])?;
         assert!(is_err, "expected sandbox error for infinite loop");
         assert!(payload["error"].as_str().is_some_and(|m| m.to_ascii_lowercase().contains("too many operations")));
+        Ok(())
+    }
+
+    #[test]
+    fn mcp_search_supports_multi_term_prefix_enabled_only_and_ranking() -> Result<(), String> {
+        let server = McpServer::new(Arc::new(LocalSessionBackend::painter()));
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": 20,
+            "method": "tools/call",
+            "params": {
+                "name": "search",
+                "arguments": { "query": "new doc", "prefix": "painter.doc.", "include_schema": false }
+            }
+        });
+        let line = server.handle_line(&req.to_string()).ok_or_else(|| "missing response".to_string())?;
+        let (payload, is_err) = parse_tool_payload(&line)?;
+        assert!(!is_err);
+        let ids: Vec<&str> = payload["commands"]
+            .as_array()
+            .ok_or_else(|| "missing commands".to_string())?
+            .iter()
+            .filter_map(|c| c["id"].as_str())
+            .collect();
+        assert_eq!(ids.first().copied(), Some("painter.doc.new"));
+
+        // `enabled_only: true` hides commands that require an active document when none is open.
+        let req2 = json!({
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "tools/call",
+            "params": {
+                "name": "search",
+                "arguments": { "prefix": "painter.layer.", "enabled_only": true }
+            }
+        });
+        let line2 = server.handle_line(&req2.to_string()).ok_or_else(|| "missing response".to_string())?;
+        let (payload2, is_err2) = parse_tool_payload(&line2)?;
+        assert!(!is_err2);
+        assert_eq!(payload2["matched"], 0);
+
+        // `screenshot` returns a clear error in standalone headless mode.
+        let req3 = json!({
+            "jsonrpc": "2.0",
+            "id": 22,
+            "method": "tools/call",
+            "params": { "name": "screenshot", "arguments": {} }
+        });
+        let line3 = server.handle_line(&req3.to_string()).ok_or_else(|| "missing response".to_string())?;
+        let (payload3, is_err3) = parse_tool_payload(&line3)?;
+        assert!(is_err3);
+        assert!(payload3["error"].as_str().is_some_and(|m| m.contains("--attach")));
         Ok(())
     }
 }

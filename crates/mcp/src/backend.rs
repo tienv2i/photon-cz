@@ -18,6 +18,12 @@ pub trait McpBackend: Send + Sync {
 
     /// Executes a single engine command by stable `id` with JSON `params`.
     fn execute_command(&self, id: &str, params: Value) -> Result<Value, String>;
+
+    /// Captures a PNG screenshot from an attached live GUI window.
+    /// Returns `(png_bytes, width, height, saved_path)`.
+    fn capture_screenshot(&self, _path: Option<&str>, _timeout_ms: u64) -> Result<(Vec<u8>, u32, u32, String), String> {
+        Err("`screenshot` requires an attached live GUI window (`photon-painter-cli --attach <addr|auto> mcp`); for headless export use `painter.doc.export`".to_string())
+    }
 }
 
 /// In-process headless backend wrapping a shared [`Session`].
@@ -99,5 +105,49 @@ impl McpBackend for RemoteTcpBackend {
     fn execute_command(&self, id: &str, params: Value) -> Result<Value, String> {
         let val = self.rpc_call("command.run", json!({ "command": id, "params": params }))?;
         Ok(val.get("data").cloned().unwrap_or(val))
+    }
+
+    fn capture_screenshot(&self, path: Option<&str>, timeout_ms: u64) -> Result<(Vec<u8>, u32, u32, String), String> {
+        let (target_path, is_temp) = match path.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(p) => (p.to_string(), false),
+            None => {
+                let nanos =
+                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+                let tmp = std::env::temp_dir().join(format!("photon-painter-mcp-{nanos}.png"));
+                (tmp.to_string_lossy().into_owned(), true)
+            }
+        };
+        let queued = self
+            .rpc_call("command.run", json!({ "command": "ui.debug.screenshot", "params": { "path": target_path } }))?;
+        let req_id = queued
+            .get("data")
+            .and_then(|d| d.get("id"))
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "missing screenshot request id".to_string())?;
+        let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms.clamp(200, 30_000));
+        while std::time::Instant::now() < deadline {
+            let snap = self.rpc_call("ui.snapshot", json!({}))?;
+            if let Some(report) = snap.get("last_screenshot")
+                && report.get("id").and_then(Value::as_u64) == Some(req_id)
+            {
+                if report.get("ok").and_then(Value::as_bool) != Some(true) {
+                    let msg = report.get("error").and_then(Value::as_str).unwrap_or("screenshot capture failed");
+                    return Err(msg.to_string());
+                }
+                let width = report.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
+                let height = report.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
+                let bytes = std::fs::read(&target_path)
+                    .map_err(|e| format!("failed to read captured screenshot `{target_path}`: {e}"))?;
+                if is_temp {
+                    let _ = std::fs::remove_file(&target_path);
+                }
+                return Ok((bytes, width, height, target_path));
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        if is_temp {
+            let _ = std::fs::remove_file(&target_path);
+        }
+        Err(format!("timed out after {timeout_ms} ms waiting for GUI screenshot"))
     }
 }

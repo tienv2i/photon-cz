@@ -160,7 +160,7 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         json!({}),
                         !flags.open_tabs.is_empty(),
                     ),
-                    act("file.save", "painter.menu.file.save", "Ctrl+S", "painter.menu.saveStub", json!({}), has_doc),
+                    act("file.save", "painter.menu.file.save", "Ctrl+S", "painter.doc.save", json!({}), has_doc),
                     act(
                         "file.export",
                         "painter.menu.file.export",

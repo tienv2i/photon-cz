@@ -1481,7 +1481,7 @@ pub fn handle_fonts_load_system(session: &mut Session, _args: &Value) -> Result<
     Ok(json!({ "system_loaded": docs.fonts.system_loaded, "font_count": total }))
 }
 
-pub fn handle_menu_save_stub(session: &mut Session, _args: &Value) -> Result<Value> {
+pub fn handle_doc_save(session: &mut Session, _args: &Value) -> Result<Value> {
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     let Some(doc) = docs.active_doc_mut() else {
         return Err(EngineError::Failed("no active document to save".to_string()));
@@ -1498,11 +1498,6 @@ pub fn handle_menu_save_stub(session: &mut Session, _args: &Value) -> Result<Val
     }
     docs.record_recent(Path::new(&report.path));
     Ok(json!({ "path": report.path, "bytes_written": report.bytes_written }))
-}
-
-pub fn handle_menu_placeholder(_session: &mut Session, args: &Value) -> Result<Value> {
-    let item = args.get("item").and_then(Value::as_str).unwrap_or("unknown");
-    Ok(json!({ "status": "placeholder", "item": item }))
 }
 
 pub fn handle_doc_set_color_mode(session: &mut Session, args: &Value) -> Result<Value> {

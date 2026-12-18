@@ -339,7 +339,7 @@ impl PainterApp {
                 if command_id == "painter.dialog.export" {
                     return self.open_system_file_dialog(SystemDialogKind::SaveFile);
                 }
-                if command_id == "painter.menu.saveStub" && self.active_doc_has_no_path() {
+                if command_id == "painter.doc.save" && self.active_doc_has_no_path() {
                     return self.open_system_file_dialog(SystemDialogKind::SaveFile);
                 }
                 if command_id == "painter.session.commit" {

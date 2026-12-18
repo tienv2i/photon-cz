@@ -53,8 +53,13 @@ pub(crate) fn handle_outline_fill(session: &mut Session, args: &Value) -> Result
     }
     let (mode, stroke_width, opacity, feather, anti_alias, fill_color, stroke_color) = {
         let ws = session.slot::<PainterState>()?;
-        let mode =
-            args.get("mode").and_then(Value::as_str).and_then(OutlineFillMode::from_id).unwrap_or(ws.outline_fill_mode);
+        let mode = match args.get("mode").and_then(Value::as_str) {
+            Some(raw) => OutlineFillMode::from_id(raw).ok_or_else(|| EngineError::InvalidParams {
+                command: "painter.tool.outlineFill".to_string(),
+                message: format!("unknown outline fill mode `{raw}`"),
+            })?,
+            None => ws.outline_fill_mode,
+        };
         let stroke_width = args
             .get("stroke_width")
             .and_then(Value::as_f64)
@@ -131,9 +136,11 @@ pub(crate) fn handle_outline_fill(session: &mut Session, args: &Value) -> Result
 
 pub(crate) fn handle_outline_fill_options_set(session: &mut Session, args: &Value) -> Result<Value> {
     let ws = session.slot_mut::<PainterState>()?;
-    if let Some(raw) = args.get("mode").and_then(Value::as_str)
-        && let Some(mode) = OutlineFillMode::from_id(raw)
-    {
+    if let Some(raw) = args.get("mode").and_then(Value::as_str) {
+        let mode = OutlineFillMode::from_id(raw).ok_or_else(|| EngineError::InvalidParams {
+            command: "painter.outlineFill.set".to_string(),
+            message: format!("unknown outline fill mode `{raw}`"),
+        })?;
         ws.outline_fill_mode = mode;
     }
     if let Some(w) = args.get("stroke_width").and_then(Value::as_f64) {

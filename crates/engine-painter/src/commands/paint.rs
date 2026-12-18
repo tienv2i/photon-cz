@@ -65,18 +65,38 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             handlers::handle_swatches_add,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.stroke.begin",
             "Begin Stroke",
             "Start an interactive paint/eraser stroke on active raster layer",
+            json!({
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "pressure": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "tool": { "type": "string", "enum": ["brush", "eraser", "selection_brush"] },
+                    "erase": { "type": "boolean" }
+                }
+            }),
             has_active_doc,
             paint_handlers::handle_stroke_begin,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.stroke.move",
             "Continue Stroke",
             "Extend active stroke across pointer points",
+            json!({
+                "type": "object",
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "pressure": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "points": { "type": "array", "description": "Array of {x, y, pressure?} or [x, y, pressure?]" }
+                }
+            }),
             has_active_doc,
             paint_handlers::handle_stroke_move,
             false,
@@ -97,66 +117,145 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             paint_handlers::handle_stroke_cancel,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.stroke.apply",
             "Apply Stroke",
             "Execute a complete stroke from a point array in one undoable step",
+            json!({
+                "type": "object",
+                "required": ["points"],
+                "properties": {
+                    "points": { "type": "array", "description": "Array of {x, y, pressure?} or [x, y, pressure?]" },
+                    "tool": { "type": "string", "enum": ["brush", "eraser", "selection_brush"] },
+                    "erase": { "type": "boolean" },
+                    "size": { "type": "number", "minimum": 0.5 },
+                    "opacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "color": { "type": "array", "description": "[r, g, b, a] RGBA8" }
+                }
+            }),
             has_active_doc,
             paint_handlers::handle_stroke_apply,
             true,
         ),
-        cmd(
+        cmd_schema(
             "painter.tool.fill",
             "Paint Bucket Fill",
             "Flood fill contiguous pixels on the active raster layer",
+            json!({
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "color": { "type": "array", "description": "[r, g, b, a] RGBA8" },
+                    "opacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "tolerance": { "type": "integer", "minimum": 0, "maximum": 255 },
+                    "contiguous": { "type": "boolean" },
+                    "sample_all_layers": { "type": "boolean" }
+                }
+            }),
             has_active_doc,
             paint_handlers::handle_tool_fill,
             true,
         ),
-        cmd(
+        cmd_schema(
             "painter.fill.set",
             "Set Fill Bucket Options",
             "Configure Paint Bucket tolerance, contiguous, anti-alias, and sample-all-layers",
+            json!({
+                "type": "object",
+                "properties": {
+                    "tolerance": { "type": "integer", "minimum": 0, "maximum": 255 },
+                    "contiguous": { "type": "boolean" },
+                    "anti_alias": { "type": "boolean" },
+                    "sample_all_layers": { "type": "boolean" }
+                }
+            }),
             always_enabled,
             paint_handlers::handle_fill_options_set,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.tool.outlineFill",
             "Outline Fill",
             "Fill and/or stroke a drawn polygon outline on the active raster layer or mask in one undoable step",
+            json!({
+                "type": "object",
+                "required": ["points"],
+                "properties": {
+                    "points": { "type": "array", "description": "Array of {x, y} or [x, y] polygon vertices (min 3)" },
+                    "mode": { "type": "string", "enum": ["fill", "stroke", "fill_and_stroke"] },
+                    "stroke_width": { "type": "number", "minimum": 1.0, "maximum": 250.0 },
+                    "opacity": { "type": "number", "minimum": 1.0, "maximum": 100.0 },
+                    "feather": { "type": "number", "minimum": 0.0, "maximum": 250.0 },
+                    "anti_alias": { "type": "boolean" },
+                    "fill_color": { "type": "array", "description": "[r, g, b, a] RGBA8" },
+                    "stroke_color": { "type": "array", "description": "[r, g, b, a] RGBA8" }
+                }
+            }),
             has_active_doc,
             outline_fill::handle_outline_fill,
             true,
         ),
-        cmd(
+        cmd_schema(
             "painter.outlineFill.set",
             "Set Outline Fill Options",
             "Configure Outline Fill mode (fill, stroke, fill_and_stroke), stroke width, feather, and anti-alias",
+            json!({
+                "type": "object",
+                "properties": {
+                    "mode": { "type": "string", "enum": ["fill", "stroke", "fill_and_stroke"] },
+                    "stroke_width": { "type": "number", "minimum": 1.0, "maximum": 250.0 },
+                    "feather": { "type": "number", "minimum": 0.0, "maximum": 250.0 },
+                    "anti_alias": { "type": "boolean" }
+                }
+            }),
             always_enabled,
             outline_fill::handle_outline_fill_options_set,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.eyedrop.set",
             "Set Eyedropper Options",
             "Configure Eyedropper sample size (1x1, 3x3, 5x5) and sample-all-layers",
+            json!({
+                "type": "object",
+                "properties": {
+                    "sample_size": { "type": "string", "enum": ["1", "3", "5", "1x1", "3x3", "5x5"] },
+                    "sample_all_layers": { "type": "boolean" }
+                }
+            }),
             always_enabled,
             paint_handlers::handle_eyedrop_options_set,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.crop.set",
             "Set Crop Options",
             "Configure Crop aspect ratio preset",
+            json!({
+                "type": "object",
+                "properties": { "ratio": { "type": "string", "enum": ["free", "1:1", "4:3", "16:9", "3:2"] } }
+            }),
             always_enabled,
             paint_handlers::handle_crop_options_set,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.tool.eyedrop",
             "Eyedropper",
-            "Sample document pixel color into Foreground Color",
+            "Sample document pixel color into Foreground or Background Color",
+            json!({
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "sample_size": { "type": "integer", "enum": [1, 3, 5] },
+                    "sample_all_layers": { "type": "boolean" },
+                    "target": { "type": "string", "enum": ["fg", "bg"] }
+                }
+            }),
             has_active_doc,
             paint_handlers::handle_tool_eyedrop,
             false,
@@ -395,10 +494,24 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             gradient_presets::handle_gradient_preset_rename,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.tool.gradient",
             "Gradient Fill",
             "Apply a multi-stop linear, radial, angle, reflected, or diamond gradient on active raster layer or mask",
+            json!({
+                "type": "object",
+                "required": ["x0", "y0", "x1", "y1"],
+                "properties": {
+                    "x0": { "type": "number" },
+                    "y0": { "type": "number" },
+                    "x1": { "type": "number" },
+                    "y1": { "type": "number" },
+                    "kind": { "type": "string", "enum": ["linear", "radial", "angle", "reflected", "diamond"] },
+                    "opacity": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+                    "reverse": { "type": "boolean" },
+                    "dither": { "type": "boolean" }
+                }
+            }),
             has_active_doc,
             gradient_handlers::handle_tool_gradient,
             true,

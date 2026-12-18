@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use clap::{Parser, Subcommand, ValueEnum};
 use photon_painter_automation::{HeadlessRunner, RpcClient};
 use photon_painter_engine::{CommandInvocation, CommandSource, Session};
-use photon_painter_mcp::{LocalSessionBackend, McpServer, RemoteTcpBackend};
+use photon_painter_mcp::{LocalSessionBackend, McpServer, RemoteTcpBackend, SandboxLimits};
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
@@ -18,7 +18,7 @@ enum Profile {
 }
 
 #[derive(Parser)]
-#[command(name = "photon-painter-cli", about = "Headless command-driven engine CLI for Photon Painter")]
+#[command(name = "photon-painter-cli", version, about = "Headless command-driven engine CLI for Photon Painter")]
 struct Cli {
     /// Engine profile to run when running standalone (`painter`)
     #[arg(long, value_enum, default_value_t = Profile::Painter, global = true)]
@@ -33,7 +33,14 @@ struct Cli {
 #[derive(Subcommand)]
 enum SubCmd {
     /// List all registered engine commands and their JSON schemas
-    Commands,
+    Commands {
+        /// Optional substring/keyword filter matched against id, label, and summary
+        #[arg(long)]
+        query: Option<String>,
+        /// Print only matching command IDs (one per line) instead of full JSON
+        #[arg(long)]
+        names_only: bool,
+    },
     /// Execute a single command
     Run {
         /// Stable command id (e.g. ui.dialog.open)
@@ -47,10 +54,27 @@ enum SubCmd {
         /// Path to a JSON script file, or `-` to read from stdin
         file: PathBuf,
     },
+    /// Open an image/project and export it to another path/format (shorthand for open + export)
+    Convert {
+        /// Source image or project path
+        input: PathBuf,
+        /// Destination output path (format inferred from extension)
+        output: PathBuf,
+        /// Encoder quality (1..=100) for lossy formats
+        #[arg(long)]
+        quality: Option<u8>,
+    },
     /// Run a JSON-lines RPC server over stdin/stdout
     Serve,
     /// Run a Cloudflare-style MCP Code Mode server (Rhai `search` + `execute`) over stdio
-    Mcp,
+    Mcp {
+        /// Maximum engine commands allowed per single `execute` call (default: 256)
+        #[arg(long)]
+        max_commands: Option<usize>,
+        /// Maximum Rhai operations allowed per single `execute` call (default: 50000)
+        #[arg(long)]
+        max_operations: Option<u64>,
+    },
     /// Trigger an attached GUI window to capture a PNG screenshot (window-focus independent)
     Screenshot {
         /// Output PNG file path
@@ -108,11 +132,11 @@ fn dispatch<R: BufRead, W: Write>(
         Profile::Painter => HeadlessRunner::from_shared(Arc::new(Mutex::new(Session::painter()))),
     };
     match cmd {
-        SubCmd::Commands => {
+        SubCmd::Commands { query, names_only } => {
             let shared = runner.shared();
             let guard = shared.lock().map_err(|_| "session lock poisoned".to_string())?;
-            let json = serde_json::to_string_pretty(&guard.command_infos()).map_err(|e| e.to_string())?;
-            writeln!(out, "{json}").map_err(|e| e.to_string())?;
+            let val = serde_json::to_value(guard.command_infos()).map_err(|e| e.to_string())?;
+            write_filtered_commands(&val, query.as_deref(), names_only, out)?;
         }
         SubCmd::Run { id, params } => {
             let val: Value = serde_json::from_str(&params).map_err(|e| format!("invalid params JSON: {e}"))?;
@@ -124,9 +148,18 @@ fn dispatch<R: BufRead, W: Write>(
             writeln!(out, "{json}").map_err(|e| e.to_string())?;
         }
         SubCmd::Batch { file } => run_batch(&runner, &file, reader, out)?,
+        SubCmd::Convert { input, output, quality } => {
+            let cmds = build_convert_commands(&input, &output, quality)?;
+            let shared = runner.shared();
+            let mut guard = shared.lock().map_err(|_| "session lock poisoned".to_string())?;
+            let outputs = guard.execute_batch_from(CommandSource::Cli, &cmds).map_err(|e| e.to_string())?;
+            let json = serde_json::to_string_pretty(&outputs).map_err(|e| e.to_string())?;
+            writeln!(out, "{json}").map_err(|e| e.to_string())?;
+        }
         SubCmd::Serve => runner.serve(reader, out).map_err(|e| e.to_string())?,
-        SubCmd::Mcp => {
-            let server = McpServer::new(Arc::new(LocalSessionBackend::new(runner.shared())));
+        SubCmd::Mcp { max_commands, max_operations } => {
+            let limits = build_sandbox_limits(max_commands, max_operations);
+            let server = McpServer::new(Arc::new(LocalSessionBackend::new(runner.shared()))).with_limits(limits);
             server.serve(reader, out).map_err(|e| e.to_string())?;
         }
         SubCmd::Screenshot { .. } => {
@@ -139,7 +172,11 @@ fn dispatch<R: BufRead, W: Write>(
 fn dispatch_remote<R: BufRead, W: Write>(addr: &str, cmd: SubCmd, reader: R, out: &mut W) -> Result<(), String> {
     let client = RpcClient::new(addr);
     let val = match cmd {
-        SubCmd::Commands => client.call("command.list", json!({})).map_err(|e| e.to_string())?,
+        SubCmd::Commands { query, names_only } => {
+            let list = client.call("command.list", json!({})).map_err(|e| e.to_string())?;
+            write_filtered_commands(&list, query.as_deref(), names_only, out)?;
+            return Ok(());
+        }
         SubCmd::Run { id, params } => {
             let parsed: Value = serde_json::from_str(&params).map_err(|e| format!("invalid params JSON: {e}"))?;
             client.call("command.run", json!({ "command": id, "params": parsed })).map_err(|e| e.to_string())?
@@ -148,9 +185,14 @@ fn dispatch_remote<R: BufRead, W: Write>(addr: &str, cmd: SubCmd, reader: R, out
             let cmds = read_batch_file(&file, reader)?;
             client.call("command.batch", json!({ "commands": cmds })).map_err(|e| e.to_string())?
         }
+        SubCmd::Convert { input, output, quality } => {
+            let cmds = build_convert_commands(&input, &output, quality)?;
+            client.call("command.batch", json!({ "commands": cmds })).map_err(|e| e.to_string())?
+        }
         SubCmd::Serve => return Err("cannot run `serve` with `--attach`".to_string()),
-        SubCmd::Mcp => {
-            let server = McpServer::new(Arc::new(RemoteTcpBackend::new(addr)));
+        SubCmd::Mcp { max_commands, max_operations } => {
+            let limits = build_sandbox_limits(max_commands, max_operations);
+            let server = McpServer::new(Arc::new(RemoteTcpBackend::new(addr))).with_limits(limits);
             server.serve(reader, out).map_err(|e| e.to_string())?;
             return Ok(());
         }
@@ -158,6 +200,81 @@ fn dispatch_remote<R: BufRead, W: Write>(addr: &str, cmd: SubCmd, reader: R, out
     };
     let json = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;
     writeln!(out, "{json}").map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn build_sandbox_limits(max_commands: Option<usize>, max_operations: Option<u64>) -> SandboxLimits {
+    let mut limits = SandboxLimits::default();
+    if let Some(mc) = max_commands {
+        limits.max_commands = mc.max(1);
+    }
+    if let Some(mo) = max_operations {
+        limits.max_operations = mo.max(1);
+    }
+    limits
+}
+
+fn abs_path_str(path: &std::path::Path) -> Result<String, String> {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map_err(|e| e.to_string())?.join(path)
+    };
+    Ok(abs.to_string_lossy().into_owned())
+}
+
+fn build_convert_commands(
+    input: &std::path::Path,
+    output: &std::path::Path,
+    quality: Option<u8>,
+) -> Result<Vec<CommandInvocation>, String> {
+    let in_str = abs_path_str(input)?;
+    let out_str = abs_path_str(output)?;
+    let mut export_params = serde_json::Map::new();
+    export_params.insert("path".to_string(), json!(out_str));
+    if let Some(q) = quality {
+        export_params.insert("quality".to_string(), json!(q.clamp(1, 100)));
+    }
+    Ok(vec![
+        CommandInvocation::new("painter.doc.open", json!({ "path": in_str })),
+        CommandInvocation::new("painter.doc.export", Value::Object(export_params)),
+    ])
+}
+
+fn write_filtered_commands<W: Write>(
+    val: &Value,
+    query: Option<&str>,
+    names_only: bool,
+    out: &mut W,
+) -> Result<(), String> {
+    let arr = val.as_array().ok_or_else(|| "expected JSON array of commands".to_string())?;
+    let tokens: Vec<String> = query.unwrap_or("").split_whitespace().map(|t| t.to_ascii_lowercase()).collect();
+    let filtered: Vec<&Value> = arr
+        .iter()
+        .filter(|c| {
+            if tokens.is_empty() {
+                return true;
+            }
+            let hay = format!(
+                "{} {} {}",
+                c.get("id").and_then(Value::as_str).unwrap_or(""),
+                c.get("label").and_then(Value::as_str).unwrap_or(""),
+                c.get("summary").and_then(Value::as_str).unwrap_or(""),
+            )
+            .to_ascii_lowercase();
+            tokens.iter().all(|t| hay.contains(t.as_str()))
+        })
+        .collect();
+    if names_only {
+        for c in filtered {
+            if let Some(id) = c.get("id").and_then(Value::as_str) {
+                writeln!(out, "{id}").map_err(|e| e.to_string())?;
+            }
+        }
+    } else {
+        let json = serde_json::to_string_pretty(&filtered).map_err(|e| e.to_string())?;
+        writeln!(out, "{json}").map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -266,5 +383,27 @@ mod tests {
         assert_eq!(report["width"], json!(800));
         assert_eq!(report["height"], json!(600));
         Ok(())
+    }
+
+    #[test]
+    fn cli_commands_filter_and_version_work() {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            ["photon-painter-cli", "commands", "--query", "painter.doc.new", "--names-only"],
+            Cursor::new(b""),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0);
+        let text = String::from_utf8_lossy(&out);
+        assert!(text.lines().any(|l| l == "painter.doc.new"));
+        assert!(!text.lines().any(|l| l == "painter.layer.add"));
+
+        let mut v_out = Vec::new();
+        let mut v_err = Vec::new();
+        let v_code = run(["photon-painter-cli", "--version"], Cursor::new(b""), &mut v_out, &mut v_err);
+        assert_eq!(v_code, 0);
+        assert!(String::from_utf8_lossy(&v_out).contains("photon-painter-cli"));
     }
 }

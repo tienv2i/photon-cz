@@ -82,3 +82,34 @@ pub(crate) fn build_painter_commands() -> Vec<CommandSpec> {
     cmds.extend(retouch_handlers::build_retouch_commands());
     cmds
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression guard: every command must have non-empty metadata, no legacy
+    /// placeholder/stub IDs may be registered, and the count of bare
+    /// `{"type": "object"}` schemas must never grow beyond the recorded ceiling.
+    #[test]
+    fn command_registry_metadata_and_schema_ceiling() {
+        let cmds = build_painter_commands();
+        let mut bare_count = 0usize;
+        for c in &cmds {
+            assert!(!c.label.trim().is_empty(), "empty label on {}", c.id);
+            assert!(!c.summary.trim().is_empty(), "empty summary on {}", c.id);
+            let lower = c.id.to_ascii_lowercase();
+            assert!(
+                !lower.contains("placeholder") && !lower.contains("stub"),
+                "legacy stub command registered: {}",
+                c.id
+            );
+            if c.params_schema == empty_schema() {
+                bare_count += 1;
+            }
+        }
+        assert!(
+            bare_count <= 240,
+            "bare params_schema count regressed to {bare_count} (ceiling 240); add explicit `cmd_schema` properties for new parameterized commands"
+        );
+    }
+}
