@@ -114,18 +114,22 @@ pub fn layers_panel_body<'a>(
         rows_col = rows_col.push(layer_row_widget(tokens, layers, layer_row, thumb, mask_thumb));
     }
     let footer = layers_footer(tokens, layers);
-    let bg_row = background_layer_row(tokens, layers);
+    let has_doc = !layers.rows.is_empty() || layers.active_layer_id.is_some();
 
     let mut body = column![header, divider(tokens), scrollable(rows_col).width(Length::Fill).height(Length::Fill),]
         .spacing(0)
         .width(Length::Fill)
         .height(Length::Fill);
 
-    if layers.bg_popup_open {
-        body = body.push(divider(tokens)).push(background_color_popover(tokens, layers));
+    if has_doc {
+        let bg_row = background_layer_row(tokens, layers);
+        if layers.bg_popup_open {
+            body = body.push(divider(tokens)).push(background_color_popover(tokens, layers));
+        }
+        body = body.push(divider(tokens)).push(bg_row);
     }
 
-    body.push(divider(tokens)).push(bg_row).push(divider(tokens)).push(footer).into()
+    body.push(divider(tokens)).push(footer).into()
 }
 
 fn layers_header<'a>(tokens: ThemeTokens, layers: &'a LayersPanelSpec) -> Element<'a, StudioEvent> {

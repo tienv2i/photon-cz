@@ -25,7 +25,7 @@ pub fn color_panel_body<'a>(tokens: ThemeTokens, spec: &'a ColorPanelSpec) -> El
     let mode_and_gamut = build_mode_gamut_bar(tokens, spec);
     let selector: Element<'a, StudioEvent> = match spec.selector_mode {
         ColorSelectorMode::Wheel => {
-            color_wheel(spec.hue_deg, spec.sat, spec.val, spec.gamut_mask, GradientTarget::Sidebar { target_bg }, 112.0)
+            color_wheel(spec.hue_deg, spec.sat, spec.val, spec.gamut_mask, GradientTarget::Sidebar { target_bg }, 76.0)
         }
         ColorSelectorMode::Box => column![
             sv_box(spec.hue_deg, spec.sat, spec.val, GradientTarget::Sidebar { target_bg }, 64.0),
@@ -46,8 +46,8 @@ pub fn color_panel_body<'a>(tokens: ThemeTokens, spec: &'a ColorPanelSpec) -> El
         rgb_slider_row(tokens, "B", active.b, target_bg, move |b| Rgba8::rgba(active.r, active.g, b, active.a), hue);
 
     let mut content = column![mode_and_gamut, selector, header_bar]
-        .spacing(4)
-        .padding(iced::Padding { top: 4.0, right: 10.0, bottom: 6.0, left: 8.0 })
+        .spacing(2)
+        .padding(iced::Padding { top: 3.0, right: 10.0, bottom: 3.0, left: 8.0 })
         .width(Length::Fill);
 
     if !spec.recent_colors.is_empty() {

@@ -294,7 +294,8 @@ pub(crate) fn sync_snapshot_with_cache(
                 && c.alpha_display_sig == alpha_sig
         });
         let preview_patch = preview_damage.filter(|_| same_dims);
-        let can_patch = same_dims && ws_dirty.is_some();
+        let single_rev_step = gpu_cache.as_ref().is_some_and(|c| c.revision.saturating_add(1) == doc.revision);
+        let can_patch = same_dims && single_rev_step && ws_dirty.is_some();
         if let (Some(rect), Some(c)) = (preview_patch, gpu_cache.as_mut()) {
             // The clone is transient: canvas tiles follow it, thumbnails stay on the
             // committed document until OK (or Cancel) refreshes them once.
@@ -639,6 +640,7 @@ pub(crate) fn sync_stroke_canvas_only(
         (gpu_cache.as_ref(), ws_dirty),
         (Some(c), Some(_))
             if c.doc_id == doc.id
+                && c.revision.saturating_add(1) == doc.revision
                 && c.doc_width == doc.size.width
                 && c.doc_height == doc.size.height
                 && c.flat_rgba.len() == expected_len

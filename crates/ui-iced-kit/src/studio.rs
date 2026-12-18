@@ -2557,7 +2557,10 @@ pub fn splash_workspace_screen<'a>(tokens: ThemeTokens, spec: &'a SplashSpec) ->
             rows_col = rows_col.push(home_recent_row(tokens, m, spec, rec));
         }
         let body: Element<'a, StudioEvent> = if spec.recent.len() > 6 {
-            scrollable(rows_col).width(Length::Fill).height(Length::Fixed(216.0)).into()
+            scrollable(container(rows_col).padding(iced::Padding { top: 0.0, right: 12.0, bottom: 0.0, left: 0.0 }))
+                .width(Length::Fill)
+                .height(Length::Fixed(216.0))
+                .into()
         } else {
             rows_col.into()
         };
