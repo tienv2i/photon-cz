@@ -184,6 +184,9 @@ mod tests {
         let _ = app.handle_key_shortcut(keyboard::Key::Character("w".into()), keyboard::Modifiers::SHIFT);
         assert_eq!(app.snapshot.wand_mode, photon_painter_engine::WandToolMode::ObjectSelection);
         let _ = app.handle_key_shortcut(keyboard::Key::Character("w".into()), keyboard::Modifiers::SHIFT);
+        assert_eq!(app.snapshot.active_tool, photon_painter_engine::PainterTool::SelectionBrush);
+        let _ = app.handle_key_shortcut(keyboard::Key::Character("w".into()), keyboard::Modifiers::SHIFT);
+        assert_eq!(app.snapshot.active_tool, photon_painter_engine::PainterTool::QuickSelect);
         assert_eq!(app.snapshot.wand_mode, photon_painter_engine::WandToolMode::QuickSelect);
         let _ = app.handle_key_shortcut(keyboard::Key::Character("h".into()), keyboard::Modifiers::CTRL);
         assert!(!app.snapshot.show_selection_edges);

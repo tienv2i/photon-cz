@@ -555,3 +555,43 @@ fn customizable_painter_shortcuts_resolve_registered_commands() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn tool_cycling_includes_blend_and_selection_brush_and_eyedrop_supports_bg() -> Result<()> {
+    let mut s = make_session();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 16, "height": 16, "background": "white" })))?;
+
+    // Shift+A cycles PathSelect -> DirectSelect -> Blend -> PathSelect
+    s.execute(CommandInvocation::new("painter.tool.select", json!({ "tool": "path_select" })))?;
+    assert_eq!(s.slot::<PainterState>()?.active_tool, crate::tools::PainterTool::PathSelect);
+    s.execute(CommandInvocation::new("painter.tool.select", json!({ "tool": "path_select", "cycle": true })))?;
+    assert_eq!(s.slot::<PainterState>()?.active_tool, crate::tools::PainterTool::DirectSelect);
+    s.execute(CommandInvocation::new("painter.tool.select", json!({ "tool": "path_select", "cycle": true })))?;
+    assert_eq!(s.slot::<PainterState>()?.active_tool, crate::tools::PainterTool::Blend);
+    s.execute(CommandInvocation::new("painter.tool.select", json!({ "tool": "path_select", "cycle": true })))?;
+    assert_eq!(s.slot::<PainterState>()?.active_tool, crate::tools::PainterTool::PathSelect);
+
+    // Shift+W cycles QuickSelect -> MagicWand -> ObjectSelection -> SelectionBrush -> QuickSelect
+    s.execute(CommandInvocation::new(
+        "painter.tool.select",
+        json!({ "tool": "quick_select", "sub_mode": "quick_select" }),
+    ))?;
+    s.execute(CommandInvocation::new("painter.tool.select", json!({ "tool": "quick_select", "cycle": true })))?;
+    assert_eq!(s.slot::<PainterState>()?.wand_mode, crate::tools::WandToolMode::MagicWand);
+    s.execute(CommandInvocation::new("painter.tool.select", json!({ "tool": "quick_select", "cycle": true })))?;
+    assert_eq!(s.slot::<PainterState>()?.wand_mode, crate::tools::WandToolMode::ObjectSelection);
+    s.execute(CommandInvocation::new("painter.tool.select", json!({ "tool": "quick_select", "cycle": true })))?;
+    assert_eq!(s.slot::<PainterState>()?.active_tool, crate::tools::PainterTool::SelectionBrush);
+    s.execute(CommandInvocation::new("painter.tool.select", json!({ "tool": "quick_select", "cycle": true })))?;
+    assert_eq!(s.slot::<PainterState>()?.active_tool, crate::tools::PainterTool::QuickSelect);
+    assert_eq!(s.slot::<PainterState>()?.wand_mode, crate::tools::WandToolMode::QuickSelect);
+
+    // Eyedropper with target="bg" samples into bg_color without changing fg_color
+    s.execute(CommandInvocation::new("painter.colors.set", json!({ "color": [10, 20, 30, 255], "target": "fg" })))?;
+    s.execute(CommandInvocation::new("painter.colors.set", json!({ "color": [1, 2, 3, 255], "target": "bg" })))?;
+    s.execute(CommandInvocation::new("painter.tool.eyedrop", json!({ "x": 4.0, "y": 4.0, "target": "bg" })))?;
+    let ws = s.slot::<PainterState>()?;
+    assert_eq!(ws.fg_color, photon_painter_engine_ui::Rgba8::rgba(10, 20, 30, 255));
+    assert_eq!(ws.bg_color, photon_painter_engine_ui::Rgba8::rgba(255, 255, 255, 255));
+    Ok(())
+}

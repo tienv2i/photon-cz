@@ -57,15 +57,22 @@ fn build_tool_slot(
         }
         PainterTool::QuickSelect => {
             use photon_painter_engine::WandToolMode;
+            let wand_key = if scheme.w_key_toggles_wrap_around() { "" } else { "W" };
             let items = vec![
-                tool_item("quick_select", Some("quick_select"), IconId::Brush, tr("painter.tool.quick_select"), "W"),
-                tool_item("quick_select", Some("magic_wand"), IconId::Wand, tr("painter.tool.magic_wand"), "W"),
+                tool_item(
+                    "quick_select",
+                    Some("quick_select"),
+                    IconId::Brush,
+                    tr("painter.tool.quick_select"),
+                    wand_key,
+                ),
+                tool_item("quick_select", Some("magic_wand"), IconId::Wand, tr("painter.tool.magic_wand"), wand_key),
                 tool_item(
                     "quick_select",
                     Some("object_selection"),
                     IconId::Marquee,
                     tr("painter.tool.object_selection"),
-                    "W",
+                    wand_key,
                 ),
                 tool_item("selection_brush", None, IconId::Brush, tr("painter.tool.selection_brush"), ""),
             ];

@@ -317,15 +317,20 @@ impl PainterApp {
     /// re-synced for the cancel, then a single snapshot refresh reconciles history/dirty badges.
     pub(crate) fn cancel_touch_stroke(&mut self) -> Task<PainterMsg> {
         self.painting = false;
+        self.vector_erasing = false;
         self.retouching = false;
         self.panning = false;
         self.zooming_drag = None;
         self.rotating_view = false;
         self.eyedropping = false;
+        self.vector_brush_draft.clear();
+        self.vector_brush_last_move = None;
+        self.width_drag = None;
         self.transform_drag = None;
         self.transform_interactive_cpu = false;
         self.dragging_pen_handle = false;
         self.editing_path_node = false;
+        self.path_edit_force_break = false;
         self.last_path_step_at = None;
         self.last_path_step_pos = None;
         self.selection_outline_start_doc_pos = None;
@@ -488,7 +493,7 @@ impl PainterApp {
         if btn != mouse::Button::Left || self.snapshot.active_tool != PainterTool::Move || !self.snapshot.show_guides {
             return false;
         }
-        let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+        let zoom = self.effective_zoom(ev.stage_size).max(0.1);
         let grab_px = (6.0 / f64::from(zoom)).clamp(2.0, 24.0);
         let hit = self.session.lock().ok().and_then(|g| {
             let doc = g.slot::<PainterDocumentSlot>().ok()?.active_doc()?;
@@ -644,6 +649,7 @@ impl PainterApp {
                 if self.snapshot.active_tool == PainterTool::Eraser
                     && self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer && !d.editing_mask)
                 {
+                    self.vector_erasing = true;
                     self.exec(
                         "canvas.vector_eraser.apply",
                         CommandInvocation::new(
@@ -801,11 +807,12 @@ impl PainterApp {
                         ),
                     );
                 } else {
+                    let target = if self.modifiers.alt() { "bg" } else { "fg" };
                     self.exec(
                         "canvas.eyedrop",
                         CommandInvocation::new(
                             "painter.tool.eyedrop",
-                            serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                            serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1], "target": target }),
                         ),
                     );
                 }
@@ -965,7 +972,15 @@ impl PainterApp {
         if self.try_step_symmetry_or_transform_drag(ev.doc_pos) {
             return Task::none();
         }
-        if self.painting {
+        if self.vector_erasing {
+            self.exec(
+                "canvas.vector_eraser.apply",
+                CommandInvocation::new(
+                    "painter.vectorEraser.apply",
+                    serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
+                ),
+            );
+        } else if self.painting {
             self.last_stroke_doc_pos = Some(ev.doc_pos);
             self.exec_stroke_move(
                 "canvas.stroke.move",
@@ -1025,16 +1040,15 @@ impl PainterApp {
                 self.quick_select_draft.points.push(ev.doc_pos);
             }
         } else if self.eyedropping {
-            self.exec(
-                "canvas.eyedrop.drag",
-                CommandInvocation::new(
-                    "painter.tool.eyedrop",
-                    serde_json::json!({ "x": ev.doc_pos[0], "y": ev.doc_pos[1] }),
-                ),
-            );
+            self.step_eyedrop_drag(ev.doc_pos);
         }
+        self.step_stage_hover(ev.doc_pos);
+        Task::none()
+    }
+
+    fn step_stage_hover(&mut self, doc_pos: [f64; 2]) {
         if self.object_tool_active() && self.drag_box.is_none() && self.quick_select_draft.points.is_empty() {
-            self.queue_object_hover(ev.doc_pos);
+            self.queue_object_hover(doc_pos);
         }
         if matches!(
             self.snapshot.active_tool,
@@ -1045,9 +1059,35 @@ impl PainterApp {
             && self.drag_box.is_none()
             && self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer)
         {
-            self.update_path_hover(ev.doc_pos);
+            self.update_path_hover(doc_pos);
         }
-        Task::none()
+    }
+
+    fn step_eyedrop_drag(&mut self, doc_pos: [f64; 2]) {
+        if let Some(picker) = self.snapshot.color_picker.as_ref() {
+            let dialog_id = picker.dialog_id;
+            self.exec(
+                "canvas.picker_sample.drag",
+                CommandInvocation::new(
+                    "painter.colorPicker.sample",
+                    serde_json::json!({
+                        "dialog_id": dialog_id,
+                        "x": doc_pos[0],
+                        "y": doc_pos[1],
+                        "source": "all",
+                    }),
+                ),
+            );
+        } else {
+            let target = if self.modifiers.alt() { "bg" } else { "fg" };
+            self.exec(
+                "canvas.eyedrop.drag",
+                CommandInvocation::new(
+                    "painter.tool.eyedrop",
+                    serde_json::json!({ "x": doc_pos[0], "y": doc_pos[1], "target": target }),
+                ),
+            );
+        }
     }
 
     /// Photoshop Black Arrow (`PathSelect`): selects and drags whole subpaths without distorting nodes.
@@ -1076,7 +1116,20 @@ impl PainterApp {
             && let Some((anchor, cur)) = self.width_drag.take()
         {
             let dist = (cur[0] - anchor[0]).hypot(cur[1] - anchor[1]);
-            let base = self.snapshot.brush_cursor.map_or(16.0, |c| f64::from(c.diameter_px)).max(4.0);
+            let base = self
+                .snapshot
+                .active_doc
+                .as_ref()
+                .and_then(|d| d.active_vector.as_ref().and_then(|v| v.stroke_width))
+                .map(f64::from)
+                .or_else(|| {
+                    self.session
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.slot::<PainterState>().ok().map(|ws| f64::from(ws.brush_size)))
+                })
+                .unwrap_or(16.0)
+                .max(2.0);
             let scale = ((dist * 2.0) / base).clamp(0.1, 4.0);
             self.exec(
                 "canvas.width.set",
@@ -1165,7 +1218,7 @@ impl PainterApp {
 
     fn begin_whole_path_select_gesture(&mut self, ev: StagePointerEvent) {
         let is_double = self.take_canvas_double_click(PainterTool::PathSelect, &ev);
-        let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+        let zoom = self.effective_zoom(ev.stage_size).max(0.1);
         let tol = pen_anchor_grab_radius(zoom);
         let has_doc = self.snapshot.active_doc.is_some();
         let hit = if has_doc {
@@ -1278,7 +1331,7 @@ impl PainterApp {
             self.exec("blend.options", CommandInvocation::new("painter.dialog.path.blend", serde_json::json!({})));
             return;
         }
-        let zoom = f64::from(self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0)).max(0.1);
+        let zoom = f64::from(self.effective_zoom(ev.stage_size)).max(0.1);
         let hit_tol = 10.0 / zoom;
         let widget_hit = self.session.lock().ok().and_then(|g| {
             let docs = g.slot::<photon_painter_engine::PainterDocumentSlot>().ok()?;
@@ -1351,7 +1404,7 @@ impl PainterApp {
     }
 
     fn on_add_anchor_press(&mut self, ev: StagePointerEvent) {
-        let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+        let zoom = self.effective_zoom(ev.stage_size).max(0.1);
         let tol = pen_anchor_grab_radius(zoom);
         let hit = self.session.lock().ok().and_then(|mut g| {
             g.execute(CommandInvocation::new(
@@ -1374,7 +1427,7 @@ impl PainterApp {
 
     /// Photoshop Delete Anchor Point tool (`Pen` flyout): deletes the clicked anchor directly.
     fn on_delete_anchor_press(&mut self, ev: StagePointerEvent) {
-        let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+        let zoom = self.effective_zoom(ev.stage_size).max(0.1);
         let tol = pen_anchor_grab_radius(zoom);
         let hit = self.session.lock().ok().and_then(|mut g| {
             g.execute(CommandInvocation::new(
@@ -1398,7 +1451,7 @@ impl PainterApp {
 
     /// Photoshop Convert Point tool (`Pen` flyout): drag handle to break tangent; drag anchor for symmetric handles; click anchor for sharp corner.
     fn on_convert_point_press(&mut self, ev: StagePointerEvent) {
-        let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+        let zoom = self.effective_zoom(ev.stage_size).max(0.1);
         let tol = pen_anchor_grab_radius(zoom);
         let handle_tol = path_handle_grab_radius(zoom);
         let hit = self.session.lock().ok().and_then(|mut g| {
@@ -1442,6 +1495,7 @@ impl PainterApp {
                 .unwrap_or(false);
             if started {
                 self.editing_path_node = true;
+                self.path_edit_force_break = true;
                 self.last_path_step_at = None;
                 self.last_path_step_pos = Some(ev.doc_pos);
             }
@@ -1449,7 +1503,7 @@ impl PainterApp {
     }
 
     fn begin_path_select_gesture(&mut self, ev: StagePointerEvent) {
-        let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+        let zoom = self.effective_zoom(ev.stage_size).max(0.1);
         let tol = pen_anchor_grab_radius(zoom);
         let is_double = self.take_canvas_double_click(PainterTool::DirectSelect, &ev);
         let handle_tol = path_handle_grab_radius(zoom);
@@ -1702,7 +1756,7 @@ impl PainterApp {
                         serde_json::json!({
                             "x": ev.doc_pos[0],
                             "y": ev.doc_pos[1],
-                            "break_smooth": self.modifiers.alt(),
+                            "break_smooth": self.path_edit_force_break || self.modifiers.alt(),
                             "preview": true,
                         }),
                     ),
@@ -1736,9 +1790,10 @@ impl PainterApp {
     fn finish_path_gestures(&mut self) {
         if self.editing_path_node {
             self.editing_path_node = false;
+            let break_smooth = std::mem::take(&mut self.path_edit_force_break) || self.modifiers.alt();
             self.last_path_step_at = None;
             let params = match self.last_path_step_pos.take() {
-                Some([x, y]) => serde_json::json!({ "x": x, "y": y, "break_smooth": self.modifiers.alt() }),
+                Some([x, y]) => serde_json::json!({ "x": x, "y": y, "break_smooth": break_smooth }),
                 None => serde_json::json!({}),
             };
             self.exec("canvas.path.node_end", CommandInvocation::new("painter.path.moveNodeEnd", params));
@@ -1764,7 +1819,8 @@ impl PainterApp {
     }
 
     fn update_path_hover(&mut self, doc_pos: [f64; 2]) {
-        let zoom = self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0).max(0.1);
+        let stage_size = self.last_stage_size.unwrap_or(iced::Size::new(1.0, 1.0));
+        let zoom = self.effective_zoom(stage_size).max(0.1);
         let tol = pen_anchor_grab_radius(zoom);
         let handle_tol = path_handle_grab_radius(zoom);
         let hit = self.session.lock().ok().and_then(|mut g| {
@@ -1871,6 +1927,7 @@ impl PainterApp {
 
     fn on_stage_release_inner(&mut self, btn: mouse::Button) -> Task<PainterMsg> {
         self.panning = false;
+        self.vector_erasing = false;
         self.zooming_drag = None;
         self.rotating_view = false;
         self.eyedropping = false;
@@ -2295,6 +2352,15 @@ impl PainterApp {
             );
         }
         Task::none()
+    }
+
+    pub(crate) fn effective_zoom(&self, stage_size: iced::Size) -> f32 {
+        self.snapshot
+            .active_doc
+            .as_ref()
+            .and_then(|d| d.zoom_override)
+            .unwrap_or_else(|| self.compute_fit_zoom(stage_size))
+            .max(0.05)
     }
 
     fn compute_fit_zoom(&self, stage_size: iced::Size) -> f32 {

@@ -371,6 +371,7 @@ pub(crate) fn build_options_bar(
             controls
         }
         PainterTool::Blend => {
+            let has_blend = has_doc && doc.is_some_and(|d| d.has_blend_layer);
             vec![
                 OptionControlSpec::Action {
                     id: "blend.options".to_string(),
@@ -387,7 +388,7 @@ pub(crate) fn build_options_bar(
                     command_id: "painter.path.blend.reverseSpine".to_string(),
                     params: json!({}),
                     active: false,
-                    enabled: has_doc,
+                    enabled: has_blend,
                 },
                 OptionControlSpec::Action {
                     id: "blend.expand".to_string(),
@@ -395,7 +396,7 @@ pub(crate) fn build_options_bar(
                     command_id: "painter.path.blend.expand".to_string(),
                     params: json!({}),
                     active: false,
-                    enabled: has_doc,
+                    enabled: has_blend,
                 },
                 OptionControlSpec::Action {
                     id: "blend.release".to_string(),
@@ -403,7 +404,7 @@ pub(crate) fn build_options_bar(
                     command_id: "painter.path.blend.release".to_string(),
                     params: json!({}),
                     active: false,
-                    enabled: has_doc,
+                    enabled: has_blend,
                 },
             ]
         }
@@ -1031,36 +1032,15 @@ fn build_vector_brush_options(
 }
 
 fn build_width_tool_options(ws: &PainterState, tr: &dyn Fn(&str) -> String) -> Vec<OptionControlSpec> {
-    vec![
-        brush_scrubber(
-            "width.size",
-            tr("painter.options.size"),
-            format!("{:.0} px", ws.brush_size),
-            ws.brush_size,
-            (1.0, 1000.0, 1.0),
-            92.0,
-            "size",
-        ),
-        OptionControlSpec::Divider,
-        sized_scrubber(
-            "width.taper_start",
-            tr("painter.vector_brush.taper_start"),
-            format!("{:.0}%", ws.vector_brush_taper_start * 100.0),
-            (ws.vector_brush_taper_start, 0.0, 0.5, 0.02),
-            106.0,
-            ("painter.vectorBrush.set", "taper_start"),
-            true,
-        ),
-        sized_scrubber(
-            "width.taper_end",
-            tr("painter.vector_brush.taper_end"),
-            format!("{:.0}%", ws.vector_brush_taper_end * 100.0),
-            (ws.vector_brush_taper_end, 0.0, 0.5, 0.02),
-            106.0,
-            ("painter.vectorBrush.set", "taper_end"),
-            true,
-        ),
-    ]
+    vec![brush_scrubber(
+        "width.size",
+        tr("painter.options.size"),
+        format!("{:.0} px", ws.brush_size),
+        ws.brush_size,
+        (1.0, 1000.0, 1.0),
+        92.0,
+        "size",
+    )]
 }
 
 fn build_brush_options(

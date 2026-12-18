@@ -563,10 +563,16 @@ pub fn handle_tool_eyedrop(session: &mut Session, args: &Value) -> Result<Value>
     let Some(color) = sampled else {
         return Ok(json!({ "sampled": false }));
     };
+    let target_bg = args.get("target").and_then(Value::as_str).is_some_and(|t| t.eq_ignore_ascii_case("bg"));
     let ws = session.slot_mut::<PainterState>()?;
-    ws.fg_color = color;
+    if target_bg {
+        ws.bg_color = color;
+    } else {
+        ws.fg_color = color;
+    }
     Ok(json!({
         "sampled": true,
+        "target": if target_bg { "bg" } else { "fg" },
         "color": [color.r, color.g, color.b, color.a],
     }))
 }

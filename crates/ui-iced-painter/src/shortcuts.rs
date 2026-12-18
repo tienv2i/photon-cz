@@ -444,10 +444,16 @@ impl PainterApp {
             );
         } else if self.editing_path_node {
             self.editing_path_node = false;
+            self.path_edit_force_break = false;
             self.exec(
                 "key.escape.path_node",
                 CommandInvocation::new("painter.path.moveNodeCancel", serde_json::json!({})),
             );
+        } else if !self.vector_brush_draft.is_empty() || self.width_drag.is_some() || self.vector_erasing {
+            self.vector_brush_draft.clear();
+            self.vector_brush_last_move = None;
+            self.width_drag = None;
+            self.vector_erasing = false;
         } else if self.moving_selection_float || self.snapshot.has_floating_selection {
             self.moving_selection_float = false;
             self.move_start_doc_pos = None;
@@ -526,7 +532,8 @@ impl PainterApp {
     }
 
     fn handle_arrow_nudge(&mut self, ux: f64, uy: f64, mods: keyboard::Modifiers) {
-        let zoom = f64::from(self.snapshot.active_doc.as_ref().and_then(|d| d.zoom_override).unwrap_or(1.0)).max(0.05);
+        let stage_size = self.last_stage_size.unwrap_or(iced::Size::new(1.0, 1.0));
+        let zoom = f64::from(self.effective_zoom(stage_size)).max(0.05);
         let step = if mods.shift() { 10.0 } else { (1.0 / zoom).floor().max(1.0) };
         let dx = ux * step;
         let dy = uy * step;
@@ -564,7 +571,7 @@ impl PainterApp {
             }
         } else if matches!(
             self.snapshot.active_tool,
-            PainterTool::MarqueeRect | PainterTool::Lasso | PainterTool::QuickSelect
+            PainterTool::MarqueeRect | PainterTool::Lasso | PainterTool::QuickSelect | PainterTool::SelectionBrush
         ) && self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_selection)
         {
             self.exec(
@@ -818,9 +825,6 @@ pub(crate) fn shortcut_command_with_scheme(
         }
         "b" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "brush" }))),
         "s" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "clone_stamp" }))),
-        "e" if mods.shift() => {
-            Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "eraser", "cycle": true })))
-        }
         "e" => Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "eraser" }))),
         "g" if mods.shift() => {
             Some(CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "gradient" })))

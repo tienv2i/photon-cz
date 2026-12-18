@@ -48,6 +48,7 @@ pub struct ActiveDocSummary {
     pub has_selection: bool,
     pub editing_mask: bool,
     pub has_vector_layer: bool,
+    pub has_blend_layer: bool,
     pub has_live_shape: bool,
     pub can_boolean_vector: bool,
     pub can_break_apart_vector: bool,
@@ -605,6 +606,7 @@ impl PainterSnapshot {
                 has_selection: doc.selection.as_ref().is_some_and(|s| !s.is_empty()),
                 editing_mask: doc.is_editing_mask(),
                 has_vector_layer: matches!(active_kind, Some(LayerKind::Vector(_))),
+                has_blend_layer: matches!(active_kind, Some(LayerKind::Blend(_))),
                 has_live_shape: matches!(active_kind, Some(LayerKind::Vector(d)) if d.live_shape.is_some()),
                 can_boolean_vector: photon_painter_engine::painter::can_boolean_vectors(doc),
                 can_break_apart_vector: photon_painter_engine::painter::can_break_apart_vector(doc),
@@ -1493,6 +1495,7 @@ pub(crate) fn project_vector_overlay(
         PainterTool::PathSelect
             | PainterTool::DirectSelect
             | PainterTool::Blend
+            | PainterTool::Width
             | PainterTool::AddAnchor
             | PainterTool::DeleteAnchor
             | PainterTool::ConvertPoint

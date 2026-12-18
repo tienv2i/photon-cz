@@ -970,6 +970,11 @@ impl PainterApp {
         self.open_menu_id = None;
         self.open_tool_flyout_id = None;
         self.open_tool_flyout_anchor = None;
+        self.vector_brush_draft.clear();
+        self.vector_brush_last_move = None;
+        self.width_drag = None;
+        self.vector_erasing = false;
+        self.path_edit_force_break = false;
         if self.snapshot.inline_text.is_some() {
             let body = self.inline_text_content.text();
             self.exec(

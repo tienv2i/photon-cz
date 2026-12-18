@@ -37,22 +37,22 @@
 
 **Goal**: Fix broken ToolRail tools (`ConvertPoint`, `Width`, Vector `Eraser`, `Blend`, `Eyedropper`), Fit-zoom hit-testing, and 3-mode `CanvasControlScheme` shortcut inconsistencies.
 
-- [ ] **`ConvertPoint` handle break** (`crates/ui-iced-painter/src/input.rs`, `crates/engine-painter/src/path_edit_handlers.rs`):
+- [x] **`ConvertPoint` handle break** (`crates/ui-iced-painter/src/input.rs`, `crates/engine-painter/src/path_edit_handlers.rs`):
   - Preserve `break_smooth: true` during drag when initiated by `ConvertPoint` instead of overwriting with `self.modifiers.alt()`.
-- [ ] **`Width` tool visibility, width base & lifecycle** (`crates/ui-iced-painter/src/snapshot.rs`, `input.rs`, `options_snapshot.rs`):
+- [x] **`Width` tool visibility, width base & lifecycle** (`crates/ui-iced-painter/src/snapshot.rs`, `input.rs`, `options_snapshot.rs`):
   - Include `PainterTool::Width` in `project_vector_overlay`.
   - Use active vector layer's `stroke_width` (fallback `ws.brush_size`) as base width instead of `brush_cursor` (`16.0`).
   - Clear `width_drag` on `Escape`, tool switch, and touch cancel; avoid showing `VectorBrush` options for `Width`.
-- [ ] **Vector `Eraser` drag support** (`crates/ui-iced-painter/src/input.rs`):
+- [x] **Vector `Eraser` drag support** (`crates/ui-iced-painter/src/input.rs`):
   - Track drag state on `on_stage_press` and erase continuously during pointer move until release.
-- [ ] **`Blend` tool cycling & options enablement** (`crates/engine-painter/src/handlers.rs`, `crates/ui-iced-painter/src/options_snapshot.rs`):
+- [x] **`Blend` tool cycling & options enablement** (`crates/engine-painter/src/handlers.rs`, `crates/ui-iced-painter/src/options_snapshot.rs`):
   - Include `PainterTool::Blend` in `Shift+A` cycle (`PathSelect → DirectSelect → Blend → PathSelect`).
   - Gate `Reverse Spine` / `Expand` / `Release` buttons on `has_blend_layer` instead of `has_doc`.
-- [ ] **`Eyedropper` live Color Picker drag & Alt+Click BG** (`crates/ui-iced-painter/src/input.rs`):
+- [x] **`Eyedropper` live Color Picker drag & Alt+Click BG** (`crates/ui-iced-painter/src/input.rs`):
   - Route drag move to `painter.colorPicker.sample` when Color Picker is open; support `Alt+Click` to sample BG color.
-- [ ] **Fit-zoom hit-testing** (`crates/ui-iced-painter/src/input.rs`, `shortcuts.rs`):
+- [x] **Fit-zoom hit-testing** (`crates/ui-iced-painter/src/input.rs`, `shortcuts.rs`):
   - Replace `d.zoom_override.unwrap_or(1.0)` with actual effective zoom (`compute_fit_zoom`) for Vector, Path, Blend, and Guide hit-testing.
-- [ ] **Lifecycle & 3-mode shortcut consistency** (`crates/ui-iced-painter/src/input.rs`, `shortcuts.rs`, `sidebar_snapshot.rs`, `menus.rs`, `crates/engine-painter/src/handlers.rs`):
+- [x] **Lifecycle & 3-mode shortcut consistency** (`crates/ui-iced-painter/src/input.rs`, `shortcuts.rs`, `sidebar_snapshot.rs`, `menus.rs`, `crates/engine-painter/src/handlers.rs`):
   - Clear `vector_brush_draft` on `Escape`/tool switch/touch cancel.
   - Include `SelectionBrush` in `Shift+W` cycle and arrow-key nudge.
   - Respect `CanvasControlScheme` for ToolRail `W` label and View menu Wrap-Around shortcut label.

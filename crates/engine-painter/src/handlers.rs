@@ -832,6 +832,7 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
     crate::color_picker::tool::on_explicit_select(session)?;
 
     let cycle = args.get("cycle").and_then(Value::as_bool) == Some(true);
+    let mut skip_sub_cycle = false;
     let tool = {
         let ws = session.slot_mut::<PainterState>()?;
         let eff_tool = if cycle && tool == PainterTool::Brush {
@@ -850,7 +851,24 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
                 _ => PainterTool::Pen,
             }
         } else if cycle && tool == PainterTool::PathSelect {
-            if ws.active_tool == PainterTool::PathSelect { PainterTool::DirectSelect } else { PainterTool::PathSelect }
+            match ws.active_tool {
+                PainterTool::PathSelect => PainterTool::DirectSelect,
+                PainterTool::DirectSelect => PainterTool::Blend,
+                _ => PainterTool::PathSelect,
+            }
+        } else if cycle && tool == PainterTool::QuickSelect {
+            if ws.active_tool == PainterTool::SelectionBrush {
+                ws.wand_mode = crate::tools::WandToolMode::QuickSelect;
+                skip_sub_cycle = true;
+                PainterTool::QuickSelect
+            } else if ws.active_tool == PainterTool::QuickSelect
+                && ws.wand_mode == crate::tools::WandToolMode::ObjectSelection
+            {
+                skip_sub_cycle = true;
+                PainterTool::SelectionBrush
+            } else {
+                PainterTool::QuickSelect
+            }
         } else {
             tool
         };
@@ -875,7 +893,7 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
     };
     if let Some(sub) = args.get("sub_mode").and_then(Value::as_str) {
         apply_tool_sub_mode(session, tool, sub)?;
-    } else if cycle {
+    } else if cycle && !skip_sub_cycle {
         cycle_tool_sub_mode(session, tool)?;
     }
 

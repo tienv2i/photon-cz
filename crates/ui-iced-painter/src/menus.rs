@@ -1507,7 +1507,11 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                     MenuBarModel::check(
                         "view.wrap_around",
                         tr("painter.menu.view.wrap_around"),
-                        "W",
+                        match flags.canvas_control_scheme {
+                            photon_painter_engine::CanvasControlScheme::Krita => "W",
+                            photon_painter_engine::CanvasControlScheme::Hybrid => "Shift+W",
+                            photon_painter_engine::CanvasControlScheme::Photoshop => "",
+                        },
                         "painter.view.toggleWrapAround",
                         json!({}),
                         has_doc,
