@@ -27,7 +27,7 @@ mod tone_dialog_handlers;
 mod tone_dialog_state;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -283,6 +283,9 @@ struct PainterApp {
     last_preset_click: Option<(String, Instant)>,
     last_layer_click: Option<(u64, Instant)>,
     active_screenshot_id: Option<u64>,
+    pending_screenshot_frames: u8,
+    rpc_wake_pending: Arc<AtomicBool>,
+    last_synced_session_rev: u64,
     recovery_count: usize,
 }
 
@@ -428,6 +431,9 @@ impl PainterApp {
             last_preset_click: None,
             last_layer_click: None,
             active_screenshot_id: None,
+            pending_screenshot_frames: 0,
+            rpc_wake_pending: Arc::new(AtomicBool::new(false)),
+            last_synced_session_rev: 0,
             recovery_count,
         };
         (app, Task::none())
@@ -524,6 +530,11 @@ impl PainterApp {
                     && !self.snapshot.selection_edges_uv.is_empty())
             {
                 Subscription::run(selection_tick_stream)
+            } else {
+                Subscription::none()
+            },
+            if self.pending_screenshot_frames > 0 {
+                window::frames().map(|_| PainterMsg::DebugScreenshotFrame)
             } else {
                 Subscription::none()
             },
@@ -1073,9 +1084,14 @@ impl PainterApp {
             PainterMsg::RpcWakeReady(tx) => {
                 if self.control_server.is_none() {
                     let tx_change = tx.clone();
+                    let wake_pending = Arc::clone(&self.rpc_wake_pending);
                     let wake_cb: Arc<dyn Fn(u64) + Send + Sync> = Arc::new(move |rev| {
-                        let mut sender = tx_change.clone();
-                        let _ = sender.try_send(RpcWakeEvent::SessionChanged(rev));
+                        if !wake_pending.swap(true, Ordering::AcqRel) {
+                            let mut sender = tx_change.clone();
+                            if sender.try_send(RpcWakeEvent::SessionChanged(rev)).is_err() {
+                                wake_pending.store(false, Ordering::Release);
+                            }
+                        }
                     });
                     let open_cb: Arc<dyn Fn(Vec<String>) + Send + Sync> = Arc::new(move |paths| {
                         let mut sender = tx.clone();
@@ -1101,10 +1117,9 @@ impl PainterApp {
                 }
                 Task::none()
             }
-            PainterMsg::EngineWake => {
-                self.refresh_snapshot();
-                self.maybe_start_debug_screenshot()
-            }
+            PainterMsg::EngineWake => self.handle_engine_wake(),
+            PainterMsg::DebugScreenshotFrame => self.handle_debug_screenshot_frame(),
+            PainterMsg::DebugScreenshotFallback(id) => self.handle_debug_screenshot_fallback(id),
             PainterMsg::DebugScreenshotDone(outcome) => self.finish_debug_screenshot(outcome),
             PainterMsg::GlobalPointerMove(pos) => self.handle_global_pointer_move(pos),
             PainterMsg::GlobalPointerReleased => {
@@ -1195,23 +1210,97 @@ impl PainterApp {
         }
     }
 
-    fn maybe_start_debug_screenshot(&mut self) -> Task<PainterMsg> {
-        let req =
-            self.session.lock().ok().and_then(|g| {
-                g.slot::<photon_painter_engine::UiState>().ok().and_then(|u| u.pending_screenshot.clone())
-            });
-        if let Some(req) = req
-            && self.active_screenshot_id != Some(req.id)
-        {
-            self.active_screenshot_id = Some(req.id);
-            return capture_window_screenshot_task(req, PainterMsg::DebugScreenshotDone);
+    fn handle_engine_wake(&mut self) -> Task<PainterMsg> {
+        self.rpc_wake_pending.store(false, Ordering::Release);
+        let cur_rev = self.session.lock().map(|g| g.revision()).unwrap_or(0);
+        let refreshed = if cur_rev != self.last_synced_session_rev {
+            self.refresh_snapshot();
+            true
+        } else {
+            false
+        };
+        let shot_task = self.maybe_start_debug_screenshot(refreshed);
+        if self.rpc_wake_pending.load(Ordering::Acquire) {
+            return Task::batch([shot_task, Task::done(PainterMsg::EngineWake)]);
         }
-        Task::none()
+        shot_task
+    }
+
+    fn pending_screenshot_request(&self) -> Option<photon_painter_engine::DebugScreenshotRequest> {
+        self.session
+            .lock()
+            .ok()
+            .and_then(|g| g.slot::<photon_painter_engine::UiState>().ok().and_then(|u| u.pending_screenshot.clone()))
+    }
+
+    fn maybe_start_debug_screenshot(&mut self, refreshed: bool) -> Task<PainterMsg> {
+        let Some(req) = self.pending_screenshot_request() else {
+            return Task::none();
+        };
+        if self.active_screenshot_id == Some(req.id) {
+            if refreshed && self.pending_screenshot_frames > 0 {
+                // Reset frame countdown if another mutation arrived before capture.
+                self.pending_screenshot_frames = 2;
+            }
+            return Task::none();
+        }
+        self.active_screenshot_id = Some(req.id);
+        if refreshed {
+            // Wait for 2 `RedrawRequested` events so `iced` completes `view()` + `draw()`
+            // into `window.renderer` before `compositor.screenshot` reads it back, with a
+            // short fallback timer in case Wayland throttles frame callbacks while occluded.
+            self.pending_screenshot_frames = 2;
+            let req_id = req.id;
+            return Task::perform(
+                async {
+                    let (tx, rx) = iced::futures::channel::oneshot::channel::<()>();
+                    let _ = std::thread::Builder::new().name("painter-shot-fallback".to_string()).spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(180));
+                        let _ = tx.send(());
+                    });
+                    let _ = rx.await;
+                },
+                move |_| PainterMsg::DebugScreenshotFallback(req_id),
+            );
+        }
+        self.pending_screenshot_frames = 0;
+        capture_window_screenshot_task(req, PainterMsg::DebugScreenshotDone)
+    }
+
+    fn handle_debug_screenshot_frame(&mut self) -> Task<PainterMsg> {
+        if self.pending_screenshot_frames == 0 {
+            return Task::none();
+        }
+        self.pending_screenshot_frames -= 1;
+        if self.pending_screenshot_frames > 0 {
+            return Task::none();
+        }
+        self.dispatch_pending_debug_screenshot()
+    }
+
+    fn handle_debug_screenshot_fallback(&mut self, id: u64) -> Task<PainterMsg> {
+        if self.active_screenshot_id != Some(id) || self.pending_screenshot_frames == 0 {
+            return Task::none();
+        }
+        self.pending_screenshot_frames = 0;
+        self.dispatch_pending_debug_screenshot()
+    }
+
+    fn dispatch_pending_debug_screenshot(&mut self) -> Task<PainterMsg> {
+        let Some(req) = self.pending_screenshot_request() else {
+            self.active_screenshot_id = None;
+            return Task::none();
+        };
+        if self.active_screenshot_id != Some(req.id) {
+            return Task::none();
+        }
+        capture_window_screenshot_task(req, PainterMsg::DebugScreenshotDone)
     }
 
     fn finish_debug_screenshot(&mut self, outcome: DebugScreenshotOutcome) -> Task<PainterMsg> {
         if self.active_screenshot_id == Some(outcome.id) {
             self.active_screenshot_id = None;
+            self.pending_screenshot_frames = 0;
         }
         self.exec(
             "debug.screenshot",

@@ -58,6 +58,8 @@ pub enum PainterMsg {
     ScreenColorPicked(Option<[u8; 4]>),
     RpcWakeReady(iced::futures::channel::mpsc::Sender<RpcWakeEvent>),
     EngineWake,
+    DebugScreenshotFrame,
+    DebugScreenshotFallback(u64),
     DebugScreenshotDone(DebugScreenshotOutcome),
     GlobalPointerMove(Point),
     GlobalPointerReleased,

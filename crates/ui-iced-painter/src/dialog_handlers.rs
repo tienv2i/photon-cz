@@ -793,6 +793,9 @@ impl PainterApp {
     }
 
     pub(crate) fn refresh_snapshot(&mut self) {
+        if let Ok(guard) = self.session.lock() {
+            self.last_synced_session_rev = guard.revision();
+        }
         self.sync_inactive_gpu_cache();
         let prev_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
         let was_object_finder = self.object_tool_active() && self.snapshot.object_finder;
