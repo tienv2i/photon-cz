@@ -16,6 +16,31 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             false,
         ),
         cmd_schema(
+            "painter.view.splitView",
+            "Split View",
+            "Toggle or configure a second independent canvas viewport sharing the GPU tile cache (multi-view)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "enabled": { "type": "boolean" },
+                    "toggle": { "type": "boolean" },
+                    "orientation": { "type": "string", "enum": ["vertical", "horizontal"] },
+                    "zoom": { "type": ["number", "null"], "minimum": 0.05, "maximum": 32.0 },
+                    "pan": {
+                        "type": "array",
+                        "items": { "type": "number" },
+                        "minItems": 2,
+                        "maxItems": 2
+                    },
+                    "rotation_deg": { "type": "number" },
+                    "reset": { "type": "boolean" }
+                }
+            }),
+            always_enabled,
+            crate::canvas_options::split_view,
+            false,
+        ),
+        cmd_schema(
             "painter.doc.new",
             "New Document",
             "Create a new layered document",

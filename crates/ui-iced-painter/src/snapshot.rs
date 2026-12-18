@@ -25,6 +25,16 @@ use crate::options_snapshot::build_options_bar;
 use crate::sidebar_snapshot::{build_right_sidebar, build_tool_rail};
 use crate::splash_snapshot::{build_new_doc_dialog_spec, build_splash_spec};
 
+/// Secondary independent viewport camera for Multi-View / Split View.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SplitViewSnapshot {
+    pub enabled: bool,
+    pub horizontal: bool,
+    pub zoom: Option<f32>,
+    pub pan: [f32; 2],
+    pub rotation_deg: f32,
+}
+
 /// Metadata projected for the active painting canvas without cloning layer pixels.
 #[derive(Clone, Debug)]
 pub struct ActiveDocSummary {
@@ -247,6 +257,7 @@ pub struct PainterSnapshot {
     pub assistant_handles_uv: Vec<[f32; 2]>,
     pub pixel_grid: bool,
     pub iso_grid: bool,
+    pub split_view: SplitViewSnapshot,
     pub wrap_around: bool,
     pub reference_images: Vec<photon_painter_ui_iced_kit::StageReferenceImage>,
     pub canvas_only: bool,
@@ -455,6 +466,7 @@ impl Default for PainterSnapshot {
             assistant_handles_uv: Vec::new(),
             pixel_grid: true,
             iso_grid: false,
+            split_view: SplitViewSnapshot::default(),
             wrap_around: false,
             reference_images: Vec::new(),
             canvas_only: false,
@@ -755,6 +767,8 @@ impl PainterSnapshot {
                 view_mirror_h: doc_visible && active_doc.as_ref().is_some_and(|d| d.view_mirror_h),
                 pixel_grid: ws.pixel_grid,
                 iso_grid: ws.show_grid,
+                split_view: ws.split_view,
+                split_view_horizontal: ws.split_view_horizontal,
                 wrap_around: doc_visible && docs.active_doc().is_some_and(|d| d.wrap_around),
                 guides_locked,
                 has_guides,
@@ -1195,6 +1209,13 @@ impl PainterSnapshot {
             assistant_handles_uv,
             pixel_grid: ws.pixel_grid,
             iso_grid: ws.show_grid,
+            split_view: SplitViewSnapshot {
+                enabled: ws.split_view,
+                horizontal: ws.split_view_horizontal,
+                zoom: ws.split_view_zoom,
+                pan: ws.split_view_pan,
+                rotation_deg: ws.split_view_rotation_deg,
+            },
             wrap_around: doc_visible && docs.active_doc().is_some_and(|d| d.wrap_around),
             reference_images,
             canvas_only: ws.canvas_only,

@@ -229,6 +229,7 @@ struct PainterApp {
     dialog_size: Option<[f32; 2]>,
     last_dialog_id: Option<u64>,
     panning: bool,
+    split_view_drag: input::split_view::SplitViewDrag,
     space_held: bool,
     zooming_drag: Option<input::ZoomDragState>,
     resizing_brush: Option<input::BrushResizeState>,
@@ -381,6 +382,7 @@ impl PainterApp {
             dialog_size: None,
             last_dialog_id: None,
             panning: false,
+            split_view_drag: input::split_view::SplitViewDrag::None,
             space_held: false,
             zooming_drag: None,
             resizing_brush: None,
@@ -896,6 +898,7 @@ impl PainterApp {
             PainterMsg::Studio(ev) => self.handle_studio_event(ev),
             PainterMsg::Kit(ev) => self.handle_kit_event(ev),
             PainterMsg::StagePointer(ev) => self.handle_stage_pointer(ev),
+            PainterMsg::SplitStagePointer(ev) => self.handle_split_stage_pointer(ev),
             PainterMsg::InlineTextAction(action) => {
                 let is_edit = action.is_edit();
                 self.inline_text_content.perform(action);
@@ -1144,6 +1147,7 @@ impl PainterApp {
                 self.dialog_drag_cursor = None;
                 self.dialog_resizing = false;
                 self.dialog_resize_cursor = None;
+                self.split_view_drag = input::split_view::SplitViewDrag::None;
                 Task::none()
             }
             PainterMsg::DialogPreviewDebounceTick { dialog_id, seq } => {

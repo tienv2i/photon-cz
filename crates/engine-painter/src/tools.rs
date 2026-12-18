@@ -1432,6 +1432,16 @@ pub struct PainterState {
     #[serde(default = "default_true")]
     pub pixel_grid: bool,
     #[serde(default)]
+    pub split_view: bool,
+    #[serde(default)]
+    pub split_view_horizontal: bool,
+    #[serde(default)]
+    pub split_view_zoom: Option<f32>,
+    #[serde(default)]
+    pub split_view_pan: [f32; 2],
+    #[serde(default)]
+    pub split_view_rotation_deg: f32,
+    #[serde(default)]
     pub layer_label_filter: Option<crate::doc::LayerLabelColor>,
     pub show_guides: bool,
     pub snap_enabled: bool,
@@ -1881,6 +1891,11 @@ impl Default for PainterState {
             show_rulers: false,
             show_grid: false,
             pixel_grid: true,
+            split_view: false,
+            split_view_horizontal: false,
+            split_view_zoom: None,
+            split_view_pan: [0.0, 0.0],
+            split_view_rotation_deg: 0.0,
             layer_label_filter: None,
             show_guides: true,
             snap_enabled: true,

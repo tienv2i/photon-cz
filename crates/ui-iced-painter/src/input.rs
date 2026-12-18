@@ -24,6 +24,7 @@ pub(crate) mod magnetic;
 pub(crate) mod move_input;
 mod object;
 pub(crate) mod refine;
+pub(crate) mod split_view;
 mod transform_input;
 
 pub(crate) use transform_input::TransformDragState;

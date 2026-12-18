@@ -434,6 +434,15 @@ pub fn divider<'a, Message: 'a>(tokens: ThemeTokens) -> Element<'a, Message> {
         .into()
 }
 
+/// Renders a 1px vertical divider line matching `ui-egui::kit::divider`.
+pub fn v_divider<'a, Message: 'a>(tokens: ThemeTokens) -> Element<'a, Message> {
+    container(space::vertical())
+        .width(Length::Fixed(1.0))
+        .height(Length::Fill)
+        .style(move |_| tokens.divider_style())
+        .into()
+}
+
 /// Wraps a toolbar strip in the shared theme toolbar frame.
 pub fn themed_toolbar<'a, Message: 'a>(
     tokens: ThemeTokens,

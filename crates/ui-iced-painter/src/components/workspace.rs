@@ -13,8 +13,9 @@ use photon_painter_ui_iced_kit::{
     StudioEvent, ThemeTokens, TileQuad, brush_popover_content, brush_popover_list_height,
     color_picker::color_picker_dialog_card, curves_dialog_card, floating_tone_dialog_overlay,
     gradient_editor_dialog_card, gradient_popover_content, gradient_popover_list_height, inline_text_editor_card,
-    kit::dialog_model_overlay, kit::dialog_model_panel, kit::divider, kit::modal_overlay, levels_dialog_card,
-    new_document_dialog_overlay, studio, tool_flyout_overlay, toolbar_popover_max_height, toolbar_popover_overlay,
+    kit::dialog_model_overlay, kit::dialog_model_panel, kit::divider, kit::modal_overlay, kit::v_divider,
+    levels_dialog_card, new_document_dialog_overlay, studio, tool_flyout_overlay, toolbar_popover_max_height,
+    toolbar_popover_overlay,
 };
 
 use crate::snapshot::{ActiveDocSummary, PainterSnapshot};
@@ -32,6 +33,7 @@ pub enum PainterMsg {
     Studio(StudioEvent),
     Kit(KitEvent),
     StagePointer(StagePointerEvent),
+    SplitStagePointer(StagePointerEvent),
     InlineTextAction(text_editor::Action),
     InlineTextCommit,
     InlineTextCancel,
@@ -573,6 +575,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             let assistant_polylines_uv = snap.assistant_polylines_uv.clone();
             let assistant_handles_uv = snap.assistant_handles_uv.clone();
             let (pixel_grid, iso_grid) = (snap.pixel_grid, snap.iso_grid);
+            let split_view = snap.split_view;
             let wrap_around = snap.wrap_around;
             let reference_images = snap.reference_images.clone();
             let stabilizer_tether = snap.stabilizer_tether;
@@ -641,6 +644,15 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     doc_height: doc_owned.height,
                 };
                 let interaction = cursor_override.unwrap_or_else(|| cursor_interaction(active_tool));
+                let pane_bounds = if split_view.enabled {
+                    if split_view.horizontal {
+                        Size::new(bounds.width, ((bounds.height - 1.0) * 0.5).max(1.0))
+                    } else {
+                        Size::new(((bounds.width - 1.0) * 0.5).max(1.0), bounds.height)
+                    }
+                } else {
+                    bounds
+                };
                 let stage_el = render_pixel_stage(
                     &doc_owned,
                     interaction,
@@ -651,10 +663,11 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     move_quads.clone(),
                     above_quads.clone(),
                     transform_quad.clone(),
-                    bounds,
+                    pane_bounds,
+                    PainterMsg::StagePointer,
                 );
-                if let Some(spec) = inline_spec.as_ref() {
-                    let [px, py] = project_doc_to_stage_clamped(&doc_owned, spec.origin_doc, bounds);
+                let primary: Element<'_, PainterMsg> = if let Some(spec) = inline_spec.as_ref() {
+                    let [px, py] = project_doc_to_stage_clamped(&doc_owned, spec.origin_doc, pane_bounds);
                     let card = inline_text_editor_card(
                         tokens,
                         spec,
@@ -666,6 +679,35 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     stack![stage_el, pin(card).x(px).y(py)].width(Length::Fill).height(Length::Fill).into()
                 } else {
                     stage_el
+                };
+                if split_view.enabled {
+                    let mut secondary_doc = doc_owned.clone();
+                    secondary_doc.zoom_override = split_view.zoom;
+                    secondary_doc.pan = split_view.pan;
+                    secondary_doc.view_rotation_deg = split_view.rotation_deg;
+                    secondary_doc.view_rotation_rad = split_view.rotation_deg.to_radians();
+                    let secondary = render_pixel_stage(
+                        &secondary_doc,
+                        mouse::Interaction::Grab,
+                        &handle_clone,
+                        None,
+                        mips,
+                        tiles_map,
+                        move_quads.clone(),
+                        above_quads.clone(),
+                        transform_quad.clone(),
+                        pane_bounds,
+                        PainterMsg::SplitStagePointer,
+                    );
+                    let p_box = container(primary).width(Length::Fill).height(Length::Fill).clip(true);
+                    let s_box = container(secondary).width(Length::Fill).height(Length::Fill).clip(true);
+                    if split_view.horizontal {
+                        column![p_box, divider(tokens), s_box].width(Length::Fill).height(Length::Fill).into()
+                    } else {
+                        row![p_box, v_divider(tokens), s_box].width(Length::Fill).height(Length::Fill).into()
+                    }
+                } else {
+                    primary
                 }
             })
             .width(Length::Fill)
@@ -738,6 +780,7 @@ fn render_pixel_stage<'a>(
     above_quads: Vec<StageLayerQuad>,
     transform_quad: Option<StageTransformQuad>,
     bounds: Size,
+    on_pointer: fn(StagePointerEvent) -> PainterMsg,
 ) -> Element<'a, PainterMsg> {
     let w = doc.width.max(1) as f32;
     let h = doc.height.max(1) as f32;
@@ -806,7 +849,7 @@ fn render_pixel_stage<'a>(
         interaction,
         overlay,
         transform_quad,
-        on_pointer: Box::new(PainterMsg::StagePointer),
+        on_pointer: Box::new(on_pointer),
     }
     .into()
 }
