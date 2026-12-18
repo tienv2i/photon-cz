@@ -1,6 +1,6 @@
 # Plan: Krita Feature Parity & Painting Workflow
 
-> **Status**: Waves 1–3 implemented. Wave 4 remains in the backlog.
+> **Status**: Waves 1–3 and Wave 4A–4D implemented. Remaining Wave 4E+ items are in the backlog.
 > **Baseline**: `main` @ `3c6b1ec`.
 
 ## Baseline Already Implemented
@@ -64,12 +64,19 @@ Pass `{}` to `painter.brush.material` to inspect the current settings. Pass `nul
 
 ## Wave 4 — Color Mixing, Non-Destructive Masks & Assistants (Medium ROI)
 
-1. **Color Mixing**: Pigment / Spectral (Kubelka-Munk) mixing option, Digital Colors Mixer dock, Minimal Shade Selector, Eyedropper blend-with-FG.
-2. **Non-Destructive Layer/Mask Types**: Filter Mask, Transform Mask, Clone Layer, File Layer, Split Alpha, Split Layer by color.
-3. **Assistants Expansion**: 4-point Perspective grid, 2-point helper, Spline, Fisheye, Concentric Ellipse.
-4. **Multi-View / Split View**: Wire `split_view` in `workspace.rs` for viewing the same document at two zoom levels simultaneously.
-5. **Colorize Mask**: Lazy-brush / stroke-guided auto-flatting for lineart.
-6. **Utilities & Resource Import**: Snapshot Docker UI (wiring existing `painter.snapshot.*` commands), Recorder (timelapse) Docker, `.gpl` palette import/export, `.gbr`/`.abr`/`.gih` brush import.
+### Implemented Sub-Waves
+
+- **Wave 4A — Assistants Expansion** (`6b2771f`): Added `ConcentricEllipse`, `Fisheye`, `TwoPoint`, 4-point `Perspective` grid, and cubic Bézier `Spline` in `assistants.rs`, `painter.assistant.add` schema/handler, EN/VI i18n, and `View → Assistants` menu.
+- **Wave 4B — GPL Palette Import/Export** (`f5936ec`): Added `gpl.rs`, `painter.swatches.import` / `painter.swatches.export`, EN/VI i18n, and Ghost import/export buttons in the Swatches panel. *(Snapshot `create`/`restore`/`delete` UI is already wired inside the History panel in `sidebar_panels.rs`.)*
+- **Wave 4C — Color Mixing** (`b06cdc8`): Added `color_mix.rs` (RGB & Kubelka-Munk pigment mixing, minimal shade selector, digital mixer ramp), `painter.colors.mix`, Eyedropper `blend` (0–100%) and `mix_mode` (`rgb`/`pigment`) options, and clickable Shades + Mixer strips in the Color panel.
+- **Wave 4D — Split Alpha & Split Layer by Color** (`9583091`): Added tile-bounded `layer_split.rs`, undoable `painter.layer.splitAlpha` and `painter.layer.splitByColor`, EN/VI i18n, and `Layer → Split` submenu.
+
+### Remaining Backlog
+
+1. **Multi-View / Split View**: Add a second independent viewport state (zoom/pan/rotate) sharing the GPU tile cache for viewing the same document at two zoom levels simultaneously *(note: existing `StageSplitView` is a Before/After wipe comparison, not two independent viewports)*.
+2. **Non-Destructive Layer/Mask Types**: Filter Mask, Transform Mask, Clone Layer, File Layer.
+3. **Colorize Mask**: Lazy-brush / stroke-guided auto-flatting for lineart (async background worker).
+4. **Utilities & Resource Import**: Standalone Snapshot Docker/rename (optional), Recorder (timelapse) Docker, `.gbr`/`.abr`/`.gih` brush import.
 
 **DoD**: Split into focused sub-waves when scheduled; each sub-wave passes `cargo xtask ci` and visual verification (`En`/`Vi`, `Dark`/`Light`).
 
