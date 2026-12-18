@@ -1233,7 +1233,6 @@ impl ActiveStrokeSession {
         let ty1 = (rect.y1 - 1).div_euclid(side);
 
         let src_ref = StrokeCompositeRef {
-            coverage: &self.coverage,
             params: self.params,
             selection: self.selection.as_ref(),
             lock_alpha: self.lock_alpha,
@@ -1241,8 +1240,19 @@ impl ActiveStrokeSession {
         };
         for ty in ty0..=ty1 {
             for tx in tx0..=tx1 {
+                // A geometry stroke can span a large empty interior. Resolve the
+                // 64px coverage blocks once, before touching the 256px raster tile.
+                let blocks: CoverageBlocks<'_> = std::array::from_fn(|i| {
+                    let bx = tx * BLOCKS as i32 + (i % BLOCKS) as i32;
+                    let by = ty * BLOCKS as i32 + (i / BLOCKS) as i32;
+                    self.coverage.tiles.get(&(bx, by)).map(Vec::as_slice)
+                });
+                // Previously touched blocks may need to be restored after tapering.
+                if blocks.iter().all(Option::is_none) && !self.pre_tiles.contains_key(&(tx, ty)) {
+                    continue;
+                }
                 let pre = self.pre_tiles.entry((tx, ty)).or_insert_with(|| target.tile(tx, ty).cloned()).clone();
-                composite_single_tile((tx, ty), rect, src_ref, pre.as_ref(), target);
+                composite_single_tile((tx, ty), rect, src_ref, &blocks, pre.as_ref(), target);
             }
         }
     }
@@ -1289,9 +1299,11 @@ fn sample_dab_average_rgba(target: &TiledSurface, cx: f64, cy: f64, radius: f32,
     if count > 0.0 { [sum[0] / count, sum[1] / count, sum[2] / count, sum[3] / count] } else { [0.0; 4] }
 }
 
+const BLOCKS: usize = TILE_SIZE / COV_TILE as usize;
+type CoverageBlocks<'a> = [Option<&'a [f32]>; BLOCKS * BLOCKS];
+
 #[derive(Clone, Copy)]
 struct StrokeCompositeRef<'a> {
-    coverage: &'a CoverageBuffer,
     params: BrushParams,
     selection: Option<&'a SelectionMask>,
     lock_alpha: bool,
@@ -1302,6 +1314,7 @@ fn composite_single_tile(
     coord: (i32, i32),
     dirty: PixelRect,
     src: StrokeCompositeRef<'_>,
+    blocks: &CoverageBlocks<'_>,
     pre_tile: Option<&Arc<Vec<u8>>>,
     target: &mut TiledSurface,
 ) {
@@ -1346,8 +1359,10 @@ fn composite_single_tile(
             if sel_cov <= 1e-4 {
                 continue;
             }
-            let cov = src.coverage.get(wx, wy) * sel_cov;
             let lx = (wx - tile_left) as usize;
+            let block = COV_TILE as usize;
+            let cov =
+                blocks[ly / block * BLOCKS + lx / block].map_or(0.0, |b| b[ly % block * block + lx % block]) * sel_cov;
             let off = (ly * TILE_SIZE + lx) * 4;
             let dst = pre_tile.map_or([0, 0, 0, 0], |p| [p[off], p[off + 1], p[off + 2], p[off + 3]]);
             if cov <= 1e-4 {
@@ -1769,6 +1784,20 @@ mod tests {
     use crate::tools::PainterTool;
 
     use super::ActiveStrokeSession;
+
+    #[test]
+    fn sparse_geometry_skips_interior_tiles_and_crosses_coverage_blocks() {
+        let mut surf = TiledSurface::empty();
+        let params = BrushParams { size: 8.0, spacing: 0.05, smoothing: 0.0, ..BrushParams::default() };
+        let mut stroke = ActiveStrokeSession::begin(1, 1, PainterTool::Brush, params, PixelSize::new(1024, 1024), None);
+        let corners = [[16.0, 16.0], [1000.0, 16.0], [1000.0, 1000.0], [16.0, 1000.0], [16.0, 16.0]];
+        stroke.push_points(&corners.map(|[x, y]| StrokePoint::from_mouse(x, y)), &mut surf);
+        stroke.finish(&mut surf);
+        assert!(!stroke.pre_tiles.contains_key(&(1, 1)));
+        for x in [63, 64, 65, 255, 256, 257, 511, 512] {
+            assert!(surf.read_pixel(x, 16)[3] > 0);
+        }
+    }
 
     #[test]
     fn brush_stroke_paints_pixels_and_cancel_restores_cleanly() {

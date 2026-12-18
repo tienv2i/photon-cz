@@ -10,6 +10,7 @@ pub mod components;
 mod dialog_handlers;
 mod file_open;
 use crate::gpu_cache::{CachedGpuDocument, build_vector_overlay_uv, sync_snapshot_with_cache};
+mod geometry_input;
 mod gpu_cache;
 mod gradient_canvas_drag;
 mod gradient_editor_state;
@@ -261,6 +262,8 @@ struct PainterApp {
     blend_widget_drag: Option<(photon_painter_engine::painter::BlendWidgetGeometry, &'static str, f64)>,
     move_ctrl_pending: Option<input::move_input::MoveCtrlPending>,
     drag_box: Option<input::selection::DragBox>,
+    scratch_handle: Option<(u64, iced::widget::image::Handle)>,
+    geometry_points: Vec<[f64; 2]>,
     lasso_draft: input::selection::PointSelectDraft,
     magnetic_lasso: input::magnetic::MagneticLasso,
     window_focused: bool,
@@ -410,6 +413,8 @@ impl PainterApp {
             blend_widget_drag: None,
             move_ctrl_pending: None,
             drag_box: None,
+            scratch_handle: None,
+            geometry_points: Vec::new(),
             lasso_draft: Default::default(),
             magnetic_lasso: Default::default(),
             window_focused: true,
@@ -643,7 +648,9 @@ impl PainterApp {
                 [(b.end[0] as f32) / doc_w, (b.end[1] as f32) / doc_h],
             )
         });
-        let mut preview_poly_uv: Vec<[f32; 2]> = if let Some((_, a, b)) = ellipse_marquee {
+        let mut preview_poly_uv: Vec<[f32; 2]> = if !self.geometry_points.is_empty() {
+            self.geometry_preview(doc_w, doc_h)
+        } else if let Some((_, a, b)) = ellipse_marquee {
             ellipse_preview_poly_uv(a, b, doc_w, doc_h)
         } else if self.magnetic_lasso.is_active() {
             self.magnetic_lasso.points().map(|[x, y]| [x as f32 / doc_w, y as f32 / doc_h]).collect()
@@ -762,6 +769,7 @@ impl PainterApp {
             };
         let (brush_resize_anchor_stage, brush_resize_label) = self.brush_resize_overlay();
         let gpu = CanvasGpuView {
+            scratch: self.scratch_handle.as_ref().map(|(_, h)| h),
             mip_levels: self
                 .gpu_cache
                 .as_ref()

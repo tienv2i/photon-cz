@@ -1069,9 +1069,8 @@ fn build_vector_brush_options(
     right_flyout: Option<&str>,
     tr: &dyn Fn(&str) -> String,
 ) -> Vec<OptionControlSpec> {
-    let active_preset = ws
-        .active_brush_preset_id
-        .clone()
+    let active_preset = photon_painter_engine::painter::brush_workflow::current(ws)
+        .map(str::to_string)
         .unwrap_or_else(|| ws.brush_presets.first().map_or_else(String::new, |p| p.id.clone()));
     let active_preset_name = ws
         .brush_presets
@@ -1201,9 +1200,8 @@ fn build_brush_options(
 ) -> Vec<OptionControlSpec> {
     let has_doc = doc.is_some();
     let sym = doc.map_or(SymmetryMode::Off, |d| d.symmetry_mode);
-    let active_preset = ws
-        .active_brush_preset_id
-        .clone()
+    let active_preset = photon_painter_engine::painter::brush_workflow::current(ws)
+        .map(str::to_string)
         .unwrap_or_else(|| ws.brush_presets.first().map_or_else(String::new, |p| p.id.clone()));
     let active_preset_name = ws
         .brush_presets
@@ -1238,6 +1236,19 @@ fn build_brush_options(
             params: json!({ "id": BRUSH_SETTINGS_FLYOUT_ID }),
             active: right_flyout == Some(BRUSH_SETTINGS_FLYOUT_ID),
             enabled: true,
+        },
+        OptionControlSpec::Dropdown {
+            id: "brush.geometry".into(),
+            options: photon_painter_engine::painter::raster_geometry::Geometry::ALL
+                .into_iter()
+                .map(|g| (g.id().into(), tr(&format!("painter.geometry.{}", g.id()))))
+                .collect(),
+            selected: ws.geometry.id().into(),
+            command_id: "painter.brush.geometry".into(),
+            param_key: "kind".into(),
+            width: 148.0,
+            tooltip: tr("painter.geometry.tip"),
+            enabled: has_doc,
         },
         OptionControlSpec::IconAction {
             id: "brush.eraser_toggle".to_string(),

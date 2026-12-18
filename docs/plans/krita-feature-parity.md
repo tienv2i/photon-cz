@@ -1,6 +1,6 @@
 # Plan: Krita Feature Parity & Painting Workflow
 
-> **Status**: Wave 1 implemented. Waves 2–4 remain in the backlog.
+> **Status**: Waves 1–2 implemented. Waves 3–4 remain in the backlog.
 > **Baseline**: `main` @ `3c6b1ec`.
 
 ## Baseline Already Implemented
@@ -26,14 +26,14 @@
 
 ---
 
-## Wave 2 — Brush Workflow & Raster Geometry (High ROI)
+## Wave 2 — Brush Workflow & Raster Geometry (implemented)
 
-1. **Ten Brushes**: Quick-assign slots (`Ctrl+Alt+1..0`, scheme-aware) to switch active brush presets.
-2. **Brush Preset History & Temp Tweaks**: Recent presets strip + optional "save / reset temporary tweaks" when switching presets.
-3. **Brush Settings Scratchpad**: Small interactive test canvas inside Brush Settings panel/dialog.
-4. **Raster Geometry with Active Brush**: Line (`V` in Krita), Rectangle, Ellipse, Polyline, Bézier stroking raster pixels using the active brush tip & dynamics.
+1. Ten Brushes — With Brush or Eraser active, use `Ctrl+Alt+1..0` to select and add Shift to assign the current preset. In F5 → Brushes, click a numbered slot to recall it or right-click to assign. Other tools retain channel shortcuts. `painter.brushes.slot` uses slots 1–10.
+2. Presets — F5 → Brushes shows the eight most recent presets. Save, reset, or automatically remember temporary per-preset settings when switching. Slots, recent history and tweaks are session-local. `painter.brushes.tweaks` returns the current list and assignments.
+3. Scratchpad — Draw in the F5 → Brush Settings preview strip and release to render the test stroke. Clear restores the sample preview. `painter.brush.scratchpad` supports stroke, clear and inspect without changing the document or its undo stack.
+4. Brush geometry — Select a mode on the Brush toolbar. Drag to draw lines (`V` in Krita), rectangles and ellipses. Click polyline vertices and press Enter. Cubic Bézier takes four clicks in order, start, two handles and end. Esc cancels. `B` returns to freehand. `painter.brush.geometry` selects the mode and `painter.stroke.geometry` commits one undoable stroke.
 
-**DoD**: Scheme matrix tests for shortcuts across `Photoshop`/`Krita`/`Hybrid`; EN/VI parity; `cargo xtask ci` green; 1 atomic commit.
+**DoD** — Shortcut and gesture tests across Photoshop, Krita and Hybrid. EN/VI parity, compact and normal panel verification, `cargo xtask ci` green and one atomic commit.
 
 ---
 

@@ -605,6 +605,16 @@ pub enum CanvasControlScheme {
 }
 
 impl CanvasControlScheme {
+    pub const fn v_draws_brush_line(self) -> bool {
+        matches!(self, Self::Krita)
+    }
+    pub const fn quick_brush_slot(self, ctrl: bool, alt: bool) -> bool {
+        matches!(self, Self::Krita | Self::Photoshop | Self::Hybrid) && ctrl && alt
+    }
+    pub const fn plain_geometry_press(self, shift: bool, ctrl: bool, alt: bool) -> bool {
+        matches!(self, Self::Krita | Self::Photoshop | Self::Hybrid) && !shift && !ctrl && !alt
+    }
+
     pub const ALL: &'static [Self] = &[Self::Photoshop, Self::Krita, Self::Hybrid];
 
     pub const fn id(self) -> &'static str {

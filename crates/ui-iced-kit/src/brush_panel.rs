@@ -30,6 +30,20 @@ pub fn compute_brush_panel_size(window_size: Size) -> (f32, f32) {
     (DESIRED_PANEL_W.min(max_w), DESIRED_PANEL_H.min(max_h))
 }
 
+/// Float over the dock only when the space between the rail and dock cannot fit the card.
+pub fn workspace_inset(size: Size, sidebar: &photon_painter_ui_kit::RightSidebarSpec) -> f32 {
+    let m = photon_painter_ui_kit::StudioChromeMetrics::default();
+    let dock = if !sidebar.visible {
+        0.0
+    } else if sidebar.floating {
+        m.right_icon_strip_width
+    } else {
+        m.right_panel_width + m.right_icon_strip_width + 2.0
+    };
+    let available = size.width - compute_brush_panel_size(size).0 - m.tool_rail_2col_width - 8.0;
+    if available >= dock + 12.0 { dock + 12.0 } else { 12.0 }
+}
+
 fn effective_preview_dynamics(d: &BrushDynamicsUiSpec) -> BrushDynamicsUiSpec {
     let mut eff = d.clone();
     if !eff.taper_enabled {
@@ -75,6 +89,7 @@ pub fn floating_brush_panel_overlay<'a, Message: 'a>(
         active_tab,
         active_section,
         window_size,
+        None,
         12.0,
         map_event,
     )
@@ -90,6 +105,7 @@ pub fn floating_brush_panel_overlay_with_right_inset<'a, Message: 'a>(
     active_tab: BrushPanelTab,
     active_section: BrushSettingsSection,
     window_size: Size,
+    scratch: Option<&'a iced::widget::image::Handle>,
     right_inset: f32,
     map_event: fn(StudioEvent) -> Message,
 ) -> Element<'a, Message> {
@@ -98,7 +114,7 @@ pub fn floating_brush_panel_overlay_with_right_inset<'a, Message: 'a>(
 
     let header = panel_tab_header(tokens, d, active_tab);
     let body: Element<'a, StudioEvent> = match active_tab {
-        BrushPanelTab::Settings => brush_settings_two_col(tokens, d, active_section),
+        BrushPanelTab::Settings => brush_settings_two_col(tokens, brushes, active_section, scratch),
         BrushPanelTab::Presets => container(brushes_panel_body_pub(tokens, brushes))
             .width(Length::Fill)
             .height(Length::Fill)
@@ -200,9 +216,11 @@ fn panel_tab_header<'a>(
 
 fn brush_settings_two_col<'a>(
     tokens: ThemeTokens,
-    d: &BrushDynamicsUiSpec,
+    brushes: &'a BrushesPanelSpec,
     active_section: BrushSettingsSection,
+    scratch: Option<&'a iced::widget::image::Handle>,
 ) -> Element<'a, StudioEvent> {
+    let d = &brushes.dynamics;
     let mut left_list = column![].spacing(2).padding([6, 4]).width(Length::Fill);
     for &sec in &BrushSettingsSection::ALL {
         left_list = left_list.push(section_nav_row(tokens, d, sec, sec == active_section));
@@ -229,15 +247,16 @@ fn brush_settings_two_col<'a>(
     let top_two_col = row![left_col, v_sep, right_col].spacing(0).width(Length::Fill).height(Length::Fill);
 
     let eff = effective_preview_dynamics(d);
-    let preview_strip = container(stroke_canvas(&eff, tokens.text))
-        .width(Length::Fill)
-        .height(Length::Fixed(PREVIEW_H))
-        .padding([4, 8])
-        .style(move |_| container::Style {
-            background: Some(Background::Color(to_iced_color(tokens.raw.surface_alt))),
-            text_color: Some(tokens.text),
-            ..container::Style::default()
-        });
+    let preview_strip =
+        container(crate::scratchpad::strip(tokens, &brushes.workflow, scratch, stroke_canvas(&eff, tokens.text)))
+            .width(Length::Fill)
+            .height(Length::Fixed(PREVIEW_H))
+            .padding([4, 8])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(to_iced_color(tokens.raw.surface_alt))),
+                text_color: Some(tokens.text),
+                ..container::Style::default()
+            });
 
     column![top_two_col, divider(tokens), preview_strip].spacing(0).width(Length::Fill).height(Length::Fill).into()
 }
@@ -497,6 +516,26 @@ fn section_detail_controls<'a>(
 mod tests {
     use super::*;
 
+    #[test]
+    fn brush_panel_can_overlap_the_dock_on_compact_windows() {
+        let sidebar = photon_painter_ui_kit::RightSidebarSpec {
+            visible: true,
+            workspace_label: String::new(),
+            expanded_groups: vec![],
+            collapsed_icons: vec![],
+            active_flyout_id: None,
+            floating: false,
+            pinned: false,
+            toggle_floating_tooltip: String::new(),
+            pin_tooltip: String::new(),
+        };
+        let compact = Size::new(640.0, 420.0);
+        assert!(workspace_inset(compact, &sidebar) + compute_brush_panel_size(compact).0 + 8.0 <= compact.width);
+        assert!(
+            workspace_inset(Size::new(1400.0, 900.0), &sidebar)
+                > photon_painter_ui_kit::StudioChromeMetrics::default().right_panel_width
+        );
+    }
     #[test]
     fn brush_panel_size_fits_1080p_and_clamps_640x420() {
         assert_eq!(compute_brush_panel_size(Size::new(1920.0, 1080.0)), (480.0, 440.0));

@@ -897,6 +897,7 @@ pub fn handle_tool_select(session: &mut Session, args: &Value) -> Result<Value> 
             tool
         };
         ws.active_tool = eff_tool;
+        ws.geometry = Default::default();
         ws.path_edit_mode = crate::tools::PathEditSubMode::Select;
         if matches!(eff_tool, PainterTool::Brush | PainterTool::VectorBrush) {
             ws.last_brush_slot_tool = eff_tool;

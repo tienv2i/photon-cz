@@ -2417,11 +2417,17 @@ fn brushes_panel_body<'a>(tokens: ThemeTokens, brushes: &'a BrushesPanelSpec) ->
     }
 
     let tag_bar = crate::brush_popover::brush_tag_chips_bar(tokens, &brushes.active_tag, &brushes.tag_chips);
-    let body = column![header, tag_bar, divider(tokens), scrollable(list).height(Length::Fill)]
-        .spacing(6)
-        .padding(tokens.raw.panel_padding())
-        .width(Length::Fill)
-        .height(Length::Fill);
+    let body = column![
+        header,
+        crate::brush_workflow::strip(tokens, &brushes.workflow),
+        tag_bar,
+        divider(tokens),
+        scrollable(list.padding(iced::Padding { right: 12.0, ..Default::default() })).height(Length::Fill)
+    ]
+    .spacing(6)
+    .padding(tokens.raw.panel_padding())
+    .width(Length::Fill)
+    .height(Length::Fill);
     body.into()
 }
 
@@ -2443,7 +2449,7 @@ fn histogram_chart_box<'a>(tokens: ThemeTokens, bars: &[f32]) -> Element<'a, Stu
         .into()
 }
 
-fn with_tip<'a>(
+pub(crate) fn with_tip<'a>(
     tokens: ThemeTokens,
     inner: impl Into<Element<'a, StudioEvent>>,
     tip: &str,

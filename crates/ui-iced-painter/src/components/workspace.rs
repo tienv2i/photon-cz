@@ -84,6 +84,7 @@ pub type TileHandleMap = BTreeMap<(u8, u32, u32), (u32, u32, iced::widget::image
 
 /// Optional GPU tile pyramid and live rubber-band overlays passed to `workspace::view`.
 pub struct CanvasGpuView<'a> {
+    pub scratch: Option<&'a iced::widget::image::Handle>,
     pub mip_levels: Option<&'a [MipLevel]>,
     pub tile_handles: Option<&'a TileHandleMap>,
     pub move_quads: Vec<StageLayerQuad>,
@@ -131,24 +132,14 @@ fn build_shell_column<'a>(
     r.push(body)
 }
 
-fn wrap_center_sidebar_overlays<'a>(
+fn wrap_brush_panel<'a>(
     tokens: ThemeTokens,
-    center_surface: Element<'a, PainterMsg>,
+    center_with_overlay: Element<'a, PainterMsg>,
+    scratch: Option<&'a iced::widget::image::Handle>,
     snap: &'a PainterSnapshot,
-    layer_thumbs: Option<&'a photon_painter_ui_iced_kit::LayerThumbMap>,
-    channel_thumbs: Option<&'a photon_painter_ui_iced_kit::LayerThumbMap>,
     window_size: Size,
 ) -> Element<'a, PainterMsg> {
-    let center_with_overlay = photon_painter_ui_iced_kit::right_sidebar_overlay(
-        tokens,
-        center_surface,
-        &snap.right_sidebar,
-        layer_thumbs,
-        channel_thumbs,
-        window_size,
-        PainterMsg::Studio,
-    );
-    let brush_right_inset = if snap.right_sidebar.floating { 50.0 } else { 12.0 };
+    let brush_right_inset = photon_painter_ui_iced_kit::brush_panel::workspace_inset(window_size, &snap.right_sidebar);
     match snap.right_sidebar.active_flyout_id.as_deref() {
         Some(id)
             if id == photon_painter_ui_kit::BRUSH_SETTINGS_FLYOUT_ID
@@ -166,6 +157,7 @@ fn wrap_center_sidebar_overlays<'a>(
                 tab,
                 snap.brush_panel_section,
                 window_size,
+                scratch,
                 brush_right_inset,
                 PainterMsg::Studio,
             )
@@ -202,6 +194,7 @@ pub fn view<'a>(
         studio::themed_tool_rail_with_tooltips(tokens, &snap.tool_rail, show_chrome_tips).map(PainterMsg::Studio);
     let tab_bar =
         studio::themed_document_tab_bar_with_tooltips(tokens, &snap.doc_tabs, show_chrome_tips).map(PainterMsg::Studio);
+    let scratch = gpu.scratch;
     let layer_thumbs = gpu.layer_thumbs;
     let channel_thumbs = gpu.channel_thumbs;
     let right_dock =
@@ -219,14 +212,22 @@ pub fn view<'a>(
     } else {
         // Match photon-painter & photocraft layout: MenuBar -> Options Toolbar -> [ToolRail | (TabBar / Canvas) | Sidebar].
         // Non-reflowing overlay attaches to `center_surface` (below `tab_bar`) so it never covers DocumentTabBar.
-        let center_with_overlay =
-            wrap_center_sidebar_overlays(tokens, center_surface, snap, layer_thumbs, channel_thumbs, window_size);
+        let center_with_overlay = photon_painter_ui_iced_kit::right_sidebar_overlay(
+            tokens,
+            center_surface,
+            &snap.right_sidebar,
+            layer_thumbs,
+            channel_thumbs,
+            window_size,
+            PainterMsg::Studio,
+        );
         let center_pane = column![tab_bar, center_with_overlay].width(Length::Fill).height(Length::Fill);
         let main_row = if snap.right_sidebar.floating {
             row![tool_rail, center_pane].height(Length::Fill).width(Length::Fill)
         } else {
             row![tool_rail, center_pane, right_dock].height(Length::Fill).width(Length::Fill)
         };
+        let main_row = wrap_brush_panel(tokens, main_row.into(), scratch, snap, window_size);
         let body = column![options_bar, main_row].width(Length::Fill).height(Length::Fill);
         let mut r = build_shell_column(tokens, menu_bar, snap.recovery_banner.as_ref(), body.into());
         if let Some(msg) = snap.status_message.as_deref()

@@ -802,9 +802,21 @@ impl PainterApp {
 
     pub(crate) fn refresh_snapshot(&mut self) {
         if let Ok(guard) = self.session.lock() {
+            use photon_painter_engine::painter::scratchpad::{HEIGHT, Scratchpad, WIDTH};
+            if let Ok(pad) = guard.slot::<Scratchpad>()
+                && self.scratch_handle.as_ref().is_none_or(|(rev, _)| *rev != pad.revision)
+            {
+                self.scratch_handle = (!pad.surface.is_empty()).then(|| {
+                    (
+                        pad.revision,
+                        iced::widget::image::Handle::from_rgba(WIDTH, HEIGHT, pad.surface.to_rgba8(WIDTH, HEIGHT)),
+                    )
+                });
+            }
             self.last_synced_session_rev = guard.revision();
         }
         self.sync_inactive_gpu_cache();
+        let prev_geometry = (self.snapshot.active_tool, self.snapshot.geometry);
         let prev_active = self.snapshot.active_doc.as_ref().map(|d| d.id);
         let was_object_finder = self.object_tool_active() && self.snapshot.object_finder;
         let was_showing_all = self.snapshot.object_show_all;
@@ -818,6 +830,12 @@ impl PainterApp {
             self.open_tool_flyout_id.clone(),
             self.status_message.clone(),
         );
+        if prev_geometry != (self.snapshot.active_tool, self.snapshot.geometry)
+            || prev_active != self.snapshot.active_doc.as_ref().map(|d| d.id)
+            || self.snapshot.splash_open
+        {
+            self.geometry_points.clear();
+        }
         let modal_open = self.system_dialogs.is_open()
             || self.snapshot.new_doc_dialog.is_some()
             || self.snapshot.ui_dialog.is_some()

@@ -423,9 +423,12 @@ pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value>
     if pts.is_empty() {
         return Err(invalid("painter.stroke.apply", "`points` must contain at least one point"));
     }
+    apply_points(session, args, &pts)
+}
+pub(crate) fn apply_points(session: &mut Session, args: &Value, pts: &[StrokePoint]) -> Result<Value> {
     if selection_brush_selected(session, args)? {
         let (params, subtract) = crate::selection_brush::brush_config(session.slot_mut::<PainterState>()?, args);
-        return crate::selection_brush::apply_all(session, &pts, params, subtract);
+        return crate::selection_brush::apply_all(session, pts, params, subtract);
     }
     let (mut params, tool, quick_mask) = {
         let ws = session.slot_mut::<PainterState>()?;
@@ -441,13 +444,13 @@ pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value>
         params.bg_color = crate::color_mode_ops::constrain_rgba_for_mode(params.bg_color, mode);
     }
     if quick_mask {
-        return crate::quick_mask::apply_stroke(session, &pts, &params);
+        return crate::quick_mask::apply_stroke(session, pts, &params);
     }
     if session.slot::<PainterDocumentSlot>()?.active_doc().is_some_and(|d| d.active_alpha_index().is_some()) {
-        return crate::mask_handlers::apply_alpha_channel_stroke_oneshot(session, &pts, &params);
+        return crate::mask_handlers::apply_alpha_channel_stroke_oneshot(session, pts, &params);
     }
     if session.slot::<PainterDocumentSlot>()?.active_doc().is_some_and(crate::doc::PainterDocument::is_editing_mask) {
-        return crate::mask_handlers::apply_layer_mask_stroke_oneshot(session, &pts, &params);
+        return crate::mask_handlers::apply_layer_mask_stroke_oneshot(session, pts, &params);
     }
     let (doc_id, layer_id) = active_doc_and_layer(session)?;
 
@@ -465,7 +468,7 @@ pub fn handle_stroke_apply(session: &mut Session, args: &Value) -> Result<Value>
             .with_symmetry(sym_mode, sym_center)
             .with_channel_mask(ch_mask);
         stroke.lock_alpha = lock_alpha;
-        let dirty = stroke.push_points(&pts, surf).union(&stroke.finish(surf));
+        let dirty = stroke.push_points(pts, surf).union(&stroke.finish(surf));
         doc.touch();
         (dirty, stroke.dab_count, doc.revision)
     };
@@ -1003,7 +1006,11 @@ pub fn handle_brushes_select(session: &mut Session, args: &Value) -> Result<Valu
         .iter()
         .find(|p| p.id == id)
         .cloned()
-        .ok_or_else(|| EngineError::Failed(format!("unknown brush preset `{id}`")))?;
+        .ok_or_else(|| invalid("painter.brushes.select", format!("unknown brush preset `{id}`")))?;
+    if ws.workflow.remember {
+        crate::brush_workflow::remember(ws);
+    }
+    let preset = ws.workflow.tweaks.get(id).cloned().unwrap_or(preset);
     preset.apply_to_state(ws, keep_size);
     if !matches!(ws.active_tool, PainterTool::Brush | PainterTool::Eraser) {
         ws.active_tool = PainterTool::Brush;
@@ -1041,6 +1048,7 @@ pub fn handle_brushes_add(session: &mut Session, args: &Value) -> Result<Value> 
     };
     let preset = BrushPreset::capture_from_state(&id, &name, false, ws);
     ws.brush_presets.push(preset);
+    ws.workflow.visit(&id);
     ws.active_brush_preset_id = Some(id.clone());
     Ok(json!({ "id": id, "name": name }))
 }
@@ -1087,8 +1095,10 @@ pub fn handle_brushes_delete(session: &mut Session, args: &Value) -> Result<Valu
     if ws.brush_presets[idx].builtin {
         return Err(EngineError::Failed("cannot delete built-in brush preset".to_string()));
     }
+    let active = crate::brush_workflow::current(ws) == Some(id);
     ws.brush_presets.remove(idx);
-    if ws.active_brush_preset_id.as_deref() == Some(id) {
+    ws.workflow.forget(id);
+    if active {
         if let Some(first) = ws.brush_presets.first().cloned() {
             first.apply_to_state(ws, false);
         } else {
@@ -1133,6 +1143,7 @@ pub fn handle_brushes_set_tags(session: &mut Session, args: &Value) -> Result<Va
 
 pub fn handle_brushes_reset(session: &mut Session, _args: &Value) -> Result<Value> {
     let ws = session.slot_mut::<PainterState>()?;
+    ws.workflow = Default::default();
     ws.brush_presets = default_brush_presets();
     if let Some(first) = ws.brush_presets.first().cloned() {
         first.apply_to_state(ws, false);

@@ -118,7 +118,13 @@ fn build_tool_slot(
             ToolSlotSpec { active: ws.active_tool == t, active_item: items[idx].clone(), group_items: items }
         }
         PainterTool::Move => {
-            let item = tool_item("move", None, IconId::Move, tr("painter.tool.move"), "V");
+            let item = tool_item(
+                "move",
+                None,
+                IconId::Move,
+                tr("painter.tool.move"),
+                if scheme.v_draws_brush_line() { "" } else { "V" },
+            );
             ToolSlotSpec { active: ws.active_tool == t, active_item: item.clone(), group_items: vec![item] }
         }
         PainterTool::Pen => {
@@ -1448,6 +1454,42 @@ pub(crate) fn build_right_sidebar(
 
 pub(crate) fn build_brushes_spec(ws: &PainterState, tr: &dyn Fn(&str) -> String) -> BrushesPanelSpec {
     BrushesPanelSpec {
+        workflow: photon_painter_ui_kit::BrushWorkflowSpec {
+            recent: ws
+                .workflow
+                .recent
+                .iter()
+                .filter_map(|id| ws.brush_presets.iter().find(|p| p.id == *id))
+                .map(|p| {
+                    (
+                        p.id.clone(),
+                        p.name.clone(),
+                        photon_painter_ui_kit::BrushTipPreviewSpec {
+                            tip_shape: p.tip_shape.id().into(),
+                            hardness: p.hardness / 100.0,
+                            roundness: p.roundness,
+                            angle_deg: p.angle_deg,
+                            size_px: p.size,
+                            is_eraser: false,
+                        },
+                    )
+                })
+                .collect(),
+            slots: ws
+                .workflow
+                .slots
+                .iter()
+                .map(|id| ws.brush_presets.iter().find(|p| Some(&p.id) == id.as_ref()).map(|p| p.name.clone()))
+                .collect(),
+            remember: ws.workflow.remember,
+            save_tip: tr("painter.workflow.save"),
+            reset_tip: tr("painter.workflow.reset"),
+            remember_tip: tr("painter.workflow.remember"),
+            slot_tip: tr("painter.workflow.slot"),
+            recent_tip: tr("painter.workflow.recent"),
+            clear_tip: tr("painter.workflow.clear"),
+            pad_tip: tr("painter.workflow.pad"),
+        },
         add_tooltip: tr("painter.brushes.add_tip"),
         delete_tooltip: tr("painter.brushes.delete_tip"),
         reset_tooltip: tr("painter.brushes.reset_tip"),

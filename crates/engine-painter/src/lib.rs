@@ -17,6 +17,7 @@ pub mod blend_spec;
 pub mod blend_tool;
 #[cfg(test)]
 mod brush_step4_tests;
+pub mod brush_workflow;
 pub mod camera_raw;
 pub mod camera_raw_handlers;
 pub mod camera_raw_session;
@@ -82,8 +83,10 @@ mod pen_curve_tests;
 pub mod preview_worker;
 pub mod psd;
 pub mod quick_mask;
+pub mod raster_geometry;
 pub mod reference;
 pub mod remove_background;
+pub mod scratchpad;
 pub mod tone;
 pub use remove_background::poll_remove_bg_preview;
 pub mod retouch;
@@ -267,6 +270,7 @@ pub fn register(install: &mut Install) {
         spill::capture_history_spilled,
         spill::restore_history_spilled,
     ));
+    install.add_slot::<scratchpad::Scratchpad>();
     install.add_slot::<PainterState>();
     install.add_slot::<selection_segment::ObjectFinderCache>();
     install.add_slot::<selection_color_range::PreviewWorker>();
@@ -316,3 +320,6 @@ fn init_painter_ui(session: &mut Session) -> Result<()> {
 
 #[cfg(test)]
 mod wave1_tests;
+
+#[cfg(test)]
+mod brush_workflow_tests;

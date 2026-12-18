@@ -347,18 +347,20 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             paint_handlers::handle_symmetry_set,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.brushes.select",
             "Select Brush Preset",
             "Apply a named brush preset to active brush settings",
+            json!({"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1},"keep_size":{"type":"boolean"}}}),
             always_enabled,
             paint_handlers::handle_brushes_select,
             false,
         ),
-        cmd(
+        cmd_schema(
             "painter.brushes.add",
             "Save Brush Preset",
             "Save current brush settings as a custom preset",
+            json!({"type":"object","properties":{"name":{"type":"string"}}}),
             always_enabled,
             paint_handlers::handle_brushes_add,
             false,

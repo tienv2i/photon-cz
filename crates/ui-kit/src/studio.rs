@@ -1320,9 +1320,25 @@ pub struct BrushDynamicsUiSpec {
     pub custom_label: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BrushWorkflowSpec {
+    pub recent: Vec<(String, String, BrushTipPreviewSpec)>,
+    pub slots: Vec<Option<String>>,
+    pub remember: bool,
+    pub save_tip: String,
+    pub reset_tip: String,
+    pub remember_tip: String,
+    pub slot_tip: String,
+    pub recent_tip: String,
+    pub clear_tip: String,
+    pub pad_tip: String,
+}
+
 /// View-model for an interactive Studio Brushes preset panel & canvas right-click Brush Picker (`L4`, zero GUI).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BrushesPanelSpec {
+    #[serde(default)]
+    pub workflow: BrushWorkflowSpec,
     pub add_tooltip: String,
     pub delete_tooltip: String,
     #[serde(default)]

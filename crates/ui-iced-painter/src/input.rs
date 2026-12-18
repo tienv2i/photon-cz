@@ -144,7 +144,8 @@ impl PainterApp {
             StagePointerKind::Released(btn) => {
                 if btn == mouse::Button::Left
                     && self.last_doc_pointer != Some(ev.doc_pos)
-                    && (self.move_start_doc_pos.is_some()
+                    && ((!self.geometry_points.is_empty() && self.snapshot.geometry.drag())
+                        || self.move_start_doc_pos.is_some()
                         || self.transform_drag.is_some()
                         || self.drag_box.is_some_and(|b| {
                             matches!(b.tool, PainterTool::Move | PainterTool::MarqueeRect | PainterTool::QuickSelect)
@@ -354,6 +355,7 @@ impl PainterApp {
         self.drag_box = None;
         self.crop_draft = None;
         self.dragging_guide = None;
+        self.geometry_points.clear();
         self.lasso_draft.points.clear();
         self.quick_select_draft.points.clear();
         self.magnetic_lasso = Default::default();
@@ -669,6 +671,9 @@ impl PainterApp {
                             }),
                         ),
                     );
+                    return Task::none();
+                }
+                if self.start_geometry(ev.doc_pos) {
                     return Task::none();
                 }
                 let is_eraser = self.snapshot.active_tool == PainterTool::Eraser
@@ -1932,6 +1937,10 @@ impl PainterApp {
     }
 
     pub(crate) fn on_stage_release(&mut self, btn: mouse::Button) -> Task<PainterMsg> {
+        if btn == mouse::Button::Left && !self.geometry_points.is_empty() && self.snapshot.geometry.drag() {
+            self.commit_geometry();
+            return Task::none();
+        }
         if btn == mouse::Button::Left && self.try_tone_dialog_canvas_release() {
             return Task::none();
         }

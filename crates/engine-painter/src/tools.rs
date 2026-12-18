@@ -881,6 +881,7 @@ impl BrushPreset {
         ws.brush_taper_opacity = self.taper_opacity;
         ws.brush_smudge_length = self.smudge_length;
         ws.brush_smudge_color_rate = self.smudge_color_rate;
+        ws.workflow.visit(&self.id);
         ws.active_brush_preset_id = Some(self.id.clone());
     }
 
@@ -1488,6 +1489,10 @@ pub struct PainterState {
     #[serde(default = "default_brush_presets")]
     pub brush_presets: Vec<BrushPreset>,
     #[serde(default)]
+    pub workflow: crate::brush_workflow::BrushWorkflow,
+    #[serde(default)]
+    pub geometry: crate::raster_geometry::Geometry,
+    #[serde(default)]
     pub active_brush_preset_id: Option<String>,
     #[serde(default)]
     pub gradient_kind: GradientKind,
@@ -1892,6 +1897,8 @@ impl Default for PainterState {
             type_align: TextAlign::Left,
             type_line_height: default_type_line_height(),
             type_tracking: 0.0,
+            workflow: Default::default(),
+            geometry: Default::default(),
             brush_presets: default_brush_presets(),
             active_brush_preset_id: Some("hard_round".to_string()),
             gradient_kind: GradientKind::Linear,

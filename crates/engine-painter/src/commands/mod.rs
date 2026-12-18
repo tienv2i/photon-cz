@@ -1,5 +1,6 @@
 //! Painter command registry split by domain submodule.
 
+mod brush_workflow;
 mod color_picker;
 mod doc;
 mod filter;
@@ -68,6 +69,7 @@ pub(super) fn cmd_quiet_schema(
 /// Registers Painter slots, commands, controls, and EN/VI i18n translations into `Install`.
 pub(crate) fn build_painter_commands() -> Vec<CommandSpec> {
     let mut cmds = Vec::new();
+    cmds.extend(brush_workflow::commands());
     cmds.extend(color_picker::commands());
     cmds.extend(doc::commands());
     cmds.extend(layer::commands());
