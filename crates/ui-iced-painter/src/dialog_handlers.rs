@@ -834,7 +834,7 @@ impl PainterApp {
         )
     }
 
-    fn refresh_material_preview(&mut self) {
+    fn refresh_brush_preview(&mut self) {
         use photon_painter_engine::painter::{
             brush_material::BrushPreview,
             scratchpad::{HEIGHT, WIDTH},
@@ -846,7 +846,7 @@ impl PainterApp {
             self.brush_preview = None;
             return;
         }
-        let next = self.session.lock().ok().and_then(|s| BrushPreview::new(s.slot::<PainterState>().ok()?));
+        let next = self.session.lock().ok().and_then(|s| s.slot::<PainterState>().ok().map(BrushPreview::new));
         if self.brush_preview.as_ref().map(|(key, _)| key) != next.as_ref() {
             self.brush_preview = next.map(|key| {
                 let handle = iced::widget::image::Handle::from_rgba(WIDTH, HEIGHT, key.render());
@@ -885,7 +885,7 @@ impl PainterApp {
             self.open_tool_flyout_id.clone(),
             self.status_message.clone(),
         );
-        self.refresh_material_preview();
+        self.refresh_brush_preview();
         if prev_geometry != (self.snapshot.active_tool, self.snapshot.geometry)
             || prev_active != self.snapshot.active_doc.as_ref().map(|d| d.id)
             || self.snapshot.splash_open

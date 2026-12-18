@@ -2245,25 +2245,15 @@ fn brush_dyn_scrubber<'a>(
     value_text: String,
     value: f32,
     range: (f32, f32, f32),
-    width: f32,
     param: (&'static str, f32),
 ) -> Element<'a, StudioEvent> {
     let (param_key, scale_div) = param;
-    CompactScrubber::new(
-        tokens,
-        label.to_string(),
-        value_text,
-        value,
-        range.0,
-        range.1,
-        range.2,
-        width,
-        true,
-        move |v| StudioEvent::RunCommand {
+    CompactScrubber::new(tokens, label.to_string(), value_text, value, range.0, range.1, range.2, 0.0, true, move |v| {
+        StudioEvent::RunCommand {
             command_id: "painter.brush.set".to_string(),
             params: json!({ param_key: v / scale_div }),
-        },
-    )
+        }
+    })
     .into()
 }
 
@@ -2297,7 +2287,7 @@ pub fn brush_picker_overlay<'a, Message: Clone + 'a>(
     window_size: Size,
     map_event: fn(StudioEvent) -> Message,
 ) -> Element<'a, Message> {
-    let pop_w = 248.0_f32.min((window_size.width - 12.0).max(160.0));
+    let pop_w = crate::brush_popover::brush_picker_width(window_size.width);
     let max_pop_h = brush_picker_max_height(window_size.height);
     let natural_h = PICKER_HEADER_CHROME_H + (brushes.presets.len().max(1) as f32) * PICKER_ROW_H;
     let pop_h = natural_h.min(max_pop_h);
@@ -2311,7 +2301,6 @@ pub fn brush_picker_overlay<'a, Message: Clone + 'a>(
             format!("{:.0} px", d.size),
             d.size,
             (1.0, 1000.0, 1.0),
-            112.0,
             ("size", 1.0),
         ),
         brush_dyn_scrubber(
@@ -2320,11 +2309,11 @@ pub fn brush_picker_overlay<'a, Message: Clone + 'a>(
             format!("{:.0}%", d.hardness),
             d.hardness,
             (0.0, 100.0, 1.0),
-            112.0,
             ("hardness", 1.0),
         ),
     ]
-    .spacing(6);
+    .spacing(6)
+    .width(Length::Fill);
     let quick_row2 = row![
         brush_dyn_scrubber(
             tokens,
@@ -2332,7 +2321,6 @@ pub fn brush_picker_overlay<'a, Message: Clone + 'a>(
             format!("{:.0}°", d.angle_deg),
             d.angle_deg,
             (-180.0, 180.0, 1.0),
-            112.0,
             ("angle_deg", 1.0),
         ),
         brush_dyn_scrubber(
@@ -2341,11 +2329,11 @@ pub fn brush_picker_overlay<'a, Message: Clone + 'a>(
             format!("{:.0}%", d.roundness_pct),
             d.roundness_pct,
             (10.0, 100.0, 1.0),
-            112.0,
             ("roundness", 100.0),
         ),
     ]
-    .spacing(6);
+    .spacing(6)
+    .width(Length::Fill);
 
     let mut list = column![].spacing(2).width(Length::Fill);
     for p in &brushes.presets {

@@ -347,7 +347,7 @@ pub fn view<'a>(
                     base,
                     *anchor,
                     *anchor_h,
-                    296.0,
+                    photon_painter_ui_iced_kit::brush_popover::brush_picker_width(window_size.width),
                     max_popover_h,
                     brush_popover_content(
                         tokens,

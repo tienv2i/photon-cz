@@ -13,6 +13,12 @@ const WAVE_AMPLITUDE_PX: f32 = 10.0;
 const RINGS: usize = 3;
 const MAX_DABS: usize = 220;
 
+/// Bound the drawing cost by reducing sample density, never the path length.
+fn preview_progress(width: f32, step: f32) -> impl Iterator<Item = f32> {
+    let intervals = ((width / step).ceil() as usize).clamp(1, MAX_DABS - 1);
+    (0..=intervals).map(move |i| i as f32 / intervals as f32)
+}
+
 struct DabStyle {
     shape: &'static str,
     hardness: f32,
@@ -131,10 +137,7 @@ impl<Message> canvas::Program<Message> for StrokeProgram {
         let width = (bounds.width - INSET_PX * 2.0).max(8.0);
         let step = (base_radius(d.size) * (d.spacing_pct / 100.0).clamp(0.01, 2.0) * 1.4).clamp(1.5, 10.0);
         let count = usize::from(d.scatter_count.clamp(1, 16));
-        let mut x = INSET_PX;
-        let mut index = 0;
-        while x <= INSET_PX + width && index < MAX_DABS {
-            let progress = ((x - INSET_PX) / width).clamp(0.0, 1.0);
+        for (index, progress) in preview_progress(width, step).enumerate() {
             let envelope = taper_envelope(progress, d);
             let mut style = dab_style(d, index, envelope);
             style.angle = stroke_angle(progress, d);
@@ -142,8 +145,6 @@ impl<Message> canvas::Program<Message> for StrokeProgram {
             for sub in 0..count {
                 draw_dab(&mut frame, stroke_center(bounds, progress, d, index, sub), radius, &style, self.color);
             }
-            x += step;
-            index += 1;
         }
         vec![frame.into_geometry()]
     }
@@ -161,7 +162,17 @@ pub fn stroke_canvas<'a, Message: 'a>(d: &BrushDynamicsUiSpec, color: Color) -> 
 mod tests {
     use photon_painter_ui_kit::BrushDynamicsUiSpec;
 
-    use super::{hash01, taper_envelope};
+    use super::{MAX_DABS, hash01, preview_progress, taper_envelope};
+
+    #[test]
+    fn dense_preview_reaches_both_tips_within_budget() {
+        for width in [240.0, 432.0, 960.0] {
+            let samples: Vec<_> = preview_progress(width, 1.5).collect();
+            assert_eq!(samples.first(), Some(&0.0));
+            assert_eq!(samples.last(), Some(&1.0));
+            assert!(samples.len() <= MAX_DABS);
+        }
+    }
 
     #[test]
     fn taper_pinches_both_ends_and_jitter_is_deterministic() {

@@ -165,8 +165,35 @@ fn prepared_png_is_consumed_once_and_invalid_options_leave_the_tip_unchanged() -
         assert!(matches!(run(&mut s, IMAGE, bad), Err(EngineError::InvalidParams { .. })));
         assert_eq!(s.slot::<PainterState>()?.material, m);
     }
-    let preview = super::BrushPreview::new(s.slot::<PainterState>()?)
-        .ok_or_else(|| EngineError::Failed("missing preview".into()))?;
+    let preview = super::BrushPreview::new(s.slot::<PainterState>()?);
     assert!(preview.render().as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+    Ok(())
+}
+
+#[test]
+fn preview_matches_finished_raster_through_the_last_dab() -> Result<()> {
+    let mut s = session()?;
+    let points: Vec<_> = (0..=80)
+        .map(|i| {
+            let t = i as f64 / 80.0;
+            [20.0 + 392.0 * t, 32.0 + 12.0 * (t * std::f64::consts::TAU).sin()]
+        })
+        .collect();
+    for (start, end, spacing) in [(0, 100, 0.05), (0, 200, 0.01), (100, 0, 0.05), (80, 125, 0.05), (0, 0, 0.05)] {
+        run(
+            &mut s,
+            "painter.brush.set",
+            json!({"size":24,"spacing":spacing,"taper_start":start,"taper_end":end,"taper_tip_size":0.05,"taper_enabled":true,"stabilizer_mode":"none"}),
+        )?;
+        let preview = super::BrushPreview::new(s.slot::<PainterState>()?).render();
+        run(&mut s, "painter.brush.scratchpad", json!({"action":"clear"}))?;
+        run(&mut s, "painter.brush.scratchpad", json!({"action":"stroke","points":points}))?;
+        let expected = s.slot::<crate::scratchpad::Scratchpad>()?.surface.to_rgba8(432, 64);
+        assert!(preview == expected, "preview differs at {start}/{end}, spacing {spacing}");
+        let thickness = |x: usize| (0..64).filter(|y| preview[(y * 432 + x) * 4 + 3] > 32).count();
+        assert!(thickness(407) > 0);
+        assert_eq!(thickness(407) < thickness(216) / 2, end > 0);
+        assert_eq!(thickness(25) < thickness(216) / 2, start > 0);
+    }
     Ok(())
 }

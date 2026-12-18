@@ -106,6 +106,11 @@ pub fn brush_tip_preview_widget<'a, Message: 'a>(
     canvas(TipProgram { tip: tip.clone(), color }).width(Length::Fixed(size)).height(Length::Fixed(size)).into()
 }
 
+/// Room for all seven localized filter chips and the two-column canvas controls.
+pub fn brush_picker_width(window_width: f32) -> f32 {
+    (window_width - 16.0).clamp(0.0, 448.0)
+}
+
 fn quick_scrubber<'a>(
     tokens: ThemeTokens,
     label: &str,
@@ -371,4 +376,15 @@ pub fn brush_tag_chips_bar<'a>(
         .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::new().width(3).margin(0).scroller_width(3)))
         .width(Length::Fill)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn brush_picker_fits_filters_and_keeps_a_window_margin() {
+        for w in [640.0, 1440.0, 1920.0] {
+            assert_eq!(super::brush_picker_width(w), 448.0)
+        }
+        assert_eq!(super::brush_picker_width(360.0), 344.0);
+    }
 }

@@ -14,18 +14,14 @@ pub struct BrushPreview {
 }
 
 impl BrushPreview {
-    pub fn new(ws: &PainterState) -> Option<Self> {
-        if !ws.material.enabled() && ws.material.curves.iter().all(Option::is_none) {
-            return None;
-        }
+    pub fn new(ws: &PainterState) -> Self {
         let mut params = paint_handlers::brush_params(ws, &serde_json::Value::Null, crate::DEFAULT_BRUSH_SEED);
         params.erase = false;
         params.blend_mode = crate::BrushBlendMode::Normal;
         params.size = params.size.clamp(3.0, 36.0);
         params.scatter_count = params.scatter_count.min(3);
-        params.spacing = params.spacing.max(0.08);
         params.stabilizer_mode = crate::stabilizer::StabilizerMode::None;
-        Some(Self { material: ws.material.clone(), params })
+        Self { material: ws.material.clone(), params }
     }
     pub fn render(&self) -> Vec<u8> {
         let mut stroke =
@@ -35,13 +31,15 @@ impl BrushPreview {
         let points: Vec<_> = (0..=80)
             .map(|i| {
                 let t = i as f64 / 80.0;
-                StrokePoint::from_stylus(
-                    20.0 + 392.0 * t,
-                    32.0 + 12.0 * (t * std::f64::consts::TAU).sin(),
-                    t as f32,
-                    0.0,
-                    0.0,
-                )
+                let x = 20.0 + 392.0 * t;
+                let y = 32.0 + 12.0 * (t * std::f64::consts::TAU).sin();
+                // A pressure sweep is appropriate only for an explicit pressure curve.
+                // Otherwise it manufactures a start taper, even with Start set to zero.
+                if self.material.curves.iter().any(Option::is_some) {
+                    StrokePoint::from_stylus(x, y, t as f32, 0.0, 0.0)
+                } else {
+                    StrokePoint::from_mouse(x, y)
+                }
             })
             .collect();
         stroke.push_points(&points, &mut surface);

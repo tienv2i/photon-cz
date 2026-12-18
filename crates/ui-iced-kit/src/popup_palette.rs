@@ -15,7 +15,6 @@ use crate::scrubber::CompactScrubber;
 use crate::studio::StudioEvent;
 use crate::theme::{ThemeTokens, to_iced_color};
 
-const PALETTE_W: f32 = 344.0;
 const PALETTE_EST_H: f32 = 332.0;
 const PALETTE_MARGIN: f32 = 8.0;
 
@@ -52,7 +51,7 @@ pub fn popup_palette_overlay<'a, Message: Clone + 'a>(
     window_size: Size,
     map_event: fn(StudioEvent) -> Message,
 ) -> Element<'a, Message> {
-    let pop_w = PALETTE_W.min((window_size.width - PALETTE_MARGIN * 2.0).max(240.0));
+    let pop_w = crate::brush_popover::brush_picker_width(window_size.width);
     let max_h = (window_size.height - PALETTE_MARGIN * 2.0).max(220.0);
     let est_h = PALETTE_EST_H.min(max_h);
     let origin = popup_palette_origin(anchor, Size::new(pop_w, est_h), window_size);
@@ -140,12 +139,7 @@ fn build_favorite_slots<'a>(tokens: ThemeTokens, spec: &'a PopupPaletteSpec) -> 
         let mut r = row![].spacing(4).width(Length::Fill);
         for slot in chunk {
             let active = slot.active;
-            let short_name: String = if slot.name.chars().count() > 16 {
-                format!("{}…", slot.name.chars().take(15).collect::<String>())
-            } else {
-                slot.name.clone()
-            };
-            let label = format!("{short_name} ({:.0})", slot.size_px);
+            let label = format!("{} ({:.0})", slot.name, slot.size_px);
             let id = slot.id.clone();
             let btn = button(
                 container(
@@ -399,7 +393,7 @@ mod tests {
     #[test]
     fn popup_palette_clamps_cleanly_inside_640x420_window() {
         let win = Size::new(640.0, 420.0);
-        let pop = Size::new(PALETTE_W, PALETTE_EST_H);
+        let pop = Size::new(crate::brush_popover::brush_picker_width(win.width), PALETTE_EST_H);
 
         let tl = popup_palette_origin(Point::new(10.0, 10.0), pop, win);
         assert!(tl.x >= PALETTE_MARGIN && tl.y >= PALETTE_MARGIN);
