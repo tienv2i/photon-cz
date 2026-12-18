@@ -46,7 +46,9 @@ pub use photon_painter_ui_kit::{
 };
 use serde_json::Value;
 
-pub use brush_panel::{compute_brush_panel_size, floating_brush_panel_overlay};
+pub use brush_panel::{
+    compute_brush_panel_size, floating_brush_panel_overlay, floating_brush_panel_overlay_with_right_inset,
+};
 pub use brush_popover::{brush_popover_content, brush_tip_preview_widget};
 pub use brush_settings::{brush_settings_panel_body, brush_stroke_preview};
 pub use canvas_gpu::{

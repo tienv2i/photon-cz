@@ -116,12 +116,11 @@ impl PainterApp {
             return Some(Task::none());
         }
         if matches!(key, keyboard::Key::Named(keyboard::key::Named::Escape))
-            && self.snapshot.right_sidebar.floating
-            && !self.snapshot.right_sidebar.pinned
             && self.snapshot.right_sidebar.active_flyout_id.is_some()
+            && (!self.snapshot.right_sidebar.floating || !self.snapshot.right_sidebar.pinned)
         {
             self.exec(
-                "sidebar.floating.esc",
+                "sidebar.flyout.esc",
                 CommandInvocation::new("painter.view.toggleSidebarFlyout", serde_json::json!({})),
             );
             return Some(Task::none());

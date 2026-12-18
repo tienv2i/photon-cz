@@ -1,6 +1,6 @@
 //! Non-reflowing Right Sidebar overlay (Docked flyout overlay + Floating icon strip & card) (`L5`).
 
-use iced::widget::{button, center, column, container, opaque, row, space, stack, text, tooltip};
+use iced::widget::{button, center, column, container, opaque, row, scrollable, space, stack, text, tooltip};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Size, Vector};
 use photon_painter_engine_ui::{ButtonVariant, IconId};
 use photon_painter_ui_kit::{RightSidebarSpec, SidebarPanelTab, StudioChromeMetrics};
@@ -112,10 +112,12 @@ pub fn right_sidebar_overlay<'a, Message: 'a>(
         return stack![base, Element::from(positioned).map(map_event)].width(Length::Fill).height(Length::Fill).into();
     }
 
-    // Floating mode: build a compact vertical floating icon strip (docked-group panels + collapsed flyouts + Dock/Pin).
+    // Floating mode: build a compact vertical floating icon strip (all group tabs + non-duplicate flyouts + Pin/Dock).
     let mut strip_col = column![].spacing(4).align_x(Alignment::Center);
+    let mut group_tab_ids = std::collections::BTreeSet::new();
     for grp in &spec.expanded_groups {
-        if let Some(tab) = grp.tabs.get(grp.active_tab).or_else(|| grp.tabs.first()) {
+        for tab in &grp.tabs {
+            group_tab_ids.insert(tab.id.as_str());
             let is_open = spec.active_flyout_id.as_deref() == Some(tab.id.as_str());
             strip_col = strip_col.push(strip_icon_button(
                 tokens,
@@ -126,10 +128,12 @@ pub fn right_sidebar_overlay<'a, Message: 'a>(
             ));
         }
     }
-    if !spec.expanded_groups.is_empty() && !spec.collapsed_icons.is_empty() {
+    let extra_icons: Vec<&SidebarPanelTab> =
+        spec.collapsed_icons.iter().filter(|t| !group_tab_ids.contains(t.id.as_str())).collect();
+    if !spec.expanded_groups.is_empty() && !extra_icons.is_empty() {
         strip_col = strip_col.push(divider(tokens));
     }
-    for icon_tab in &spec.collapsed_icons {
+    for icon_tab in extra_icons {
         let is_open = spec.active_flyout_id.as_deref() == Some(icon_tab.id.as_str());
         strip_col = strip_col.push(strip_icon_button(
             tokens,
@@ -155,15 +159,23 @@ pub fn right_sidebar_overlay<'a, Message: 'a>(
         StudioEvent::RunCommand { command_id: "painter.view.toggleSidebarFloating".to_string(), params: json!({}) },
     ));
 
+    let (_, strip_max_h) = compute_floating_panel_size(window_size, m.right_icon_strip_width);
+    let strip_scroll = scrollable(strip_col)
+        .direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(2).scroller_width(2)))
+        .width(Length::Fill)
+        .height(Length::Shrink);
     let strip_card: Element<'a, StudioEvent> = opaque(
-        container(strip_col)
+        container(strip_scroll)
             .width(Length::Fixed(m.right_icon_strip_width))
+            .max_height(strip_max_h)
             .padding([6, 4])
             .style(move |_| floating_card_style(tokens)),
     );
 
     let mut overlay_row = row![].spacing(6).align_y(Alignment::Start);
     if let Some(fid) = spec.active_flyout_id.as_deref()
+        && fid != photon_painter_ui_kit::BRUSH_SETTINGS_FLYOUT_ID
+        && fid != photon_painter_ui_kit::BRUSHES_FLYOUT_ID
         && let Some(tab) = find_panel_tab(spec, fid)
     {
         let (card_w, card_max_h) = compute_floating_panel_size(window_size, m.right_panel_width);

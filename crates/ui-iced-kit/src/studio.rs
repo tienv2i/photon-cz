@@ -1878,13 +1878,12 @@ fn sidebar_group_card<'a>(
         space().into()
     };
 
-    let mut card = column![header, divider(tokens), body].spacing(0).width(Length::Fill);
+    let card = column![header, divider(tokens), body].spacing(0).width(Length::Fill);
     if fill_remaining {
-        card = card.height(Length::Fill);
+        card.height(Length::FillPortion(3)).into()
     } else {
-        card = card.height(Length::Fixed(240.0));
+        container(card.height(Length::Fill)).width(Length::Fill).height(Length::FillPortion(2)).max_height(248.0).into()
     }
-    card.into()
 }
 
 pub(crate) fn flyout_panel_card_pub<'a>(

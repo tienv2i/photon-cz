@@ -113,6 +113,49 @@ fn build_shell_column<'a>(
     r.push(body)
 }
 
+fn wrap_center_sidebar_overlays<'a>(
+    tokens: ThemeTokens,
+    center_surface: Element<'a, PainterMsg>,
+    snap: &'a PainterSnapshot,
+    layer_thumbs: Option<&'a photon_painter_ui_iced_kit::LayerThumbMap>,
+    channel_thumbs: Option<&'a photon_painter_ui_iced_kit::LayerThumbMap>,
+    window_size: Size,
+) -> Element<'a, PainterMsg> {
+    let center_with_overlay = photon_painter_ui_iced_kit::right_sidebar_overlay(
+        tokens,
+        center_surface,
+        &snap.right_sidebar,
+        layer_thumbs,
+        channel_thumbs,
+        window_size,
+        PainterMsg::Studio,
+    );
+    let brush_right_inset = if snap.right_sidebar.floating { 50.0 } else { 12.0 };
+    match snap.right_sidebar.active_flyout_id.as_deref() {
+        Some(id)
+            if id == photon_painter_ui_kit::BRUSH_SETTINGS_FLYOUT_ID
+                || id == photon_painter_ui_kit::BRUSHES_FLYOUT_ID =>
+        {
+            let tab = if id == photon_painter_ui_kit::BRUSHES_FLYOUT_ID {
+                photon_painter_ui_kit::BrushPanelTab::Presets
+            } else {
+                photon_painter_ui_kit::BrushPanelTab::Settings
+            };
+            photon_painter_ui_iced_kit::floating_brush_panel_overlay_with_right_inset(
+                tokens,
+                center_with_overlay,
+                &snap.brushes_panel,
+                tab,
+                snap.brush_panel_section,
+                window_size,
+                brush_right_inset,
+                PainterMsg::Studio,
+            )
+        }
+        _ => center_with_overlay,
+    }
+}
+
 /// Renders the maximized Photoshop/PhotoCraft Studio workspace or centered Splash screen.
 pub fn view<'a>(
     tokens: ThemeTokens,
@@ -157,43 +200,14 @@ pub fn view<'a>(
         column![center_surface].width(Length::Fill).height(Length::Fill)
     } else {
         // Match photon-painter & photocraft layout: MenuBar -> Options Toolbar -> [ToolRail | (TabBar / Canvas) | Sidebar].
-        // Non-reflowing overlay handles both Docked flyouts and Floating Right Sidebar over `center_pane`.
-        let center_pane = column![tab_bar, center_surface].width(Length::Fill).height(Length::Fill);
-        let center_with_overlay = photon_painter_ui_iced_kit::right_sidebar_overlay(
-            tokens,
-            center_pane.into(),
-            &snap.right_sidebar,
-            layer_thumbs,
-            channel_thumbs,
-            window_size,
-            PainterMsg::Studio,
-        );
-        let center_with_overlay = match snap.right_sidebar.active_flyout_id.as_deref() {
-            Some(id)
-                if id == photon_painter_ui_kit::BRUSH_SETTINGS_FLYOUT_ID
-                    || id == photon_painter_ui_kit::BRUSHES_FLYOUT_ID =>
-            {
-                let tab = if id == photon_painter_ui_kit::BRUSHES_FLYOUT_ID {
-                    photon_painter_ui_kit::BrushPanelTab::Presets
-                } else {
-                    photon_painter_ui_kit::BrushPanelTab::Settings
-                };
-                photon_painter_ui_iced_kit::floating_brush_panel_overlay(
-                    tokens,
-                    center_with_overlay,
-                    &snap.brushes_panel,
-                    tab,
-                    snap.brush_panel_section,
-                    window_size,
-                    PainterMsg::Studio,
-                )
-            }
-            _ => center_with_overlay,
-        };
+        // Non-reflowing overlay attaches to `center_surface` (below `tab_bar`) so it never covers DocumentTabBar.
+        let center_with_overlay =
+            wrap_center_sidebar_overlays(tokens, center_surface, snap, layer_thumbs, channel_thumbs, window_size);
+        let center_pane = column![tab_bar, center_with_overlay].width(Length::Fill).height(Length::Fill);
         let main_row = if snap.right_sidebar.floating {
-            row![tool_rail, center_with_overlay].height(Length::Fill).width(Length::Fill)
+            row![tool_rail, center_pane].height(Length::Fill).width(Length::Fill)
         } else {
-            row![tool_rail, center_with_overlay, right_dock].height(Length::Fill).width(Length::Fill)
+            row![tool_rail, center_pane, right_dock].height(Length::Fill).width(Length::Fill)
         };
         let body = column![options_bar, main_row].width(Length::Fill).height(Length::Fill);
         let mut r = build_shell_column(tokens, menu_bar, snap.recovery_banner.as_ref(), body.into());

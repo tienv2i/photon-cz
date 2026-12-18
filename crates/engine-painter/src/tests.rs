@@ -393,8 +393,12 @@ fn floating_right_sidebar_mode_and_pin_commands_work_headlessly() -> Result<()> 
     session.execute(CommandInvocation::new("painter.view.toggleSidebarPinned", json!({})))?;
     assert!(session.slot::<PainterState>()?.floating_sidebar_pinned);
 
+    session.execute(CommandInvocation::new("painter.view.toggleSidebarFlyout", json!({ "id": "color" })))?;
+    assert_eq!(session.slot::<PainterDocumentSlot>()?.right_flyout.as_deref(), Some("color"));
+
     session.execute(CommandInvocation::new("painter.view.setSidebarMode", json!({ "mode": "docked" })))?;
     assert_eq!(session.slot::<PainterState>()?.right_sidebar_mode, crate::RightSidebarMode::Docked);
+    assert!(session.slot::<PainterDocumentSlot>()?.right_flyout.is_none());
     Ok(())
 }
 

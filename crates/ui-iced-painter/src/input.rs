@@ -126,6 +126,17 @@ impl PainterApp {
             }
             return Task::none();
         }
+        if matches!(ev.kind, StagePointerKind::Pressed(_))
+            && self.snapshot.right_sidebar.floating
+            && !self.snapshot.right_sidebar.pinned
+            && self.snapshot.right_sidebar.active_flyout_id.is_some()
+        {
+            if let Ok(mut guard) = self.session.lock() {
+                let _ =
+                    guard.execute(CommandInvocation::new("painter.view.toggleSidebarFlyout", serde_json::json!({})));
+            }
+            self.snapshot.right_sidebar.active_flyout_id = None;
+        }
         match ev.kind {
             StagePointerKind::Pressed(btn) => self.on_stage_press(btn, ev),
             StagePointerKind::Moved => self.on_stage_move(ev),

@@ -68,6 +68,31 @@ pub fn floating_brush_panel_overlay<'a, Message: 'a>(
     window_size: Size,
     map_event: fn(StudioEvent) -> Message,
 ) -> Element<'a, Message> {
+    floating_brush_panel_overlay_with_right_inset(
+        tokens,
+        base,
+        brushes,
+        active_tab,
+        active_section,
+        window_size,
+        12.0,
+        map_event,
+    )
+}
+
+/// Renders the non-modal floating Brush Studio panel with an explicit right inset (to sit beside
+/// a floating icon strip without overlapping it).
+#[allow(clippy::too_many_arguments)]
+pub fn floating_brush_panel_overlay_with_right_inset<'a, Message: 'a>(
+    tokens: ThemeTokens,
+    base: Element<'a, Message>,
+    brushes: &'a BrushesPanelSpec,
+    active_tab: BrushPanelTab,
+    active_section: BrushSettingsSection,
+    window_size: Size,
+    right_inset: f32,
+    map_event: fn(StudioEvent) -> Message,
+) -> Element<'a, Message> {
     let (panel_w, panel_h) = compute_brush_panel_size(window_size);
     let d = &brushes.dynamics;
 
@@ -103,7 +128,7 @@ pub fn floating_brush_panel_overlay<'a, Message: 'a>(
         .height(Length::Fill)
         .align_x(iced::alignment::Horizontal::Right)
         .align_y(iced::alignment::Vertical::Top)
-        .padding(Padding { top: 8.0, right: 12.0, bottom: 8.0, left: 8.0 });
+        .padding(Padding { top: 8.0, right: right_inset, bottom: 8.0, left: 8.0 });
 
     stack![base, Element::from(positioned).map(map_event)].width(Length::Fill).height(Length::Fill).into()
 }

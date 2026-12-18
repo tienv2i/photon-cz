@@ -183,6 +183,7 @@ pub struct PainterSnapshot {
     pub layer_context_labels: LayerContextLabels,
     pub layer_context_menu: Option<(u64, Point)>,
     pub layer_context_items: Vec<MenuNode>,
+    pub all_layer_rows: Vec<photon_painter_ui_kit::LayerRowSpec>,
     pub brush_picker_anchor: Option<Point>,
     pub popup_palette_open: bool,
     pub popup_palette: photon_painter_ui_kit::PopupPaletteSpec,
@@ -321,6 +322,7 @@ impl Default for PainterSnapshot {
             layer_context_labels: LayerContextLabels::default(),
             layer_context_menu: None,
             layer_context_items: Vec::new(),
+            all_layer_rows: Vec::new(),
             brush_picker_anchor: None,
             popup_palette_open: false,
             popup_palette: photon_painter_ui_kit::PopupPaletteSpec::default(),
@@ -1040,6 +1042,11 @@ impl PainterSnapshot {
         let brushes_spec = crate::sidebar_snapshot::build_brushes_spec(ws, &tr);
         let right_sidebar =
             build_right_sidebar(docs, ws, &session.history_entries(), cache_hints.histogram, brushes_spec.clone(), &tr);
+        let all_layer_rows = right_sidebar
+            .collapsed_icons
+            .iter()
+            .find_map(|t| t.layers_panel.as_ref().map(|lp| lp.rows.clone()))
+            .unwrap_or_default();
         let brushes_panel = brushes_spec.clone();
 
         let window_title = match &active_doc {
@@ -1096,6 +1103,7 @@ impl PainterSnapshot {
             layer_context_labels,
             layer_context_menu: None,
             layer_context_items: Vec::new(),
+            all_layer_rows,
             brush_picker_anchor: None,
             popup_palette_open: doc_visible && ws.popup_palette_open,
             popup_palette: build_popup_palette_spec(ws, docs.active_doc(), &tr),
@@ -1332,23 +1340,36 @@ impl PainterSnapshot {
         bg_popup_open: bool,
     ) {
         let q = filter_query.trim().to_ascii_lowercase();
+        let filtered_rows: Vec<photon_painter_ui_kit::LayerRowSpec> = if show_filter && !q.is_empty() {
+            self.all_layer_rows.iter().filter(|r| r.name.to_ascii_lowercase().contains(&q)).cloned().collect()
+        } else {
+            self.all_layer_rows.clone()
+        };
+        let apply_lp = |lp: &mut photon_painter_ui_kit::LayersPanelSpec| {
+            lp.show_filter = show_filter;
+            lp.filter_query = filter_query.to_string();
+            lp.bg_popup_open = bg_popup_open;
+            if let Some((rid, draft)) = renaming {
+                lp.renaming_layer_id = Some(rid);
+                lp.rename_draft = draft.to_string();
+            } else {
+                lp.renaming_layer_id = None;
+                lp.rename_draft.clear();
+            }
+            if !self.all_layer_rows.is_empty() || lp.rows.is_empty() {
+                lp.rows = filtered_rows.clone();
+            }
+        };
         for grp in &mut self.right_sidebar.expanded_groups {
             for tab in &mut grp.tabs {
                 if let Some(lp) = tab.layers_panel.as_mut() {
-                    lp.show_filter = show_filter;
-                    lp.filter_query = filter_query.to_string();
-                    lp.bg_popup_open = bg_popup_open;
-                    if let Some((rid, draft)) = renaming {
-                        lp.renaming_layer_id = Some(rid);
-                        lp.rename_draft = draft.to_string();
-                    } else {
-                        lp.renaming_layer_id = None;
-                        lp.rename_draft.clear();
-                    }
-                    if show_filter && !q.is_empty() {
-                        lp.rows.retain(|r| r.name.to_ascii_lowercase().contains(&q));
-                    }
+                    apply_lp(lp);
                 }
+            }
+        }
+        for tab in &mut self.right_sidebar.collapsed_icons {
+            if let Some(lp) = tab.layers_panel.as_mut() {
+                apply_lp(lp);
             }
         }
     }
@@ -1362,6 +1383,17 @@ impl PainterSnapshot {
         let mut found = None;
         for grp in &self.right_sidebar.expanded_groups {
             for tab in &grp.tabs {
+                if let Some(lp) = tab.layers_panel.as_ref()
+                    && let Some(row) = lp.rows.iter().find(|r| r.id == target_id)
+                {
+                    let can_ungroup = row.is_group || row.depth > 0;
+                    found =
+                        Some(build_layer_row_context_menu(row, lp.can_delete, can_ungroup, &self.layer_context_labels));
+                }
+            }
+        }
+        if found.is_none() {
+            for tab in &self.right_sidebar.collapsed_icons {
                 if let Some(lp) = tab.layers_panel.as_ref()
                     && let Some(row) = lp.rows.iter().find(|r| r.id == target_id)
                 {

@@ -478,7 +478,7 @@ pub fn paths_panel_body<'a>(tokens: ThemeTokens, paths: &'a PathsPanelSpec) -> E
         icon_button_enabled(
             tokens,
             IconId::NewFile,
-            ButtonVariant::Secondary,
+            ButtonVariant::Ghost,
             paths.has_doc,
             StudioEvent::RunCommand { command_id: "painter.paths.save".to_string(), params: json!({}) },
         ),
@@ -489,7 +489,7 @@ pub fn paths_panel_body<'a>(tokens: ThemeTokens, paths: &'a PathsPanelSpec) -> E
         icon_button_enabled(
             tokens,
             IconId::Fill,
-            ButtonVariant::Secondary,
+            ButtonVariant::Ghost,
             has_active,
             StudioEvent::RunCommand { command_id: "painter.paths.fill".to_string(), params: json!({}) },
         ),
@@ -500,7 +500,7 @@ pub fn paths_panel_body<'a>(tokens: ThemeTokens, paths: &'a PathsPanelSpec) -> E
         icon_button_enabled(
             tokens,
             IconId::Pen,
-            ButtonVariant::Secondary,
+            ButtonVariant::Ghost,
             has_active,
             StudioEvent::RunCommand { command_id: "painter.paths.stroke".to_string(), params: json!({}) },
         ),
@@ -511,7 +511,7 @@ pub fn paths_panel_body<'a>(tokens: ThemeTokens, paths: &'a PathsPanelSpec) -> E
         icon_button_enabled(
             tokens,
             IconId::Marquee,
-            ButtonVariant::Secondary,
+            ButtonVariant::Ghost,
             has_active,
             StudioEvent::RunCommand { command_id: "painter.paths.toSelection".to_string(), params: json!({}) },
         ),
@@ -562,6 +562,13 @@ pub fn navigator_panel_body<'a>(tokens: ThemeTokens, nav: &'a NavigatorPanelSpec
     let vp_w = (thumb_w * vp_scale).max(12.0);
     let vp_h = (thumb_h * vp_scale).max(10.0);
 
+    let avail_x = (thumb_w - vp_w).max(0.0);
+    let avail_y = (thumb_h - vp_h).max(0.0);
+    let pan_frac_x = (0.5 - nav.pan[0] / (doc_w * nav.zoom.max(0.1)).max(1.0)).clamp(0.0, 1.0);
+    let pan_frac_y = (0.5 - nav.pan[1] / (doc_h * nav.zoom.max(0.1)).max(1.0)).clamp(0.0, 1.0);
+    let vp_left = avail_x * pan_frac_x;
+    let vp_top = avail_y * pan_frac_y;
+
     let vp_box =
         container(space()).width(Length::Fixed(vp_w)).height(Length::Fixed(vp_h)).style(move |_| container::Style {
             background: Some(Background::Color(Color::from_rgba(
@@ -573,13 +580,14 @@ pub fn navigator_panel_body<'a>(tokens: ThemeTokens, nav: &'a NavigatorPanelSpec
             border: Border { color: tokens.accent, width: 1.5, radius: 1.0.into() },
             ..container::Style::default()
         });
-    let doc_thumb =
-        container(center(vp_box)).width(Length::Fixed(thumb_w)).height(Length::Fixed(thumb_h)).style(move |_| {
-            container::Style {
-                background: Some(Background::Color(tokens.surface)),
-                border: Border { color: tokens.border, width: 1.0, radius: 2.0.into() },
-                ..container::Style::default()
-            }
+    let doc_thumb = container(vp_box)
+        .width(Length::Fixed(thumb_w))
+        .height(Length::Fixed(thumb_h))
+        .padding(iced::Padding { top: vp_top, right: 0.0, bottom: 0.0, left: vp_left })
+        .style(move |_| container::Style {
+            background: Some(Background::Color(tokens.surface)),
+            border: Border { color: tokens.border, width: 1.0, radius: 2.0.into() },
+            ..container::Style::default()
         });
     let minimap = container(center(doc_thumb)).width(Length::Fill).height(Length::Fixed(map_h)).style(move |_| {
         container::Style {
@@ -605,7 +613,7 @@ pub fn navigator_panel_body<'a>(tokens: ThemeTokens, nav: &'a NavigatorPanelSpec
             icon_button_enabled(
                 tokens,
                 IconId::ZoomOut,
-                ButtonVariant::Secondary,
+                ButtonVariant::Ghost,
                 has_doc,
                 StudioEvent::RunCommand {
                     command_id: "painter.view.zoomStep".to_string(),
@@ -620,7 +628,7 @@ pub fn navigator_panel_body<'a>(tokens: ThemeTokens, nav: &'a NavigatorPanelSpec
             icon_button_enabled(
                 tokens,
                 IconId::ZoomIn,
-                ButtonVariant::Secondary,
+                ButtonVariant::Ghost,
                 has_doc,
                 StudioEvent::RunCommand {
                     command_id: "painter.view.zoomStep".to_string(),
@@ -640,7 +648,7 @@ pub fn navigator_panel_body<'a>(tokens: ThemeTokens, nav: &'a NavigatorPanelSpec
             .width(Length::Fixed(26.0))
             .height(Length::Fixed(22.0))
             .padding(0)
-            .style(move |_, st| tokens.button_style(st, ButtonVariant::Secondary, false))
+            .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
             .on_press_maybe(has_doc.then(|| StudioEvent::RunCommand {
                 command_id: "painter.view.pan".to_string(),
                 params: json!({ "dx": dx, "dy": dy }),
@@ -651,7 +659,7 @@ pub fn navigator_panel_body<'a>(tokens: ThemeTokens, nav: &'a NavigatorPanelSpec
         icon_button_enabled(
             tokens,
             IconId::ZoomFit,
-            ButtonVariant::Secondary,
+            ButtonVariant::Ghost,
             has_doc,
             StudioEvent::RunCommand {
                 command_id: "painter.view.zoomReset".to_string(),
@@ -665,7 +673,7 @@ pub fn navigator_panel_body<'a>(tokens: ThemeTokens, nav: &'a NavigatorPanelSpec
         icon_button_enabled(
             tokens,
             IconId::ZoomActual,
-            ButtonVariant::Secondary,
+            ButtonVariant::Ghost,
             has_doc,
             StudioEvent::RunCommand {
                 command_id: "painter.view.zoomReset".to_string(),

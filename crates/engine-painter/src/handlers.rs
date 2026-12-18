@@ -1536,16 +1536,25 @@ pub fn handle_view_set_sidebar_mode(session: &mut Session, args: &Value) -> Resu
         .ok_or_else(|| invalid("painter.view.setSidebarMode", format!("unknown sidebar mode `{raw}`")))?;
     let ws = session.slot_mut::<PainterState>()?;
     ws.right_sidebar_mode = mode;
+    if mode == crate::tools::RightSidebarMode::Docked {
+        session.slot_mut::<PainterDocumentSlot>()?.right_flyout = None;
+    }
     Ok(json!({ "mode": mode.id() }))
 }
 
 pub fn handle_view_toggle_sidebar_floating(session: &mut Session, _args: &Value) -> Result<Value> {
-    let ws = session.slot_mut::<PainterState>()?;
-    ws.right_sidebar_mode = match ws.right_sidebar_mode {
-        crate::tools::RightSidebarMode::Docked => crate::tools::RightSidebarMode::Floating,
-        crate::tools::RightSidebarMode::Floating => crate::tools::RightSidebarMode::Docked,
+    let mode = {
+        let ws = session.slot_mut::<PainterState>()?;
+        ws.right_sidebar_mode = match ws.right_sidebar_mode {
+            crate::tools::RightSidebarMode::Docked => crate::tools::RightSidebarMode::Floating,
+            crate::tools::RightSidebarMode::Floating => crate::tools::RightSidebarMode::Docked,
+        };
+        ws.right_sidebar_mode
     };
-    Ok(json!({ "mode": ws.right_sidebar_mode.id() }))
+    if mode == crate::tools::RightSidebarMode::Docked {
+        session.slot_mut::<PainterDocumentSlot>()?.right_flyout = None;
+    }
+    Ok(json!({ "mode": mode.id() }))
 }
 
 pub fn handle_view_toggle_sidebar_pinned(session: &mut Session, _args: &Value) -> Result<Value> {

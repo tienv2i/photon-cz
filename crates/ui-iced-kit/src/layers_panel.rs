@@ -300,9 +300,10 @@ fn layers_lock_arrange_strip<'a>(
         ),
         &layers.ungroup_tooltip,
     );
+    let has_doc = !layers.rows.is_empty() || layers.active_layer_id.is_some();
     let filter_btn = with_tip(
         tokens,
-        mini_icon_btn(tokens, IconId::Search, layers.show_filter, true, StudioEvent::ToggleLayerFilter),
+        mini_icon_btn(tokens, IconId::Search, layers.show_filter, has_doc, StudioEvent::ToggleLayerFilter),
         &layers.filter_tooltip,
     );
 
