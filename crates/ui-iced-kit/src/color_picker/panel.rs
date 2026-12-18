@@ -77,6 +77,7 @@ fn build_mode_gamut_bar<'a>(tokens: ThemeTokens, spec: &'a ColorPanelSpec) -> El
         }
     })
     .text_size(11.0)
+    .text_line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(18.0)))
     .padding([3, 6])
     .width(Length::Fill)
     .style(move |_, st| tokens.pick_list_style(st))
@@ -94,10 +95,12 @@ fn mode_tab_btn<'a>(
     button(
         text(label)
             .size(11.0)
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
             .color(if active { tokens.text } else { tokens.text_muted })
             .wrapping(text::Wrapping::None),
     )
-    .height(Length::Fixed(22.0))
+    .height(Length::Fixed(24.0))
     .padding([0, 7])
     .style(move |_, st| {
         let bg = if active {

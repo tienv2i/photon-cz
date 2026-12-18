@@ -186,3 +186,23 @@ fn sampling_reads_the_composite_or_the_current_layer_and_never_sets_fg() -> Resu
     );
     Ok(())
 }
+
+#[test]
+fn selector_validates_both_options_before_changing_either() -> Result<()> {
+    let mut session = boot();
+    let select = |args| CommandInvocation::new("painter.color.setSelector", args);
+    session.execute(select(json!({"mode":"box","gamut_mask":"warm_cool"})))?;
+    for args in [
+        json!({"mode":"wheel","gamut_mask":"bad"}),
+        json!({"mode":true,"gamut_mask":"none"}),
+        json!({"mode":"wheel","gamut_mask":null}),
+    ] {
+        assert!(matches!(session.execute(select(args)), Err(EngineError::InvalidParams { .. })));
+        let state = session.slot::<PainterState>()?;
+        assert_eq!(state.color_selector_mode, "box");
+        assert_eq!(state.gamut_mask, "warm_cool");
+    }
+    let result = session.execute(select(json!({"mode":"wheel"})))?;
+    assert_eq!(result.data, json!({"mode":"wheel","gamut_mask":"warm_cool"}));
+    Ok(())
+}

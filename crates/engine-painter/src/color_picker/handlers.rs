@@ -368,28 +368,32 @@ pub fn handle_snap_warning(session: &mut Session, args: &Value) -> Result<Value>
 
 /// Switches sidebar Color Selector Docker mode (`wheel` | `box`) and/or Krita Gamut Mask preset.
 pub fn handle_set_selector(session: &mut Session, args: &Value) -> Result<Value> {
-    let mode = args.get("mode").and_then(Value::as_str);
-    let gamut = args.get("gamut_mask").and_then(Value::as_str);
-    let (next_mode, next_gamut) = {
-        let ws = session.slot_mut::<PainterState>()?;
-        if let Some(m) = mode {
-            let norm = m.trim().to_ascii_lowercase();
-            if norm != "wheel" && norm != "box" {
-                return Err(invalid(&format!("unknown selector mode `{m}`")));
-            }
-            ws.color_selector_mode = norm;
-        }
-        if let Some(g) = gamut {
-            let norm = g.trim().to_ascii_lowercase();
-            if !matches!(norm.as_str(), "none" | "atmospheric_triad" | "complementary" | "warm_cool" | "analogous") {
-                return Err(invalid(&format!("unknown gamut_mask `{g}`")));
-            }
-            ws.gamut_mask = norm;
-        }
-        (ws.color_selector_mode.clone(), ws.gamut_mask.clone())
+    let option = |key: &str, choices: &[&str]| {
+        args.get(key)
+            .map(|value| {
+                value
+                    .as_str()
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| choices.contains(&s.as_str()))
+                    .ok_or_else(|| EngineError::InvalidParams {
+                        command: "painter.color.setSelector".into(),
+                        message: format!("invalid {key}, expected one of {choices:?}"),
+                    })
+            })
+            .transpose()
     };
+    let mode = option("mode", &["wheel", "box"])?;
+    let gamut = option("gamut_mask", &["none", "atmospheric_triad", "complementary", "warm_cool", "analogous"])?;
+    let ws = session.slot_mut::<PainterState>()?;
+    if let Some(mode) = mode {
+        ws.color_selector_mode = mode;
+    }
+    if let Some(gamut) = gamut {
+        ws.gamut_mask = gamut;
+    }
+    let result = json!({ "mode": ws.color_selector_mode, "gamut_mask": ws.gamut_mask });
     if let Ok(ui) = session.slot_mut::<UiState>() {
         ui.bump_revision();
     }
-    Ok(json!({ "mode": next_mode, "gamut_mask": next_gamut }))
+    Ok(result)
 }
