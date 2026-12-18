@@ -944,6 +944,23 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                                 json!({}),
                                 has_doc,
                             ),
+                            MenuNode::Separator,
+                            act(
+                                "layer.mask.colorize_create",
+                                "painter.menu.layer.mask.colorize_create",
+                                "",
+                                "painter.colorizeMask.create",
+                                json!({}),
+                                has_doc,
+                            ),
+                            act(
+                                "layer.mask.colorize_solve",
+                                "painter.menu.layer.mask.colorize_solve",
+                                "",
+                                "painter.colorizeMask.solve",
+                                json!({}),
+                                has_doc,
+                            ),
                         ],
                     },
                     MenuBarModel::check(

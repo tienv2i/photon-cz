@@ -253,6 +253,58 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             false,
         ),
         cmd_schema(
+            "painter.colorizeMask.create",
+            "Create Colorize Strokes Layer",
+            "Create an empty raster layer for rough color key-strokes linked to the active lineart layer",
+            json!({ "type": "object", "properties": { "name": { "type": "string" } } }),
+            has_active_doc,
+            crate::colorize_mask::handle_colorize_create,
+            true,
+        ),
+        cmd_schema(
+            "painter.colorizeMask.solve",
+            "Solve Colorize Mask",
+            "Auto-flat lineart from key-stroke color seeds using multi-label geodesic propagation (sync or async)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "lineart_id": { "type": "integer", "minimum": 1 },
+                    "strokes_id": { "type": "integer", "minimum": 1 },
+                    "output_name": { "type": "string" },
+                    "threshold": { "type": "integer", "minimum": 1, "maximum": 255 },
+                    "gap_close": { "type": "integer", "minimum": 0, "maximum": 8 },
+                    "transparent_color": {
+                        "type": "array",
+                        "items": { "type": "integer", "minimum": 0, "maximum": 255 },
+                        "minItems": 3,
+                        "maxItems": 3
+                    },
+                    "async": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            crate::colorize_mask::handle_colorize_solve,
+            true,
+        ),
+        cmd_schema(
+            "painter.colorizeMask.status",
+            "Colorize Mask Status",
+            "Inspect the background Colorize Mask worker state",
+            json!({ "type": "object" }),
+            always_enabled,
+            crate::colorize_mask::handle_colorize_status,
+            false,
+        ),
+        cmd_schema(
+            "painter.colorizeMask.apply",
+            "Apply Colorize Mask Result",
+            "Insert the finished background Colorize Mask output layer below the lineart layer",
+            json!({ "type": "object" }),
+            has_active_doc,
+            crate::colorize_mask::handle_colorize_apply,
+            true,
+        ),
+        cmd_schema(
             "painter.mask.filter.set",
             "Set Filter Mask",
             "Attach or update a non-destructive filter/adjustment mask on a layer",

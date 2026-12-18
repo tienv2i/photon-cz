@@ -28,6 +28,7 @@ pub mod color;
 pub mod color_mix;
 pub mod color_mode_ops;
 pub mod color_picker;
+pub mod colorize_mask;
 mod commands;
 pub mod compose;
 pub mod curve_math;
@@ -280,6 +281,7 @@ pub fn register(install: &mut Install) {
     install.add_slot::<scratchpad::Scratchpad>();
     install.add_slot::<brush_material::PreparedPng>();
     install.add_slot::<recorder::RecorderState>();
+    install.add_slot::<colorize_mask::ColorizeWorker>();
     install.add_slot::<PainterState>();
     install.add_slot::<selection_segment::ObjectFinderCache>();
     install.add_slot::<selection_color_range::PreviewWorker>();

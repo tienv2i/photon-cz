@@ -1013,6 +1013,8 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.menu.layer.mask.filter_bw", "Add Filter Mask (B&W)", "Thêm mặt nạ lọc (Đen trắng)"),
     ("painter.menu.layer.mask.filter_remove", "Remove Filter Mask", "Xóa mặt nạ lọc"),
     ("painter.menu.layer.mask.transform_remove", "Remove Transform Mask", "Xóa mặt nạ biến đổi"),
+    ("painter.menu.layer.mask.colorize_create", "Colorize Mask (New Strokes)", "Mặt nạ tô màu (Tạo lớp nét)"),
+    ("painter.menu.layer.mask.colorize_solve", "Update Colorize Mask", "Cập nhật mặt nạ tô màu"),
     ("painter.menu.layer.mask.edit_content", "Edit Layer Content", "Sửa nội dung lớp"),
     ("painter.menu.layer.mask.edit_mask", "Edit Layer Mask", "Sửa mặt nạ lớp"),
     ("painter.mask.density", "Mask Density", "Độ đậm mặt nạ"),
