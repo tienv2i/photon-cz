@@ -1,4 +1,4 @@
-# Photon Painter (`v1.3.5-beta`)
+# Photon Painter (`v1.4.0-beta`)
 
 Engine-first, command-driven Rust painting and vector studio built on `iced + wgpu` (`0%` `egui`, `unsafe_code = "forbid"`).
 
