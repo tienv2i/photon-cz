@@ -25,6 +25,7 @@ pub mod camera_raw_session;
 mod canvas_options;
 pub mod channels;
 pub mod color;
+pub mod color_mix;
 pub mod color_mode_ops;
 pub mod color_picker;
 mod commands;

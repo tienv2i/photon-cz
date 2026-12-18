@@ -604,9 +604,21 @@ pub fn handle_eyedrop_options_set(session: &mut Session, args: &Value) -> Result
     if let Some(all) = args.get("sample_all_layers").and_then(Value::as_bool) {
         ws.eyedrop_sample_all_layers = all;
     }
+    if let Some(blend) = args.get("blend").and_then(Value::as_f64).filter(|v| v.is_finite()) {
+        ws.eyedrop_blend = (blend as f32).clamp(0.0, 100.0);
+    }
+    if let Some(raw_mode) = args.get("mix_mode").and_then(Value::as_str) {
+        ws.color_mix_mode =
+            crate::color_mix::ColorMixMode::parse(raw_mode).ok_or_else(|| EngineError::InvalidParams {
+                command: "painter.eyedrop.set".to_string(),
+                message: format!("unknown mix_mode `{raw_mode}` (expected `rgb` or `pigment`)"),
+            })?;
+    }
     Ok(json!({
         "sample_size": ws.eyedrop_sample_size,
         "sample_all_layers": ws.eyedrop_sample_all_layers,
+        "blend": ws.eyedrop_blend,
+        "mix_mode": ws.color_mix_mode.id(),
     }))
 }
 
@@ -640,15 +652,27 @@ pub fn handle_tool_eyedrop(session: &mut Session, args: &Value) -> Result<Value>
     };
     let target_bg = args.get("target").and_then(Value::as_str).is_some_and(|t| t.eq_ignore_ascii_case("bg"));
     let ws = session.slot_mut::<PainterState>()?;
-    if target_bg {
-        ws.bg_color = color;
+    let blend = args
+        .get("blend")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite())
+        .map_or(ws.eyedrop_blend, |v| (v as f32).clamp(0.0, 100.0));
+    let final_color = if blend < 99.99 {
+        let base = if target_bg { ws.bg_color } else { ws.fg_color };
+        crate::color_mix::mix_colors(base, color, blend / 100.0, ws.color_mix_mode)
     } else {
-        ws.fg_color = color;
+        color
+    };
+    if target_bg {
+        ws.bg_color = final_color;
+    } else {
+        ws.fg_color = final_color;
     }
     Ok(json!({
         "sampled": true,
         "target": if target_bg { "bg" } else { "fg" },
-        "color": [color.r, color.g, color.b, color.a],
+        "blend": blend,
+        "color": [final_color.r, final_color.g, final_color.b, final_color.a],
     }))
 }
 

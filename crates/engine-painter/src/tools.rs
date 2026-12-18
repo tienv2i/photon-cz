@@ -1557,6 +1557,10 @@ pub struct PainterState {
     pub eyedrop_sample_size: u8,
     #[serde(default = "default_true")]
     pub eyedrop_sample_all_layers: bool,
+    #[serde(default = "default_hundred_f32")]
+    pub eyedrop_blend: f32,
+    #[serde(default)]
+    pub color_mix_mode: crate::color_mix::ColorMixMode,
     #[serde(default = "default_crop_ratio")]
     pub crop_ratio: String,
     #[serde(default = "default_true")]
@@ -1701,6 +1705,10 @@ const fn default_outline_fill_stroke_width() -> f32 {
 
 const fn default_one_u8() -> u8 {
     1
+}
+
+const fn default_hundred_f32() -> f32 {
+    100.0
 }
 
 fn default_crop_ratio() -> String {
@@ -1939,6 +1947,8 @@ impl Default for PainterState {
             outline_fill_anti_alias: true,
             eyedrop_sample_size: 1,
             eyedrop_sample_all_layers: true,
+            eyedrop_blend: 100.0,
+            color_mix_mode: crate::color_mix::ColorMixMode::Rgb,
             crop_ratio: default_crop_ratio(),
             quick_select_contiguous: true,
             selection_anti_alias: true,

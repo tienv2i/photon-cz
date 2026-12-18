@@ -251,14 +251,35 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             false,
         ),
         cmd_schema(
+            "painter.colors.mix",
+            "Mix Colors",
+            "Blend two colors (default FG to BG) using RGB or Kubelka-Munk pigment mixing",
+            json!({
+                "type": "object",
+                "properties": {
+                    "a": { "type": "array", "description": "[r, g, b, a] RGBA8" },
+                    "b": { "type": "array", "description": "[r, g, b, a] RGBA8" },
+                    "t": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "mode": { "type": "string", "enum": ["rgb", "pigment"] },
+                    "steps": { "type": "integer", "minimum": 2, "maximum": 16 },
+                    "apply": { "type": "string", "enum": ["none", "fg", "bg"] }
+                }
+            }),
+            always_enabled,
+            crate::color_mix::handle_colors_mix,
+            false,
+        ),
+        cmd_schema(
             "painter.eyedrop.set",
             "Set Eyedropper Options",
-            "Configure Eyedropper sample size (1x1, 3x3, 5x5) and sample-all-layers",
+            "Configure Eyedropper sample size (1x1, 3x3, 5x5), sample-all-layers, blend-with-FG, and mix mode",
             json!({
                 "type": "object",
                 "properties": {
                     "sample_size": { "type": "string", "enum": ["1", "3", "5", "1x1", "3x3", "5x5"] },
-                    "sample_all_layers": { "type": "boolean" }
+                    "sample_all_layers": { "type": "boolean" },
+                    "blend": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+                    "mix_mode": { "type": "string", "enum": ["rgb", "pigment"] }
                 }
             }),
             always_enabled,
@@ -289,6 +310,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "y": { "type": "number" },
                     "sample_size": { "type": "integer", "enum": [1, 3, 5] },
                     "sample_all_layers": { "type": "boolean" },
+                    "blend": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
                     "target": { "type": "string", "enum": ["fg", "bg"] }
                 }
             }),

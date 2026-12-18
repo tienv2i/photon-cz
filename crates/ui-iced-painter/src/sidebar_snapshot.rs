@@ -1235,6 +1235,20 @@ pub(crate) fn build_right_sidebar(
         active_gamut_label: tr(gamut_mask.i18n_key()),
         recent_label: tr("painter.popup.recent_colors"),
         recent_colors: ws.recent_colors.iter().copied().take(8).collect(),
+        shade_label: tr("painter.colors.shades"),
+        shade_colors: photon_painter_engine::painter::color_mix::minimal_shades(active_color).to_vec(),
+        mixer_label: tr("painter.colors.mixer"),
+        mixer_mode_label: match ws.color_mix_mode {
+            photon_painter_engine::painter::color_mix::ColorMixMode::Rgb => tr("painter.colors.mix_rgb"),
+            photon_painter_engine::painter::color_mix::ColorMixMode::Pigment => tr("painter.colors.mix_pigment"),
+        },
+        pigment_mix: ws.color_mix_mode == photon_painter_engine::painter::color_mix::ColorMixMode::Pigment,
+        mixer_colors: photon_painter_engine::painter::color_mix::digital_mixer_ramp(
+            ws.fg_color,
+            ws.bg_color,
+            ws.color_mix_mode,
+            7,
+        ),
     };
     let swatches_spec = SwatchesPanelSpec {
         active_fg: ws.fg_color,

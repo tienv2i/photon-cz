@@ -1085,6 +1085,18 @@ pub struct ColorPanelSpec {
     pub recent_label: String,
     #[serde(default)]
     pub recent_colors: Vec<Rgba8>,
+    #[serde(default)]
+    pub shade_label: String,
+    #[serde(default)]
+    pub shade_colors: Vec<Rgba8>,
+    #[serde(default)]
+    pub mixer_label: String,
+    #[serde(default)]
+    pub mixer_mode_label: String,
+    #[serde(default)]
+    pub pigment_mix: bool,
+    #[serde(default)]
+    pub mixer_colors: Vec<Rgba8>,
 }
 
 /// One color chip inside [`SwatchesPanelSpec`].

@@ -51,7 +51,13 @@ pub fn color_panel_body<'a>(tokens: ThemeTokens, spec: &'a ColorPanelSpec) -> El
         .width(Length::Fill);
 
     if !spec.recent_colors.is_empty() {
-        content = content.push(build_recent_strip(tokens, spec, target_bg));
+        content = content.push(build_chip_strip(tokens, &spec.recent_label, &spec.recent_colors, target_bg));
+    }
+    if !spec.shade_colors.is_empty() {
+        content = content.push(build_chip_strip(tokens, &spec.shade_label, &spec.shade_colors, target_bg));
+    }
+    if !spec.mixer_colors.is_empty() {
+        content = content.push(build_mixer_strip(tokens, spec, target_bg));
     }
     content = content.push(r_row).push(g_row).push(b_row);
 
@@ -199,37 +205,66 @@ fn build_fg_bg_bar<'a>(
     .into()
 }
 
-fn build_recent_strip<'a>(tokens: ThemeTokens, spec: &'a ColorPanelSpec, target_bg: bool) -> Element<'a, StudioEvent> {
-    let mut swatches =
-        row![text(spec.recent_label.clone()).size(10.5).color(tokens.text_muted).wrapping(text::Wrapping::None),]
-            .spacing(4)
-            .align_y(Alignment::Center)
-            .width(Length::Fill);
+fn color_chip_btn<'a>(tokens: ThemeTokens, c: Rgba8, target_bg: bool) -> Element<'a, StudioEvent> {
+    button(space())
+        .width(Length::Fixed(16.0))
+        .height(Length::Fixed(16.0))
+        .padding(0)
+        .style(move |_, st| {
+            let hovered = matches!(st, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: Some(Background::Color(rgba(c))),
+                text_color: Color::TRANSPARENT,
+                border: Border {
+                    color: if hovered { tokens.accent } else { tokens.border },
+                    width: if hovered { 1.5 } else { 1.0 },
+                    radius: 2.0.into(),
+                },
+                shadow: Shadow::default(),
+                snap: true,
+            }
+        })
+        .on_press(StudioEvent::SetColorRgba { target_bg, color: c, hue_deg: None })
+        .into()
+}
 
-    for &c in spec.recent_colors.iter().take(8) {
-        swatches = swatches.push(
-            button(space())
-                .width(Length::Fixed(16.0))
-                .height(Length::Fixed(16.0))
-                .padding(0)
-                .style(move |_, st| {
-                    let hovered = matches!(st, button::Status::Hovered | button::Status::Pressed);
-                    button::Style {
-                        background: Some(Background::Color(rgba(c))),
-                        text_color: Color::TRANSPARENT,
-                        border: Border {
-                            color: if hovered { tokens.accent } else { tokens.border },
-                            width: if hovered { 1.5 } else { 1.0 },
-                            radius: 2.0.into(),
-                        },
-                        shadow: Shadow::default(),
-                        snap: true,
-                    }
-                })
-                .on_press(StudioEvent::SetColorRgba { target_bg, color: c, hue_deg: None }),
-        );
+fn build_chip_strip<'a>(
+    tokens: ThemeTokens,
+    label: &str,
+    colors: &[Rgba8],
+    target_bg: bool,
+) -> Element<'a, StudioEvent> {
+    let mut swatches = row![text(label.to_string()).size(10.5).color(tokens.text_muted).wrapping(text::Wrapping::None)]
+        .spacing(4)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+    for &c in colors.iter().take(8) {
+        swatches = swatches.push(color_chip_btn(tokens, c, target_bg));
     }
     swatches.into()
+}
+
+fn build_mixer_strip<'a>(tokens: ThemeTokens, spec: &'a ColorPanelSpec, target_bg: bool) -> Element<'a, StudioEvent> {
+    let next_mode = if spec.pigment_mix { "rgb" } else { "pigment" };
+    let mode_btn =
+        button(text(spec.mixer_mode_label.clone()).size(10.0).color(tokens.text_muted).wrapping(text::Wrapping::None))
+            .padding([1, 5])
+            .style(move |_, st| tokens.button_style(st, photon_painter_engine_ui::ButtonVariant::Ghost, false))
+            .on_press(StudioEvent::RunCommand {
+                command_id: "painter.eyedrop.set".to_string(),
+                params: serde_json::json!({ "mix_mode": next_mode }),
+            });
+    let mut r = row![
+        text(spec.mixer_label.clone()).size(10.5).color(tokens.text_muted).wrapping(text::Wrapping::None),
+        mode_btn,
+    ]
+    .spacing(3)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+    for &c in spec.mixer_colors.iter().take(7) {
+        r = r.push(color_chip_btn(tokens, c, target_bg));
+    }
+    r.into()
 }
 
 fn rgb_slider_row<'a>(
