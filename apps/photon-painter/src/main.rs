@@ -6,7 +6,7 @@ use std::time::Instant;
 use clap::Parser;
 
 #[derive(Parser)]
-#[command(name = "photon-painter", about = "Photon Painter (iced+wgpu)")]
+#[command(name = "photon-painter", version, about = "Photon Painter (iced+wgpu)")]
 struct Args {
     /// Optional image or project paths to open on startup
     files: Vec<PathBuf>,
@@ -40,6 +40,9 @@ mod tests {
         assert_eq!(b.files, vec![PathBuf::from("one.png"), PathBuf::from("two.psd")]);
         assert!(b.new_window);
         assert_eq!(b.control_port, Some(0));
+
+        let ver = Args::try_parse_from(["photon-painter", "--version"]);
+        assert!(matches!(ver, Err(ref e) if e.kind() == clap::error::ErrorKind::DisplayVersion));
         Ok(())
     }
 }

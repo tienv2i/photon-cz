@@ -12,6 +12,9 @@ Automatically detects your OS/distro (`deb`, `rpm`, `arch`, or user-local `tarba
 # Install (latest release)
 curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash
 
+# Update an existing installation (keeps current install method & checks version first)
+curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash -s -- --update
+
 # Uninstall (auto-detects native package, Flatpak, AppImage, or ~/.local install)
 curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash -s -- --uninstall
 

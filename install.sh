@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Photon Painter universal installer / uninstaller (GitHub Releases).
+# Photon Painter universal installer / updater / uninstaller (GitHub Releases).
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash -s -- --update
 #   curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash -s -- --uninstall
 #
 # Run with --help for all options.
@@ -17,12 +18,19 @@ DEFAULT_VERSION="v1.3.2"
 
 ACTION="install"
 METHOD="auto"
+METHOD_EXPLICIT=0
 VERSION=""
 INCLUDE_PRE=0
 PREFIX="${HOME}/.local"
 INSTALL_DESKTOP=1
 SKIP_VERIFY=0
+FORCE=0
 DRY_RUN=0
+
+INSTALLED_METHOD=""
+INSTALLED_VER=""
+RESOLVED_TAG=""
+RESOLVED_ASSETS=""
 
 TMP_DIR=""
 cleanup() {
@@ -40,7 +48,7 @@ has_cmd() { command -v "$1" >/dev/null 2>&1; }
 
 usage() {
   cat <<'EOF'
-Photon Painter installer & uninstaller (GitHub Releases)
+Photon Painter installer, updater & uninstaller (GitHub Releases)
 
 Usage:
   install.sh [OPTIONS]
@@ -49,6 +57,7 @@ Usage:
 
 Actions:
   --install              Download and install Photon Painter (default)
+  --update               Update existing installation in-place (preserves method & settings)
   --uninstall            Remove installed Photon Painter (auto-detects install method)
 
 Options:
@@ -57,6 +66,7 @@ Options:
   --version <TAG>        Release tag to install (e.g. v1.3.2). Defaults to latest
                          GitHub release (falls back to latest prerelease / v1.3.2).
   --pre                  Prefer the newest prerelease when --version is omitted
+  --force                Reinstall/downgrade even if installed version matches or is newer
   --prefix <DIR>         Install prefix for tarball/appimage (default: ~/.local)
   --no-desktop           Skip .desktop launcher and icon for tarball/appimage
   --skip-verify          Skip SHA-256 checksum verification against SHA256SUMS.txt
@@ -70,12 +80,14 @@ parse_args() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --install)      ACTION="install" ;;
+      --update|--upgrade) ACTION="update" ;;
       --uninstall)    ACTION="uninstall" ;;
-      --method)       [ "$#" -ge 2 ] || die "--method requires a value"; METHOD="$2"; shift ;;
-      --method=*)     METHOD="${1#*=}" ;;
+      --method)       [ "$#" -ge 2 ] || die "--method requires a value"; METHOD="$2"; METHOD_EXPLICIT=1; shift ;;
+      --method=*)     METHOD="${1#*=}"; METHOD_EXPLICIT=1 ;;
       --version)      [ "$#" -ge 2 ] || die "--version requires a value"; VERSION="$2"; shift ;;
       --version=*)    VERSION="${1#*=}" ;;
       --pre|--prerelease) INCLUDE_PRE=1 ;;
+      --force)        FORCE=1 ;;
       --prefix)       [ "$#" -ge 2 ] || die "--prefix requires a value"; PREFIX="$2"; shift ;;
       --prefix=*)     PREFIX="${1#*=}" ;;
       --no-desktop)   INSTALL_DESKTOP=0 ;;
@@ -119,10 +131,22 @@ run_root() {
 
 http_get() {
   local url="$1"
+  local accept="${2:-text/html,application/xhtml+xml}"
   if has_cmd curl; then
-    curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: photon-painter-installer" "$url"
+    curl -fsSL -H "Accept: ${accept}" -H "User-Agent: photon-painter-installer" "$url"
   elif has_cmd wget; then
-    wget -qO- --header="Accept: application/vnd.github+json" --header="User-Agent: photon-painter-installer" "$url"
+    wget -qO- --header="Accept: ${accept}" --header="User-Agent: photon-painter-installer" "$url"
+  else
+    die "either curl or wget is required"
+  fi
+}
+
+http_redirect_url() {
+  local url="$1"
+  if has_cmd curl; then
+    curl -sSI -o /dev/null -w '%{redirect_url}' -H "User-Agent: photon-painter-installer" "$url"
+  elif has_cmd wget; then
+    wget --spider --max-redirect=0 -S "$url" 2>&1 | awk 'tolower($1) == "location:" { print $2; exit }' | tr -d '\r'
   else
     die "either curl or wget is required"
   fi
@@ -199,30 +223,53 @@ resolve_method() {
   fi
 }
 
-# Fetch release JSON and output:
-#   line 1: tag_name
-#   line 2..N: asset_name<TAB>browser_download_url
-fetch_release_info() {
+# Resolve release tag and assets without burning GitHub REST API rate limits,
+# falling back to GitHub API and finally bundled DEFAULT_VERSION if needed.
+fetch_web_release_info() {
+  local base_web="https://github.com/${REPO}"
+  local tag="$VERSION"
+
+  if [ -z "$tag" ]; then
+    if [ "$INCLUDE_PRE" -eq 0 ]; then
+      local redir
+      redir="$(http_redirect_url "${base_web}/releases/latest" 2>/dev/null || true)"
+      case "$redir" in
+        */releases/tag/*) tag="${redir##*/releases/tag/}" ;;
+      esac
+    fi
+    if [ -z "$tag" ]; then
+      [ "$INCLUDE_PRE" -eq 0 ] && warn "no stable release found; falling back to latest prerelease"
+      local html
+      html="$(http_get "${base_web}/releases" 2>/dev/null || true)"
+      tag="$(printf '%s' "$html" | grep -oE "/${REPO}/releases/tag/[^\"<>?]+" | head -n 1 | sed 's#.*/##' || true)"
+    fi
+  fi
+
+  [ -n "$tag" ] || return 1
+
+  local exp_html paths p name
+  exp_html="$(http_get "${base_web}/releases/expanded_assets/${tag}" 2>/dev/null || true)"
+  paths="$(printf '%s' "$exp_html" | grep -oE "/${REPO}/releases/download/${tag}/[^\"<>?]+" | awk '!seen[$0]++' || true)"
+  [ -n "$paths" ] || return 1
+
+  printf '%s\n' "$tag"
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    name="${p##*/}"
+    printf '%s\thttps://github.com%s\n' "$name" "$p"
+  done <<<"$paths"
+}
+
+fetch_api_release_info() {
   local api_base="https://api.github.com/repos/${REPO}/releases"
   local json=""
 
   if [ -n "$VERSION" ]; then
-    json="$(http_get "${api_base}/tags/${VERSION}")" \
-      || die "release tag '${VERSION}' not found in ${REPO}"
-  elif [ "$INCLUDE_PRE" -eq 0 ] && json="$(http_get "${api_base}/latest" 2>/dev/null)"; then
+    json="$(http_get "${api_base}/tags/${VERSION}" "application/vnd.github+json")" || return 1
+  elif [ "$INCLUDE_PRE" -eq 0 ] && json="$(http_get "${api_base}/latest" "application/vnd.github+json" 2>/dev/null)"; then
     :
   else
-    [ "$INCLUDE_PRE" -eq 0 ] && warn "no stable release found; falling back to latest prerelease"
-    if ! json="$(http_get "${api_base}?per_page=10" 2>/dev/null)"; then
-      warn "GitHub API unavailable; falling back to bundled release ${DEFAULT_VERSION}"
-      local dl="https://github.com/${REPO}/releases/download/${DEFAULT_VERSION}"
-      printf '%s\n' "${DEFAULT_VERSION}"
-      printf 'photon-painter-%s-x86_64-unknown-linux-gnu.tar.gz\t%s/photon-painter-%s-x86_64-unknown-linux-gnu.tar.gz\n' "${DEFAULT_VERSION}" "$dl" "${DEFAULT_VERSION}"
-      printf 'Photon-Painter-%s-x86_64.AppImage\t%s/Photon-Painter-%s-x86_64.AppImage\n' "${DEFAULT_VERSION}" "$dl" "${DEFAULT_VERSION}"
-      printf 'Photon-Painter-%s-x86_64.flatpak\t%s/Photon-Painter-%s-x86_64.flatpak\n' "${DEFAULT_VERSION}" "$dl" "${DEFAULT_VERSION}"
-      printf 'SHA256SUMS.txt\t%s/SHA256SUMS.txt\n' "$dl"
-      return 0
-    fi
+    json="$(http_get "${api_base}?per_page=10" "application/vnd.github+json")" || return 1
   fi
 
   if has_cmd python3; then
@@ -240,7 +287,6 @@ for a in rel.get("assets", []):
     print(a["name"] + "\t" + a["browser_download_url"])
 ' <<<"$json"
   else
-    # Pure-shell fallback for systems without python3.
     local tag urls u name
     tag="$(printf '%s' "$json" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n 1 | sed -E 's/.*"([^"]+)"$/\1/')"
     [ -n "$tag" ] || return 1
@@ -256,6 +302,28 @@ for a in rel.get("assets", []):
       esac
     done <<<"$urls"
   fi
+}
+
+fetch_release_info() {
+  local info=""
+  if info="$(fetch_web_release_info)" && [ -n "$info" ]; then
+    printf '%s\n' "$info"
+    return 0
+  fi
+  if info="$(fetch_api_release_info 2>/dev/null)" && [ -n "$info" ]; then
+    printf '%s\n' "$info"
+    return 0
+  fi
+  if [ -n "$VERSION" ]; then
+    die "release tag '${VERSION}' or its assets could not be found in ${REPO}"
+  fi
+  warn "GitHub release lookup failed; falling back to bundled release ${DEFAULT_VERSION}"
+  local dl="https://github.com/${REPO}/releases/download/${DEFAULT_VERSION}"
+  printf '%s\n' "${DEFAULT_VERSION}"
+  printf 'photon-painter-%s-x86_64-unknown-linux-gnu.tar.gz\t%s/photon-painter-%s-x86_64-unknown-linux-gnu.tar.gz\n' "${DEFAULT_VERSION}" "$dl" "${DEFAULT_VERSION}"
+  printf 'Photon-Painter-%s-x86_64.AppImage\t%s/Photon-Painter-%s-x86_64.AppImage\n' "${DEFAULT_VERSION}" "$dl" "${DEFAULT_VERSION}"
+  printf 'Photon-Painter-%s-x86_64.flatpak\t%s/Photon-Painter-%s-x86_64.flatpak\n' "${DEFAULT_VERSION}" "$dl" "${DEFAULT_VERSION}"
+  printf 'SHA256SUMS.txt\t%s/SHA256SUMS.txt\n' "$dl"
 }
 
 select_asset() {
@@ -361,6 +429,22 @@ EOF
   log "installed desktop entry ${desktop_file}"
 }
 
+write_install_meta() {
+  local method="$1"
+  local tag="$2"
+  local meta_dir="${PREFIX}/share/${APP_NAME}"
+  local meta_file="${meta_dir}/install-info"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '[dry-run] write %s (method=%s, version=%s)\n' "$meta_file" "$method" "$tag"
+    return 0
+  fi
+  mkdir -p "$meta_dir"
+  cat >"$meta_file" <<EOF
+method=${method}
+version=${tag}
+EOF
+}
+
 check_path_hint() {
   local bin_dir="$1"
   case ":${PATH}:" in
@@ -369,29 +453,125 @@ check_path_hint() {
   esac
 }
 
-do_install() {
-  detect_platform
-  resolve_method
-  log "detected ${OS} ${ARCH_NORM} (distro: ${DISTRO_ID:-unknown}) -> method: ${METHOD}"
+detect_installed() {
+  INSTALLED_METHOD=""
+  INSTALLED_VER=""
 
+  if has_cmd dpkg-query; then
+    local dq
+    dq="$(dpkg-query -W -f='${Status}\t${Version}\n' "$APP_NAME" 2>/dev/null || true)"
+    if [[ "$dq" == install\ ok\ installed* ]]; then
+      INSTALLED_METHOD="deb"
+      INSTALLED_VER="${dq##*$'\t'}"
+      return 0
+    fi
+  fi
+  if has_cmd rpm && rpm -q "$APP_NAME" >/dev/null 2>&1; then
+    INSTALLED_METHOD="rpm"
+    INSTALLED_VER="$(rpm -q --qf '%{VERSION}\n' "$APP_NAME" 2>/dev/null | head -n 1 || true)"
+    return 0
+  fi
+  if has_cmd pacman && pacman -Q "$APP_NAME" >/dev/null 2>&1; then
+    INSTALLED_METHOD="arch"
+    INSTALLED_VER="$(pacman -Q "$APP_NAME" 2>/dev/null | awk '{print $2}' || true)"
+    return 0
+  fi
+  if has_cmd flatpak && flatpak info "$FLATPAK_ID" >/dev/null 2>&1; then
+    INSTALLED_METHOD="flatpak"
+    INSTALLED_VER="$(flatpak info "$FLATPAK_ID" 2>/dev/null | awk -F': *' '/Version:/ {print $2; exit}' || true)"
+    return 0
+  fi
+
+  local meta_file="${PREFIX}/share/${APP_NAME}/install-info"
+  if [ -r "$meta_file" ]; then
+    local m="" v=""
+    m="$(awk -F= '$1=="method" {print $2; exit}' "$meta_file" || true)"
+    v="$(awk -F= '$1=="version" {print $2; exit}' "$meta_file" || true)"
+    if [ -n "$m" ] && [ -e "${PREFIX}/bin/${APP_NAME}" ]; then
+      INSTALLED_METHOD="$m"
+      INSTALLED_VER="$v"
+      return 0
+    fi
+  fi
+
+  if [ -x "${PREFIX}/bin/${APP_NAME}" ]; then
+    if [ -x "${PREFIX}/bin/${APP_NAME}-cli" ]; then
+      INSTALLED_METHOD="tarball"
+      INSTALLED_VER="$("${PREFIX}/bin/${APP_NAME}-cli" --version 2>/dev/null | awk '{print $NF}' || true)"
+    else
+      INSTALLED_METHOD="appimage"
+      INSTALLED_VER="$("${PREFIX}/bin/${APP_NAME}" --version 2>/dev/null | awk '{print $NF}' || true)"
+    fi
+    return 0
+  fi
+  return 1
+}
+
+# Compare two version strings: prints "eq", "lt", "gt", or "unknown".
+# Normalizes GitHub tags (v1.3.2, v1.3.1-beta) and distro versions (1.3.2-1, 1.3.1.beta, 1.3.1beta-1).
+compare_versions() {
+  local a="$1"
+  local b="$2"
+  if has_cmd python3; then
+    python3 -c '
+import re, sys
+def norm(s):
+    s = s.strip()
+    if s.startswith(("v", "V")):
+        s = s[1:]
+    # Strip trailing distro package release like "-1" when not preceded by prerelease word
+    s = re.sub(r"-\d+$", "", s)
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:[.~-]?([a-zA-Z]+)[.-]?(\d*))?$", s)
+    if not m:
+        return None
+    maj, min_, pat = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    pre_tag = (m.group(4) or "").lower()
+    pre_num = int(m.group(5)) if m.group(5) else 0
+    # Stable release has higher rank (1) than any prerelease (0)
+    is_stable = 1 if not pre_tag else 0
+    return (maj, min_, pat, is_stable, pre_tag, pre_num)
+va, vb = norm(sys.argv[1]), norm(sys.argv[2])
+if va is None or vb is None:
+    print("unknown")
+elif va == vb:
+    print("eq")
+elif va < vb:
+    print("lt")
+else:
+    print("gt")
+' "$a" "$b"
+  else
+    local na="${a#v}" nb="${b#v}"
+    na="${na%-1}"; nb="${nb%-1}"
+    if [ "$na" = "$nb" ]; then
+      printf 'eq\n'
+    else
+      printf 'unknown\n'
+    fi
+  fi
+}
+
+resolve_release_for_method() {
   local info
   info="$(fetch_release_info)" || die "could not parse GitHub release metadata for ${REPO}"
-  local tag assets_text
-  tag="$(printf '%s\n' "$info" | head -n 1)"
-  assets_text="$(printf '%s\n' "$info" | tail -n +2)"
+  RESOLVED_TAG="$(printf '%s\n' "$info" | head -n 1)"
+  RESOLVED_ASSETS="$(printf '%s\n' "$info" | tail -n +2)"
 
-  select_asset "$assets_text"
+  select_asset "$RESOLVED_ASSETS"
   if [ -z "$ASSET_URL" ]; then
     if [ "$METHOD" != "tarball" ]; then
-      warn "no ${METHOD} asset found in ${tag}; trying tarball"
+      warn "no ${METHOD} asset found in ${RESOLVED_TAG}; trying tarball"
       METHOD="tarball"
-      select_asset "$assets_text"
+      select_asset "$RESOLVED_ASSETS"
     fi
   fi
   if [ -z "$ASSET_URL" ]; then
-    die "no ${APP_NAME} asset found for method '${METHOD}' in release ${tag}. (If ${tag} predates the rename to ${APP_NAME}, publish a new release tag or build from source with 'cargo xtask install all --desktop'.)"
+    die "no ${APP_NAME} asset found for method '${METHOD}' in release ${RESOLVED_TAG}."
   fi
+}
 
+install_resolved_asset() {
+  local tag="$RESOLVED_TAG"
   log "release ${tag} -> ${ASSET_NAME}"
 
   if [ "$DRY_RUN" -eq 1 ]; then
@@ -429,12 +609,13 @@ do_install() {
       ;;
     flatpak)
       has_cmd flatpak || die "flatpak is not installed"
-      run_cmd flatpak install --user -y "$pkg_arg"
+      run_cmd flatpak install --user -y --or-update "$pkg_arg"
       ;;
     appimage)
       local bin_dir="${PREFIX}/bin"
       run_cmd mkdir -p "$bin_dir"
       run_cmd install -m 0755 "$pkg_arg" "${bin_dir}/${APP_NAME}"
+      write_install_meta "appimage" "$tag"
       if [ "$INSTALL_DESKTOP" -eq 1 ]; then
         local icon_dir="${PREFIX}/share/icons/hicolor/scalable/apps"
         run_cmd mkdir -p "$icon_dir"
@@ -471,6 +652,7 @@ do_install() {
           cp "${inner}/icons/${APP_NAME}.svg" "${icon_dir}/${APP_NAME}.svg"
         fi
       fi
+      write_install_meta "tarball" "$tag"
       if [ "$INSTALL_DESKTOP" -eq 1 ]; then
         write_desktop_entry "${bin_dir}/${APP_NAME}"
         refresh_desktop_caches "${PREFIX}/share"
@@ -478,8 +660,56 @@ do_install() {
       check_path_hint "$bin_dir"
       ;;
   esac
+}
 
-  log "done! ${APP_LABEL} ${tag} installed via ${METHOD}."
+do_install() {
+  detect_platform
+  resolve_method
+  log "detected ${OS} ${ARCH_NORM} (distro: ${DISTRO_ID:-unknown}) -> method: ${METHOD}"
+
+  resolve_release_for_method
+  install_resolved_asset
+  log "done! ${APP_LABEL} ${RESOLVED_TAG} installed via ${METHOD}."
+}
+
+do_update() {
+  detect_platform
+  if ! detect_installed; then
+    warn "${APP_LABEL} is not currently installed; performing fresh installation."
+    do_install
+    return 0
+  fi
+
+  if [ "$METHOD_EXPLICIT" -eq 0 ]; then
+    METHOD="$INSTALLED_METHOD"
+  fi
+  log "installed ${APP_LABEL} ${INSTALLED_VER:-unknown} (method: ${INSTALLED_METHOD}); checking for updates..."
+
+  resolve_release_for_method
+  local cmp="unknown"
+  if [ -n "$INSTALLED_VER" ]; then
+    cmp="$(compare_versions "$INSTALLED_VER" "$RESOLVED_TAG")"
+  fi
+
+  if [ "$FORCE" -eq 0 ]; then
+    case "$cmp" in
+      eq)
+        log "already up to date (${RESOLVED_TAG} via ${METHOD}). Pass --force to reinstall."
+        return 0
+        ;;
+      gt)
+        die "installed version (${INSTALLED_VER}) is newer than target (${RESOLVED_TAG}). Pass --force to downgrade."
+        ;;
+    esac
+  fi
+
+  if has_cmd pgrep && pgrep -x "$APP_NAME" >/dev/null 2>&1; then
+    warn "${APP_LABEL} is currently running; restart the app after the update completes."
+  fi
+
+  log "updating ${APP_LABEL} (${INSTALLED_VER:-unknown} -> ${RESOLVED_TAG}) via ${METHOD}"
+  install_resolved_asset
+  log "done! ${APP_LABEL} updated to ${RESOLVED_TAG} via ${METHOD}."
 }
 
 do_uninstall() {
@@ -525,13 +755,17 @@ do_uninstall() {
     "${PREFIX}/bin/${APP_NAME}" \
     "${PREFIX}/bin/${APP_NAME}-cli" \
     "${PREFIX}/share/applications/${APP_NAME}.desktop" \
-    "${PREFIX}/share/icons/hicolor/scalable/apps/${APP_NAME}.svg"; do
+    "${PREFIX}/share/icons/hicolor/scalable/apps/${APP_NAME}.svg" \
+    "${PREFIX}/share/${APP_NAME}/install-info"; do
     if [ -e "$path" ] || [ -L "$path" ]; then
       log "removing ${path}"
       run_cmd rm -f "$path"
       removed=1
     fi
   done
+  if [ "$DRY_RUN" -eq 0 ] && [ -d "${PREFIX}/share/${APP_NAME}" ]; then
+    rmdir "${PREFIX}/share/${APP_NAME}" 2>/dev/null || true
+  fi
 
   if [ "$removed" -eq 1 ]; then
     refresh_desktop_caches "${PREFIX}/share"
@@ -545,6 +779,7 @@ main() {
   parse_args "$@"
   case "$ACTION" in
     install)   do_install ;;
+    update)    do_update ;;
     uninstall) do_uninstall ;;
   esac
 }

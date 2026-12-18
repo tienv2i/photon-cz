@@ -1738,7 +1738,7 @@ pub fn handle_dialog_about(session: &mut Session, _args: &Value) -> Result<Value
                 "app": "Photon Painter",
                 "version": env!("CARGO_PKG_VERSION"),
                 "backend": "iced + wgpu (shared L0-L5 studio core)",
-                "reference": "Based on photocraft v0.24.2"
+                "reference": "Based on photocraft v0.24.6"
             },
             "field_specs": field_specs,
             "buttons": buttons,
