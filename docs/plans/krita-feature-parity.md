@@ -1,6 +1,6 @@
 # Plan: Krita Feature Parity & Painting Workflow
 
-> **Status**: Waves 1–3 and Wave 4A–4F implemented. Remaining Wave 4G+ items are in the backlog.
+> **Status**: Waves 1–3 and Wave 4A–4H implemented. Remaining Wave 4I+ items are in the backlog.
 > **Baseline**: `main` @ `3c6b1ec`.
 
 ## Baseline Already Implemented
@@ -72,12 +72,14 @@ Pass `{}` to `painter.brush.material` to inspect the current settings. Pass `nul
 - **Wave 4D — Split Alpha & Split Layer by Color** (`9583091`): Added tile-bounded `layer_split.rs`, undoable `painter.layer.splitAlpha` and `painter.layer.splitByColor`, EN/VI i18n, and `Layer → Split` submenu.
 - **Wave 4E — Multi-View / Split View** (`4c87207`): Added `split_view*` camera state on `PainterState`, `painter.view.splitView` command (toggle/enable, vertical/horizontal orientation, zoom/pan/rotation, reset), shared `kit::v_divider`, dual `InteractiveImageStage` rendering sharing the GPU tile cache, hot-path `input/split_view.rs` respecting all 3 `CanvasControlScheme`s, EN/VI i18n, and `View → Split View` submenu.
 - **Wave 4F — `.gbr`/`.gih` Brush Import & Snapshot Rename** (`18cc1f9`): Added safe bounded `.gbr` (v1/v2, 1-bpp/4-bpp) and `.gih` cell parsers in `crates/codecs/src/brush.rs` (`load_stamp_image`), wired into `painter.brush.image` (`source`: `png`/`gbr`/`gih`/`file`) and the brush image open dialog filter, plus `painter.snapshot.rename` command.
+- **Wave 4G — `.abr` Brush Import** (`cdcb409`): Added safe bounded `.abr` (v1/v2 and v6+ `8BIMsamp`, raw & PackBits RLE, 8/16-bit) parser in `crates/codecs/src/abr.rs`, wired into `load_stamp_image`, `painter.brush.image`, and the open file dialog filter.
+- **Wave 4H — Timelapse Recorder** (`78e10ac`): Added session-local `RecorderState` slot, `painter.recorder.{start,stop,capture,status}` commands (numbered `frame_000001.png` with `downsample_2x_rgba8` scaling to `max_side`), and zero-cost-when-idle `on_stroke_committed` hook on `painter.stroke.end`.
 
 ### Remaining Backlog
 
 1. **Non-Destructive Layer/Mask Types**: Filter Mask, Transform Mask, Clone Layer, File Layer.
 2. **Colorize Mask**: Lazy-brush / stroke-guided auto-flatting for lineart (async background worker).
-3. **Utilities & Resource Import**: Recorder (timelapse) Docker, `.abr` brush import, optional standalone Snapshot Docker.
+3. **Optional UI**: Recorder Docker UI (folder picker + start/stop/capture button over `painter.recorder.*`) and standalone Snapshot Docker.
 
 **DoD**: Split into focused sub-waves when scheduled; each sub-wave passes `cargo xtask ci` and visual verification (`En`/`Vi`, `Dark`/`Light`).
 
