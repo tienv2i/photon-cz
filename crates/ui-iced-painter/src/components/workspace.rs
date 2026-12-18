@@ -73,6 +73,8 @@ pub enum PainterMsg {
     AiStudioDialog(photon_painter_ui_iced_kit::StudioDialogEvent),
     AiStudioAction(String),
     AiStudioStagePointer(StagePointerEvent),
+    AiModels(crate::ai_models_dialog::AiModelsAction),
+    AiModelImportFinished(&'static str, photon_painter_system_dialog::SystemDialogResult),
 }
 
 /// Map `(lod, tx, ty) -> (content_w, content_h, gpu_handle)` for large tiled canvases.

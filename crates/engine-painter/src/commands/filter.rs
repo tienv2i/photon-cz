@@ -760,6 +760,14 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             true,
         ),
         cmd(
+            "painter.dialog.aiModels",
+            "AI Models Manager",
+            "Open the AI Models manager dialog to download, import, warm up, unload, or delete ONNX models",
+            always_enabled,
+            ai_runtime_slot::handle_ai_models_open,
+            false,
+        ),
+        cmd(
             "painter.ai.status",
             "AI Runtime Status",
             "Inspect installed AI models, download progress, warm-up state, and warm-up policy",

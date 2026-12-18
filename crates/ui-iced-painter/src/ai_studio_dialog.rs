@@ -32,6 +32,7 @@ pub(crate) struct AiStudioQuickLabels {
     pub download_model: String,
     pub warmup_model: String,
     pub unload_model: String,
+    pub manage_models: String,
     pub status_detected: String,
     pub status_not_detected: String,
     pub status_applied: String,
@@ -210,6 +211,7 @@ fn build_quick_actions<'a>(
             ]
             .spacing(4),
         );
+        col = col.push(row![quick_btn(labels.manage_models.clone(), "open_models", ButtonVariant::Ghost)].spacing(4));
     }
 
     if !status.is_empty() {
@@ -272,6 +274,7 @@ impl PainterApp {
             download_model: tr("painter.ai_studio.model.download"),
             warmup_model: tr("painter.ai_studio.model.warmup"),
             unload_model: tr("painter.ai_studio.model.unload"),
+            manage_models: tr("painter.ai_models.manage"),
             status_detected: tr("painter.ai_studio.status.detected"),
             status_not_detected: tr("painter.ai_studio.status.not_detected"),
             status_applied: tr("painter.ai_studio.status.applied"),
@@ -547,6 +550,9 @@ impl PainterApp {
                     };
                     let _ = guard.execute(CommandInvocation::new("painter.ai.unload", params));
                 }
+                "open_models" => {
+                    let _ = guard.execute(CommandInvocation::new("painter.dialog.aiModels", serde_json::json!({})));
+                }
                 _ => {
                     let _ = guard.execute(CommandInvocation::new(
                         "painter.filter.aiStudio.action",
@@ -556,6 +562,7 @@ impl PainterApp {
             }
         }
         self.sync_ai_studio_ui_from_session();
+        self.sync_ai_models_ui_from_session();
         Task::none()
     }
 

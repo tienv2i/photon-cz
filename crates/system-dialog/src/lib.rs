@@ -76,6 +76,16 @@ impl SystemDialogSpec {
         }
     }
 
+    /// Open-file filter preset for importing a local ONNX AI model (`.onnx`).
+    pub fn onnx_model(title: Option<String>) -> Self {
+        Self {
+            title,
+            default_file_name: None,
+            initial_directory: None,
+            filters: vec![FileFilterSpec { name: "ONNX Model (.onnx)", extensions: &["onnx"] }],
+        }
+    }
+
     /// Standard Painter Export / Save As preset supporting `.pcz`, `.ora`, `.psd`, `.svg`, `.pdf`, PNG, JPEG, WebP, TIFF/BMP.
     pub fn painter_export() -> Self {
         Self {

@@ -157,6 +157,7 @@ impl PainterApp {
             || self.liquify_ui.is_some()
             || self.camera_raw_ui.is_some()
             || self.ai_studio_ui.is_some()
+            || self.ai_models_ui.is_some()
             || self.levels_dialog.is_some()
             || self.curves_dialog.is_some()
             || self.gradient_editor.is_some()

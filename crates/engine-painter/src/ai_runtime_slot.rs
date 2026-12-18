@@ -4,16 +4,42 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use photon_painter_ai_runtime::{
-    AI_MODELS, AiRuntimeManager, AiWarmupState, DownloadManager, WarmupPolicy, default_models_dir, delete_model,
-    find_model, import_local_model, is_model_installed,
+    AI_MODELS, AiModelCategory, AiRuntimeManager, AiWarmupState, DownloadManager, WarmupPolicy, default_models_dir,
+    delete_model, find_model, import_local_model, is_model_installed,
 };
 use photon_painter_engine_core::{EngineError, Result, Session};
+use photon_painter_engine_ui::UiState;
 use serde_json::{Value, json};
+
+/// UI-friendly lifecycle state for a single cataloged ONNX model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiModelLifecycle {
+    NotInstalled,
+    Downloading(u8),
+    Cold,
+    Busy,
+    Ready,
+    Failed,
+}
+
+/// Snapshot row describing one cataloged ONNX model for the `AI Models…` dialog (`0%` GUI).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiModelRow {
+    pub id: &'static str,
+    pub name_key: &'static str,
+    pub is_rembg: bool,
+    pub size_bytes: u64,
+    pub license: &'static str,
+    pub status_key: &'static str,
+    pub status_detail: Option<String>,
+    pub lifecycle: AiModelLifecycle,
+}
 
 /// Session slot holding the shared [`AiRuntimeManager`] and [`DownloadManager`].
 pub struct AiRuntimeSlot {
     pub runtime: Arc<AiRuntimeManager>,
     pub downloads: Arc<DownloadManager>,
+    pub dialog_open: bool,
 }
 
 impl Default for AiRuntimeSlot {
@@ -21,8 +47,76 @@ impl Default for AiRuntimeSlot {
         Self {
             runtime: Arc::new(AiRuntimeManager::new(default_models_dir())),
             downloads: Arc::new(DownloadManager::new()),
+            dialog_open: false,
         }
     }
+}
+
+/// Collects live status rows for all cataloged ONNX models.
+pub fn collect_ai_model_rows(slot: &AiRuntimeSlot) -> Vec<AiModelRow> {
+    let models_dir = slot.runtime.models_dir();
+    AI_MODELS
+        .iter()
+        .map(|spec| {
+            let is_rembg = spec.category == AiModelCategory::Rembg;
+            if let Some(dl) = slot.downloads.status(spec.id)
+                && dl.active
+            {
+                return AiModelRow {
+                    id: spec.id,
+                    name_key: spec.name_key,
+                    is_rembg,
+                    size_bytes: spec.size_bytes,
+                    license: spec.license,
+                    status_key: "painter.ai_models.download",
+                    status_detail: Some(format!("{}%", dl.percent)),
+                    lifecycle: AiModelLifecycle::Downloading(dl.percent),
+                };
+            }
+            let installed = is_model_installed(&models_dir, spec);
+            let warmup = slot.runtime.model_state(spec.id);
+            let (status_key, status_detail) = warmup_state_i18n(&warmup);
+            let lifecycle = match warmup {
+                AiWarmupState::NotInstalled => {
+                    if installed {
+                        AiModelLifecycle::Cold
+                    } else {
+                        AiModelLifecycle::NotInstalled
+                    }
+                }
+                AiWarmupState::Cold => AiModelLifecycle::Cold,
+                AiWarmupState::LoadingRuntime | AiWarmupState::CompilingGraph | AiWarmupState::WarmingUp => {
+                    AiModelLifecycle::Busy
+                }
+                AiWarmupState::Ready { .. } => AiModelLifecycle::Ready,
+                AiWarmupState::Failed { .. } => AiModelLifecycle::Failed,
+            };
+            AiModelRow {
+                id: spec.id,
+                name_key: spec.name_key,
+                is_rembg,
+                size_bytes: spec.size_bytes,
+                license: spec.license,
+                status_key,
+                status_detail,
+                lifecycle,
+            }
+        })
+        .collect()
+}
+
+/// Returns the current warm-up policy identifier (`on_studio_open` | `idle_after_startup` | `on_demand`).
+pub fn warmup_policy_id(slot: &AiRuntimeSlot) -> &'static str {
+    slot.runtime.policy().id()
+}
+
+/// Opens the standalone `AI Models…` manager dialog.
+pub fn handle_ai_models_open(session: &mut Session, _params: &Value) -> Result<Value> {
+    session.slot_mut::<AiRuntimeSlot>()?.dialog_open = true;
+    if let Ok(ui) = session.slot_mut::<UiState>() {
+        ui.bump_revision();
+    }
+    Ok(json!({ "open": true }))
 }
 
 /// Maps an [`AiWarmupState`] to its `(i18n_key, optional_detail)` for localized UI rendering.
@@ -181,5 +275,10 @@ mod tests {
 
         let unload = s.execute(CommandInvocation::new("painter.ai.unload", json!({})));
         assert!(unload.is_ok());
+
+        let open_dlg = s.execute(CommandInvocation::new("painter.dialog.aiModels", json!({})));
+        assert!(open_dlg.is_ok());
+        let rows = s.slot::<super::AiRuntimeSlot>().ok().map(super::collect_ai_model_rows).unwrap_or_default();
+        assert_eq!(rows.len(), super::AI_MODELS.len());
     }
 }

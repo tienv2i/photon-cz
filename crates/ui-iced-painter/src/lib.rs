@@ -1,5 +1,6 @@
 //! Maximized `iced + wgpu` Painter Studio frontend shell (`L6`) consuming `ui-iced-kit` + `engine`.
 
+mod ai_models_dialog;
 mod ai_studio_dialog;
 mod camera_raw_dialog;
 #[cfg(test)]
@@ -201,6 +202,7 @@ struct PainterApp {
     liquify_ui: Option<liquify_dialog::LiquifyUiState>,
     camera_raw_ui: Option<camera_raw_dialog::CameraRawUiState>,
     ai_studio_ui: Option<ai_studio_dialog::AiStudioUiState>,
+    ai_models_ui: Option<ai_models_dialog::AiModelsUiState>,
     custom_curve_presets: Vec<tone_dialog_state::CustomCurvePreset>,
     gradient_stop_picker: Option<(usize, photon_painter_engine::painter::StopColor, photon_painter_engine::Rgba8)>,
     gradient_canvas_drag: Option<gradient_canvas_drag::GradientCanvasDrag>,
@@ -342,6 +344,7 @@ impl PainterApp {
             liquify_ui: None,
             camera_raw_ui: None,
             ai_studio_ui: None,
+            ai_models_ui: None,
             custom_curve_presets: Vec::new(),
             gradient_stop_picker: None,
             gradient_canvas_drag: None,
@@ -511,6 +514,7 @@ impl PainterApp {
             if self.snapshot.color_range_active
                 || self.snapshot.refine_controls.is_some()
                 || self.ai_studio_ui.is_some()
+                || self.ai_models_ui.is_some()
                 || self.snapshot.ui_dialog.as_ref().is_some_and(|d| d.progress.is_some())
                 || (self.object_tool_active() && self.snapshot.object_finder)
                 || (self.window_focused
@@ -796,6 +800,11 @@ impl PainterApp {
         } else {
             ui
         };
+        let ui = if let Some(models) = self.ai_models_ui.as_ref() {
+            ai_models_dialog::view_ai_models_overlay(tokens, models, self.window_size, ui)
+        } else {
+            ui
+        };
         let body =
             widget::container(ui).width(Length::Fill).height(Length::Fill).style(move |_| tokens.shell_style()).into();
         wrap_with_window_frame(tokens, &self.chrome, false, body, PainterMsg::WindowChrome)
@@ -814,7 +823,8 @@ impl PainterApp {
             self.space_held = true;
             return Task::none();
         }
-        if self.try_liquify_key(&key, modifiers)
+        if self.try_ai_models_key(&key)
+            || self.try_liquify_key(&key, modifiers)
             || self.try_camera_raw_key(&key, modifiers)
             || self.try_ai_studio_key(&key, modifiers)
             || self.try_curves_dialog_key(&key, modifiers)
@@ -1118,6 +1128,11 @@ impl PainterApp {
             PainterMsg::AiStudioDialog(ev) => self.handle_ai_studio_event(ev),
             PainterMsg::AiStudioAction(action) => self.handle_ai_studio_action(action),
             PainterMsg::AiStudioStagePointer(ev) => self.handle_ai_studio_stage_pointer(ev),
+            PainterMsg::AiModels(action) => self.handle_ai_models_action(action),
+            PainterMsg::AiModelImportFinished(id, res) => {
+                self.handle_ai_model_import_finished(id, res);
+                Task::none()
+            }
         }
     }
 
@@ -1130,6 +1145,7 @@ impl PainterApp {
         }
         self.poll_remove_bg_preview();
         self.poll_ai_studio_status();
+        self.poll_ai_models_status();
         self.tick_object_finder();
     }
 
