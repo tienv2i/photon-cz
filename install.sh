@@ -13,6 +13,7 @@ APP_NAME="photon-painter"
 APP_LABEL="Photon Painter"
 FLATPAK_ID="io.github.tienv2i.PhotonPainter"
 REPO="${PHOTON_PAINTER_REPO:-tienv2i/photon-painter}"
+DEFAULT_VERSION="v1.3.0-beta"
 
 ACTION="install"
 METHOD="auto"
@@ -53,8 +54,8 @@ Actions:
 Options:
   --method <METHOD>      Install method: auto, deb, rpm, arch, flatpak, appimage, tarball
                          (default: auto — picks native package manager, else tarball)
-  --version <TAG>        Release tag to install (e.g. v1.2.0). Defaults to latest release
-                         (falls back to latest prerelease if no stable release exists).
+  --version <TAG>        Release tag to install (e.g. v1.3.0-beta). Defaults to latest
+                         GitHub release (falls back to latest prerelease / v1.3.0-beta).
   --pre                  Prefer the newest prerelease when --version is omitted
   --prefix <DIR>         Install prefix for tarball/appimage (default: ~/.local)
   --no-desktop           Skip .desktop launcher and icon for tarball/appimage
@@ -212,8 +213,16 @@ fetch_release_info() {
     :
   else
     [ "$INCLUDE_PRE" -eq 0 ] && warn "no stable release found; falling back to latest prerelease"
-    json="$(http_get "${api_base}?per_page=10")" \
-      || die "failed to query GitHub releases for ${REPO}"
+    if ! json="$(http_get "${api_base}?per_page=10" 2>/dev/null)"; then
+      warn "GitHub API unavailable; falling back to bundled release ${DEFAULT_VERSION}"
+      local dl="https://github.com/${REPO}/releases/download/${DEFAULT_VERSION}"
+      printf '%s\n' "${DEFAULT_VERSION}"
+      printf 'photon-painter-%s-x86_64-unknown-linux-gnu.tar.gz\t%s/photon-painter-%s-x86_64-unknown-linux-gnu.tar.gz\n' "${DEFAULT_VERSION}" "$dl" "${DEFAULT_VERSION}"
+      printf 'Photon-Painter-%s-x86_64.AppImage\t%s/Photon-Painter-%s-x86_64.AppImage\n' "${DEFAULT_VERSION}" "$dl" "${DEFAULT_VERSION}"
+      printf 'Photon-Painter-%s-x86_64.flatpak\t%s/Photon-Painter-%s-x86_64.flatpak\n' "${DEFAULT_VERSION}" "$dl" "${DEFAULT_VERSION}"
+      printf 'SHA256SUMS.txt\t%s/SHA256SUMS.txt\n' "$dl"
+      return 0
+    fi
   fi
 
   if has_cmd python3; then

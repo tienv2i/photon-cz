@@ -40,11 +40,15 @@
 ## 3. Engine & Module Rules (`L0`–`L3`)
 
 1. **Registration**: `1 module = 1 register(install: &mut Install)` (slots, commands, controls, i18n). No ad-hoc wiring after `Session::from_install`.
-2. **Commands**: ID format `<module>.<entity>.<action>`, valid `params_schema`, accurate `enabled` predicate, explicit `journal` & `undoable` flags.
+2. **Commands**: ID format `<module>.<entity>.<action>`, valid `params_schema`, accurate `enabled` predicate, explicit `journal` & `undoable` flags. Any command that reads `args` MUST declare explicit `properties` (types, `enum`, bounds, `required`) and validate unknown enum/option values (returning `EngineError::InvalidParams` instead of silently ignoring them) — never leave `{"type": "object"}` on a parameterized command.
 3. **Cross-`L2` comms**: Via `Session::execute` only.
 4. **File size**: Split files > ~300 LOC into focused submodules (`state.rs`, `handlers.rs`, `controls.rs`, `i18n.rs`, `ops.rs`).
 5. **Headless tests**: Every `L1`–`L3` module must test 100% headlessly on `Session`.
 6. **Ephemeral caches**: Thumbnail filmstrips & GPU tile textures live in `L6` (via `codecs::ThumbnailCoordinator`), never inside `Mutex<Session>` or `UiSnapshot`.
+7. **CLI & MCP Parity (`photon-painter-cli`, `crates/mcp`)**:
+   - Every new feature MUST be callable deterministically via `photon-painter-cli` (`run` / `batch`) and MCP Code Mode (`search` + `execute`), with a non-empty `label` and `summary`.
+   - Do not register new GUI-only stubs (`*.placeholder`, `*Stub`) in `CommandRegistry`; handle OS/GUI-only flows (e.g. Save As prompt when a doc has no path) in `L5`/`L6` while keeping the engine command explicit and deterministic.
+   - When adding commands that produce/mutate visual state, ensure parameters are discoverable via MCP `search` (accurate `params_schema` + keywords in `summary`) and verifiable headlessly (e.g. return structured metadata and/or export via `painter.doc.export`).
 
 ---
 
@@ -117,3 +121,9 @@ Design every new feature and interactive tool to obey these 5 invariants from da
     ```text
     Based-on: photocraft v<version> (<short-sha>)
     ```
+- **Release Checklist (`v<X.Y.Z[-pre]>`)**:
+  - Whenever preparing a new release version:
+    1. Bump `version` in `Cargo.toml` (`[workspace.package]`) and regenerate `Cargo.lock` (so `cargo build --release --locked` in `.github/workflows/release.yml` succeeds).
+    2. Update the version badge/heading in `README.md`.
+    3. **Update `install.sh`**: set `DEFAULT_VERSION="v<X.Y.Z[-pre]>"` (and its `--help` example) and verify `select_asset` patterns still match all artifacts produced by `.github/workflows/release.yml` and `packaging/`.
+    4. Pass `cargo xtask ci` and `bash -n install.sh`, commit cleanly, then tag `v<X.Y.Z[-pre]>` and push `main` + tag to trigger `.github/workflows/release.yml`.
