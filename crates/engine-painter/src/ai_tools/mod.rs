@@ -136,6 +136,10 @@ impl AiStudioSession {
         self.preview_rgba != self.source_rgba
     }
 
+    pub fn has_mask(&self) -> bool {
+        self.mask_alpha.iter().any(|&a| a > 0)
+    }
+
     fn push_undo_snapshot(&mut self) {
         if self.undo_stack.len() >= MAX_LOCAL_UNDO {
             self.undo_stack.remove(0);
@@ -173,6 +177,7 @@ impl AiStudioSession {
             erase,
         );
         if !dirty.is_empty() {
+            self.live_preview = true;
             if self.view_mode == StudioViewMode::Result {
                 self.view_mode = StudioViewMode::MaskOverlay;
             }
@@ -204,7 +209,7 @@ impl AiStudioSession {
 
     /// Runs built-in CPU Normal Watermark removal on the painted mask.
     pub fn run_watermark_remove(&mut self, record_undo: bool) -> PixelRect {
-        if self.mask_alpha.is_empty() {
+        if !self.has_mask() {
             return PixelRect::EMPTY;
         }
         if record_undo {
@@ -217,7 +222,11 @@ impl AiStudioSession {
             &self.mask_alpha,
             self.watermark,
         );
-        if !dirty.is_empty() {
+        if dirty.is_empty() {
+            if record_undo {
+                let _ = self.undo_stack.pop();
+            }
+        } else {
             self.view_mode = StudioViewMode::Result;
             self.revision = self.revision.saturating_add(1);
         }
@@ -276,6 +285,9 @@ impl AiStudioSession {
     ) -> Result<PixelRect, String> {
         if self.watermark.algorithm != WatermarkRemoveAlgorithm::AiOnnxInpaint {
             return Ok(self.run_watermark_remove(record_undo));
+        }
+        if !self.has_mask() {
+            return Ok(PixelRect::EMPTY);
         }
         if record_undo {
             self.push_undo_snapshot();
@@ -354,7 +366,11 @@ impl AiStudioSession {
         self.last_gemini_report = None;
         self.last_rembg_matte = None;
         self.last_error = None;
-        self.revision = self.revision.saturating_add(1);
+        if self.active_mode == AiStudioMode::GeminiDewatermark {
+            let _ = self.run_gemini_preview(false);
+        } else {
+            self.revision = self.revision.saturating_add(1);
+        }
         self.bounds()
     }
 
@@ -456,6 +472,7 @@ impl AiStudioSession {
         st.active_tool_id = self.active_tool.id().to_string();
         st.can_undo = self.can_undo();
         st.can_redo = self.can_redo();
+        st.can_apply = self.has_changes();
         st.error = self.last_error.clone();
 
         st.tools = self

@@ -525,7 +525,7 @@ fn build_footer<'a, Message: Clone + 'a>(
         vm.labels.reset.clone(),
         ButtonVariant::Secondary,
         ButtonSize::Compact,
-        map(StudioDialogEvent::Reset),
+        Some(map(StudioDialogEvent::Reset)),
     );
     let preview_toggle = toggle_control(tokens, vm.live_preview, vm.labels.preview.clone(), true, move |b| {
         map(StudioDialogEvent::TogglePreview(b))
@@ -558,14 +558,14 @@ fn build_footer<'a, Message: Clone + 'a>(
         vm.labels.cancel.clone(),
         ButtonVariant::Secondary,
         ButtonSize::Standard,
-        map(StudioDialogEvent::Cancel),
+        Some(map(StudioDialogEvent::Cancel)),
     );
     let apply_btn = footer_action_btn(
         tokens,
         vm.labels.apply.clone(),
         ButtonVariant::Primary,
         ButtonSize::Standard,
-        map(StudioDialogEvent::Apply),
+        vm.can_apply.then(|| map(StudioDialogEvent::Apply)),
     );
 
     let bar = row![
@@ -614,9 +614,9 @@ fn footer_action_btn<'a, Message: Clone + 'a>(
     label: String,
     variant: ButtonVariant,
     size: ButtonSize,
-    msg: Message,
+    msg: Option<Message>,
 ) -> Element<'a, Message> {
-    let active = variant == ButtonVariant::Primary;
+    let active = variant == ButtonVariant::Primary && msg.is_some();
     let pad = size.padding();
     button(
         container(text(label).size(size.font_size(&tokens.raw)).wrapping(text::Wrapping::None))
@@ -626,7 +626,7 @@ fn footer_action_btn<'a, Message: Clone + 'a>(
     .height(Length::Fixed(size.min_height()))
     .padding([0, pad[0] as u16])
     .style(move |_, st| tokens.button_style(st, variant, active))
-    .on_press(msg)
+    .on_press_maybe(msg)
     .into()
 }
 

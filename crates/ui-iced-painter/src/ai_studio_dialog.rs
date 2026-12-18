@@ -25,7 +25,7 @@ use crate::studio_dialog_cache::StudioDialogGpuCache;
 /// Localized quick-action button labels and status strings for AI Studio's right sidebar header.
 #[derive(Clone, Debug)]
 pub(crate) struct AiStudioQuickLabels {
-    pub run: String,
+    pub run_watermark: String,
     pub run_rembg: String,
     pub clear_mask: String,
     pub find_repeating: String,
@@ -57,8 +57,10 @@ pub(crate) struct AiStudioUiState {
     pub last_gemini_report: Option<GeminiDetectionReport>,
     pub active_model_id: Option<String>,
     pub model_status_line: String,
+    pub model_can_run: bool,
     pub model_can_warmup: bool,
     pub model_can_unload: bool,
+    pub has_mask: bool,
     pub dragging_mask: bool,
     pub last_doc_pt: Option<[f64; 2]>,
     pub panning: bool,
@@ -151,15 +153,22 @@ pub(crate) fn view_ai_studio_overlay<'a>(
     }
     .into();
 
-    let right_header = build_quick_actions(
-        tokens,
-        &ai.labels,
-        ai.active_mode,
-        ai.active_model_id.is_some(),
-        ai.model_can_warmup,
-        ai.model_can_unload,
-        ai.status_text(),
-    );
+    let has_model = ai.active_model_id.is_some();
+    let can_run = match ai.active_mode {
+        AiStudioMode::GeminiDewatermark => false,
+        AiStudioMode::WatermarkRemover => ai.has_mask && (!has_model || ai.model_can_run),
+        AiStudioMode::RemoveBackground => ai.model_can_run,
+    };
+    let flags = QuickActionFlags {
+        mode: ai.active_mode,
+        has_model,
+        has_mask: ai.has_mask,
+        can_run,
+        can_apply: ai.vm.can_apply,
+        can_warmup: ai.model_can_warmup,
+        can_unload: ai.model_can_unload,
+    };
+    let right_header = build_quick_actions(tokens, &ai.labels, flags, ai.status_text());
 
     canvas_studio_dialog_overlay(
         tokens,
@@ -171,13 +180,21 @@ pub(crate) fn view_ai_studio_overlay<'a>(
     )
 }
 
+#[derive(Clone, Copy)]
+struct QuickActionFlags {
+    mode: AiStudioMode,
+    has_model: bool,
+    has_mask: bool,
+    can_run: bool,
+    can_apply: bool,
+    can_warmup: bool,
+    can_unload: bool,
+}
+
 fn build_quick_actions<'a>(
     tokens: ThemeTokens,
     labels: &AiStudioQuickLabels,
-    mode: AiStudioMode,
-    has_model: bool,
-    can_warmup: bool,
-    can_unload: bool,
+    flags: QuickActionFlags,
     status: String,
 ) -> Element<'a, PainterMsg> {
     let quick_btn =
@@ -198,29 +215,38 @@ fn build_quick_actions<'a>(
             .into()
         };
 
-    let run_label = if mode == AiStudioMode::RemoveBackground { labels.run_rembg.clone() } else { labels.run.clone() };
-    let mut col = column![row![quick_btn(run_label, "run", ButtonVariant::Primary, true)].spacing(4)]
-        .spacing(4)
-        .width(Length::Fill);
-
-    if mode == AiStudioMode::WatermarkRemover {
-        col = col.push(
-            row![
-                quick_btn(labels.find_repeating.clone(), "find_repeating", ButtonVariant::Secondary, true),
-                quick_btn(labels.clear_mask.clone(), "clear_mask", ButtonVariant::Secondary, true),
-            ]
-            .spacing(4),
-        );
+    let mut col = column![].spacing(4).width(Length::Fill);
+    let run_variant = if flags.can_apply { ButtonVariant::Secondary } else { ButtonVariant::Primary };
+    match flags.mode {
+        AiStudioMode::GeminiDewatermark => {}
+        AiStudioMode::WatermarkRemover => {
+            col = col.push(row![quick_btn(labels.run_watermark.clone(), "run", run_variant, flags.can_run)].spacing(4));
+            col = col.push(
+                row![
+                    quick_btn(
+                        labels.find_repeating.clone(),
+                        "find_repeating",
+                        ButtonVariant::Secondary,
+                        flags.has_mask
+                    ),
+                    quick_btn(labels.clear_mask.clone(), "clear_mask", ButtonVariant::Secondary, flags.has_mask),
+                ]
+                .spacing(4),
+            );
+        }
+        AiStudioMode::RemoveBackground => {
+            col = col.push(row![quick_btn(labels.run_rembg.clone(), "run", run_variant, flags.can_run)].spacing(4));
+        }
     }
 
-    if has_model {
+    if flags.has_model {
         col = col.push(
             row![quick_btn(labels.download_model.clone(), "model_download", ButtonVariant::Secondary, true)].spacing(4),
         );
         col = col.push(
             row![
-                quick_btn(labels.warmup_model.clone(), "model_warmup", ButtonVariant::Secondary, can_warmup),
-                quick_btn(labels.unload_model.clone(), "model_unload", ButtonVariant::Secondary, can_unload),
+                quick_btn(labels.warmup_model.clone(), "model_warmup", ButtonVariant::Secondary, flags.can_warmup),
+                quick_btn(labels.unload_model.clone(), "model_unload", ButtonVariant::Secondary, flags.can_unload),
             ]
             .spacing(4),
         );
@@ -239,18 +265,19 @@ fn build_quick_actions<'a>(
     col.into()
 }
 
-fn inspect_model_status(rt: &AiRuntimeSlot, mid: &str, tr: &dyn Fn(&str) -> String) -> (String, bool, bool) {
+fn inspect_model_status(rt: &AiRuntimeSlot, mid: &str, tr: &dyn Fn(&str) -> String) -> (String, bool, bool, bool) {
     let Some(row) = collect_ai_model_rows(rt).into_iter().find(|r| r.id == mid) else {
-        return (String::new(), false, false);
+        return (String::new(), false, false, false);
     };
     let label = tr(row.status_key);
     let line = match row.status_detail.as_deref() {
         Some(d) => format!("{mid}: {label} ({d})"),
         None => format!("{mid}: {label}"),
     };
+    let can_run = matches!(row.lifecycle, AiModelLifecycle::Cold | AiModelLifecycle::Ready | AiModelLifecycle::Failed);
     let can_warmup = matches!(row.lifecycle, AiModelLifecycle::Cold | AiModelLifecycle::Failed);
     let can_unload = matches!(row.lifecycle, AiModelLifecycle::Ready);
-    (line, can_warmup, can_unload)
+    (line, can_run, can_warmup, can_unload)
 }
 
 impl PainterApp {
@@ -262,10 +289,11 @@ impl PainterApp {
         let Ok(rt) = guard.slot::<AiRuntimeSlot>() else { return };
         let Ok(ui) = guard.slot::<UiState>() else { return };
         let tr = |k: &str| ui.i18n.tr(ui.locale, k);
-        let (next, can_warmup, can_unload) = inspect_model_status(rt, mid, &tr);
+        let (next, can_run, can_warmup, can_unload) = inspect_model_status(rt, mid, &tr);
         if ai.model_status_line != next {
             ai.model_status_line = next;
         }
+        ai.model_can_run = can_run;
         ai.model_can_warmup = can_warmup;
         ai.model_can_unload = can_unload;
     }
@@ -287,7 +315,7 @@ impl PainterApp {
         let state = sess.to_studio_dialog_state();
         let vm = StudioDialogViewModel::from_state(&state, &ui.i18n, ui.locale);
         let labels = AiStudioQuickLabels {
-            run: tr("painter.ai_studio.run"),
+            run_watermark: tr("painter.ai_tool.watermark.run"),
             run_rembg: tr("painter.ai_tool.rembg.run"),
             clear_mask: tr("painter.ai_studio.clear_mask"),
             find_repeating: tr("painter.ai_studio.find_repeating"),
@@ -301,10 +329,11 @@ impl PainterApp {
         };
 
         let active_model_id = sess.active_model_id().map(str::to_string);
-        let (model_status_line, model_can_warmup, model_can_unload) = active_model_id
+        let (model_status_line, model_can_run, model_can_warmup, model_can_unload) = active_model_id
             .as_deref()
             .and_then(|mid| guard.slot::<AiRuntimeSlot>().ok().map(|rt| inspect_model_status(rt, mid, &tr)))
-            .unwrap_or_else(|| (String::new(), false, false));
+            .unwrap_or_else(|| (String::new(), false, false, false));
+        let has_mask = sess.has_mask();
 
         let same_session = self.ai_studio_ui.as_ref().is_some_and(|a| {
             a.doc_id == sess.doc_id && a.layer_id == sess.layer_id && a.active_mode == sess.active_mode
@@ -329,8 +358,10 @@ impl PainterApp {
             existing.last_gemini_report = sess.last_gemini_report;
             existing.active_model_id = active_model_id;
             existing.model_status_line = model_status_line;
+            existing.model_can_run = model_can_run;
             existing.model_can_warmup = model_can_warmup;
             existing.model_can_unload = model_can_unload;
+            existing.has_mask = has_mask;
             return;
         }
 
@@ -358,8 +389,10 @@ impl PainterApp {
             last_gemini_report: sess.last_gemini_report,
             active_model_id,
             model_status_line,
+            model_can_run,
             model_can_warmup,
             model_can_unload,
+            has_mask,
             dragging_mask: false,
             last_doc_pt: None,
             panning: false,
@@ -611,6 +644,9 @@ impl PainterApp {
                     {
                         let dirty = sess.paint_mask_begin(ev.doc_pos[0], ev.doc_pos[1]);
                         ai.sync_mask_tiles(&sess.mask_alpha, sess.doc_width, sess.doc_height, dirty);
+                        ai.live_preview = sess.live_preview;
+                        ai.vm.live_preview = sess.live_preview;
+                        ai.has_mask = sess.has_mask();
                         ai.view_mode = sess.view_mode;
                         ai.vm.view_mode = sess.view_mode;
                         ai.session_rev = sess.revision;
@@ -633,6 +669,7 @@ impl PainterApp {
                     {
                         let dirty = sess.paint_mask_continue(prev, ev.doc_pos);
                         ai.sync_mask_tiles(&sess.mask_alpha, sess.doc_width, sess.doc_height, dirty);
+                        ai.has_mask = sess.has_mask();
                         ai.session_rev = sess.revision;
                     }
                 }
@@ -676,7 +713,9 @@ impl PainterApp {
                 return true;
             }
             keyboard::Key::Named(keyboard::key::Named::Enter) => {
-                let _ = self.handle_ai_studio_event(StudioDialogEvent::Apply);
+                if self.ai_studio_ui.as_ref().is_some_and(|a| a.vm.can_apply) {
+                    let _ = self.handle_ai_studio_event(StudioDialogEvent::Apply);
+                }
                 return true;
             }
             keyboard::Key::Character(c) => {

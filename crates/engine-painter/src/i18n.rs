@@ -1435,6 +1435,7 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.ai_tool.gemini.title", "Gemini Dewatermark", "Xóa dấu Gemini"),
     ("painter.ai_tool.watermark.title", "Watermark Remover", "Xóa watermark"),
     ("painter.ai_tool.rembg.title", "AI Background Remover", "Xóa nền bằng AI"),
+    ("painter.ai_tool.watermark.run", "Remove Watermark", "Xóa watermark"),
     ("painter.ai_tool.rembg.run", "Remove Background", "Xóa nền"),
     ("painter.ai_models.title", "AI Models", "Quản lý model AI"),
     ("painter.ai_models.manage", "Manage Models…", "Quản lý model…"),

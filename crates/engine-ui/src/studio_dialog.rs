@@ -177,6 +177,8 @@ pub struct StudioDialogState {
     pub can_undo: bool,
     #[serde(default)]
     pub can_redo: bool,
+    #[serde(default = "default_true")]
+    pub can_apply: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -226,6 +228,7 @@ impl StudioDialogState {
             preview_command: None,
             can_undo: false,
             can_redo: false,
+            can_apply: true,
             error: None,
         }
     }
