@@ -157,6 +157,8 @@ pub struct DialogViewModel {
     pub show_live_preview: bool,
     pub live_preview: bool,
     pub live_preview_label: String,
+    pub toggle_on_label: String,
+    pub toggle_off_label: String,
     pub left_buttons: Vec<DialogButtonModel>,
     pub right_buttons: Vec<DialogButtonModel>,
 }
@@ -247,6 +249,8 @@ impl DialogViewModel {
             show_live_preview: dialog.show_live_preview,
             live_preview: dialog.live_preview,
             live_preview_label: ui.tr("ui.button.live_preview"),
+            toggle_on_label: ui.tr("ui.toggle.on"),
+            toggle_off_label: ui.tr("ui.toggle.off"),
             left_buttons,
             right_buttons,
         }

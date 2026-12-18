@@ -497,6 +497,15 @@ pub(crate) fn build_layers_panel(
     }
 }
 
+fn has_selected_descendant(node: &LayerNode, selected: &[u64]) -> bool {
+    match &node.kind {
+        LayerKind::Group { children, .. } => {
+            children.iter().any(|c| selected.contains(&c.id) || has_selected_descendant(c, selected))
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn collect_layer_rows(
     doc: &PainterDocument,
     layers: &[LayerNode],
@@ -546,7 +555,10 @@ pub(crate) fn collect_layer_rows(
             blend_label: tr(l.blend.i18n_key()),
             opacity_pct: (l.opacity * 100.0).round().clamp(0.0, 100.0) as u8,
             visible: l.visible,
-            active: doc.move_layer_ids().contains(&l.id),
+            active: {
+                let sel = doc.move_layer_ids();
+                sel.contains(&l.id) || (!l.expanded && has_selected_descendant(l, sel))
+            },
             locked: l.locked,
             lock_alpha: l.lock_alpha,
             is_group,

@@ -1221,7 +1221,7 @@ pub fn handle_reference_add(session: &mut Session, args: &Value) -> Result<Value
         .map_or(default_label, ToString::to_string);
     let docs = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = docs.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
-    let default_x = f64::from(doc.size.width) + 24.0;
+    let default_x = (f64::from(doc.size.width) - f64::from(width) - 24.0).max(16.0);
     let default_y = 16.0 + (doc.reference_images.len() as f64) * 28.0;
     let x = args.get("x").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(default_x);
     let y = args.get("y").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(default_y);

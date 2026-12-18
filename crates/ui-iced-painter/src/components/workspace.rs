@@ -649,9 +649,10 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
             String::new()
         };
         let mir = if doc.view_mirror_h { format!("  ·  {}", snap.mirrored_label) } else { String::new() };
+        let layer_unit = if doc.layer_count == 1 { &snap.layer_unit_singular_label } else { &snap.layers_unit_label };
         format!(
             "{}  ·  {} × {} px ({} {})  ·  {} {zoom_pct}{rot}{mir}",
-            doc.title, doc.width, doc.height, doc.layer_count, snap.layers_unit_label, snap.zoom_prefix_label
+            doc.title, doc.width, doc.height, doc.layer_count, layer_unit, snap.zoom_prefix_label
         )
     });
 

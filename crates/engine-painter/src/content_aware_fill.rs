@@ -83,7 +83,7 @@ pub(crate) fn handle_content_aware_fill_dialog(session: &mut Session, _args: &Va
         "ui.dialog.open",
         json!({
             "kind": "painter.edit.contentAwareFill",
-            "title_key": "painter.menu.edit.content_aware_fill",
+            "title_key": "painter.caf.dialog_title",
             "confirm_command": "painter.edit.contentAwareFill",
             "fields": fields,
             "field_specs": specs,
@@ -93,9 +93,24 @@ pub(crate) fn handle_content_aware_fill_dialog(session: &mut Session, _args: &Va
 }
 
 pub(crate) fn handle_content_aware_fill(session: &mut Session, args: &Value) -> Result<Value> {
-    let mode = args.get("mode").and_then(Value::as_str).and_then(HealMode::from_id).unwrap_or(HealMode::ContentAware);
+    let mode = match args.get("mode").and_then(Value::as_str) {
+        Some(raw) => HealMode::from_id(raw).ok_or_else(|| EngineError::InvalidParams {
+            command: "painter.edit.contentAwareFill".to_string(),
+            message: format!("unknown content-aware fill mode `{raw}`"),
+        })?,
+        None => HealMode::ContentAware,
+    };
     let sample_all = args.get("sample_all_layers").and_then(Value::as_bool).unwrap_or(false);
-    let new_layer = args.get("output").and_then(Value::as_str) == Some("new_layer");
+    let new_layer = match args.get("output").and_then(Value::as_str) {
+        None | Some("current_layer") => false,
+        Some("new_layer") => true,
+        Some(raw) => {
+            return Err(EngineError::InvalidParams {
+                command: "painter.edit.contentAwareFill".to_string(),
+                message: format!("unknown content-aware fill output `{raw}`"),
+            });
+        }
+    };
     let opacity = (args.get("opacity").and_then(Value::as_f64).unwrap_or(100.0) as f32).clamp(1.0, 100.0) / 100.0;
     let preserve_alpha = args.get("preserve_transparency").and_then(Value::as_bool).unwrap_or(false);
 
@@ -262,6 +277,18 @@ mod tests {
         let mut s = session()?;
         let res = s.execute(CommandInvocation::new("painter.dialog.edit.contentAwareFill", json!({})))?;
         assert_eq!(res.data["opened"], "painter.edit.contentAwareFill");
+        Ok(())
+    }
+
+    #[test]
+    fn content_aware_fill_rejects_invalid_mode_and_output() -> Result<()> {
+        let mut s = session()?;
+        assert!(
+            s.execute(CommandInvocation::new("painter.edit.contentAwareFill", json!({ "mode": "bogus" }))).is_err()
+        );
+        assert!(
+            s.execute(CommandInvocation::new("painter.edit.contentAwareFill", json!({ "output": "bogus" }))).is_err()
+        );
         Ok(())
     }
 }

@@ -6,7 +6,7 @@ use photon_painter_engine_core::{EngineError, Result, Session};
 use photon_painter_engine_ui::Rgba8;
 use serde_json::{Value, json};
 
-use crate::doc::{LayerKind, PainterDocumentSlot};
+use crate::doc::{LayerKind, LayerNode, PainterDocumentSlot};
 use crate::geom::PixelSize;
 use crate::shapes::{VectorKnot, VectorLayerData, VectorSubpath};
 use crate::stroke_style::{StrokeCap, StrokeJoin};
@@ -75,14 +75,11 @@ fn subpath_to_d(sub: &VectorSubpath, d: &mut String) {
     }
 }
 
-/// Serializes a single [`VectorLayerData`] into a standalone SVG document string.
-#[must_use]
-pub fn vector_layer_to_svg(data: &VectorLayerData, doc_size: PixelSize, layer_opacity: f32) -> String {
+fn vector_path_element(data: &VectorLayerData, layer_opacity: f32) -> String {
     let mut d = String::new();
     for sub in &data.path.subpaths {
         subpath_to_d(sub, &mut d);
     }
-    let (w, h) = (doc_size.width.max(1), doc_size.height.max(1));
     let mut attrs = format!(r#"d="{d}""#);
     if data.path.fill_rule == FillRule::EvenOdd {
         attrs.push_str(r#" fill-rule="evenodd""#);
@@ -120,9 +117,55 @@ pub fn vector_layer_to_svg(data: &VectorLayerData, doc_size: PixelSize, layer_op
     if (op - 1.0).abs() > 1e-3 {
         let _ = write!(attrs, r#" opacity="{}""#, fmt_num(f64::from(op)));
     }
-    format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><path {attrs}/></svg>"#
-    )
+    format!("<path {attrs}/>")
+}
+
+/// Serializes a single [`VectorLayerData`] into a standalone SVG document string.
+#[must_use]
+pub fn vector_layer_to_svg(data: &VectorLayerData, doc_size: PixelSize, layer_opacity: f32) -> String {
+    let (w, h) = (doc_size.width.max(1), doc_size.height.max(1));
+    let body = vector_path_element(data, layer_opacity);
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">{body}</svg>"#)
+}
+
+fn push_vector_children_svg(children: &[LayerNode], out: &mut String) {
+    for child in children {
+        if !child.visible {
+            continue;
+        }
+        match &child.kind {
+            LayerKind::Vector(data) => out.push_str(&vector_path_element(data, child.opacity)),
+            LayerKind::Group { children: nested, vector_layer: true, .. } => {
+                let mut inner = String::new();
+                push_vector_children_svg(nested, &mut inner);
+                if inner.is_empty() {
+                    continue;
+                }
+                let op = child.opacity.clamp(0.0, 1.0);
+                if (op - 1.0).abs() > 1e-3 {
+                    let _ = write!(out, r#"<g opacity="{}">{inner}</g>"#, fmt_num(f64::from(op)));
+                } else {
+                    let _ = write!(out, "<g>{inner}</g>");
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Serializes a vector layer container (`LayerKind::Group { vector_layer: true, .. }`) into SVG.
+#[must_use]
+pub fn vector_group_to_svg(children: &[LayerNode], doc_size: PixelSize, layer_opacity: f32) -> String {
+    let (w, h) = (doc_size.width.max(1), doc_size.height.max(1));
+    let mut inner = String::new();
+    push_vector_children_svg(children, &mut inner);
+    let op = layer_opacity.clamp(0.0, 1.0);
+    let body = if !inner.is_empty() && (op - 1.0).abs() > 1e-3 {
+        format!(r#"<g opacity="{}">{inner}</g>"#, fmt_num(f64::from(op)))
+    } else {
+        inner
+    };
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">{body}</svg>"#)
 }
 
 pub(crate) fn handle_layer_copy_svg(session: &mut Session, args: &Value) -> Result<Value> {
@@ -134,10 +177,11 @@ pub(crate) fn handle_layer_copy_svg(session: &mut Session, args: &Value) -> Resu
         .or(doc.active_layer_id)
         .ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
     let layer = doc.layer(id).ok_or_else(|| EngineError::Failed(format!("layer {id} not found")))?;
-    let LayerKind::Vector(vec_data) = &layer.kind else {
-        return Err(EngineError::Failed(format!("layer `{}` is not a vector layer", layer.name)));
+    let svg = match &layer.kind {
+        LayerKind::Vector(vec_data) => vector_layer_to_svg(vec_data, doc.size, layer.opacity),
+        LayerKind::Group { children, vector_layer: true, .. } => vector_group_to_svg(children, doc.size, layer.opacity),
+        _ => return Err(EngineError::Failed(format!("layer `{}` is not a vector layer", layer.name))),
     };
-    let svg = vector_layer_to_svg(vec_data, doc.size, layer.opacity);
     Ok(json!({ "layer_id": id, "svg": svg }))
 }
 
@@ -181,5 +225,22 @@ mod tests {
         assert!(svg2.contains(r#"C 5 10, 15 10, 20 0""#));
         assert!(svg2.contains(r#"fill="none""#));
         assert!(svg2.contains(r#"opacity="0.5""#));
+    }
+
+    #[test]
+    fn copy_svg_handles_vector_layer_container_and_rejects_raster() {
+        let mut child_data = VectorLayerData::empty();
+        child_data.path.subpaths.push(VectorSubpath::polygon(&[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0)], PathOp::Combine));
+        let child = LayerNode::new(2, "Stroke 1", LayerKind::Vector(child_data));
+        let mut hidden = LayerNode::new(3, "Hidden", LayerKind::Vector(VectorLayerData::empty()));
+        hidden.visible = false;
+        let svg = vector_group_to_svg(&[child, hidden], PixelSize::new(64, 64), 0.75);
+        assert!(svg.contains(r#"<g opacity="0.75"><path d="M 0 0 L 4 0 L 4 4 Z""#));
+        assert_eq!(svg.matches("<path ").count(), 1);
+        let empty = vector_group_to_svg(&[], PixelSize::new(64, 64), 1.0);
+        assert_eq!(
+            empty,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"></svg>"#
+        );
     }
 }

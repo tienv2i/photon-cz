@@ -147,6 +147,7 @@ pub fn dialog_field_row<'a>(
     dialog_id: u64,
     field: DialogFieldModel,
     metrics: DialogMetrics,
+    toggle_labels: [&str; 2],
 ) -> Element<'a, KitEvent> {
     let fld = field.key;
     match field.kind {
@@ -155,9 +156,15 @@ pub fn dialog_field_row<'a>(
             .width(Length::Fill)
             .style(move |_| tokens.panel_style())
             .into(),
-        DialogFieldKind::Toggle => toggle_control(tokens, field.bool_value, "", !field.disabled, move |next| {
-            KitEvent::DialogFieldChanged { window_id, dialog_id, field: fld.clone(), value: json!(next) }
-        }),
+        DialogFieldKind::Toggle => {
+            let lbl = if field.bool_value { toggle_labels[0] } else { toggle_labels[1] };
+            toggle_control(tokens, field.bool_value, lbl, !field.disabled, move |next| KitEvent::DialogFieldChanged {
+                window_id,
+                dialog_id,
+                field: fld.clone(),
+                value: json!(next),
+            })
+        }
         DialogFieldKind::Select { options } => {
             if options.len() > 5 {
                 let selected =
@@ -825,7 +832,8 @@ fn dialog_model_card<'a>(
         let label = field.label.clone();
         let inline = field.is_inline_row();
         let is_toggle = matches!(field.kind, DialogFieldKind::Toggle);
-        let control = dialog_field_row(tokens, window_id, model.id, field, metrics);
+        let toggle_labels = [model.toggle_on_label.as_str(), model.toggle_off_label.as_str()];
+        let control = dialog_field_row(tokens, window_id, model.id, field, metrics, toggle_labels);
         if inline {
             let mut r = row![
                 container(text(label).size(metrics.label_font_size).color(tokens.text_muted))

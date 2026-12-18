@@ -670,8 +670,9 @@ impl PainterApp {
                     );
                     return Task::none();
                 }
-                if self.snapshot.active_tool == PainterTool::Eraser
-                    && self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer && !d.editing_mask)
+                let is_eraser = self.snapshot.active_tool == PainterTool::Eraser
+                    || (self.snapshot.active_tool == PainterTool::Brush && self.snapshot.brush_eraser_mode);
+                if is_eraser && self.snapshot.active_doc.as_ref().is_some_and(|d| d.has_vector_layer && !d.editing_mask)
                 {
                     self.vector_erasing = true;
                     self.exec(

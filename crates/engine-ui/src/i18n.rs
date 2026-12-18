@@ -164,6 +164,8 @@ const CORE_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("ui.settings.canvas_scheme.photoshop", "Photoshop", "Photoshop"),
     ("ui.settings.canvas_scheme.krita", "Krita", "Krita"),
     ("ui.settings.canvas_scheme.hybrid", "Hybrid", "Hoà trộn"),
+    ("ui.toggle.on", "On", "Bật"),
+    ("ui.toggle.off", "Off", "Tắt"),
     ("ui.settings.saved", "Settings saved.", "Đã lưu cài đặt."),
     (
         "ui.settings.saved_restart",

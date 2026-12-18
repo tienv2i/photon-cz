@@ -1,0 +1,71 @@
+# Plan: Krita Feature Parity & Painting Workflow
+
+> **Status**: Planned (backlog — saved for staged execution after real-usage QA).
+> **Baseline**: `main` @ `3c6b1ec`.
+
+## Baseline Already Implemented
+
+- `CanvasControlScheme::Krita` (default), Pop-up Palette, Canvas-Only, painting-first ToolRail (`TOOL_SECTIONS_KRITA`), Eraser mode (`E`), Mirror (`M`), Wrap-Around (`W`), Alpha Inheritance (`α`), Navigator panel.
+- Symmetry (`Vertical`, `Horizontal`, `DualAxes`, `Radial` — `crates/engine-painter/src/symmetry.rs`).
+- Drawing Assistants (`Ruler`, `Parallel`, `Ellipse`, `VanishingPoint` — `crates/engine-painter/src/assistants.rs`).
+- Reference Images (`crates/engine-painter/src/reference.rs`).
+- Stabilizer (`None`, `Basic`, `Weighted` with delay circle — `crates/engine-painter/src/stabilizer.rs`), `brush_pressure_curve_gamma`.
+- Gamut Mask, Recent Colors, basic CMYK soft-proof, `.ora` export, Outline Fill, Content-Aware Fill, Vector layers/brush + Copy SVG, Document Snapshots (`painter.snapshot.*` engine commands).
+
+---
+
+## Wave 1 — Lineart, Fill & Layer UX (High ROI)
+
+1. **Fill Expand/Shrink & Feather**: Add `fill_grow_px` (signed expand/shrink) and `fill_feather_px` to `FillBucket` options, `options_snapshot`, and EN/VI i18n.
+2. **Enclose & Fill**: Lasso/enclose region mode that detects and fills enclosed lineart regions (reusing `OutlineFill` stroke capture + flood/region detection).
+3. **Grid Enhancements**: Pixel Grid (auto-shown above zoom threshold) and Isometric Grid overlay.
+4. **Isolate Active Layer**: `Alt+Click` layer eye icon to solo/restore active layer/group visibility (non-destructive, undo-safe).
+5. **Layer Drag-and-Drop Reorder**: Interactive drag-to-reorder in `ui-iced-kit::layers_panel` wired to existing `reorder_layer` command, plus Color Label filter.
+
+**DoD**: Headless tests for fill expand/shrink, enclose-fill, isolate/restore; EN/VI parity; `cargo xtask ci` green; 1 atomic commit.
+
+---
+
+## Wave 2 — Brush Workflow & Raster Geometry (High ROI)
+
+1. **Ten Brushes**: Quick-assign slots (`Ctrl+Alt+1..0`, scheme-aware) to switch active brush presets.
+2. **Brush Preset History & Temp Tweaks**: Recent presets strip + optional "save / reset temporary tweaks" when switching presets.
+3. **Brush Settings Scratchpad**: Small interactive test canvas inside Brush Settings panel/dialog.
+4. **Raster Geometry with Active Brush**: Line (`V` in Krita), Rectangle, Ellipse, Polyline, Bézier stroking raster pixels using the active brush tip & dynamics.
+
+**DoD**: Scheme matrix tests for shortcuts across `Photoshop`/`Krita`/`Hybrid`; EN/VI parity; `cargo xtask ci` green; 1 atomic commit.
+
+---
+
+## Wave 3 — Brush Realism (High/Medium ROI)
+
+1. **Custom Image Brush Tips**: Sampled/PNG grayscale & RGBA brush tips cached in `L6`/`L2`.
+2. **Brush Texture / Pattern Masking**: Optional tileable pattern masked onto dab alpha.
+3. **Wet Edges**: Edge-darkening alpha/accumulation pass for watercolor feel.
+4. **Dual Brush**: Secondary tip masking primary tip dab.
+5. **Multi-point Pressure Curves**: Per-attribute (`Size`, `Opacity`, `Flow`, `Spacing`) curve editor replacing single `gamma` scalar.
+
+**DoD**: Tile-boundary & dirty-rect invariant tests; performance check (no full-canvas scan); `cargo xtask ci` green; 1 atomic commit.
+
+---
+
+## Wave 4 — Color Mixing, Non-Destructive Masks & Assistants (Medium ROI)
+
+1. **Color Mixing**: Pigment / Spectral (Kubelka-Munk) mixing option, Digital Colors Mixer dock, Minimal Shade Selector, Eyedropper blend-with-FG.
+2. **Non-Destructive Layer/Mask Types**: Filter Mask, Transform Mask, Clone Layer, File Layer, Split Alpha, Split Layer by color.
+3. **Assistants Expansion**: 4-point Perspective grid, 2-point helper, Spline, Fisheye, Concentric Ellipse.
+4. **Multi-View / Split View**: Wire `split_view` in `workspace.rs` for viewing the same document at two zoom levels simultaneously.
+5. **Colorize Mask**: Lazy-brush / stroke-guided auto-flatting for lineart.
+6. **Utilities & Resource Import**: Snapshot Docker UI (wiring existing `painter.snapshot.*` commands), Recorder (timelapse) Docker, `.gpl` palette import/export, `.gbr`/`.abr`/`.gih` brush import.
+
+**DoD**: Split into focused sub-waves when scheduled; each sub-wave passes `cargo xtask ci` and visual verification (`En`/`Vi`, `Dark`/`Light`).
+
+---
+
+## Out of Scope / Deferred
+
+- 16-bit / 32-bit float full-engine pipeline.
+- Full ICC / OCIO / LUT Docker color management.
+- Native `.kra` format import/export (keep `.ora` for interchange).
+- 2D Animation (Timeline, Onion Skins, Animation Curves, Audio) & Storyboard Docker.
+- Instant Preview (LOD) and external brush engines (MyPaint / Bristle / Hatching / Particle).

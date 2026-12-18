@@ -937,7 +937,7 @@ pub fn build_layer_row_context_menu(
             !row.locked,
         ));
     }
-    if row.is_vector_layer {
+    if row.is_vector_layer || row.kind_label == "Vector" {
         items.push(act(
             "layer.ctx.copy_svg",
             &labels.copy_svg,
