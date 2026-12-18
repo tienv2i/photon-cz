@@ -346,6 +346,16 @@ impl AdjustmentData {
                 }
             }
             Self::PhotoFilter { color, density, preserve_luminosity } => {
+                if let Some(preset) = args.get("preset").and_then(Value::as_str) {
+                    *color = match preset {
+                        "cooling_80" => [0, 109, 255],
+                        "sepia" => [172, 122, 51],
+                        "underwater" => [0, 194, 177],
+                        "red" => [234, 26, 26],
+                        "emerald" => [0, 141, 0],
+                        _ => [236, 138, 0], // warming_85
+                    };
+                }
                 if let Some(c) = args.get("color").and_then(crate::paint_handlers::parse_rgba) {
                     *color = [c.r, c.g, c.b];
                 }
@@ -355,6 +365,17 @@ impl AdjustmentData {
                 }
             }
             Self::GradientMap { shadow_color, highlight_color, reverse } => {
+                if let Some(preset) = args.get("preset").and_then(Value::as_str) {
+                    let (sh, hi) = match preset {
+                        "sepia" => ([44, 26, 12], [242, 224, 186]),
+                        "sunset" => ([38, 12, 74], [255, 190, 92]),
+                        "ocean" => ([8, 32, 64], [140, 238, 255]),
+                        "violet" => ([32, 10, 56], [255, 130, 210]),
+                        _ => ([0, 0, 0], [255, 255, 255]), // bw
+                    };
+                    *shadow_color = sh;
+                    *highlight_color = hi;
+                }
                 if let Some(c) = args.get("shadow_color").and_then(crate::paint_handlers::parse_rgba) {
                     *shadow_color = [c.r, c.g, c.b];
                 }

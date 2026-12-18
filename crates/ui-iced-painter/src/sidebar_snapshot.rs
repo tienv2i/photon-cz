@@ -822,34 +822,28 @@ pub(crate) fn build_properties_controls(
                     "gamma",
                 ));
             }
-            AdjustmentData::ColorBalance { midtones, preserve_luminosity, .. } => {
-                controls.push(prop_slider(
-                    "prop.adj.cb_r",
-                    tr("painter.adjust.cb_mid_r"),
-                    format!("{:+.0}", midtones[0]),
-                    midtones[0],
-                    (-100.0, 100.0, 1.0),
-                    "painter.layer.updateAdjustment",
-                    "midtones_r",
-                ));
-                controls.push(prop_slider(
-                    "prop.adj.cb_g",
-                    tr("painter.adjust.cb_mid_g"),
-                    format!("{:+.0}", midtones[1]),
-                    midtones[1],
-                    (-100.0, 100.0, 1.0),
-                    "painter.layer.updateAdjustment",
-                    "midtones_g",
-                ));
-                controls.push(prop_slider(
-                    "prop.adj.cb_b",
-                    tr("painter.adjust.cb_mid_b"),
-                    format!("{:+.0}", midtones[2]),
-                    midtones[2],
-                    (-100.0, 100.0, 1.0),
-                    "painter.layer.updateAdjustment",
-                    "midtones_b",
-                ));
+            AdjustmentData::ColorBalance { shadows, midtones, highlights, preserve_luminosity } => {
+                for (id, key, val, param) in [
+                    ("prop.adj.cb_sh_r", "painter.adjust.cb_sh_r", shadows[0], "shadows_r"),
+                    ("prop.adj.cb_sh_g", "painter.adjust.cb_sh_g", shadows[1], "shadows_g"),
+                    ("prop.adj.cb_sh_b", "painter.adjust.cb_sh_b", shadows[2], "shadows_b"),
+                    ("prop.adj.cb_r", "painter.adjust.cb_mid_r", midtones[0], "midtones_r"),
+                    ("prop.adj.cb_g", "painter.adjust.cb_mid_g", midtones[1], "midtones_g"),
+                    ("prop.adj.cb_b", "painter.adjust.cb_mid_b", midtones[2], "midtones_b"),
+                    ("prop.adj.cb_hi_r", "painter.adjust.cb_hi_r", highlights[0], "highlights_r"),
+                    ("prop.adj.cb_hi_g", "painter.adjust.cb_hi_g", highlights[1], "highlights_g"),
+                    ("prop.adj.cb_hi_b", "painter.adjust.cb_hi_b", highlights[2], "highlights_b"),
+                ] {
+                    controls.push(prop_slider(
+                        id,
+                        tr(key),
+                        format!("{val:+.0}"),
+                        val,
+                        (-100.0, 100.0, 1.0),
+                        "painter.layer.updateAdjustment",
+                        param,
+                    ));
+                }
                 controls.push(OptionControlSpec::Toggle {
                     id: "prop.adj.cb_luma".to_string(),
                     label: tr("painter.adjust.preserve_luma"),
@@ -881,36 +875,60 @@ pub(crate) fn build_properties_controls(
                     "level",
                 ));
             }
-            AdjustmentData::BlackAndWhite { reds, greens, blues, .. } => {
-                controls.push(prop_slider(
-                    "prop.adj.bw_r",
-                    tr("painter.adj.bw.reds"),
-                    format!("{reds:.0}%"),
-                    *reds,
-                    (-200.0, 300.0, 1.0),
-                    "painter.layer.updateAdjustment",
-                    "reds",
-                ));
-                controls.push(prop_slider(
-                    "prop.adj.bw_g",
-                    tr("painter.adj.bw.greens"),
-                    format!("{greens:.0}%"),
-                    *greens,
-                    (-200.0, 300.0, 1.0),
-                    "painter.layer.updateAdjustment",
-                    "greens",
-                ));
-                controls.push(prop_slider(
-                    "prop.adj.bw_b",
-                    tr("painter.adj.bw.blues"),
-                    format!("{blues:.0}%"),
-                    *blues,
-                    (-200.0, 300.0, 1.0),
-                    "painter.layer.updateAdjustment",
-                    "blues",
-                ));
+            AdjustmentData::BlackAndWhite { reds, yellows, greens, cyans, blues, magentas, tint_enabled, .. } => {
+                for (id, key, val, param) in [
+                    ("prop.adj.bw_r", "painter.adj.bw.reds", *reds, "reds"),
+                    ("prop.adj.bw_y", "painter.adj.bw.yellows", *yellows, "yellows"),
+                    ("prop.adj.bw_g", "painter.adj.bw.greens", *greens, "greens"),
+                    ("prop.adj.bw_c", "painter.adj.bw.cyans", *cyans, "cyans"),
+                    ("prop.adj.bw_b", "painter.adj.bw.blues", *blues, "blues"),
+                    ("prop.adj.bw_m", "painter.adj.bw.magentas", *magentas, "magentas"),
+                ] {
+                    controls.push(prop_slider(
+                        id,
+                        tr(key),
+                        format!("{val:.0}%"),
+                        val,
+                        (-200.0, 300.0, 1.0),
+                        "painter.layer.updateAdjustment",
+                        param,
+                    ));
+                }
+                controls.push(OptionControlSpec::Toggle {
+                    id: "prop.adj.bw_tint".to_string(),
+                    label: tr("painter.adj.bw.tint"),
+                    command_id: "painter.layer.updateAdjustment".to_string(),
+                    params: json!({ "tint_enabled": !tint_enabled }),
+                    checked: *tint_enabled,
+                    enabled: true,
+                });
             }
-            AdjustmentData::PhotoFilter { density, .. } => {
+            AdjustmentData::PhotoFilter { color, density, preserve_luminosity } => {
+                let selected_preset = match *color {
+                    [0, 109, 255] => "cooling_80",
+                    [172, 122, 51] => "sepia",
+                    [0, 194, 177] => "underwater",
+                    [234, 26, 26] => "red",
+                    [0, 141, 0] => "emerald",
+                    _ => "warming_85",
+                };
+                controls.push(OptionControlSpec::Dropdown {
+                    id: "prop.adj.pf_preset".to_string(),
+                    options: vec![
+                        ("warming_85".to_string(), tr("painter.adj.photo.warming_85")),
+                        ("cooling_80".to_string(), tr("painter.adj.photo.cooling_80")),
+                        ("sepia".to_string(), tr("painter.adj.photo.sepia")),
+                        ("underwater".to_string(), tr("painter.adj.photo.underwater")),
+                        ("red".to_string(), tr("painter.adj.photo.red")),
+                        ("emerald".to_string(), tr("painter.adj.photo.emerald")),
+                    ],
+                    selected: selected_preset.to_string(),
+                    command_id: "painter.layer.updateAdjustment".to_string(),
+                    param_key: "preset".to_string(),
+                    width: 150.0,
+                    tooltip: tr("painter.adj.photo.preset"),
+                    enabled: true,
+                });
                 controls.push(prop_slider(
                     "prop.adj.pf_dens",
                     tr("painter.adj.photo.density"),
@@ -920,20 +938,74 @@ pub(crate) fn build_properties_controls(
                     "painter.layer.updateAdjustment",
                     "density",
                 ));
+                controls.push(OptionControlSpec::Toggle {
+                    id: "prop.adj.pf_luma".to_string(),
+                    label: tr("painter.adj.preserve_luma"),
+                    command_id: "painter.layer.updateAdjustment".to_string(),
+                    params: json!({ "preserve_luminosity": !preserve_luminosity }),
+                    checked: *preserve_luminosity,
+                    enabled: true,
+                });
             }
-            AdjustmentData::GradientMap { .. } => {
-                controls.push(OptionControlSpec::Label { text: tr("painter.menu.image.adj.gradient_map") });
+            AdjustmentData::GradientMap { shadow_color, highlight_color, reverse } => {
+                let selected_preset = match (*shadow_color, *highlight_color) {
+                    ([44, 26, 12], [242, 224, 186]) => "sepia",
+                    ([38, 12, 74], [255, 190, 92]) => "sunset",
+                    ([8, 32, 64], [140, 238, 255]) => "ocean",
+                    ([32, 10, 56], [255, 130, 210]) => "violet",
+                    _ => "bw",
+                };
+                controls.push(OptionControlSpec::Dropdown {
+                    id: "prop.adj.gmap_preset".to_string(),
+                    options: vec![
+                        ("bw".to_string(), tr("painter.adj.gmap.bw")),
+                        ("sepia".to_string(), tr("painter.adj.gmap.sepia")),
+                        ("sunset".to_string(), tr("painter.adj.gmap.sunset")),
+                        ("ocean".to_string(), tr("painter.adj.gmap.ocean")),
+                        ("violet".to_string(), tr("painter.adj.gmap.violet")),
+                    ],
+                    selected: selected_preset.to_string(),
+                    command_id: "painter.layer.updateAdjustment".to_string(),
+                    param_key: "preset".to_string(),
+                    width: 150.0,
+                    tooltip: tr("painter.adj.gmap.preset"),
+                    enabled: true,
+                });
+                controls.push(OptionControlSpec::Toggle {
+                    id: "prop.adj.gmap_rev".to_string(),
+                    label: tr("painter.adj.gmap.reverse"),
+                    command_id: "painter.layer.updateAdjustment".to_string(),
+                    params: json!({ "reverse": !reverse }),
+                    checked: *reverse,
+                    enabled: true,
+                });
             }
-            AdjustmentData::ChannelMixer { red, .. } => {
-                controls.push(prop_slider(
-                    "prop.adj.cm_rr",
-                    tr("painter.adj.cm.red_r"),
-                    format!("{:.0}%", red[0]),
-                    red[0],
-                    (-200.0, 200.0, 1.0),
-                    "painter.layer.updateAdjustment",
-                    "red_r",
-                ));
+            AdjustmentData::ChannelMixer { red, green, blue, monochrome } => {
+                for (id, key, val, param) in [
+                    ("prop.adj.cm_rr", "painter.adj.cm.red_r", red[0], "red_r"),
+                    ("prop.adj.cm_rg", "painter.adj.cm.red_g", red[1], "red_g"),
+                    ("prop.adj.cm_rb", "painter.adj.cm.red_b", red[2], "red_b"),
+                    ("prop.adj.cm_gg", "painter.adj.cm.green_g", green[1], "green_g"),
+                    ("prop.adj.cm_bb", "painter.adj.cm.blue_b", blue[2], "blue_b"),
+                ] {
+                    controls.push(prop_slider(
+                        id,
+                        tr(key),
+                        format!("{val:.0}%"),
+                        val,
+                        (-200.0, 200.0, 1.0),
+                        "painter.layer.updateAdjustment",
+                        param,
+                    ));
+                }
+                controls.push(OptionControlSpec::Toggle {
+                    id: "prop.adj.cm_mono".to_string(),
+                    label: tr("painter.adj.cm.monochrome"),
+                    command_id: "painter.layer.updateAdjustment".to_string(),
+                    params: json!({ "monochrome": !monochrome }),
+                    checked: *monochrome,
+                    enabled: true,
+                });
             }
             AdjustmentData::ShadowsHighlights { shadows, highlights } => {
                 controls.push(prop_slider(
