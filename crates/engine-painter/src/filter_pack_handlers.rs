@@ -67,7 +67,12 @@ pub fn handle_dialog_radial_blur(session: &mut Session, _args: &Value) -> Result
         json!({ "amount": 15.0, "mode": "spin" }),
         vec![
             num_spec("amount", "Amount", "painter.filter.amount", 1.0, 100.0, 1.0),
-            choice_spec("mode", "Blur Method", "painter.filter.radial_mode", vec![("spin", "Spin"), ("zoom", "Zoom")]),
+            choice_spec(
+                "mode",
+                "Blur Method",
+                "painter.filter.radial_mode",
+                vec![("spin", "painter.filter.radial.spin"), ("zoom", "painter.filter.radial.zoom")],
+            ),
         ],
     )
 }
@@ -110,7 +115,7 @@ pub fn handle_dialog_add_noise(session: &mut Session, _args: &Value) -> Result<V
                 "distribution",
                 "Distribution",
                 "painter.filter.distribution",
-                vec![("uniform", "Uniform"), ("gaussian", "Gaussian")],
+                vec![("uniform", "painter.filter.noise.uniform"), ("gaussian", "painter.filter.noise.gaussian")],
             ),
             toggle_spec("monochromatic", "Monochromatic", "painter.filter.monochromatic"),
         ],

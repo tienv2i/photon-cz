@@ -617,10 +617,11 @@ impl PainterApp {
                     summary.view_rotation_rad = doc.view_rotation_rad();
                     summary.view_mirror_h = doc.view_mirror_h;
                     if zoom_changed && let Some(tab) = self.snapshot.doc_tabs.tabs.iter_mut().find(|t| t.id == doc.id) {
-                        tab.zoom_label = match doc.zoom_override {
+                        let zoom_text = match doc.zoom_override {
                             Some(z) => format!("{:.0}%", z * 100.0),
-                            None => "Fit".to_string(),
+                            None => self.snapshot.fit_label.clone(),
                         };
+                        tab.zoom_label = format!("{zoom_text} · {}", doc.color_mode.short_tag());
                     }
                 }
                 if matches!(

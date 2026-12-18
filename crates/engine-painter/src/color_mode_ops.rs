@@ -86,9 +86,17 @@ pub fn constrain_rgba_slice_in_place(rgba: &mut [u8], mode: ColorMode) {
 
 fn convert_layer_rec(layer: &mut LayerNode, mode: ColorMode) {
     layer.effects.drop_shadow.color = constrain_rgba_for_mode(layer.effects.drop_shadow.color, mode);
+    layer.effects.inner_shadow.color = constrain_rgba_for_mode(layer.effects.inner_shadow.color, mode);
     layer.effects.stroke.color = constrain_rgba_for_mode(layer.effects.stroke.color, mode);
     layer.effects.color_overlay.color = constrain_rgba_for_mode(layer.effects.color_overlay.color, mode);
+    layer.effects.gradient_overlay.start_color =
+        constrain_rgba_for_mode(layer.effects.gradient_overlay.start_color, mode);
+    layer.effects.gradient_overlay.end_color = constrain_rgba_for_mode(layer.effects.gradient_overlay.end_color, mode);
     layer.effects.outer_glow.color = constrain_rgba_for_mode(layer.effects.outer_glow.color, mode);
+    layer.effects.inner_glow.color = constrain_rgba_for_mode(layer.effects.inner_glow.color, mode);
+    layer.effects.bevel_emboss.highlight_color =
+        constrain_rgba_for_mode(layer.effects.bevel_emboss.highlight_color, mode);
+    layer.effects.bevel_emboss.shadow_color = constrain_rgba_for_mode(layer.effects.bevel_emboss.shadow_color, mode);
     match &mut layer.kind {
         LayerKind::Raster(surf) => {
             surf.map_tiles_in_place(|tile| constrain_rgba_slice_in_place(tile, mode));
@@ -100,9 +108,25 @@ fn convert_layer_rec(layer: &mut LayerNode, mode: ColorMode) {
             if let Some(stroke) = vec_data.stroke.as_mut() {
                 stroke.color = constrain_rgba_for_mode(stroke.color, mode);
             }
+            if let Some(grad) = vec_data.fill_gradient.as_mut() {
+                for stop in &mut grad.stops {
+                    if let crate::gradient::StopColor::Fixed(c) = &mut stop.color {
+                        *c = constrain_rgba_for_mode(*c, mode);
+                    }
+                }
+            }
+            if let Some(grad) = vec_data.stroke_gradient.as_mut() {
+                for stop in &mut grad.stops {
+                    if let crate::gradient::StopColor::Fixed(c) = &mut stop.color {
+                        *c = constrain_rgba_for_mode(*c, mode);
+                    }
+                }
+            }
+            vec_data.cache.map_tiles_in_place(|tile| constrain_rgba_slice_in_place(tile, mode));
         }
         LayerKind::Text(text_data) => {
             text_data.color = constrain_rgba_for_mode(text_data.color, mode);
+            text_data.cache.map_tiles_in_place(|tile| constrain_rgba_slice_in_place(tile, mode));
         }
         LayerKind::SolidFill { color } => {
             *color = constrain_rgba_for_mode(*color, mode);

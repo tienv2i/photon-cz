@@ -19,6 +19,9 @@ pub fn handle_ai_studio_open(session: &mut Session, params: &Value) -> Result<Va
         let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let layer_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
         let layer = doc.layer(layer_id).ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+        if layer.locked {
+            return Err(EngineError::Failed("active layer is locked".to_string()));
+        }
         let LayerKind::Raster(surf) = &layer.kind else {
             return Err(EngineError::Failed("AI Studio requires a raster layer".to_string()));
         };
@@ -107,10 +110,13 @@ pub fn handle_ai_studio_action(session: &mut Session, params: &Value) -> Result<
     let sess = ps.active_ai_studio.as_mut().ok_or_else(|| EngineError::Failed("AI Studio is not open".to_string()))?;
     match action {
         "run" => {
-            if let Some(rt) = runtime {
-                let _ = sess.run_active_mode_with_runtime(&rt, true);
+            let run_res = if let Some(rt) = runtime {
+                sess.run_active_mode_with_runtime(&rt, true)
             } else {
-                let _ = sess.run_active_mode(true);
+                Ok(sess.run_active_mode(true))
+            };
+            if let Err(err) = run_res {
+                return Err(EngineError::Failed(err));
             }
         }
         "gemini_run" => {
@@ -140,6 +146,7 @@ pub fn handle_ai_studio_action(session: &mut Session, params: &Value) -> Result<
         "revision": sess.revision,
         "gemini_report": sess.last_gemini_report,
         "repeat_matches": sess.last_repeat_matches,
+        "error": sess.last_error,
     }))
 }
 
@@ -174,6 +181,7 @@ pub fn handle_ai_studio_apply(session: &mut Session, _params: &Value) -> Result<
             match sess.output_mode {
                 AiOutputMode::ReplaceLayer => {
                     if let Some(layer) = doc.layer_mut(sess.layer_id)
+                        && !layer.locked
                         && let LayerKind::Raster(surf) = &mut layer.kind
                     {
                         *surf = new_surf;
@@ -258,6 +266,9 @@ pub fn handle_gemini_dewatermark_direct(session: &mut Session, params: &Value) -
     let (doc_id, w, h) = (doc.id, doc.size.width, doc.size.height);
     let mut rgba = {
         let layer = doc.layer(layer_id).ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+        if layer.locked {
+            return Err(EngineError::Failed("active layer is locked".to_string()));
+        }
         let LayerKind::Raster(surf) = &layer.kind else {
             return Err(EngineError::Failed("Gemini Dewatermark requires a raster layer".to_string()));
         };

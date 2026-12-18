@@ -16,6 +16,9 @@ pub fn handle_camera_raw_open(session: &mut Session, _params: &Value) -> Result<
         let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         let layer_id = doc.active_layer_id.ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
         let layer = doc.layer(layer_id).ok_or_else(|| EngineError::Failed("no active layer".to_string()))?;
+        if layer.locked {
+            return Err(EngineError::Failed("active layer is locked".to_string()));
+        }
         let LayerKind::Raster(surf) = &layer.kind else {
             return Err(EngineError::Failed("Camera Raw requires a raster layer".to_string()));
         };
@@ -158,6 +161,7 @@ pub fn handle_camera_raw_apply(session: &mut Session, _params: &Value) -> Result
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
         if let Some(doc) = slot.documents.iter_mut().find(|d| d.id == sess.doc_id)
             && let Some(layer) = doc.layer_mut(sess.layer_id)
+            && !layer.locked
             && let LayerKind::Raster(surf) = &mut layer.kind
         {
             *surf = apply_camera_raw_surface(surf, sess.doc_width, sess.doc_height, &sess.params, &sess.masks);

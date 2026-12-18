@@ -65,17 +65,17 @@
 
 **Goal**: Fix data-loss risks, locked-layer bypasses, stale caches, AI Studio error/undo bugs, and hardcoded UI strings / raw Unicode icons.
 
-- [ ] **True atomic file writes** (`crates/engine-painter/src/io.rs`):
+- [x] **True atomic file writes** (`crates/engine-painter/src/io.rs`):
   - Implement `write_bytes_atomic` using sibling temp file + `fs::rename` with cleanup on error.
-- [ ] **Enforce `layer.locked` in studio dialogs** (`crates/engine-painter/src/camera_raw_handlers.rs`, `liquify_handlers.rs`, `ai_studio_handlers.rs`):
+- [x] **Enforce `layer.locked` in studio dialogs** (`crates/engine-painter/src/camera_raw_handlers.rs`, `liquify_handlers.rs`, `ai_studio_handlers.rs`):
   - Reject opening/applying destructive edits on locked layers.
-- [ ] **Color mode conversion completeness** (`crates/engine-painter/src/color_mode_ops.rs`):
+- [x] **Color mode conversion completeness** (`crates/engine-painter/src/color_mode_ops.rs`):
   - Rebuild `vec_data.cache` & `text_data.cache`, convert fill/stroke gradients, and convert `inner_shadow`, `inner_glow`, `bevel_emboss`, `gradient_overlay`.
-- [ ] **AI Studio error propagation & undo hygiene** (`crates/engine-painter/src/ai_studio_handlers.rs`, `ai_studio_session.rs`):
+- [x] **AI Studio error propagation & undo hygiene** (`crates/engine-painter/src/ai_studio_handlers.rs`, `ai_studio_session.rs`):
   - Surface inference failures in command result/payload and avoid pushing a no-op undo snapshot when `AiOnnxInpaint` fails.
-- [ ] **`.pcz` recovery title preservation** (`crates/engine-painter/src/autosave.rs`, `pcz.rs`):
+- [x] **`.pcz` recovery title preservation** (`crates/engine-painter/src/autosave.rs`, `pcz.rs`):
   - Preserve original `doc.title` on autosave recovery instead of overwriting with `"doc_<id>"`.
-- [ ] **i18n & UI hygiene** (`workspace.rs`, `snapshot.rs`, `dialog_handlers.rs`, `sidebar_snapshot.rs`, `sidebar_panels.rs`, `filter_pack_handlers.rs`, `crates/mcp/src/protocol.rs`):
+- [x] **i18n & UI hygiene** (`workspace.rs`, `snapshot.rs`, `dialog_handlers.rs`, `sidebar_snapshot.rs`, `sidebar_panels.rs`, `filter_pack_handlers.rs`, `crates/mcp/src/protocol.rs`):
   - Localize hardcoded `"Fit"`, `"Mirrored"`, `"{} layers"`, `"Zoom {}"`, `"Essentials"`, and filter pack options (`Spin`/`Zoom`/`Uniform`/`Gaussian`) in both `En` & `Vi`.
   - Preserve `· {color_mode}` on tab `zoom_label` in `exec_view_only`.
   - Use `d.total_layer_count()` in Properties panel.

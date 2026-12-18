@@ -613,16 +613,16 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
     );
 
     let footer_hint = snap.active_doc.as_ref().map_or_else(String::new, |doc| {
-        let zoom_pct = doc.zoom_override.map_or("Fit".to_string(), |z| format!("{:.0}%", z * 100.0));
+        let zoom_pct = doc.zoom_override.map_or_else(|| snap.fit_label.clone(), |z| format!("{:.0}%", z * 100.0));
         let rot = if doc.view_rotation_deg.abs() > 0.05 {
             format!("  ·  {:.1}°", doc.view_rotation_deg)
         } else {
             String::new()
         };
-        let mir = if doc.view_mirror_h { "  ·  Mirrored" } else { "" };
+        let mir = if doc.view_mirror_h { format!("  ·  {}", snap.mirrored_label) } else { String::new() };
         format!(
-            "{}  ·  {} × {} px ({} layers)  ·  Zoom {zoom_pct}{rot}{mir}",
-            doc.title, doc.width, doc.height, doc.layer_count
+            "{}  ·  {} × {} px ({} {})  ·  {} {zoom_pct}{rot}{mir}",
+            doc.title, doc.width, doc.height, doc.layer_count, snap.layers_unit_label, snap.zoom_prefix_label
         )
     });
 

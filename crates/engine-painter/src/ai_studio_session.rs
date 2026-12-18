@@ -408,6 +408,9 @@ impl AiStudioSession {
                             Ok(dirty)
                         }
                         Err(e) => {
+                            if record_undo {
+                                let _ = self.undo_stack.pop();
+                            }
                             self.last_error = Some(e.clone());
                             self.revision = self.revision.saturating_add(1);
                             Err(e)

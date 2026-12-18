@@ -151,7 +151,7 @@ pub fn history_panel_body<'a>(tokens: ThemeTokens, history: &'a HistoryPanelSpec
     let mut list = column![].spacing(2).padding([4, 6]).width(Length::Fill);
     for entry in history.entries.iter().rev() {
         let idx = entry.index;
-        let marker = if entry.is_current { "●" } else { "○" };
+        let marker_icon = if entry.is_current { IconId::Check } else { IconId::History };
         let fg = if entry.is_current {
             tokens.text
         } else if entry.is_future {
@@ -161,7 +161,7 @@ pub fn history_panel_body<'a>(tokens: ThemeTokens, history: &'a HistoryPanelSpec
         };
         let marker_col = if entry.is_current { tokens.accent } else { tokens.text_muted };
         let row_content = row![
-            text(marker).size(10.0).color(marker_col).wrapping(text::Wrapping::None),
+            vector_icon_widget(marker_icon, 11.0, marker_col),
             text(entry.label.clone()).size(tokens.raw.font_size_sm).color(fg).wrapping(text::Wrapping::None),
             space::horizontal(),
             text(format!("#{idx}")).size(10.0).color(tokens.text_muted).wrapping(text::Wrapping::None),
@@ -634,8 +634,9 @@ pub fn navigator_panel_body<'a>(tokens: ThemeTokens, nav: &'a NavigatorPanelSpec
     .align_y(Alignment::Center);
 
     let pan_step = 80.0_f32;
-    let pan_btn = |lbl: &'static str, dx: f32, dy: f32| {
-        button(center(text(lbl).size(11.0).color(if has_doc { tokens.text } else { tokens.text_muted })))
+    let pan_btn = |icon: IconId, dx: f32, dy: f32| {
+        let icon_color = if has_doc { tokens.text } else { tokens.text_muted };
+        button(center(vector_icon_widget(icon, 12.0, icon_color)))
             .width(Length::Fixed(26.0))
             .height(Length::Fixed(22.0))
             .padding(0)
@@ -675,10 +676,10 @@ pub fn navigator_panel_body<'a>(tokens: ThemeTokens, nav: &'a NavigatorPanelSpec
     );
 
     let pan_row = row![
-        pan_btn("←", pan_step, 0.0),
-        pan_btn("↑", 0.0, pan_step),
-        pan_btn("↓", 0.0, -pan_step),
-        pan_btn("→", -pan_step, 0.0),
+        pan_btn(IconId::ChevronLeft, pan_step, 0.0),
+        pan_btn(IconId::ArrowUp, 0.0, pan_step),
+        pan_btn(IconId::ArrowDown, 0.0, -pan_step),
+        pan_btn(IconId::ChevronRight, -pan_step, 0.0),
         space::horizontal(),
         center_btn,
         actual_btn,

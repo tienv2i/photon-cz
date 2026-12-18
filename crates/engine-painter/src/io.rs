@@ -603,7 +603,19 @@ pub(crate) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         fs::create_dir_all(parent)
             .map_err(|e| EngineError::Failed(format!("failed creating `{}`: {e}", parent.display())))?;
     }
-    fs::write(path, bytes).map_err(|e| EngineError::Failed(format!("failed writing `{}`: {e}", path.display())))
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp_name = format!(".{file_name}.{}.{nanos}.tmp", std::process::id());
+    let tmp_path = path.with_file_name(tmp_name);
+    if let Err(e) = fs::write(&tmp_path, bytes) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(EngineError::Failed(format!("failed writing `{}`: {e}", path.display())));
+    }
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(EngineError::Failed(format!("failed committing `{}`: {e}", path.display())));
+    }
+    Ok(())
 }
 
 pub(crate) fn xml_escape(input: &str) -> String {

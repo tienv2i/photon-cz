@@ -1,7 +1,7 @@
 //! Sandboxed Rhai script runner for Cloudflare-style MCP Code Mode (`L4`, zero GUI).
 //!
 //! Instead of exposing 100+ individual MCP tools, the LLM writes short Rhai scripts
-//! executed in a strictly bounded sandbox with host bindings to `photon-cz` commands:
+//! executed in a strictly bounded sandbox with host bindings to `photon-painter` commands:
 //! - `cmd(id, params)` / `cmd(id)` -> runs any registered command and returns its JSON data
 //! - `commands(query)` / `commands()` -> discovers available commands by keyword
 //! - `log(msg)` -> records diagnostic messages returned with the script result

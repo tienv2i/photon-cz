@@ -595,3 +595,21 @@ fn tool_cycling_includes_blend_and_selection_brush_and_eyedrop_supports_bg() -> 
     assert_eq!(ws.bg_color, photon_painter_engine_ui::Rgba8::rgba(255, 255, 255, 255));
     Ok(())
 }
+
+#[test]
+fn studio_dialogs_reject_locked_layers_and_atomic_write_commits_cleanly() -> Result<()> {
+    let mut s = make_session();
+    s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 16, "height": 16, "background": "white" })))?;
+    s.execute(CommandInvocation::new("painter.layer.toggleLock", json!({})))?;
+
+    assert!(s.execute(CommandInvocation::new("painter.filter.liquify.open", json!({}))).is_err());
+    assert!(s.execute(CommandInvocation::new("painter.filter.cameraRaw.open", json!({}))).is_err());
+    assert!(s.execute(CommandInvocation::new("painter.filter.aiStudio.open", json!({}))).is_err());
+
+    let tmp_dir = std::env::temp_dir().join(format!("photon_atomic_test_{}", std::process::id()));
+    let target = tmp_dir.join("sample.bin");
+    crate::io::write_bytes_atomic(&target, b"hello atomic")?;
+    assert_eq!(std::fs::read(&target).ok().as_deref(), Some(b"hello atomic".as_slice()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    Ok(())
+}

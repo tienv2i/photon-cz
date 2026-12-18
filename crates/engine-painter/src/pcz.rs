@@ -117,6 +117,14 @@ pub fn write_pcz_file(doc: &PainterDocument, path: &Path) -> Result<ExportDocume
 
 /// Opens a lossless `.pcz` project archive and rebuilds all derived vector/text/blend/gradient caches.
 pub fn open_pcz_file(path: &Path, doc_id: u64) -> Result<ImportDocumentReport> {
+    open_pcz_file_with_title_mode(path, doc_id, false)
+}
+
+pub fn open_pcz_file_with_title_mode(
+    path: &Path,
+    doc_id: u64,
+    preserve_manifest_title: bool,
+) -> Result<ImportDocumentReport> {
     let file =
         File::open(path).map_err(|e| EngineError::Failed(format!("failed opening `{}`: {e}", path.display())))?;
     let mut zip = ZipArchive::new(BufReader::new(file))
@@ -146,7 +154,9 @@ pub fn open_pcz_file(path: &Path, doc_id: u64) -> Result<ImportDocumentReport> {
     let layer_count = count_layers(&doc.layers);
     doc.id = doc_id;
     doc.file_path = Some(path.to_string_lossy().into_owned());
-    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+    if (!preserve_manifest_title || doc.title.trim().is_empty())
+        && let Some(name) = path.file_name().and_then(|n| n.to_str())
+    {
         doc.title = name.to_string();
     }
     doc.dirty = false;

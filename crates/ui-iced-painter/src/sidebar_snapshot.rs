@@ -1123,7 +1123,7 @@ pub(crate) fn build_right_sidebar(
             format!("{}: {} × {} px", tr("painter.props.canvas"), d.size.width, d.size.height),
             format!("{}: {} DPI", tr("painter.props.resolution"), d.dpi),
             format!("{}: {}", tr("painter.props.color"), d.color_mode.label()),
-            format!("{}: {}", tr("painter.props.layers"), d.layers.len()),
+            format!("{}: {}", tr("painter.props.layers"), d.total_layer_count()),
         ],
         None => vec![tr("painter.props.empty")],
     };
@@ -1301,7 +1301,7 @@ pub(crate) fn build_right_sidebar(
 
     RightSidebarSpec {
         visible: docs.right_sidebar_open,
-        workspace_label: "Essentials".to_string(),
+        workspace_label: tr("painter.workspace.essentials"),
         expanded_groups,
         collapsed_icons,
         active_flyout_id: docs.right_flyout.clone(),

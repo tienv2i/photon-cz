@@ -1,7 +1,7 @@
 //! MCP JSON-RPC 2.0 server implementing Cloudflare-style Code Mode (`search` + `execute`).
 //!
 //! Exposes exactly 2 compact tools regardless of how many engine commands exist:
-//! 1. `search` — discover `photon-cz` commands and parameter schemas on demand
+//! 1. `search` — discover `photon-painter` commands and parameter schemas on demand
 //! 2. `execute` — run a sandboxed Rhai script invoking `cmd(id, params)` in one round-trip
 
 use std::io::{BufRead, Write};
@@ -115,7 +115,7 @@ impl McpServer {
                         "name": self.server_name,
                         "version": env!("CARGO_PKG_VERSION"),
                     },
-                    "instructions": "Use `search` to discover photon-cz commands and `execute` to run Rhai scripts calling `cmd(id, params)` in a single round-trip."
+                    "instructions": "Use `search` to discover photon-painter commands and `execute` to run Rhai scripts calling `cmd(id, params)` in a single round-trip."
                 }),
             ),
             "ping" => JsonRpcResponse::ok(id, json!({})),
@@ -213,7 +213,7 @@ pub fn code_mode_tool_specs() -> Value {
     json!([
         {
             "name": "search",
-            "description": "Search available photon-cz engine commands and JSON parameter schemas by keyword or prefix (e.g. 'layer', 'brush', 'view', 'filter', 'doc'). Call this before `execute` to inspect exact command IDs and parameters.",
+            "description": "Search available photon-painter engine commands and JSON parameter schemas by keyword or prefix (e.g. 'layer', 'brush', 'view', 'filter', 'doc'). Call this before `execute` to inspect exact command IDs and parameters.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -236,7 +236,7 @@ pub fn code_mode_tool_specs() -> Value {
         },
         {
             "name": "execute",
-            "description": "Execute a sandboxed Rhai script against photon-cz in a single round-trip. Available host functions: `cmd(id, #{ ... })` or `cmd(id)` to run any engine command and get its JSON result as a Rhai map; `commands(query)` to list commands; `log(msg)` / `print(msg)` to emit logs. Return a value (map/array/primitive) as the final expression.",
+            "description": "Execute a sandboxed Rhai script against photon-painter in a single round-trip. Available host functions: `cmd(id, #{ ... })` or `cmd(id)` to run any engine command and get its JSON result as a Rhai map; `commands(query)` to list commands; `log(msg)` / `print(msg)` to emit logs. Return a value (map/array/primitive) as the final expression.",
             "inputSchema": {
                 "type": "object",
                 "required": ["code"],

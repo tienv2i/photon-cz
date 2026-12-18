@@ -173,6 +173,10 @@ pub struct PainterSnapshot {
     pub hovered_vector_segments: Vec<([f64; 2], [f64; 2])>,
     pub menu_bar: MenuBarModel,
     pub doc_tabs: DocumentTabBarSpec,
+    pub fit_label: String,
+    pub mirrored_label: String,
+    pub layers_unit_label: String,
+    pub zoom_prefix_label: String,
     pub tab_context_labels: TabContextLabels,
     pub tab_context_menu: Option<(u64, Point)>,
     pub tab_context_items: Vec<MenuNode>,
@@ -301,6 +305,10 @@ impl Default for PainterSnapshot {
                 new_doc_tooltip: "New Document".to_string(),
                 tabs: Vec::new(),
             },
+            fit_label: ui.i18n.tr(ui.locale, "painter.options.fit"),
+            mirrored_label: ui.i18n.tr(ui.locale, "painter.status.mirrored"),
+            layers_unit_label: ui.i18n.tr(ui.locale, "painter.status.layers_unit"),
+            zoom_prefix_label: ui.i18n.tr(ui.locale, "painter.status.zoom"),
             tab_context_labels: TabContextLabels {
                 close: "Close".to_string(),
                 close_others: "Close Others".to_string(),
@@ -400,7 +408,7 @@ impl Default for PainterSnapshot {
             },
             right_sidebar: RightSidebarSpec {
                 visible: true,
-                workspace_label: "Essentials".to_string(),
+                workspace_label: ui.i18n.tr(ui.locale, "painter.workspace.essentials"),
                 expanded_groups: Vec::new(),
                 collapsed_icons: Vec::new(),
                 active_flyout_id: None,
@@ -1074,6 +1082,10 @@ impl PainterSnapshot {
             hovered_vector_segments,
             menu_bar,
             doc_tabs,
+            fit_label: tr("painter.options.fit"),
+            mirrored_label: tr("painter.status.mirrored"),
+            layers_unit_label: tr("painter.status.layers_unit"),
+            zoom_prefix_label: tr("painter.status.zoom"),
             tab_context_labels,
             tab_context_menu: None,
             tab_context_items: Vec::new(),
@@ -1372,7 +1384,7 @@ fn build_doc_tabs(docs: &PainterDocumentSlot, splash_open: bool, tr: &dyn Fn(&st
         .map(|d| {
             let zoom_label = match d.zoom_override {
                 Some(z) => format!("{:.0}%", z * 100.0),
-                None => "Fit".to_string(),
+                None => tr("painter.options.fit"),
             };
             DocumentTabSpec {
                 id: d.id,

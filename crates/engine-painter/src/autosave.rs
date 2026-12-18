@@ -7,7 +7,7 @@ use photon_painter_engine_core::{EngineError, Result, Session};
 use serde_json::{Value, json};
 
 use crate::doc::PainterDocumentSlot;
-use crate::pcz::{open_pcz_file, write_pcz_file};
+use crate::pcz::write_pcz_file;
 
 /// Resolves the default directory for crash-recovery `.pcz` snapshots.
 pub fn default_autosave_dir() -> PathBuf {
@@ -132,7 +132,7 @@ pub fn handle_doc_recover(session: &mut Session, args: &Value) -> Result<Value> 
             slot.next_doc_id = id.saturating_add(1);
             id
         };
-        let mut report = open_pcz_file(&path, doc_id)?;
+        let mut report = crate::pcz::open_pcz_file_with_title_mode(&path, doc_id, true)?;
         report.document.dirty = true;
         report.document.file_path = None;
         let title_base = report.document.title.trim_end_matches(".pcz");
