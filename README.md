@@ -1,4 +1,4 @@
-# Photon Painter (`v1.3.0-beta`)
+# Photon Painter (`v1.3.1-beta`)
 
 Engine-first, command-driven Rust painting and vector studio built on `iced + wgpu` (`0%` `egui`, `unsafe_code = "forbid"`).
 
@@ -80,12 +80,15 @@ cargo run --release -p photon-painter -- [FILES...]
 cargo run --release -p photon-painter -- --new-window --control-port 7879
 
 # Headless CLI & MCP server
-cargo run --release -p photon-painter-cli -- commands
+cargo run --release -p photon-painter-cli -- --version
+cargo run --release -p photon-painter-cli -- commands --query brush --names-only
 cargo run --release -p photon-painter-cli -- run painter.doc.new --params '{"width":1920,"height":1080}'
-cargo run --release -p photon-painter-cli -- mcp
+cargo run --release -p photon-painter-cli -- convert input.png output.webp --quality 90
+cargo run --release -p photon-painter-cli -- mcp --max-commands 512
 
-# Attach to a running GUI instance and capture a screenshot
+# Attach to a running GUI instance (CLI screenshot or MCP Code Mode with `search`, `execute`, `screenshot`)
 cargo run --release -p photon-painter-cli -- --attach 127.0.0.1:7879 screenshot out.png
+cargo run --release -p photon-painter-cli -- --attach auto mcp
 ```
 
 ## Documentation
