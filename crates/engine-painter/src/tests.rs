@@ -722,12 +722,20 @@ fn image_size_canvas_size_color_mode_crop_and_about_work_headlessly() -> Result<
         Some((20, 10))
     );
     session.execute(CommandInvocation::new("painter.dialog.about", json!({})))?;
-    let ui = session.slot::<photon_painter_engine_ui::UiState>()?;
-    let about = ui.dialogs.last().ok_or_else(|| EngineError::Failed("expected about dialog".into()))?;
-    for f in about.resolved_fields(&ui.i18n, ui.locale) {
-        assert!(!f.label.starts_with("painter.") && !f.label.starts_with("ui."), "untranslated label: {}", f.label);
+    {
+        let ui = session.slot::<photon_painter_engine_ui::UiState>()?;
+        let about = ui.dialogs.last().ok_or_else(|| EngineError::Failed("expected about dialog".into()))?;
+        for f in about.resolved_fields(&ui.i18n, ui.locale) {
+            assert!(!f.label.starts_with("painter.") && !f.label.starts_with("ui."), "untranslated label: {}", f.label);
+        }
+        assert_eq!(about.buttons[0].resolved_label(&ui.i18n, ui.locale), "OK");
     }
-    assert_eq!(about.buttons[0].resolved_label(&ui.i18n, ui.locale), "OK");
+    // Header `[X]` close button emits `button_id: "cancel"` even on OK-only dialogs.
+    session.execute(CommandInvocation::new("ui.dialog.pressButton", json!({ "button_id": "cancel" })))?;
+    assert!(session.slot::<photon_painter_engine_ui::UiState>()?.dialogs.is_empty());
+    session.execute(CommandInvocation::new("painter.dialog.about", json!({})))?;
+    session.execute(CommandInvocation::new("ui.dialog.pressButton", json!({ "button_id": "confirm" })))?;
+    assert!(session.slot::<photon_painter_engine_ui::UiState>()?.dialogs.is_empty());
     Ok(())
 }
 

@@ -337,12 +337,13 @@ pub(crate) fn cmd_dialog_press_button(s: &mut Session, params: &Value) -> Result
         let ui = s.slot::<UiState>()?;
         let idx = ui.find_dialog_index(p.dialog_id)?;
         let d = &ui.dialogs[idx];
-        let btn = d
-            .buttons
-            .iter()
-            .find(|b| b.id == p.button_id)
-            .cloned()
-            .ok_or_else(|| EngineError::Failed(format!("dialog {} has no button `{}`", d.id, p.button_id)))?;
+        let Some(btn) = d.buttons.iter().find(|b| b.id == p.button_id).cloned() else {
+            if p.button_id == "cancel" {
+                let id = d.id;
+                return cmd_dialog_cancel(s, &json!({ "dialog_id": id }));
+            }
+            return Err(EngineError::Failed(format!("dialog {} has no button `{}`", d.id, p.button_id)));
+        };
         let payload = build_button_payload(d, &btn);
         (d.id, btn, payload)
     };
