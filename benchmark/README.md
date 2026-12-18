@@ -1,6 +1,6 @@
 # Benchmark & Sample Image Generator
 
-Thư mục này chứa script và ảnh mẫu phục vụ đo hiệu năng giải mã, tiled LOD và cuộn/zoom ảnh khổ lớn của `photon-cz`.
+Thư mục này chứa script và ảnh mẫu phục vụ đo hiệu năng giải mã, tiled LOD và cuộn/zoom ảnh khổ lớn của `photon-painter`.
 
 ## Tạo ảnh qua `xtask`
 
@@ -28,9 +28,8 @@ Hoặc chạy trực tiếp script dựng sẵn bộ ảnh đa dạng từ `512`
 ./benchmark/create_samples.sh
 ```
 
-## Chạy benchmark mở ảnh với hai backend
+## Chạy thử mở ảnh khổ lớn với `photon-painter`
 
 ```sh
-cargo run -p photoncz-viewer-egui-glow -- --bench-exit benchmark/samples/sample_16k_landscape_15360x8640.png
-cargo run -p photoncz-viewer-iced-wgpu -- --bench-exit benchmark/samples/sample_16k_landscape_15360x8640.png
+cargo run --release -p photon-painter -- benchmark/samples/sample_16k_landscape_15360x8640.png
 ```

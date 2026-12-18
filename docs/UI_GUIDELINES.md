@@ -1,19 +1,19 @@
-# `photon-cz` UI-Kit, Studio & Brush Design Contract
+# `photon-painter` UI-Kit, Studio & Brush Design Contract
 
-> Technical UI specification shared across `engine-ui` (`L1`), `ui-kit` (`L4`), `ui-iced-kit` (`L5`), and `ui-iced` / `ui-iced-painter` / `ui-egui` (`L6`).
+> Technical UI specification shared across `engine-ui` (`L1`), `ui-kit` (`L4`), `ui-iced-kit` (`L5`), and `ui-iced-painter` (`L6`).
 
 ---
 
 ## 1. Single Source of Truth (`L1` `engine-ui` & `L4` `ui-kit`)
 
 - **Tokens (`crates/engine-ui/src/tokens.rs`)**: All colors (`Dark`/`Light`/`HighContrast`) and geometry (`radius_sm`/`radius_md`, `border_width`, `button_padding`, `panel_padding`, `input_padding`, `chip_padding`, `font_size_*`) come strictly from `DesignTokens`. Keep soft `DesignTokens` radii (do not force `0 px` flat).
-- **Icons (`crates/engine-ui/src/lib.rs`, `crates/ui-kit/src/icons.rs`)**: 100% vector via `IconId` + `IconPrimitive` (`4×4` SSAA raster cache in `iced`, GPU painter in `egui`). Zero raw ASCII/Unicode symbols (`"X"`, `"[]"`, `"_"`, `"•"`, `"‹"`).
+- **Icons (`crates/engine-ui/src/lib.rs`, `crates/ui-kit/src/icons.rs`)**: 100% vector via `IconId` + `IconPrimitive` (`4×4` SSAA raster cache in `iced`). Zero raw ASCII/Unicode symbols (`"X"`, `"[]"`, `"_"`, `"•"`, `"‹"`).
 - **i18n (`crates/engine-ui/src/i18n.rs`, `crates/engine-painter/src/i18n.rs`)**: Static embedded catalog (`En`, `Vi`), `0 ms` startup I/O. Every key must have non-empty `En` + `Vi` strings AND every `tr("...")` call in `L5`/`L6` must resolve (never leak raw key strings). Zero hardcoded English strings in dropdowns/tooltips/buttons. Controls must fit `Vi` translations without clipping (`Length::Fill` in panels, sized widths on toolbars).
 - **Shared Chrome (`L4`/`L5`)**:
   - `Seamless IDE`: single `1 px` hairline divider between adjacent regions; never stack double borders.
   - `System Font Scale & CSD`: `ui-kit::desktop` auto-scales Wayland fonts and enables `window_titlebar` (`36 px`, 8-edge resize) on GNOME Wayland only; native SSD elsewhere.
   - `SystemDialogManager` (`L5` `system-dialog`): OS/Portal `Open`/`Save`/`Folder` dialogs; close open menus before locking background.
-  - `CLI Screenshot`: `photon-cz-cli --attach <addr> screenshot <path.png>` via `ui.debug.screenshot` (`L1`) + `capture_window_screenshot_task` (`L5`).
+  - `CLI Screenshot`: `photon-painter-cli --attach <addr> screenshot <path.png>` via `ui.debug.screenshot` (`L1`) + `capture_window_screenshot_task` (`L5`).
 
 ---
 
@@ -26,9 +26,9 @@ Strictly separate standard action buttons from toolbar chrome and functional con
 | **1. Standard Action Button** | Modal Dialogs (`OK`/`Cancel`/`Reset`), Home cards (`New`/`Open`), Manager Detail actions | `ButtonSize::Standard` (`28–32 px` h), `radius_md`, explicit `Primary` / `Secondary` / `Danger` fill + `1 px` border. Paired footer buttons equal width (`>= 84 px`). | Never place inside Options Toolbar, ToolRail, or Panel headers/footers. |
 | **2. Toolbar & Chrome Button** | Options Toolbar icons, ToolRail slots, Panel Header/Footer (`+`, Trash, Mask, Fx, Settings), MenuBar, TabBar | **Ghost-first (`0` idle & `0` disabled fill/border)** so controls sit seamlessly on `surface`. `24×24 px` (Options/Panels) or `28×28 px` (ToolRail), `radius_sm`. Groups separated by `1 px` hairline divider (`4 px` intra-group gap). | Hover → subtle `surface_hover` (no border pop); Active/Toggled → subtle `surface_selected` (never solid bright `Primary` blue on toolbar toggles); Disabled → `0` bg/border, muted icon/text. |
 | **3. Menu Items & Popups** | Top MenuBar dropdowns, Context Menus, Submenus | Vertically centered (`row!.height(Length::Fill)`), fixed leading `IconId::Check` gutter (ban Unicode `"●"`/`"○"`), dedicated popup surface. Top MenuBar text uses `tokens.text` (never muted). | Hover → subtle `surface_hover` preserving label/check/shortcut contrast; Disabled → `text_muted`. |
-| **3. Value / Picker Trigger** | `pick_list` (Blend Mode, Symmetry, Font), `BrushPresetTrigger`, `CompactScrubber` (`82–96 px`), `ColorSwatch` (`Fill [■]` / `Stroke [□]` / `Color`) | `24 px` h, `radius_sm`, subtle `surface_alt` fill + `1 px` `border` (+ trailing `ChevronDown` for dropdowns / thin progress bar for scrubbers / `16×16 px` live color swatch or red-cancel none indicator for `ColorSwatch`). | Hover/Open/Focus → `1 px` `accent` border (`Ghost` hover on `ColorSwatch`). Visually signals editable value vs flat chrome icon. |
-| **4. Segmented & Toggle Controls** | Exclusive mode switches (`<= 5` items), boolean settings | **Segmented**: `spacing = 0`, shared `1 px` border + `1 px` inner hairlines, outer corners `radius_sm`, inner `0 px`. **Toggle**: `34×18 px` pill (`ToggleSwitchMetrics`). | Active segment uses `Primary`/`bg_selected`; disabled keeps exact geometry (`text_muted`). |
-| **5. Session Commit / Cancel** | Active canvas sessions (`Crop`, `Free Transform`, `Pen`, `Inline Text`) only | Compact `24 px` h `Primary` (`Commit`/`Check`) + `Danger`/`Secondary` (`Cancel`), pinned at far right of Options Toolbar after a `1 px` divider. | Hidden when no interactive session is active. |
+| **4. Value / Picker Trigger** | `pick_list` (Blend Mode, Symmetry, Font), `BrushPresetTrigger`, `CompactScrubber` (`82–96 px`), `ColorSwatch` (`Fill [■]` / `Stroke [□]` / `Color`) | `24 px` h, `radius_sm`, subtle `surface_alt` fill + `1 px` `border` (+ trailing `ChevronDown` for dropdowns / thin progress bar for scrubbers / `16×16 px` live color swatch or red-cancel none indicator for `ColorSwatch`). | Hover/Open/Focus → `1 px` `accent` border (`Ghost` hover on `ColorSwatch`). Visually signals editable value vs flat chrome icon. |
+| **5. Segmented & Toggle Controls** | Exclusive mode switches (`<= 5` items), boolean settings | **Segmented**: `spacing = 0`, shared `1 px` border + `1 px` inner hairlines, outer corners `radius_sm`, inner `0 px`. **Toggle**: `34×18 px` pill (`ToggleSwitchMetrics`), localized `On`/`Off` labels via `DialogViewModel`. | Active segment uses `Primary`/`bg_selected`; disabled keeps exact geometry (`text_muted`). |
+| **6. Session Commit / Cancel** | Active canvas sessions (`Crop`, `Free Transform`, `Pen`, `Inline Text`) only | Compact `24 px` h `Primary` (`Commit`/`Check`) + `Danger`/`Secondary` (`Cancel`), pinned at far right of Options Toolbar after a `1 px` divider. | Hidden when no interactive session is active. |
 
 ---
 
@@ -57,25 +57,25 @@ Every new or modified modal dialog, menu, context menu, or popover MUST pass all
 4. **Structure & Alignment**: Adhere to the `4 px` grid, single `1 px` hairline dividers (no double borders), and `ButtonSize::Standard` (`Primary` / `Secondary` / `Danger`) for modal footer actions.
 5. **Theme & Contrast**: Verify at least `Dark` and `Light` themes — primary text, muted text, hover, active, and disabled states remain legible and distinct.
 6. **Edge States (`error` & dense tabs/fields)**: Active validation `error` banners or tall multi-field tabs never overflow or clip `OK` / `Cancel` footer buttons.
-7. **Backdrop Lock & Backend Parity**: `opaque` backdrop strictly blocks all background UI (except canvas-interactive floating panels such as `Refine Edge` / `Color Range`). Shared Viewer dialogs MUST be verified on both `ui-iced` and `ui-egui`.
+7. **Backdrop Lock**: `opaque` backdrop strictly blocks all background UI (except canvas-interactive floating panels such as `Refine Edge` / `Color Range`).
 
 ---
 
-## 3. Studio Shell, ToolRail, Tabs & Menus (`photoncz-painter`)
+## 3. Studio Shell, ToolRail, Tabs & Menus (`photon-painter`)
 
 1. **Frame Order**:
    - `MenuBar` (top, full width, starts directly at `File`, hover-switch across open menus, left-aligned dropdowns by measured button width, viewport-clamped auto-flipping submenus).
    - `Options Toolbar` (directly under `MenuBar`, full width, Pattern A).
    - `Body`: `ToolRail` (left, default 2-col, toggleable 1/2-col) | `Center` (`DocumentTabBar` `[Home] [tabs ×] [+]` above `Canvas`/`Home`) | `Right Sidebar` (2-col: collapsed icon strip + flyout + docked tabbed groups).
 2. **Document Tab Bar**:
-   - Click to activate; middle-click or `×` to close; right-click context menu (`build_tab_context_menu`: `Close`, `Close Others`, `Close to the Right`, `Close Saved`, `Close All`) wired to `painter.doc.*`.
+   - Click to activate (`Alt+1..9` jumps to tabs 1–9; horizontal auto-scroll keeps active tab visible); middle-click or `×` to close; right-click context menu (`build_tab_context_menu`: `Close`, `Close Others`, `Close to the Right`, `Close Saved`, `Close All`) wired to `painter.doc.*`.
    - Single-line `Wrapping::None`, `truncate_filename_preserving_ext`, clipped label so `×` is never pushed out; full name/path in tooltip.
 3. **ToolRail**:
-   - Grouped slots with corner flyout triangle; right-click/long-press opens sub-tool flyout popover (`Marquee`, `Lasso`, `Blur/Sharpen/Smudge`, `Dodge/Burn/Sponge`, `Brush/Eraser`, `Pen/Curvature/Add/Delete/Convert`, `Path Selection/Direct Selection`).
+   - Grouped slots with corner flyout triangle (`TOOL_SECTIONS_KRITA` painting-first layout when `CanvasControlScheme::Krita`, `TOOL_SECTIONS` otherwise); `Eraser` and `Transform` (5-mode flyout) are promoted to dedicated top-level slots; right-click/long-press opens sub-tool flyout popover (`Brush/Vector Brush`, `Fill/Outline Fill`, `Marquee`, `Lasso`, `Quick Select/Magic Wand/Object Selection/Selection Brush`, `Blur/Sharpen/Smudge`, `Dodge/Burn/Sponge`, `Pen/Curvature/Width/Add/Delete/Convert`, `Path Selection/Direct Selection/Blend`).
    - Vertical scroll when height is tight; FG/BG swatches (click opens/focuses Color Picker), Swap (`X`), Reset (`D`), Quick Mask (`Q`), Screen Mode (`F`) always pinned at bottom.
    - **Touchscreen parity**: `InteractiveImageStage`, `CompactScrubber`, and Color Picker `sv_box`/`hue_bar` must handle `iced::Event::Touch` directly before mouse guards.
 4. **Brush UI**:
-   - **Options Bar (Pattern A)**: `[Icon + Brush] | [Preset Picker ▾] [Brush Settings] | [Mode ▾] | [Size] [Hardness] [Opacity] [Flow] [Smoothing] | [Symmetry ▾] [Reset Axis]`.
+   - **Options Bar (Pattern A)**: `[Icon + Brush] | [Preset Picker ▾] [Brush Settings] [Eraser Mode (E)] | [Mode ▾] | [Size] [Hardness] [Opacity] [Flow] [Smoothing] | [Symmetry ▾] [Reset Axis]`.
    - **Shared Brush Preset Picker Popover**: Opened from both Options Bar trigger and canvas right-click (when painting tool active). Contains quick Size/Hardness/Angle/Roundness, Search, and `Built-in` (`Lock`) / `Custom` presets with vector tip previews.
    - **Brushes / Brush Settings (`F5`)**: Full dynamics (`Spacing`, `Scatter`, `Size/Opacity/Angle Jitter`, `Tip Shape`, `Blend Mode`, `Catch-up`) + live stroke preview + preset CRUD.
 5. **Invariants**:
@@ -83,12 +83,3 @@ Every new or modified modal dialog, menu, context menu, or popover MUST pass all
    - **Right-Click Isolation**: Right-click on canvas/tab opens context menu/picker only—never triggers left-click paint/selection/commit.
    - **Context Menu Hygiene**: Pure data model (`MenuBarModel` / `MenuNode`); auto-close on `Escape`, outside click, or active document change/close.
    - **Icon-First, Zero Prose & Progressive Disclosure**: No explanatory sentences in main UI/panels/dialogs (move all explanations & shortcuts into tooltips). Eliminate duplicate chrome across bars (no doc title repeated in MenuBar, no Zoom/Export on non-Zoom toolbars). Keep high-frequency controls directly accessible on 1 row; fold lower-frequency parameters into 1-click popovers/panels without removing functionality.
-
----
-
-## 4. Viewer-Specific Chrome (`photoncz-viewer-*`)
-
-- **Top Toolbar**: `Open | Export | Print | [Film Strip] [Full Screen] ... Settings` (separate `export_image` and `print_image` dialogs; no debug/IME fields on toolbar; `auto_hide_toolbar` default `false`, `show_viewer_controls` default `true`, `show_status_bar` default `false`).
-- **Floating Capsule Bottom Bar (`PillBarSpec` + `PillBarLayout`)**: `34 px` capsule (`17 px` radius) in `52 px` strip; left wing (`Zoom Out/In/Fit/100%`), center (`Prev` + `42×42 px` `Play/Pause` orb + `Next`), right wing (`Rotate L/R | Move to Trash` `Danger`). Compute layout once via `PillBarLayout::compute` with `spacing(0)` and matched `capsule_width` across `stack!` layers.
-- **Trash & Context Menu**: `viewer.trash` uses Freedesktop Trash (`Del`); canvas right-click uses `ui-kit::build_canvas_context_menu` across both `iced` and `egui`.
-- **Formats & Startup**: `PNG/JPEG/WebP/GIF/BMP/TIFF/AVIF/HEIC/ICNS/ICO` synced across codecs, MIME, file dialogs, `ThumbnailCoordinator`, and `.desktop`; `StartupWindowFit::AutoFit` on file/dir launch.

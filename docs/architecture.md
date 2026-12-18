@@ -19,7 +19,7 @@ L4            crates/ui-kit                   Shared pure button, desktop (Wayla
 L4            crates/mcp                      Rhai-sandboxed MCP Code Mode server (`search` + `execute`, 0% GUI)
 L4            crates/automation               HeadlessRunner, JSON-lines RPC, LiveControlServer, RpcClient (0% GUI)
 L3            crates/engine                   App profile assembly (`Session::painter()`, `Session::painter_desktop()` with `settings.json` + `painter_history.json`)
-L2            crates/engine-painter           Layered 256x256 CoW tiles, 28 blend modes, CPU compositor, .ora/.psd/.svg/.pdf I/O, persistent `PainterHistoryStore`, paint/retouch/fill/gradient/brushes, Hybrid Vector Brush (`LiveBrushStroke`, `fit_cubic_bezier`, `Width/Taper`, context-aware Vector Eraser, `QuickShape`), Live Vector Blend, Liquify/Camera Raw/AI Studio sessions, multi-select layer bulk ops, async `Remove Background` worker, selection (wand/quick-select/quick-mask/refine/color-range)/clipboard/move/crop/rotate-view, adjustments/filters/histogram, parametric vector shapes (per-corner rounding)/pen/direct-select & glyph-outline text rasterizer (0% GUI)
+L2            crates/engine-painter           Layered 256x256 CoW tiles, 28 blend modes, CPU compositor, .ora/.psd/.svg/.pdf I/O, persistent `PainterHistoryStore`, paint/retouch/fill/outline-fill/gradient/brushes (incl. `brush_eraser_mode` & watercolor presets), Content-Aware Fill, Hybrid Vector Brush (`LiveBrushStroke`, `fit_cubic_bezier`, `Width/Taper`, context-aware Vector Eraser, `QuickShape`), Live Vector Blend, `Copy SVG` (`svg_export`), Krita aids (Symmetry, Drawing Assistants, Reference Images, Stabilizer, Gamut Mask, Wrap-Around, Snapshots), Liquify/Camera Raw/scoped `Filter > AI` sessions, multi-select layer bulk ops, async `Remove Background` worker, selection (wand/quick-select/quick-mask/refine/color-range)/clipboard/move/crop/rotate-view, adjustments/filters/histogram, parametric vector shapes (per-corner rounding)/pen/direct-select & glyph-outline text rasterizer (0% GUI)
 L1            crates/ai-runtime               ONNX Runtime dynamic loader, model registry, resumable SHA-256 downloader & 3-stage non-blocking warm-up (0% GUI)
 L1            crates/codecs                   Shared media codecs (`0%` GUI, `unsafe_code = "forbid"`): MIME, EXIF, streaming overview, mip pyramid, thumbnail coordinator, export & PNG load/save (`decode_png_rgba8`, `save_rgba8_png`)
 L1            crates/engine-ui                Shared UI Contract: DesignTokens, i18n, ControlSpec, DialogFieldSpec, DialogTabSpec, DialogProgress, `CanvasControlScheme` (`Krita`/`Photoshop`/`Hybrid`), StartupWindowFit, `ui.debug.screenshot` (0% GUI)
@@ -30,6 +30,7 @@ Exempt        xtask                           `layers`, `ci`, `benchmark`, `inst
 ## Key Guidelines
 
 - AI coding rules & workflow: [AGENTS.md](../AGENTS.md)
+- Active plan (Krita feature parity): [docs/plans/krita-feature-parity.md](plans/krita-feature-parity.md)
 - Archived plans & roadmaps: [docs/plans/archive/](plans/archive/)
 - UI-Kit, Studio & Brush design contract: [docs/UI_GUIDELINES.md](UI_GUIDELINES.md)
 - Sample benchmark assets generator: [benchmark/README.md](../benchmark/README.md)
