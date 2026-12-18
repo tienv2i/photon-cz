@@ -14,7 +14,7 @@ APP_NAME="photon-painter"
 APP_LABEL="Photon Painter"
 FLATPAK_ID="io.github.tienv2i.PhotonPainter"
 REPO="${PHOTON_PAINTER_REPO:-tienv2i/photon-painter}"
-DEFAULT_VERSION="v1.4.0-beta"
+DEFAULT_VERSION="v1.4.1-beta"
 
 ACTION="install"
 METHOD="auto"
@@ -63,8 +63,8 @@ Actions:
 Options:
   --method <METHOD>      Install method: auto, deb, rpm, arch, flatpak, appimage, tarball
                          (default: auto — picks native package manager, else tarball)
-  --version <TAG>        Release tag to install (e.g. v1.4.0-beta). Defaults to latest
-                         GitHub release (falls back to latest prerelease / v1.4.0-beta).
+  --version <TAG>        Release tag to install (e.g. v1.4.1-beta). Defaults to latest
+                         GitHub release (falls back to latest prerelease / v1.4.1-beta).
   --pre                  Prefer the newest prerelease when --version is omitted
   --force                Reinstall/downgrade even if installed version matches or is newer
   --prefix <DIR>         Install prefix for tarball/appimage (default: ~/.local)
@@ -191,10 +191,15 @@ detect_platform() {
   DISTRO_ID=""
   DISTRO_LIKE=""
   if [ -r /etc/os-release ]; then
-    # shellcheck disable=SC1091
-    . /etc/os-release
-    DISTRO_ID="${ID:-}"
-    DISTRO_LIKE="${ID_LIKE:-}"
+    # Keep os-release variables (especially VERSION) out of the installer.
+    local distro
+    distro="$(
+      # shellcheck disable=SC1091
+      . /etc/os-release
+      printf '%s:%s' "${ID:-}" "${ID_LIKE:-}"
+    )"
+    DISTRO_ID="${distro%%:*}"
+    DISTRO_LIKE="${distro#*:}"
   fi
 }
 

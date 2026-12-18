@@ -40,7 +40,7 @@ overrides:
     depends:
       - "libdav1d"
       - "libxkbcommon"
-      - "wayland-libs-client"
+      - "libwayland-client.so.0()(64bit)"
   archlinux:
     depends:
       - "dav1d"
