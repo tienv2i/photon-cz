@@ -64,6 +64,57 @@ fn transform_dirty_pad(sess: &ActiveTransformSession) -> i32 {
     TRANSFORM_DIRTY_PAD + vector_extra
 }
 
+fn unclipped_transform_clip(
+    src_bounds: [f64; 4],
+    matrix: crate::transform::TransformMatrix,
+    warp: Option<&crate::transform::WarpMesh>,
+    fallback: PixelRect,
+) -> PixelRect {
+    let corners = [
+        [src_bounds[0], src_bounds[1]],
+        [src_bounds[2], src_bounds[1]],
+        [src_bounds[2], src_bounds[3]],
+        [src_bounds[0], src_bounds[3]],
+    ];
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for [x, y] in corners {
+        if let Some([wx, wy]) = matrix.apply_point([x, y]) {
+            min_x = min_x.min(wx);
+            min_y = min_y.min(wy);
+            max_x = max_x.max(wx);
+            max_y = max_y.max(wy);
+        }
+    }
+    if let Some(mesh) = warp {
+        let sw = (src_bounds[2] - src_bounds[0]).max(1.0);
+        let sh = (src_bounds[3] - src_bounds[1]).max(1.0);
+        for [u, v] in mesh.points_uv {
+            let p = [src_bounds[0] + u * sw, src_bounds[1] + v * sh];
+            if let Some([wx, wy]) = matrix.apply_point(p) {
+                min_x = min_x.min(wx);
+                min_y = min_y.min(wy);
+                max_x = max_x.max(wx);
+                max_y = max_y.max(wy);
+            }
+        }
+    }
+    if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
+        return fallback;
+    }
+    const LIMIT: i32 = 32_768;
+    let pad = 32.0;
+    PixelRect::new(
+        (min_x - pad).floor().clamp(f64::from(-LIMIT), f64::from(LIMIT)) as i32,
+        (min_y - pad).floor().clamp(f64::from(-LIMIT), f64::from(LIMIT)) as i32,
+        (max_x + pad).ceil().clamp(f64::from(-LIMIT), f64::from(LIMIT)) as i32,
+        (max_y + pad).ceil().clamp(f64::from(-LIMIT), f64::from(LIMIT)) as i32,
+    )
+    .union(&fallback)
+}
+
 fn apply_transform_to_doc(session: &mut Session, sess: &mut ActiveTransformSession, interactive: bool) -> Result<()> {
     let matrix =
         sess.effective_matrix().ok_or_else(|| invalid("painter.transform", "degenerate or concave transform quad"))?;
@@ -88,12 +139,14 @@ fn apply_transform_to_doc(session: &mut Session, sess: &mut ActiveTransformSessi
                 let next = if sess.params.is_identity() {
                     base.clone()
                 } else {
+                    let layer_clip =
+                        unclipped_transform_clip(sess.src_bounds, matrix, sess.params.warp_mesh.as_ref(), doc_bounds);
                     transform_surface_warped(
                         base,
                         sess.src_bounds,
                         matrix,
                         sess.params.warp_mesh.as_ref(),
-                        doc_bounds,
+                        layer_clip,
                         resample,
                     )
                 };
@@ -105,8 +158,9 @@ fn apply_transform_to_doc(session: &mut Session, sess: &mut ActiveTransformSessi
                     (start_surface.clone(), start_selection.clone())
                 } else {
                     let warp = sess.params.warp_mesh.as_ref();
+                    let layer_clip = unclipped_transform_clip(sess.src_bounds, matrix, warp, doc_bounds);
                     let warped =
-                        transform_surface_warped(floating, sess.src_bounds, matrix, warp, doc_bounds, resample);
+                        transform_surface_warped(floating, sess.src_bounds, matrix, warp, layer_clip, resample);
                     let composed = composite_over_surface(cleared_base, &warped);
                     let sel = transform_selection_mask_warped(
                         start_selection,
@@ -740,4 +794,61 @@ pub fn handle_transform_set_live(session: &mut Session, args: &Value) -> Result<
         "enabled": ws.transform_live_preview,
         "transform_live_preview": ws.transform_live_preview,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use photon_painter_engine_core::registry::Install;
+    use photon_painter_engine_core::{CommandInvocation, Session};
+    use serde_json::json;
+
+    use crate::doc::{LayerKind, PainterDocumentSlot};
+    use crate::geom::PixelRect;
+    use crate::surface::TiledSurface;
+
+    #[test]
+    fn move_then_transform_commits_displacement_and_preserves_out_of_canvas_pixels()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut install = Install::new();
+        photon_painter_engine_ui::register(&mut install);
+        crate::register(&mut install);
+        let mut s = Session::from_install(install);
+        s.execute(CommandInvocation::new("painter.doc.new", json!({ "width": 100, "height": 100 })))?;
+        s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "Obj" })))?;
+        {
+            let slot = s.slot_mut::<PainterDocumentSlot>()?;
+            let doc = slot.active_doc_mut().ok_or("missing doc")?;
+            let lid = doc.active_layer_id.ok_or("missing layer")?;
+            if let Some(layer) = doc.layer_mut(lid) {
+                layer.kind = LayerKind::Raster(TiledSurface::solid_rect(
+                    PixelRect::new(20, 20, 60, 60),
+                    photon_painter_engine_ui::Rgba8::rgb(255, 0, 0),
+                ));
+            }
+        }
+
+        // 1. Move partially outside canvas (-40, 0) without explicit moveEnd -> transform.begin must commit move!
+        s.execute(CommandInvocation::new("painter.layer.moveBegin", json!({})))?;
+        s.execute(CommandInvocation::new(
+            "painter.layer.moveStep",
+            json!({ "dx": -40.0, "dy": 0.0, "absolute": true }),
+        ))?;
+        s.execute(CommandInvocation::new("painter.transform.begin", json!({})))?;
+
+        // Transform translates by (0, +10) while part of layer is at x = -20..20 (outside canvas).
+        s.execute(CommandInvocation::new("painter.transform.update", json!({ "tx": 0.0, "ty": 10.0 })))?;
+        s.execute(CommandInvocation::new("painter.transform.commit", json!({})))?;
+
+        // Move back right (+40, 0) -> pixels that were outside canvas at x = -20..0 must still be intact!
+        s.execute(CommandInvocation::new("painter.layer.move", json!({ "dx": 40.0, "dy": 0.0 })))?;
+        let slot = s.slot::<PainterDocumentSlot>()?;
+        let doc = slot.active_doc().ok_or("missing doc")?;
+        let layer = doc.active_layer().ok_or("missing layer")?;
+        let LayerKind::Raster(surf) = &layer.kind else {
+            return Err("expected raster layer".into());
+        };
+        assert_eq!(surf.read_pixel(25, 35), [255, 0, 0, 255]);
+        assert_eq!(surf.read_pixel(55, 65), [255, 0, 0, 255]);
+        Ok(())
+    }
 }

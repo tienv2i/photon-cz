@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::PainterState;
 use crate::float_selection::{commit_active_float, handle_select_float_cancel};
-use crate::selection_handlers::handle_layer_move_cancel;
+use crate::selection_handlers::{handle_layer_move_cancel, handle_layer_move_end};
 
 pub(crate) fn finish_previous_move(session: &mut Session, command: &CommandSpec) -> Result<()> {
     let ws = session.slot::<PainterState>()?;
@@ -43,8 +43,15 @@ pub(crate) fn finish_previous_move(session: &mut Session, command: &CommandSpec)
         return Ok(());
     }
 
-    if ws.active_move.is_some() && id != "painter.layer.moveEnd" {
-        handle_layer_move_cancel(session, &json!({}))?;
+    if let Some(mv) = ws.active_move.as_ref()
+        && id != "painter.layer.moveEnd"
+        && id != "painter.layer.moveCancel"
+    {
+        if id == "engine.history.undo" || id == "engine.history.redo" || (mv.last_ix == 0 && mv.last_iy == 0) {
+            handle_layer_move_cancel(session, &json!({}))?;
+        } else {
+            handle_layer_move_end(session, &json!({}))?;
+        }
     }
     match id {
         "engine.history.redo" => {
