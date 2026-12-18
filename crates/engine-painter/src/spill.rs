@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
@@ -74,6 +75,7 @@ pub struct TileSpillStore {
     next_id: SpillTileId,
     entries: BTreeMap<SpillTileId, StoredTile>,
     lru_order: VecDeque<SpillTileId>,
+    arc_dedup: BTreeMap<usize, (Weak<Vec<u8>>, SpillTileId)>,
     resident_bytes: usize,
     disk_bytes: usize,
     disk_tiles: usize,
@@ -105,6 +107,7 @@ impl TileSpillStore {
             next_id: 1,
             entries: BTreeMap::new(),
             lru_order: VecDeque::new(),
+            arc_dedup: BTreeMap::new(),
             resident_bytes: 0,
             disk_bytes: 0,
             disk_tiles: 0,
@@ -124,6 +127,24 @@ impl TileSpillStore {
     pub fn set_max_ram_bytes(&mut self, max_ram_bytes: usize) -> io::Result<()> {
         self.max_ram_bytes = max_ram_bytes;
         self.evict_to_budget()
+    }
+
+    /// Stores a COW `Arc<Vec<u8>>` tile, deduplicating live unchanged `Arc` instances in O(1)
+    /// before compressing & spilling newly modified tiles.
+    pub fn store_arc(&mut self, tile: &Arc<Vec<u8>>) -> io::Result<SpillTileId> {
+        let ptr = Arc::as_ptr(tile) as usize;
+        if let Some((weak, id)) = self.arc_dedup.get(&ptr)
+            && weak.upgrade().is_some_and(|strong| Arc::ptr_eq(&strong, tile))
+            && self.entries.contains_key(id)
+        {
+            return Ok(*id);
+        }
+        let id = self.store(tile.as_slice())?;
+        if self.arc_dedup.len() > self.entries.len().saturating_mul(2).saturating_add(64) {
+            self.arc_dedup.retain(|_, (w, id)| w.strong_count() > 0 && self.entries.contains_key(id));
+        }
+        self.arc_dedup.insert(ptr, (Arc::downgrade(tile), id));
+        Ok(id)
     }
 
     /// Compresses `raw_tile` losslessly and stores it, spilling oldest tiles to disk if over budget.
@@ -189,6 +210,7 @@ impl TileSpillStore {
         }
         self.entries.clear();
         self.lru_order.clear();
+        self.arc_dedup.clear();
         self.resident_bytes = 0;
         self.disk_bytes = 0;
         self.disk_tiles = 0;
@@ -283,6 +305,130 @@ fn count_layers_tiles(layers: &[LayerNode]) -> (usize, usize) {
         }
     }
     (tiles, bytes)
+}
+
+/// History snapshot of [`PainterDocumentSlot`] whose raster and mask tiles are offloaded into [`TileSpillStore`].
+pub struct SpilledDocumentSlot {
+    slot: PainterDocumentSlot,
+    raster_tiles: Vec<BTreeMap<(i32, i32), SpillTileId>>,
+    mask_tiles: Vec<BTreeMap<(i32, i32), SpillTileId>>,
+}
+
+fn spill_layers_rec(
+    layers: &mut [LayerNode],
+    spill: &mut TileSpillStore,
+    raster_tiles: &mut Vec<BTreeMap<(i32, i32), SpillTileId>>,
+    mask_tiles: &mut Vec<BTreeMap<(i32, i32), SpillTileId>>,
+) {
+    for layer in layers {
+        match &mut layer.kind {
+            LayerKind::Raster(surf) => {
+                let mut map = BTreeMap::new();
+                for (&coord, tile) in surf.tiles() {
+                    if let Ok(id) = spill.store_arc(tile) {
+                        map.insert(coord, id);
+                    }
+                }
+                if map.len() == surf.tile_count() {
+                    *surf = crate::surface::TiledSurface::empty();
+                }
+                raster_tiles.push(map);
+            }
+            LayerKind::Group { children, .. } => {
+                spill_layers_rec(children, spill, raster_tiles, mask_tiles);
+            }
+            LayerKind::Blend(blend) => {
+                spill_layers_rec(&mut blend.keys, spill, raster_tiles, mask_tiles);
+            }
+            LayerKind::SolidFill { .. }
+            | LayerKind::GradientFill(_)
+            | LayerKind::Vector(_)
+            | LayerKind::Text(_)
+            | LayerKind::Adjustment(_) => {}
+        }
+        if let Some(mask) = &mut layer.mask {
+            let mut map = BTreeMap::new();
+            for (&coord, tile) in &mask.tiles {
+                if let Ok(id) = spill.store_arc(tile) {
+                    map.insert(coord, id);
+                }
+            }
+            if map.len() == mask.tiles.len() {
+                mask.tiles.clear();
+            }
+            mask_tiles.push(map);
+        }
+    }
+}
+
+fn restore_layers_rec(
+    layers: &mut [LayerNode],
+    spill: &TileSpillStore,
+    raster_iter: &mut std::slice::Iter<'_, BTreeMap<(i32, i32), SpillTileId>>,
+    mask_iter: &mut std::slice::Iter<'_, BTreeMap<(i32, i32), SpillTileId>>,
+) {
+    for layer in layers {
+        match &mut layer.kind {
+            LayerKind::Raster(surf) => {
+                if let Some(map) = raster_iter.next()
+                    && surf.is_empty()
+                    && !map.is_empty()
+                {
+                    for (&(tx, ty), &id) in map {
+                        if let Ok(Some(raw)) = spill.load(id) {
+                            surf.set_tile(tx, ty, Some(Arc::new(raw)));
+                        }
+                    }
+                }
+            }
+            LayerKind::Group { children, .. } => {
+                restore_layers_rec(children, spill, raster_iter, mask_iter);
+            }
+            LayerKind::Blend(blend) => {
+                restore_layers_rec(&mut blend.keys, spill, raster_iter, mask_iter);
+            }
+            LayerKind::SolidFill { .. }
+            | LayerKind::GradientFill(_)
+            | LayerKind::Vector(_)
+            | LayerKind::Text(_)
+            | LayerKind::Adjustment(_) => {}
+        }
+        if let Some(mask) = &mut layer.mask
+            && let Some(map) = mask_iter.next()
+            && mask.tiles.is_empty()
+            && !map.is_empty()
+        {
+            for (&coord, &id) in map {
+                if let Ok(Some(raw)) = spill.load(id) {
+                    mask.tiles.insert(coord, Arc::new(raw));
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn capture_history_spilled(live: &PainterDocumentSlot, spill: &mut TileSpillStore) -> SpilledDocumentSlot {
+    let mut slot = live.clone();
+    let mut raster_tiles = Vec::new();
+    let mut mask_tiles = Vec::new();
+    for doc in &mut slot.documents {
+        spill_layers_rec(&mut doc.layers, spill, &mut raster_tiles, &mut mask_tiles);
+    }
+    SpilledDocumentSlot { slot, raster_tiles, mask_tiles }
+}
+
+pub(crate) fn restore_history_spilled(
+    live: &mut PainterDocumentSlot,
+    snap: &SpilledDocumentSlot,
+    spill: &TileSpillStore,
+) {
+    let mut rehydrated = snap.slot.clone();
+    let mut raster_iter = snap.raster_tiles.iter();
+    let mut mask_iter = snap.mask_tiles.iter();
+    for doc in &mut rehydrated.documents {
+        restore_layers_rec(&mut doc.layers, spill, &mut raster_iter, &mut mask_iter);
+    }
+    PainterDocumentSlot::restore_history(live, &rehydrated);
 }
 
 /// Counts live raster & mask tiles and their uncompressed RAM footprint for `doc`.

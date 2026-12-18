@@ -59,9 +59,12 @@ pub type Table = (&'static str, fn() -> Vec<CommandSpec>);
 /// Post-install module initializer hook executed once when a [`Session`] is constructed.
 pub type InitHook = fn(&mut Session) -> Result<()>;
 
+type SlotMap = BTreeMap<TypeId, Box<dyn Any + Send + Sync>>;
 type InitSlotFn = fn() -> Box<dyn Any + Send + Sync>;
 type CloneSnapshotFn = fn(&dyn Any) -> Arc<dyn Any + Send + Sync>;
 type RestoreSnapshotFn = Arc<dyn Fn(&mut dyn Any, &dyn Any) + Send + Sync>;
+type CaptureAuxFn = Arc<dyn Fn(&mut SlotMap) -> Option<Arc<dyn Any + Send + Sync>> + Send + Sync>;
+type RestoreAuxFn = Arc<dyn Fn(&mut SlotMap, &dyn Any) + Send + Sync>;
 
 /// Type-erased initializer and optional undo/redo snapshot adapter for a per-session slot.
 #[derive(Clone)]
@@ -70,6 +73,8 @@ pub struct SlotInit {
     pub(crate) init: InitSlotFn,
     pub(crate) clone_snapshot: Option<CloneSnapshotFn>,
     pub(crate) restore_snapshot: Option<RestoreSnapshotFn>,
+    pub(crate) capture_aux: Option<CaptureAuxFn>,
+    pub(crate) restore_aux: Option<RestoreAuxFn>,
 }
 
 impl SlotInit {
@@ -80,6 +85,8 @@ impl SlotInit {
             init: || Box::new(T::default()),
             clone_snapshot: None,
             restore_snapshot: None,
+            capture_aux: None,
+            restore_aux: None,
         }
     }
 
@@ -101,6 +108,47 @@ impl SlotInit {
                 if let (Some(d), Some(s)) = (dst.downcast_mut::<T>(), src.downcast_ref::<T>()) {
                     restore(d, s);
                 }
+            })),
+            capture_aux: None,
+            restore_aux: None,
+        }
+    }
+
+    /// Registers an undoable slot `T` whose snapshot `Snap` is captured/restored with access to a sibling slot `Aux`.
+    pub fn undoable_with_aux<T, Aux, Snap>(capture: fn(&T, &mut Aux) -> Snap, restore: fn(&mut T, &Snap, &Aux)) -> Self
+    where
+        T: Default + Send + Sync + 'static,
+        Aux: Send + Sync + 'static,
+        Snap: Send + Sync + 'static,
+    {
+        let t_id = TypeId::of::<T>();
+        let aux_id = TypeId::of::<Aux>();
+        Self {
+            type_id: t_id,
+            init: || Box::new(T::default()),
+            clone_snapshot: None,
+            restore_snapshot: None,
+            capture_aux: Some(Arc::new(move |slots| {
+                let mut aux_box = slots.remove(&aux_id)?;
+                let snap = slots.get(&t_id).and_then(|t_box| t_box.downcast_ref::<T>()).and_then(|t| {
+                    aux_box.downcast_mut::<Aux>().map(|aux| Arc::new(capture(t, aux)) as Arc<dyn Any + Send + Sync>)
+                });
+                slots.insert(aux_id, aux_box);
+                snap
+            })),
+            restore_aux: Some(Arc::new(move |slots, snap_any| {
+                let Some(snap) = snap_any.downcast_ref::<Snap>() else {
+                    return;
+                };
+                let Some(aux_box) = slots.remove(&aux_id) else {
+                    return;
+                };
+                if let (Some(t), Some(aux)) =
+                    (slots.get_mut(&t_id).and_then(|b| b.downcast_mut::<T>()), aux_box.downcast_ref::<Aux>())
+                {
+                    restore(t, snap, aux);
+                }
+                slots.insert(aux_id, aux_box);
             })),
         }
     }
@@ -148,7 +196,7 @@ impl Install {
 
     pub fn push_slot(&mut self, slot: SlotInit) {
         if let Some(existing) = self.slots.iter_mut().find(|s| s.type_id == slot.type_id) {
-            if slot.clone_snapshot.is_some() {
+            if slot.clone_snapshot.is_some() || slot.capture_aux.is_some() {
                 *existing = slot;
             }
             return;

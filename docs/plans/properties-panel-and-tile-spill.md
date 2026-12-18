@@ -18,9 +18,9 @@
 
 ## Phase 2 — Wire `TileSpillStore` into Undo/Redo History
 
-- [ ] **Domain-free aux-slot snapshot adapter in `L0`** (`crates/engine-core/src/registry.rs`, `session.rs`):
+- [x] **Domain-free aux-slot snapshot adapter in `L0`** (`crates/engine-core/src/registry.rs`, `session.rs`):
   - Add `SlotInit::undoable_with_aux<T, Aux, Snap>(capture, restore)` so an undoable slot (`T`) can compress/spill and restore its snapshots using a sibling slot (`Aux`) without leaking domain types into `L0`.
-- [ ] **Deduplicated compressed/spilled `PainterDocumentSlot` history** (`crates/engine-painter/src/spill.rs`, `doc.rs`, `lib.rs`):
+- [x] **Deduplicated compressed/spilled `PainterDocumentSlot` history** (`crates/engine-painter/src/spill.rs`, `doc.rs`, `lib.rs`):
   - Add `store_arc(&mut self, tile: &Arc<Vec<u8>>) -> io::Result<SpillTileId>` to `TileSpillStore` using `Weak<Vec<u8>>` pointer deduplication so unchanged COW tiles hit O(1) without re-compressing.
   - Implement `capture_history_spilled(&PainterDocumentSlot, &mut TileSpillStore) -> SpilledDocumentSlot` and `restore_history_spilled(&mut PainterDocumentSlot, &SpilledDocumentSlot, &TileSpillStore)` to compress & spill inactive raster/mask tiles into `TileSpillStore` and restore them losslessly on Undo/Redo.
   - Register `PainterDocumentSlot` with `SlotInit::undoable_with_aux` in `engine-painter::register`.

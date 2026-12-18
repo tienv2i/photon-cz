@@ -174,13 +174,13 @@ fn memory_stats_and_purge_history_commands_work_headlessly() -> Result<()> {
         .map_err(|e| EngineError::Failed(format!("invalid MemoryStats JSON: {e}")))?;
     assert!(stats.active_tile_count >= 4, "512x512 doc should have at least 4 tiles");
     assert!(stats.active_ram_bytes >= 4 * TILE_BYTES);
-    assert_eq!(stats.resident_compressed_tiles + stats.spilled_disk_tiles, 1);
+    assert!(stats.resident_compressed_tiles + stats.spilled_disk_tiles >= 1);
     assert!(stats.undo_depth >= 2, "expected undo history entries before purge");
     assert!(stats.history_depth >= 3);
 
     let purge_out = session.execute(CommandInvocation::new("painter.memory.purgeHistory", json!({})))?;
     assert!(purge_out.data["cleared_history"].as_u64().unwrap_or(0) >= 2);
-    assert_eq!(purge_out.data["purged_spill_tiles"].as_u64(), Some(1));
+    assert!(purge_out.data["purged_spill_tiles"].as_u64().unwrap_or(0) >= 1);
     assert_eq!(purge_out.data["history_depth"].as_u64(), Some(1));
     assert_eq!(purge_out.data["can_undo"].as_bool(), Some(false));
     assert_eq!(purge_out.data["can_redo"].as_bool(), Some(false));
@@ -196,5 +196,67 @@ fn memory_stats_and_purge_history_commands_work_headlessly() -> Result<()> {
     assert_eq!(stats_after.resident_compressed_tiles, 0);
     assert_eq!(stats_after.spilled_disk_tiles, 0);
     assert!(stats_after.active_tile_count >= 4, "active document tiles remain intact after history purge");
+    Ok(())
+}
+
+#[test]
+fn history_undo_redo_spills_tiles_to_disk_and_restores_losslessly() -> Result<()> {
+    let mut session = new_painter_session();
+    // Tiny RAM budget so history tiles spill straight to disk.
+    session
+        .slot_mut::<TileSpillStore>()?
+        .set_max_ram_bytes(256)
+        .map_err(|e| EngineError::Failed(format!("set_max_ram_bytes failed: {e}")))?;
+
+    session.execute(CommandInvocation::new(
+        "painter.doc.new",
+        json!({ "width": 256, "height": 256, "background": "white" }),
+    ))?;
+    session.execute(CommandInvocation::new(
+        "painter.colors.set",
+        json!({ "color": [220, 40, 20, 255], "target": "fg" }),
+    ))?;
+    session.execute(CommandInvocation::new("painter.brush.set", json!({ "size": 32.0, "hardness": 100.0 })))?;
+
+    // Stroke 1 at (40, 40)
+    session.execute(CommandInvocation::new("painter.stroke.begin", json!({ "x": 40.0, "y": 40.0 })))?;
+    session.execute(CommandInvocation::new("painter.stroke.end", json!({})))?;
+
+    // Stroke 2 with blue at (180, 180)
+    session.execute(CommandInvocation::new(
+        "painter.colors.set",
+        json!({ "color": [20, 60, 230, 255], "target": "fg" }),
+    ))?;
+    session.execute(CommandInvocation::new("painter.stroke.begin", json!({ "x": 180.0, "y": 180.0 })))?;
+    session.execute(CommandInvocation::new("painter.stroke.end", json!({})))?;
+
+    let stats_out = session.execute(CommandInvocation::new("painter.memory.stats", json!({})))?;
+    let stats: MemoryStats = serde_json::from_value(stats_out.data)
+        .map_err(|e| EngineError::Failed(format!("invalid MemoryStats JSON: {e}")))?;
+    assert!(stats.spilled_disk_tiles > 0, "expected history tiles to spill to disk under 256B budget");
+
+    let sample_px = |s: &Session, x: i32, y: i32| -> [u8; 4] {
+        s.slot::<crate::doc::PainterDocumentSlot>()
+            .ok()
+            .and_then(|d| d.active_doc())
+            .and_then(|doc| doc.active_layer())
+            .and_then(|l| match &l.kind {
+                LayerKind::Raster(surf) => Some(surf.read_pixel(x, y)),
+                _ => None,
+            })
+            .unwrap_or([0, 0, 0, 0])
+    };
+
+    assert_eq!(sample_px(&session, 40, 40), [220, 40, 20, 255]);
+    assert_eq!(sample_px(&session, 180, 180), [20, 60, 230, 255]);
+
+    // Undo stroke 2 -> restored from spilled tile
+    session.undo()?;
+    assert_eq!(sample_px(&session, 40, 40), [220, 40, 20, 255]);
+    assert_eq!(sample_px(&session, 180, 180), [255, 255, 255, 255]);
+
+    // Redo stroke 2 -> restored from spilled tile
+    session.redo()?;
+    assert_eq!(sample_px(&session, 180, 180), [20, 60, 230, 255]);
     Ok(())
 }

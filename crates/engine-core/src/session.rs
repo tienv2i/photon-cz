@@ -90,7 +90,7 @@ impl Session {
         for meta in &install.slots {
             slots.insert(meta.type_id, (meta.init)());
         }
-        let initial_snaps = capture_snapshots(&slots, &install.slots);
+        let initial_snaps = capture_snapshots(&mut slots, &install.slots);
         let stderr_logging = std::env::var("PHOTON_CZ_DEBUG_LOG").is_ok_and(|v| v == "1" || v == "true");
         let mut session = Self {
             registry,
@@ -201,7 +201,7 @@ impl Session {
         let cleared = self.undo.len().saturating_add(self.redo.len());
         self.undo.clear();
         self.redo.clear();
-        self.current_history.snapshots = capture_snapshots(&self.slots, &self.slot_meta);
+        self.current_history.snapshots = capture_snapshots(&mut self.slots, &self.slot_meta);
         self.revision = self.revision.saturating_add(1);
         self.events.push(EngineEvent::HistoryChanged {
             label: self.current_history.label.clone(),
@@ -368,7 +368,7 @@ impl Session {
     }
 
     fn record_history(&mut self, label: &str) {
-        let snapshots = capture_snapshots(&self.slots, &self.slot_meta);
+        let snapshots = capture_snapshots(&mut self.slots, &self.slot_meta);
         let next = HistoryState { id: self.next_history_id, label: label.to_string(), snapshots };
         self.next_history_id = self.next_history_id.saturating_add(1);
         let prev = std::mem::replace(&mut self.current_history, next);
@@ -387,10 +387,14 @@ impl Session {
     }
 }
 
-fn capture_snapshots(slots: &BTreeMap<TypeId, Box<dyn Any + Send + Sync>>, meta: &[SlotInit]) -> Vec<SlotSnapshot> {
+fn capture_snapshots(slots: &mut BTreeMap<TypeId, Box<dyn Any + Send + Sync>>, meta: &[SlotInit]) -> Vec<SlotSnapshot> {
     let mut out = Vec::new();
     for m in meta {
-        if let Some(clone_fn) = m.clone_snapshot
+        if let Some(capture_aux) = &m.capture_aux {
+            if let Some(data) = capture_aux(slots) {
+                out.push(SlotSnapshot { type_id: m.type_id, data });
+            }
+        } else if let Some(clone_fn) = m.clone_snapshot
             && let Some(slot) = slots.get(&m.type_id)
         {
             out.push(SlotSnapshot { type_id: m.type_id, data: clone_fn(slot.as_ref()) });
@@ -405,11 +409,14 @@ fn restore_snapshots(
     snaps: &[SlotSnapshot],
 ) {
     for snap in snaps {
-        if let Some(m) = meta.iter().find(|m| m.type_id == snap.type_id)
-            && let Some(restore_fn) = &m.restore_snapshot
-            && let Some(slot) = slots.get_mut(&snap.type_id)
-        {
-            restore_fn(slot.as_mut(), snap.data.as_ref());
+        if let Some(m) = meta.iter().find(|m| m.type_id == snap.type_id) {
+            if let Some(restore_aux) = &m.restore_aux {
+                restore_aux(slots, snap.data.as_ref());
+            } else if let Some(restore_fn) = &m.restore_snapshot
+                && let Some(slot) = slots.get_mut(&snap.type_id)
+            {
+                restore_fn(slot.as_mut(), snap.data.as_ref());
+            }
         }
     }
 }

@@ -254,8 +254,10 @@ pub fn attach_painter_history_storage(session: &mut Session, path: Option<std::p
 }
 
 pub fn register(install: &mut Install) {
-    install
-        .push_slot(photon_painter_engine_core::registry::SlotInit::undoable_with(PainterDocumentSlot::restore_history));
+    install.push_slot(photon_painter_engine_core::registry::SlotInit::undoable_with_aux(
+        spill::capture_history_spilled,
+        spill::restore_history_spilled,
+    ));
     install.add_slot::<PainterState>();
     install.add_slot::<selection_segment::ObjectFinderCache>();
     install.add_slot::<selection_color_range::PreviewWorker>();
