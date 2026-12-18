@@ -795,6 +795,7 @@ fn cursor_interaction(tool: PainterTool) -> mouse::Interaction {
         | PainterTool::VectorBrush
         | PainterTool::Eraser
         | PainterTool::FillBucket
+        | PainterTool::OutlineFill
         | PainterTool::Eyedropper
         | PainterTool::SpotHealing
         | PainterTool::CloneStamp

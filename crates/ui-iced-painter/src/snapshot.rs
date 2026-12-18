@@ -785,6 +785,7 @@ impl PainterSnapshot {
             merge_visible: tr("painter.menu.layer.merge_visible"),
             flatten: tr("painter.menu.layer.flatten"),
             rasterize: tr("painter.menu.layer.rasterize"),
+            copy_svg: tr("painter.layers.copy_svg"),
             add_mask: tr("painter.layers.add_mask_tip"),
             enable_mask: tr("painter.menu.layer.mask.enable"),
             disable_mask: tr("painter.layers.mask_disable"),

@@ -22,8 +22,8 @@ Port selected bugfixes, retouch/transform polish, and painting features from `/h
 - **DoD**: Regression tests for each applicable fix; `cargo fmt --all && cargo xtask ci` passes; atomic commit.
 
 ## Wave 7C — New Painting Features
-- [ ] `0c86957c1a` — **Outline Fill tool** (`#13506` / `#22322`): freehand lasso outline + fill/stroke in one step, options bar, `IconId`, EN/VI i18n, 3-mode `CanvasControlScheme` safety, CLI/MCP command.
-- [ ] `0c645f42a2` — **Watercolour presets** (`#24841`): sparser dabs for fast painting.
-- [ ] `4b81d1bc80` — **Copy SVG** in Layers row context menu (`painter.layer.copySvg` + clipboard + EN/VI i18n).
-- [ ] `481369a5b5` *(optional)* — Properties: draw slow adjustment drag's canvas preview when pointer rests (`#6978`), only if a real gap exists.
+- [x] `0c86957c1a` — **Outline Fill tool** (`#13506` / `#22322`): `PainterTool::OutlineFill` (`FillBucket` flyout, no colliding shortcut across 3 `CanvasControlScheme` modes), `OutlineFillMode` (`Fill` / `Stroke` / `FillAndStroke`), options bar, freehand lasso preview + single-step rasterize via `painter.tool.outlineFill` & `painter.outlineFill.set`, EN/VI i18n, unit tests.
+- [x] `0c645f42a2` — **Watercolour presets** (`#24841`): added 3 sparser-dab starter presets (`watercolor_wash`, `watercolor_detail`, `watercolor_salt`) to `default_brush_presets()` using existing `BrushPreset` fields (no `wet_edges`/`DualBrush` engine yet).
+- [x] `4b81d1bc80` — **Copy SVG** in Layers row context menu: `svg_export::vector_layer_to_svg`, `painter.layer.copySvg`, `SystemClipboard::write_text`, `LayerContextLabels::copy_svg` (for vector rows), EN/VI i18n, unit tests.
+- [x] *(skipped — already covered)* `481369a5b5` — Properties slow adjustment drag preview: `DialogPreviewDebounceTick` and GPU `tone_preview` already handle debounced live previews.
 - **DoD**: Unit tests (incl. EN/VI i18n parity & 3-mode shortcuts); `cargo fmt --all && cargo xtask ci` passes; archive this plan into `docs/plans/archive/`; atomic commit.

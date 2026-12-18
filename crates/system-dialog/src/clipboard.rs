@@ -33,6 +33,7 @@ pub fn sanitize_straight_rgba8(rgba: &mut [u8]) {
 
 enum ClipboardCommand {
     Write { width: u32, height: u32, rgba: Arc<Vec<u8>> },
+    WriteText { text: String },
     Read { reply: Sender<Option<ClipboardRgbaImage>> },
 }
 
@@ -79,6 +80,16 @@ impl SystemClipboard {
         }
     }
 
+    /// Asynchronously writes plain UTF-8 text (e.g. SVG) to the OS system clipboard without blocking the caller.
+    pub fn write_text(&self, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(ClipboardCommand::WriteText { text });
+        }
+    }
+
     /// Reads an image from the OS system clipboard as straight-RGBA8, returning `None` if unavailable or timed out.
     #[must_use]
     pub fn read_rgba8(&self) -> Option<ClipboardRgbaImage> {
@@ -118,6 +129,16 @@ fn clipboard_worker_loop(rx: Receiver<ClipboardCommand>) {
                             };
                             let _ = cb2.set_image(img2);
                         }
+                    }
+                }
+            }
+            ClipboardCommand::WriteText { text } => {
+                if let Some(cb) = ensure_clipboard(&mut clipboard)
+                    && cb.set_text(text.clone()).is_err()
+                {
+                    clipboard = arboard::Clipboard::new().ok();
+                    if let Some(cb2) = clipboard.as_mut() {
+                        let _ = cb2.set_text(text);
                     }
                 }
             }

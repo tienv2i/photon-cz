@@ -3,7 +3,8 @@ use serde_json::json;
 
 use super::{cmd, cmd_schema, has_active_doc};
 use crate::{
-    effects_handlers, handlers, layer_ops_handlers, mask_handlers, move_ops, selection_handlers, vector_handlers,
+    effects_handlers, handlers, layer_ops_handlers, mask_handlers, move_ops, selection_handlers, svg_export,
+    vector_handlers,
 };
 
 pub(super) fn commands() -> Vec<CommandSpec> {
@@ -75,6 +76,14 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             has_active_doc,
             vector_handlers::handle_layer_rasterize,
             true,
+        ),
+        cmd(
+            "painter.layer.copySvg",
+            "Copy Layer SVG",
+            "Serialize a Vector layer's paths, fill, and stroke as an SVG string",
+            has_active_doc,
+            svg_export::handle_layer_copy_svg,
+            false,
         ),
         cmd(
             "painter.layer.move",

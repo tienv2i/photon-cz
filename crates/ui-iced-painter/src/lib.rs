@@ -648,6 +648,7 @@ impl PainterApp {
         };
         if ellipse_marquee.is_none()
             && !self.lasso_draft.points.is_empty()
+            && self.snapshot.active_tool != PainterTool::OutlineFill
             && self.snapshot.lasso_mode == LassoMode::Polygonal
             && let Some([cx, cy]) = self.last_doc_pointer
         {

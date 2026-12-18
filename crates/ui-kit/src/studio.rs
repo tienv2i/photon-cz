@@ -845,6 +845,7 @@ pub struct LayerContextLabels {
     pub merge_visible: String,
     pub flatten: String,
     pub rasterize: String,
+    pub copy_svg: String,
     pub add_mask: String,
     pub enable_mask: String,
     pub disable_mask: String,
@@ -934,6 +935,16 @@ pub fn build_layer_row_context_menu(
             "painter.layer.rasterize",
             serde_json::json!({ "id": id }),
             !row.locked,
+        ));
+    }
+    if row.is_vector_layer {
+        items.push(act(
+            "layer.ctx.copy_svg",
+            &labels.copy_svg,
+            "",
+            "painter.layer.copySvg",
+            serde_json::json!({ "id": id }),
+            true,
         ));
     }
     items.push(MenuNode::Separator);

@@ -150,7 +150,9 @@ impl PainterApp {
                             matches!(b.tool, PainterTool::Move | PainterTool::MarqueeRect | PainterTool::QuickSelect)
                         })
                         || !self.quick_select_draft.points.is_empty()
-                        || (!self.lasso_draft.points.is_empty() && self.snapshot.lasso_mode == LassoMode::Freehand))
+                        || (!self.lasso_draft.points.is_empty()
+                            && (self.snapshot.lasso_mode == LassoMode::Freehand
+                                || self.snapshot.active_tool == PainterTool::OutlineFill)))
                 {
                     let _ = self.on_stage_move(ev);
                 }
@@ -812,6 +814,10 @@ impl PainterApp {
                     ),
                 );
             }
+            PainterTool::OutlineFill => {
+                self.lasso_draft.points.clear();
+                self.lasso_draft.points.push(ev.doc_pos);
+            }
             PainterTool::Eyedropper => {
                 self.eyedropping = true;
                 if let Some(picker) = self.snapshot.color_picker.as_ref() {
@@ -1049,7 +1055,10 @@ impl PainterApp {
             self.step_drag_box_move(ev.doc_pos, prev_doc);
         } else if self.magnetic_lasso.is_active() {
             self.magnetic_move(ev.doc_pos);
-        } else if !self.lasso_draft.points.is_empty() && self.snapshot.lasso_mode == LassoMode::Freehand {
+        } else if !self.lasso_draft.points.is_empty()
+            && (self.snapshot.lasso_mode == LassoMode::Freehand
+                || self.snapshot.active_tool == PainterTool::OutlineFill)
+        {
             let push = self
                 .lasso_draft
                 .points
@@ -2077,10 +2086,30 @@ impl PainterApp {
                 );
             }
         }
-        if btn == mouse::Button::Left
-            && !self.lasso_draft.points.is_empty()
-            && self.snapshot.lasso_mode == LassoMode::Freehand
-        {
+        if btn == mouse::Button::Left {
+            self.finish_freehand_lasso_or_outline_fill();
+        }
+        if btn == mouse::Button::Left && !self.quick_select_draft.points.is_empty() {
+            let draft = std::mem::take(&mut self.quick_select_draft);
+            self.finish_quick_select(draft);
+        }
+        self.finish_guide_drag();
+        Task::none()
+    }
+
+    fn finish_freehand_lasso_or_outline_fill(&mut self) {
+        if self.lasso_draft.points.is_empty() {
+            return;
+        }
+        if self.snapshot.active_tool == PainterTool::OutlineFill {
+            let draft = std::mem::take(&mut self.lasso_draft);
+            if draft.points.len() >= 3 {
+                self.exec(
+                    "canvas.outline_fill",
+                    CommandInvocation::new("painter.tool.outlineFill", serde_json::json!({ "points": draft.points })),
+                );
+            }
+        } else if self.snapshot.lasso_mode == LassoMode::Freehand {
             let draft = std::mem::take(&mut self.lasso_draft);
             if draft.points.len() >= 3 {
                 self.exec("canvas.lasso", self.lasso_invocation(draft.points, draft.op));
@@ -2091,12 +2120,6 @@ impl PainterApp {
                 );
             }
         }
-        if btn == mouse::Button::Left && !self.quick_select_draft.points.is_empty() {
-            let draft = std::mem::take(&mut self.quick_select_draft);
-            self.finish_quick_select(draft);
-        }
-        self.finish_guide_drag();
-        Task::none()
     }
 
     fn try_begin_nav_gesture(&mut self, btn: mouse::Button, ev: StagePointerEvent) -> bool {

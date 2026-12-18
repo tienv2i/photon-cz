@@ -11,10 +11,10 @@ use crate::paint_handlers::{dirty_json, parse_rgba, resolve_brush_params};
 use crate::selection::SelectionMask;
 use crate::tools::{PainterState, PainterTool};
 
-mod composite;
+pub(crate) mod composite;
 mod dialogs;
 use composite::{Composite, Target};
-mod stroke;
+pub(crate) mod stroke;
 pub(crate) use dialogs::{handle_fill_dialog, handle_stroke_dialog};
 use stroke::{Location, extract_contour_loops, line_coverage};
 
@@ -215,7 +215,7 @@ fn apply_to_doc(
     }
 }
 
-fn paint_region(
+pub(crate) fn paint_region(
     target: &mut Target<'_>,
     bounds: PixelRect,
     source: impl Fn([i32; 2]) -> (Composite, f32),

@@ -2,7 +2,9 @@ use photon_painter_engine_core::registry::{CommandSpec, always_enabled};
 use serde_json::json;
 
 use super::{cmd, cmd_schema, has_active_doc};
-use crate::{gradient_handlers, gradient_layer, gradient_presets, handlers, paint_handlers, transform_handlers};
+use crate::{
+    gradient_handlers, gradient_layer, gradient_presets, handlers, outline_fill, paint_handlers, transform_handlers,
+};
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
@@ -117,6 +119,22 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             "Configure Paint Bucket tolerance, contiguous, anti-alias, and sample-all-layers",
             always_enabled,
             paint_handlers::handle_fill_options_set,
+            false,
+        ),
+        cmd(
+            "painter.tool.outlineFill",
+            "Outline Fill",
+            "Fill and/or stroke a drawn polygon outline on the active raster layer or mask in one undoable step",
+            has_active_doc,
+            outline_fill::handle_outline_fill,
+            true,
+        ),
+        cmd(
+            "painter.outlineFill.set",
+            "Set Outline Fill Options",
+            "Configure Outline Fill mode (fill, stroke, fill_and_stroke), stroke width, feather, and anti-alias",
+            always_enabled,
+            outline_fill::handle_outline_fill_options_set,
             false,
         ),
         cmd(

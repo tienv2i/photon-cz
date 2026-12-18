@@ -7,12 +7,12 @@ use crate::paint::{BrushBlendMode, composite_behind_u8};
 use crate::surface::TiledSurface;
 
 #[derive(Clone, Copy)]
-pub(super) struct Composite {
-    pub(super) color: Rgba8,
-    pub(super) opacity: f32,
-    pub(super) blend: BrushBlendMode,
-    pub(super) lock_alpha: bool,
-    pub(super) channels: ChannelWriteMask,
+pub(crate) struct Composite {
+    pub(crate) color: Rgba8,
+    pub(crate) opacity: f32,
+    pub(crate) blend: BrushBlendMode,
+    pub(crate) lock_alpha: bool,
+    pub(crate) channels: ChannelWriteMask,
 }
 
 impl Composite {
@@ -37,13 +37,13 @@ impl Composite {
     }
 }
 
-pub(super) enum Target<'a> {
+pub(crate) enum Target<'a> {
     Raster(&'a mut TiledSurface),
     Mask(&'a mut LayerMask),
 }
 
 impl Target<'_> {
-    pub(super) fn apply(&mut self, pos: [i32; 2], mut ink: Composite, coverage: f32) -> bool {
+    pub(crate) fn apply(&mut self, pos: [i32; 2], mut ink: Composite, coverage: f32) -> bool {
         let [x, y] = pos;
         if coverage <= 0.0 {
             return false;

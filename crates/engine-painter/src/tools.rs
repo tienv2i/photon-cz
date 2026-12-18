@@ -39,6 +39,7 @@ pub enum PainterTool {
     VectorBrush,
     Eraser,
     FillBucket,
+    OutlineFill,
     Gradient,
     CloneStamp,
     Blur,
@@ -73,6 +74,7 @@ impl PainterTool {
         Self::VectorBrush,
         Self::Eraser,
         Self::FillBucket,
+        Self::OutlineFill,
         Self::Gradient,
         Self::CloneStamp,
         Self::Blur,
@@ -107,6 +109,7 @@ impl PainterTool {
             Self::VectorBrush => "vector_brush",
             Self::Eraser => "eraser",
             Self::FillBucket => "fill_bucket",
+            Self::OutlineFill => "outline_fill",
             Self::Gradient => "gradient",
             Self::CloneStamp => "clone_stamp",
             Self::Blur => "blur",
@@ -149,6 +152,7 @@ impl PainterTool {
             Self::VectorBrush => IconId::Pen,
             Self::Eraser => IconId::Eraser,
             Self::FillBucket => IconId::Fill,
+            Self::OutlineFill => IconId::Lasso,
             Self::Gradient => IconId::Gradient,
             Self::CloneStamp => IconId::CloneStamp,
             Self::Blur => IconId::Blur,
@@ -181,6 +185,7 @@ impl PainterTool {
             Self::VectorBrush => "Shift+B",
             Self::Eraser => "E",
             Self::FillBucket => "G",
+            Self::OutlineFill => "",
             Self::Gradient => "Shift+G",
             Self::CloneStamp => "S",
             Self::Blur => "",
@@ -216,6 +221,7 @@ impl PainterTool {
             Self::VectorBrush => "painter.tool.vector_brush",
             Self::Eraser => "painter.tool.eraser",
             Self::FillBucket => "painter.tool.fill",
+            Self::OutlineFill => "painter.tool.outline_fill",
             Self::Gradient => "painter.tool.gradient",
             Self::CloneStamp => "painter.tool.clone",
             Self::Blur => "painter.tool.blur",
@@ -277,6 +283,35 @@ pub enum WandToolMode {
     QuickSelect,
     MagicWand,
     ObjectSelection,
+}
+
+/// Output mode for the Outline Fill tool (`painter.tool.outlineFill`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutlineFillMode {
+    #[default]
+    Fill,
+    Stroke,
+    FillAndStroke,
+}
+
+impl OutlineFillMode {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Fill => "fill",
+            Self::Stroke => "stroke",
+            Self::FillAndStroke => "fill_and_stroke",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "fill" => Some(Self::Fill),
+            "stroke" => Some(Self::Stroke),
+            "fill_and_stroke" | "both" => Some(Self::FillAndStroke),
+            _ => None,
+        }
+    }
 }
 
 /// Sub-tool mode for the Marquee selection slot (`M`).
@@ -1045,6 +1080,47 @@ pub fn default_brush_presets() -> Vec<BrushPreset> {
         tags: vec!["smudge".to_string()],
         builtin: true,
     });
+    // Sparser-dab watercolour starter presets (fast painting with subtle texture/scatter).
+    let wc_specs = [
+        ("watercolor_wash", "Watercolor Wash", 96.0, 12.0, 50.0, 38.0, 0.14, BrushTipShape::Round, 4.0, 0.08, 0.12),
+        ("watercolor_detail", "Watercolor Detail", 18.0, 40.0, 75.0, 65.0, 0.08, BrushTipShape::Round, 2.0, 0.06, 0.10),
+        ("watercolor_salt", "Watercolor Salt", 52.0, 65.0, 45.0, 50.0, 0.30, BrushTipShape::SoftStar, 45.0, 0.35, 0.40),
+    ];
+    for (id, name, size, hardness, opacity, flow, spacing, tip_shape, scatter, size_jitter, opacity_jitter) in wc_specs
+    {
+        presets.push(BrushPreset {
+            id: id.to_string(),
+            name: name.to_string(),
+            size,
+            hardness,
+            opacity,
+            flow,
+            spacing,
+            tip_shape,
+            blend_mode: BrushBlendMode::Normal,
+            angle_deg: 0.0,
+            roundness: 0.92,
+            smoothing: 18.0,
+            catch_up: true,
+            scatter,
+            scatter_count: 1,
+            size_jitter,
+            opacity_jitter,
+            angle_jitter: 1.0,
+            roundness_jitter: 0.08,
+            follow_direction: false,
+            hue_jitter: 0.0,
+            fg_bg_jitter: 0.0,
+            taper_start: 0.0,
+            taper_end: 0.0,
+            taper_tip_size: crate::taper::DEFAULT_TIP_SIZE,
+            taper_opacity: false,
+            smudge_length: 0.0,
+            smudge_color_rate: 50.0,
+            tags: vec!["watercolor".to_string(), "wet".to_string(), "paint".to_string()],
+            builtin: true,
+        });
+    }
     presets
 }
 
@@ -1420,6 +1496,14 @@ pub struct PainterState {
     pub fill_anti_alias: bool,
     #[serde(default)]
     pub fill_sample_all_layers: bool,
+    #[serde(default)]
+    pub outline_fill_mode: OutlineFillMode,
+    #[serde(default = "default_outline_fill_stroke_width")]
+    pub outline_fill_stroke_width: f32,
+    #[serde(default)]
+    pub outline_fill_feather: f32,
+    #[serde(default = "default_true")]
+    pub outline_fill_anti_alias: bool,
     #[serde(default = "default_one_u8")]
     pub eyedrop_sample_size: u8,
     #[serde(default = "default_true")]
@@ -1558,6 +1642,10 @@ const fn default_quick_select_tolerance() -> u8 {
 
 const fn default_fill_tolerance() -> u8 {
     24
+}
+
+const fn default_outline_fill_stroke_width() -> f32 {
+    2.0
 }
 
 const fn default_one_u8() -> u8 {
@@ -1786,6 +1874,10 @@ impl Default for PainterState {
             fill_contiguous: true,
             fill_anti_alias: true,
             fill_sample_all_layers: false,
+            outline_fill_mode: OutlineFillMode::Fill,
+            outline_fill_stroke_width: default_outline_fill_stroke_width(),
+            outline_fill_feather: 0.0,
+            outline_fill_anti_alias: true,
             eyedrop_sample_size: 1,
             eyedrop_sample_all_layers: true,
             crop_ratio: default_crop_ratio(),

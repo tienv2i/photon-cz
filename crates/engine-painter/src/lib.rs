@@ -100,9 +100,11 @@ pub use selection_matting::{RefinePreview, poll_refine_preview};
 mod selection_segment;
 pub use selection_color_range::{ColorRangePreview, poll_color_range_preview};
 pub use selection_segment::{ObjectFinderPreview, poll_object_finder};
+mod outline_fill;
 pub mod selection_modify;
 pub mod selection_ops;
 mod selection_stroke_fill;
+pub mod svg_export;
 pub use selection_extra_handlers::can_reselect;
 pub use selection_stroke_fill::can_fill as can_fill_selection;
 pub mod path_paint_ops;
@@ -243,7 +245,7 @@ pub use tools::{
     PathHandleKind, RightSidebarMode, ScreenMode, SelectedPathNode, SwatchColor, TOOL_SECTIONS, WorkspacePreset,
     default_brush_presets, hash_rgba8_payload,
 };
-pub use tools::{MarqueeStyle, WandToolMode};
+pub use tools::{MarqueeStyle, OutlineFillMode, WandToolMode};
 pub use transform::{
     ActiveTransformSession, Homography, TransformAnchor, TransformMatrix, TransformMode, TransformParams,
     TransformResample, TransformTarget, TransformTargetKind, is_valid_convex_quad, quad_winding,

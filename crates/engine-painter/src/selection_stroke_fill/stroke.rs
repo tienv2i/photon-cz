@@ -9,14 +9,14 @@ use crate::selection_modify::edt_sq;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Location {
+pub(crate) enum Location {
     Inside,
     #[default]
     Center,
     Outside,
 }
 
-pub(super) fn line_coverage(mask: &SelectionMask, size: PixelSize, width: f32, location: Location) -> SelectionMask {
+pub(crate) fn line_coverage(mask: &SelectionMask, size: PixelSize, width: f32, location: Location) -> SelectionMask {
     let Some(bounds) = mask.bounds() else { return SelectionMask::empty() };
     // Include an empty sample beyond the canvas so a full-canvas selection still has an edge.
     let padded = bounds.inflate(width.ceil() as i32 + 2).intersect(&PixelRect::from_size(size).inflate(1));

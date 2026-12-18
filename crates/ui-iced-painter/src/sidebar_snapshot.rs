@@ -256,6 +256,18 @@ fn build_tool_slot(
                 group_items: items,
             }
         }
+        PainterTool::FillBucket => {
+            let items = vec![
+                tool_item("fill_bucket", None, IconId::Fill, tr("painter.tool.fill"), "G"),
+                tool_item("outline_fill", None, IconId::Lasso, tr("painter.tool.outline_fill"), ""),
+            ];
+            let idx = usize::from(ws.active_tool == PainterTool::OutlineFill);
+            ToolSlotSpec {
+                active: matches!(ws.active_tool, PainterTool::FillBucket | PainterTool::OutlineFill),
+                active_item: items[idx].clone(),
+                group_items: items,
+            }
+        }
         PainterTool::Shape => {
             use photon_painter_engine::painter::ShapeKind;
             let shape_icon = |kind: ShapeKind| match kind {

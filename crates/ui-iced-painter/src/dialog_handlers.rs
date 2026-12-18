@@ -532,6 +532,16 @@ impl PainterApp {
         {
             self.push_session_clipboard_to_system();
         }
+        if cmd_id == "painter.layer.copySvg"
+            && let Some(svg) = output.as_ref().and_then(|d| d.get("svg")).and_then(serde_json::Value::as_str)
+        {
+            self.system_clipboard.write_text(svg.to_string());
+            self.status_message = self.session.lock().ok().and_then(|g| {
+                g.slot::<photon_painter_engine::UiState>()
+                    .ok()
+                    .map(|ui| ui.i18n.tr(ui.locale, "painter.layers.copied_svg"))
+            });
+        }
         self.sync_gradient_stop_picker_command(&cmd_id);
         self.refresh_snapshot();
         output
