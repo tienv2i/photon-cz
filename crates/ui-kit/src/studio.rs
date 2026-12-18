@@ -1377,6 +1377,8 @@ pub struct SnapshotEntrySpec {
     pub id: u64,
     pub name: String,
     pub layer_count: usize,
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 /// View-model for an interactive Studio History panel supporting direct Undo/Redo jump and Snapshots.

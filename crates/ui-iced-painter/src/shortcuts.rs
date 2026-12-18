@@ -794,6 +794,9 @@ pub(crate) fn shortcut_command_with_scheme(
         };
     }
     if mods.alt() {
+        if has_doc && !mods.shift() && ch == "z" {
+            return Some(CommandInvocation::new("painter.layer.selectionUndo", serde_json::json!({})));
+        }
         return None;
     }
     if scheme.krita_view_number_keys() && has_doc {

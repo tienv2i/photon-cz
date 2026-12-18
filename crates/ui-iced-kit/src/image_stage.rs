@@ -536,6 +536,8 @@ pub struct StageOverlay {
     pub selection_phase: f32,
     /// Live rubber-band box in normalized image UVs `[u0, v0, u1, v1]`.
     pub preview_rect_uv: Option<[f32; 4]>,
+    /// When `true`, `preview_rect_uv` renders only the crisp border without translucent fill.
+    pub preview_rect_border_only: bool,
     /// Live rubber-band line in normalized image UVs `([u0, v0], [u1, v1])` (e.g. Gradient tool).
     pub preview_line_uv: Option<([f32; 2], [f32; 2])>,
     /// Interactive live Gradient Fill layer widget (axis + endpoints + color stop handles + midpoints).
@@ -1307,7 +1309,11 @@ fn draw_stage_overlay<Renderer>(
                         shadow: Shadow::default(),
                         snap: true,
                     },
-                    Color::from_rgba(border_col.r, border_col.g, border_col.b, 0.10),
+                    if overlay.preview_rect_border_only {
+                        Color::TRANSPARENT
+                    } else {
+                        Color::from_rgba(border_col.r, border_col.g, border_col.b, 0.10)
+                    },
                 );
             }
         }

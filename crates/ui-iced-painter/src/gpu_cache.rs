@@ -754,7 +754,7 @@ fn update_thumbs(cache: &mut CachedGpuDocument, doc: &PainterDocument) {
     cache.thumbs_dirty = false;
 }
 
-fn flip_rgba_horizontal(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+pub(crate) fn flip_rgba_horizontal(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     let w_us = w.max(1) as usize;
     let h_us = h.max(1) as usize;
     let row_bytes = w_us * 4;
@@ -1475,24 +1475,38 @@ fn build_below_above_preview_for_ids(
         return None;
     }
     let below_rgba = flatten_slice(doc.size, &below_layers);
-    let (below_ds, bw, bh) = downsample_rgba_to_max_edge(below_rgba, w, h, MAX_LIVE_PREVIEW_EDGE);
-    let mut below_checker = vec![0u8; below_ds.len()];
+    let (below_ds, bw, bh) = downsample_rgba_to_max_edge(below_rgba.clone(), w, h, MAX_LIVE_PREVIEW_EDGE);
+    let mut below_checker_ds = vec![0u8; below_ds.len()];
     blend_checker_channel_region(
         doc,
         &below_ds,
         bw,
         bh,
         PixelRect { x0: 0, y0: 0, x1: bw as i32, y1: bh as i32 },
-        &mut below_checker,
+        &mut below_checker_ds,
     );
-    let below_overview = make_sync_handle(bw, bh, &below_checker);
+    let below_overview = make_sync_handle(bw, bh, &below_checker_ds);
     let mut below_tiles = BTreeMap::new();
-    if w <= MAX_LIVE_PREVIEW_EDGE && h <= MAX_LIVE_PREVIEW_EDGE && (bw > GPU_TILE_PX || bh > GPU_TILE_PX) {
-        let nx = bw.div_ceil(GPU_TILE_PX);
-        let ny = bh.div_ceil(GPU_TILE_PX);
+    if w > GPU_TILE_PX || h > GPU_TILE_PX {
+        let full_checker = if bw == w && bh == h {
+            below_checker_ds
+        } else {
+            let mut buf = vec![0u8; below_rgba.len()];
+            blend_checker_channel_region(
+                doc,
+                &below_rgba,
+                w,
+                h,
+                PixelRect { x0: 0, y0: 0, x1: w as i32, y1: h as i32 },
+                &mut buf,
+            );
+            buf
+        };
+        let nx = w.div_ceil(GPU_TILE_PX);
+        let ny = h.div_ceil(GPU_TILE_PX);
         for ty in 0..ny {
             for tx in 0..nx {
-                if let Some(entry) = slice_gpu_tile(&below_checker, bw, bh, tx, ty) {
+                if let Some(entry) = slice_gpu_tile(&full_checker, w, h, tx, ty) {
                     below_tiles.insert((0, tx, ty), entry);
                 }
             }
@@ -1500,8 +1514,7 @@ fn build_below_above_preview_for_ids(
     }
     let above_quads = if has_visible_layer(&above_layers) {
         let above_rgba = flatten_slice(doc.size, &above_layers);
-        let (above_ds, aw, ah) = downsample_rgba_to_max_edge(above_rgba, w, h, MAX_LIVE_PREVIEW_EDGE);
-        slice_non_empty_quads(&above_ds, aw, ah, true).1
+        slice_non_empty_quads(&above_rgba, w, h, true).1
     } else {
         Vec::new()
     };
@@ -1579,18 +1592,7 @@ fn build_move_gpu_preview_multi(doc: &PainterDocument, ids: &[u64]) -> Option<Mo
     let h = doc.size.height.max(1);
     let (below_overview, below_tiles, above_quads, moving_layers) = build_below_above_preview_for_ids(doc, ids, None)?;
     let moving_rgba = flatten_slice(doc.size, &moving_layers);
-    let (moving_ds, mw, mh) = downsample_rgba_to_max_edge(moving_rgba, w, h, MAX_LIVE_PREVIEW_EDGE);
-    let (mut moving_quads, _) = slice_non_empty_quads(&moving_ds, mw, mh, false);
-    if mw != w || mh != h {
-        let mw_u = u64::from(mw.max(1));
-        let mh_u = u64::from(mh.max(1));
-        for (rect, _) in &mut moving_quads {
-            rect.x0 = ((u64::from(rect.x0.max(0) as u32) * u64::from(w)) / mw_u) as i32;
-            rect.y0 = ((u64::from(rect.y0.max(0) as u32) * u64::from(h)) / mh_u) as i32;
-            rect.x1 = (u64::from(rect.x1.max(0) as u32) * u64::from(w)).div_ceil(mw_u) as i32;
-            rect.y1 = (u64::from(rect.y1.max(0) as u32) * u64::from(h)).div_ceil(mh_u) as i32;
-        }
-    }
+    let (moving_quads, _) = slice_non_empty_quads(&moving_rgba, w, h, false);
     Some(MoveGpuPreview {
         doc_id: doc.id,
         layer_id: primary_id,
@@ -1614,25 +1616,9 @@ fn build_float_gpu_preview(doc: &PainterDocument, fl: &FloatingSelection) -> Opt
     let rw = bounds.width().max(1);
     let rh = bounds.height().max(1);
     let raw = piece.copy_rect_rgba8(bounds, None);
-    let (ds, dw, dh) = downsample_rgba_to_max_edge(raw, rw, rh, MAX_LIVE_PREVIEW_EDGE);
-    let (mut moving_quads, _) = slice_non_empty_quads(&ds, dw, dh, false);
-    if dw != rw || dh != rh {
-        let sx = f64::from(rw) / f64::from(dw.max(1));
-        let sy = f64::from(rh) / f64::from(dh.max(1));
-        let bx = f64::from(bounds.x0);
-        let by = f64::from(bounds.y0);
-        for (rect, _) in &mut moving_quads {
-            *rect = PixelRect::new(
-                (bx + f64::from(rect.x0) * sx).round() as i32,
-                (by + f64::from(rect.y0) * sy).round() as i32,
-                (bx + f64::from(rect.x1) * sx).round() as i32,
-                (by + f64::from(rect.y1) * sy).round() as i32,
-            );
-        }
-    } else {
-        for (rect, _) in &mut moving_quads {
-            *rect = rect.translate(bounds.x0, bounds.y0);
-        }
+    let (mut moving_quads, _) = slice_non_empty_quads(&raw, rw, rh, false);
+    for (rect, _) in &mut moving_quads {
+        *rect = rect.translate(bounds.x0, bounds.y0);
     }
     Some(MoveGpuPreview {
         doc_id: doc.id,
@@ -1920,8 +1906,8 @@ impl CachedGpuDocument {
     ) -> (&TileHandleMap, Vec<StageLayerQuad>, Vec<StageLayerQuad>, Option<StageTransformQuad>) {
         if let Some(ap) = &self.active_preview {
             match ap {
-                ActiveGpuPreview::ProxyLayer { backdrop, quad } => {
-                    return (&backdrop.below_tiles, vec![quad.clone()], backdrop.above_quads.clone(), None);
+                ActiveGpuPreview::ProxyLayer { backdrop, quads } => {
+                    return (&backdrop.below_tiles, quads.clone(), backdrop.above_quads.clone(), None);
                 }
                 ActiveGpuPreview::OverlayMask { .. } => {
                     let frame = ap.project_quads(doc_w, doc_h);

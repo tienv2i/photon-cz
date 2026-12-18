@@ -1247,14 +1247,30 @@ pub(crate) fn build_right_sidebar(
 
     let cur_hist_idx = history_entries.iter().position(|h| h.is_current).unwrap_or(0);
     let snapshots = doc.map_or_else(Vec::new, |d| {
-        d.snapshots
-            .iter()
-            .map(|s| photon_painter_ui_kit::SnapshotEntrySpec {
-                id: s.id,
-                name: s.name.clone(),
-                layer_count: s.layer_count,
-            })
-            .collect()
+        let mut out = Vec::new();
+        if let Some(orig) = d.original_snapshot.as_ref() {
+            out.push(photon_painter_ui_kit::SnapshotEntrySpec {
+                id: orig.id,
+                name: tr("painter.history.original"),
+                layer_count: orig.layer_count,
+                pinned: true,
+            });
+        }
+        if let Some(saved) = d.last_saved_snapshot.as_ref() {
+            out.push(photon_painter_ui_kit::SnapshotEntrySpec {
+                id: saved.id,
+                name: tr("painter.history.last_saved"),
+                layer_count: saved.layer_count,
+                pinned: true,
+            });
+        }
+        out.extend(d.snapshots.iter().map(|s| photon_painter_ui_kit::SnapshotEntrySpec {
+            id: s.id,
+            name: s.name.clone(),
+            layer_count: s.layer_count,
+            pinned: false,
+        }));
+        out
     });
     let history_spec = HistoryPanelSpec {
         empty_label: tr("painter.history.empty"),

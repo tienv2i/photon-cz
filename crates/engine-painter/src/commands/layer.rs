@@ -573,11 +573,21 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "y": { "type": "number" },
                     "target": { "type": "string", "enum": ["layer", "group"] },
                     "select": { "type": "boolean" },
-                    "toggle": { "type": "boolean" }
+                    "toggle": { "type": "boolean" },
+                    "tol": { "type": "number" },
+                    "cycle": { "type": "boolean" }
                 }
             }),
             has_active_doc,
             move_ops::handle_layer_pick_at,
+            false,
+        ),
+        cmd(
+            "painter.layer.selectionUndo",
+            "Undo Layer Selection",
+            "Restore previous active layer / multi-layer selection (Alt+Z)",
+            has_active_doc,
+            move_ops::handle_layer_selection_undo,
             false,
         ),
         cmd_schema(

@@ -1120,6 +1120,8 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.panel.navigator", "Navigator", "Điều hướng"),
     ("painter.history.empty", "No history entries yet.", "Chưa có bước lịch sử nào."),
     ("painter.history.snapshots", "Snapshots", "Bản chụp"),
+    ("painter.history.original", "Original", "Bản gốc"),
+    ("painter.history.last_saved", "Last Saved", "Lần lưu cuối"),
     ("painter.history.snapshot_create_tip", "Create Snapshot", "Tạo bản chụp mới"),
     ("painter.history.snapshot_delete_tip", "Delete Snapshot", "Xóa bản chụp"),
     ("painter.history.snapshot_restore_tip", "Click to restore snapshot", "Nhấn để khôi phục bản chụp"),

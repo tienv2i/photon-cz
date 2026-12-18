@@ -92,6 +92,7 @@ pub struct CanvasGpuView<'a> {
     pub layer_thumbs: Option<&'a LayerThumbMap>,
     pub channel_thumbs: Option<&'a LayerThumbMap>,
     pub preview_rect_uv: Option<[f32; 4]>,
+    pub preview_rect_border_only: bool,
     pub preview_line_uv: Option<([f32; 2], [f32; 2])>,
     pub gradient_widget: Option<photon_painter_ui_iced_kit::StageGradientWidget>,
     pub preview_poly_uv: Vec<[f32; 2]>,
@@ -544,6 +545,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                 guides.push(pg);
             }
             let preview_rect_uv = gpu.preview_rect_uv;
+            let preview_rect_border_only = gpu.preview_rect_border_only;
             let preview_line_uv = gpu.preview_line_uv;
             let gradient_widget = gpu.gradient_widget.clone();
             let preview_poly_uv = gpu.preview_poly_uv;
@@ -567,6 +569,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     selection_offset_uv: sel_offset_uv,
                     selection_phase: gpu.selection_phase,
                     preview_rect_uv,
+                    preview_rect_border_only,
                     preview_line_uv,
                     gradient_widget: gradient_widget.clone(),
                     preview_poly_uv: preview_poly_uv.clone(),

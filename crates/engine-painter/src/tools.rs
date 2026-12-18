@@ -1547,6 +1547,8 @@ pub struct PainterState {
     #[serde(default = "default_true")]
     pub transform_live_preview: bool,
     #[serde(skip)]
+    pub preview_viewport: Option<PixelRect>,
+    #[serde(skip)]
     pub selected_path_node: Option<SelectedPathNode>,
     #[serde(skip)]
     pub selected_path_nodes: Vec<SelectedPathNode>,
@@ -1911,6 +1913,7 @@ impl Default for PainterState {
             move_auto_target: MoveAutoTarget::Layer,
             move_show_transform: false,
             transform_live_preview: true,
+            preview_viewport: None,
             selected_path_node: None,
             selected_path_nodes: Vec::new(),
             hovered_path_segment: None,

@@ -274,6 +274,8 @@ pub struct PainterDocument {
     pub active_layer_id: Option<u64>,
     #[serde(skip)]
     pub move_layer_selection: Vec<u64>,
+    #[serde(skip)]
+    pub selection_history: Vec<(Option<u64>, Vec<u64>)>,
     #[serde(default)]
     pub edit_target: LayerEditTarget,
     #[serde(default)]
@@ -342,6 +344,10 @@ pub struct PainterDocument {
     next_reference_id: u64,
     #[serde(skip, default = "default_next_alpha_id")]
     pub(crate) next_snapshot_id: u64,
+    #[serde(skip)]
+    pub original_snapshot: Option<Box<crate::snapshots::DocumentSnapshot>>,
+    #[serde(skip)]
+    pub last_saved_snapshot: Option<Box<crate::snapshots::DocumentSnapshot>>,
 }
 
 const fn default_next_alpha_id() -> u64 {
@@ -361,6 +367,32 @@ impl PainterDocument {
         }
     }
 
+    pub fn push_layer_selection_history(&mut self) {
+        let entry = (self.active_layer_id, self.move_layer_selection.clone());
+        if self.selection_history.last() == Some(&entry) {
+            return;
+        }
+        self.selection_history.push(entry);
+        if self.selection_history.len() > 32 {
+            self.selection_history.remove(0);
+        }
+    }
+
+    pub fn undo_layer_selection(&mut self) -> bool {
+        while let Some((prev_active, prev_sel)) = self.selection_history.pop() {
+            if prev_active == self.active_layer_id && prev_sel == self.move_layer_selection {
+                continue;
+            }
+            if prev_active.is_some_and(|id| self.layer(id).is_none()) {
+                continue;
+            }
+            self.active_layer_id = prev_active;
+            self.move_layer_selection = prev_sel.into_iter().filter(|id| self.layer(*id).is_some()).collect();
+            return true;
+        }
+        false
+    }
+
     /// Creates a new canvas document with a filled or transparent `"Background"` layer.
     pub fn new(id: u64, title: impl Into<String>, size: PixelSize, dpi: u16, background: Rgba8) -> Self {
         let initial_surface = if background.a > 0 {
@@ -372,7 +404,7 @@ impl PainterDocument {
             TiledSurface::empty()
         };
         let bg_layer = LayerNode::new(1, "Background", LayerKind::Raster(initial_surface));
-        Self {
+        let mut doc = Self {
             id,
             title: title.into(),
             file_path: None,
@@ -384,6 +416,7 @@ impl PainterDocument {
             layers: vec![bg_layer],
             active_layer_id: Some(1),
             move_layer_selection: Vec::new(),
+            selection_history: Vec::new(),
             edit_target: LayerEditTarget::Content,
             selection: None,
             last_selection: None,
@@ -418,7 +451,11 @@ impl PainterDocument {
             next_assistant_id: 1,
             next_reference_id: 1,
             next_snapshot_id: 1,
-        }
+            original_snapshot: None,
+            last_saved_snapshot: None,
+        };
+        doc.capture_original_snapshot();
+        doc
     }
 
     /// Creates a new canvas document with full New Document options (background mode & extra paint layer).
@@ -454,7 +491,7 @@ impl PainterDocument {
         let mut next_id = 1u64;
         assign_missing_ids(&layers, &mut next_id);
         let active_layer_id = layers.last().map(|l| l.id);
-        Self {
+        let mut doc = Self {
             id,
             title: title.into(),
             file_path,
@@ -466,6 +503,7 @@ impl PainterDocument {
             layers,
             active_layer_id,
             move_layer_selection: Vec::new(),
+            selection_history: Vec::new(),
             edit_target: LayerEditTarget::Content,
             selection: None,
             last_selection: None,
@@ -500,7 +538,35 @@ impl PainterDocument {
             next_assistant_id: 1,
             next_reference_id: 1,
             next_snapshot_id: 1,
-        }
+            original_snapshot: None,
+            last_saved_snapshot: None,
+        };
+        doc.capture_original_snapshot();
+        doc
+    }
+
+    pub fn capture_original_snapshot(&mut self) {
+        self.original_snapshot = Some(Box::new(crate::snapshots::DocumentSnapshot {
+            id: crate::snapshots::ORIGINAL_SNAPSHOT_ID,
+            name: "Original".to_string(),
+            layer_count: self.total_layer_count(),
+            size: self.size,
+            background_rgba: self.background_rgba,
+            layers: self.layers.clone(),
+            active_layer_id: self.active_layer_id,
+        }));
+    }
+
+    pub fn capture_last_saved_snapshot(&mut self) {
+        self.last_saved_snapshot = Some(Box::new(crate::snapshots::DocumentSnapshot {
+            id: crate::snapshots::LAST_SAVED_SNAPSHOT_ID,
+            name: "Last Saved".to_string(),
+            layer_count: self.total_layer_count(),
+            size: self.size,
+            background_rgba: self.background_rgba,
+            layers: self.layers.clone(),
+            active_layer_id: self.active_layer_id,
+        }));
     }
 
     /// Recursively counts all layers in the document tree (including children inside Groups).
@@ -1445,6 +1511,8 @@ impl PainterDocumentSlot {
                 doc.view_mirror_h = current.view_mirror_h;
                 doc.snapshots.clone_from(&current.snapshots);
                 doc.next_snapshot_id = current.next_snapshot_id;
+                doc.original_snapshot.clone_from(&current.original_snapshot);
+                doc.last_saved_snapshot.clone_from(&current.last_saved_snapshot);
 
                 if current.pixel_revision == doc.pixel_revision {
                     doc.dirty = current.dirty;

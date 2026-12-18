@@ -281,7 +281,11 @@ impl PainterApp {
                 "skip_preview": skip_preview || is_gpu_tone_live,
             }),
         );
+        let viewport = syncs_canvas.then(|| self.visible_doc_viewport()).flatten();
         if let Ok(mut guard) = self.session.lock() {
+            if syncs_canvas && let Ok(ws) = guard.slot_mut::<photon_painter_engine::PainterState>() {
+                ws.preview_viewport = viewport;
+            }
             let _ = guard.execute(cmd);
             if let Ok(ui) = guard.slot::<photon_painter_engine::UiState>() {
                 self.snapshot.ui_dialog = photon_painter_ui_kit::DialogViewModel::from_active(ui);
@@ -306,8 +310,12 @@ impl PainterApp {
             return false;
         }
         self.pending_dialog_preview = None;
+        let viewport = syncs_canvas.then(|| self.visible_doc_viewport()).flatten();
         let cmd = CommandInvocation::new("ui.dialog.flushPreview", serde_json::json!({ "dialog_id": dialog_id }));
         if let Ok(mut guard) = self.session.lock() {
+            if syncs_canvas && let Ok(ws) = guard.slot_mut::<photon_painter_engine::PainterState>() {
+                ws.preview_viewport = viewport;
+            }
             let _ = guard.execute(cmd);
             if let Ok(ui) = guard.slot::<photon_painter_engine::UiState>() {
                 self.snapshot.ui_dialog = photon_painter_ui_kit::DialogViewModel::from_active(ui);
@@ -1010,6 +1018,43 @@ impl PainterApp {
 }
 
 /// Schedules a non-blocking 135 ms one-shot debounce tick for live dialog slider previews.
+impl PainterApp {
+    pub(crate) fn visible_doc_viewport(&self) -> Option<photon_painter_engine::PixelRect> {
+        let stage_size = self.last_stage_size?;
+        let doc = self.snapshot.active_doc.as_ref()?;
+        let zoom = doc.zoom_override.unwrap_or_else(|| self.compute_fit_zoom(stage_size)).max(0.05);
+        let space = photon_painter_ui_iced_kit::StageCoordSpace {
+            stage_size,
+            draw_w: doc.width.max(1) as f32 * zoom,
+            draw_h: doc.height.max(1) as f32 * zoom,
+            pan: doc.pan,
+            rad: doc.view_rotation_deg.to_radians(),
+            mirror_h: doc.view_mirror_h,
+            doc_width: doc.width,
+            doc_height: doc.height,
+        };
+        let corners = [
+            space.to_doc(iced::Point::new(0.0, 0.0)),
+            space.to_doc(iced::Point::new(stage_size.width, 0.0)),
+            space.to_doc(iced::Point::new(stage_size.width, stage_size.height)),
+            space.to_doc(iced::Point::new(0.0, stage_size.height)),
+        ];
+        let mut x0 = i32::MAX;
+        let mut y0 = i32::MAX;
+        let mut x1 = i32::MIN;
+        let mut y1 = i32::MIN;
+        for [px, py] in corners {
+            x0 = x0.min(px.floor() as i32);
+            y0 = y0.min(py.floor() as i32);
+            x1 = x1.max(px.ceil() as i32);
+            y1 = y1.max(py.ceil() as i32);
+        }
+        let rect = photon_painter_engine::PixelRect::new(x0, y0, x1, y1)
+            .intersect(&photon_painter_engine::PixelRect::new(0, 0, doc.width as i32, doc.height as i32));
+        (!rect.is_empty()).then_some(rect)
+    }
+}
+
 fn schedule_dialog_preview_debounce(dialog_id: u64, seq: u64) -> Task<PainterMsg> {
     Task::perform(
         async move {

@@ -1494,6 +1494,7 @@ pub fn handle_doc_save(session: &mut Session, _args: &Value) -> Result<Value> {
     let report = save_document_to_path(doc, Path::new(&existing_path), 92)?;
     if !(report.format == "ora" && crate::io::ora_export_is_lossy(doc)) {
         doc.dirty = false;
+        doc.capture_last_saved_snapshot();
         crate::autosave::clear_autosave_for_doc(doc.id);
     }
     docs.record_recent(Path::new(&report.path));

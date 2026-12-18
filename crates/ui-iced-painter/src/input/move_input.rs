@@ -8,7 +8,43 @@ use photon_painter_ui_kit::{TransformHandle, hit_test_transform_handle};
 use super::{TransformDragState, constrain_move_delta};
 use crate::PainterApp;
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MoveCtrlPending {
+    pub(crate) start_doc: [f64; 2],
+    pub(crate) start_stage: iced::Point,
+    pub(crate) inside_box: bool,
+    pub(crate) alt: bool,
+    pub(crate) stage_size: iced::Size,
+}
+
 impl PainterApp {
+    pub(crate) fn move_pick_tolerance(&self, stage_size: iced::Size) -> f64 {
+        let zoom = self
+            .snapshot
+            .active_doc
+            .as_ref()
+            .and_then(|d| d.zoom_override)
+            .unwrap_or_else(|| self.compute_fit_zoom(stage_size))
+            .max(0.05);
+        (6.0 / f64::from(zoom)).clamp(3.0, 12.0)
+    }
+
+    pub(crate) fn point_in_move_box(&self, doc_pos: [f64; 2], stage_size: iced::Size) -> bool {
+        let Some(uv) = self.snapshot.move_selection_box_uv.or(self.snapshot.move_show_transform_box_uv) else {
+            return false;
+        };
+        let Some(doc) = self.snapshot.active_doc.as_ref() else {
+            return false;
+        };
+        let dw = f64::from(doc.width.max(1));
+        let dh = f64::from(doc.height.max(1));
+        let x0 = f64::from(uv[0].min(uv[2])) * dw;
+        let y0 = f64::from(uv[1].min(uv[3])) * dh;
+        let x1 = f64::from(uv[0].max(uv[2])) * dw;
+        let y1 = f64::from(uv[1].max(uv[3])) * dh;
+        let margin = self.move_pick_tolerance(stage_size);
+        doc_pos[0] >= x0 - margin && doc_pos[0] <= x1 + margin && doc_pos[1] >= y0 - margin && doc_pos[1] <= y1 + margin
+    }
     pub(crate) fn active_doc_has_selection_float(&self) -> bool {
         let Ok(guard) = self.session.lock() else {
             return false;
@@ -28,6 +64,7 @@ impl PainterApp {
     }
 
     pub(super) fn begin_move_gesture(&mut self, ev: StagePointerEvent) {
+        self.move_ctrl_pending = None;
         if self.begin_move_transform(ev) {
             return;
         }
@@ -37,7 +74,24 @@ impl PainterApp {
         {
             return;
         }
-        if !self.active_doc_has_selection_float() && (self.snapshot.move_auto_select != self.modifiers.command()) {
+        if self.active_doc_has_selection_float() {
+            self.move_start_doc_pos = Some(ev.doc_pos);
+            self.capture_float_origin();
+            return;
+        }
+        if self.modifiers.command() {
+            self.move_ctrl_pending = Some(MoveCtrlPending {
+                start_doc: ev.doc_pos,
+                start_stage: ev.stage_pos,
+                inside_box: self.point_in_move_box(ev.doc_pos, ev.stage_size),
+                alt: self.modifiers.alt(),
+                stage_size: ev.stage_size,
+            });
+            return;
+        }
+        let inside_box = self.point_in_move_box(ev.doc_pos, ev.stage_size);
+        if !inside_box && self.snapshot.move_auto_select {
+            let tol = self.move_pick_tolerance(ev.stage_size);
             let hit = self.exec_with_output(
                 "canvas.move.pick",
                 CommandInvocation::new(
@@ -45,6 +99,7 @@ impl PainterApp {
                     serde_json::json!({
                         "x": ev.doc_pos[0],
                         "y": ev.doc_pos[1],
+                        "tol": tol,
                         "toggle": self.modifiers.shift(),
                     }),
                 ),
@@ -101,6 +156,28 @@ impl PainterApp {
         });
         self.move_float_origin = float.unwrap_or([0, 0]);
         self.move_float_copy = self.modifiers.alt() && float.is_none();
+    }
+
+    pub(super) fn step_move_ctrl_pending(&mut self, ev: StagePointerEvent) -> bool {
+        let Some(pending) = self.move_ctrl_pending else {
+            return false;
+        };
+        if ev.stage_pos.distance(pending.start_stage) >= 4.0 {
+            self.move_ctrl_pending = None;
+            if pending.inside_box && !pending.alt {
+                self.move_start_doc_pos = Some(pending.start_doc);
+                self.capture_float_origin();
+                self.handle_move_drag(pending.start_doc, ev.doc_pos);
+            } else {
+                self.drag_box = Some(super::selection::DragBox {
+                    tool: PainterTool::Move,
+                    start: pending.start_doc,
+                    end: ev.doc_pos,
+                    op: photon_painter_engine::SelectOp::Add,
+                });
+            }
+        }
+        true
     }
 
     pub(super) fn handle_move_drag(&mut self, start: [f64; 2], doc_pos: [f64; 2]) {

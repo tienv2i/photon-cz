@@ -72,10 +72,26 @@ fn layer_covers_point(layer: &LayerNode, x: i32, y: i32) -> bool {
     layer.mask.as_ref().filter(|m| m.enabled).is_none_or(|mask| mask.effective_alpha(x, y) != 0)
 }
 
-fn layer_hits_point(layer: &LayerNode, x: i32, y: i32, doc_bounds: PixelRect) -> bool {
+fn layer_hits_point(layer: &LayerNode, x: i32, y: i32, doc_bounds: PixelRect, vec_tol: i32) -> bool {
     match &layer.kind {
         LayerKind::Raster(surf) => surf.read_pixel(x, y)[3] > 0,
-        LayerKind::Vector(vec_data) => vec_data.cache.read_pixel(x, y)[3] > 0,
+        LayerKind::Vector(vec_data) => {
+            if vec_data.cache.read_pixel(x, y)[3] > 0 {
+                return true;
+            }
+            let r = vec_tol.clamp(0, 12);
+            if r > 0 {
+                let r2 = r * r;
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        if dx * dx + dy * dy <= r2 && vec_data.cache.read_pixel(x + dx, y + dy)[3] > 0 {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        }
         LayerKind::Blend(blend_data) => blend_data.cache.read_pixel(x, y)[3] > 0,
         LayerKind::Text(text_data) => text_data.cache.read_pixel(x, y)[3] > 0,
         LayerKind::GradientFill(grad) => grad.cache.read_pixel(x, y)[3] > 0,
@@ -85,21 +101,33 @@ fn layer_hits_point(layer: &LayerNode, x: i32, y: i32, doc_bounds: PixelRect) ->
     }
 }
 
-fn pick_in_stack(layers: &[LayerNode], x: i32, y: i32, doc_bounds: PixelRect, group_mode: bool) -> Option<(u64, bool)> {
+fn collect_hits_in_stack(
+    layers: &[LayerNode],
+    x: i32,
+    y: i32,
+    doc_bounds: PixelRect,
+    group_mode: bool,
+    vec_tol: i32,
+    out: &mut Vec<(u64, bool)>,
+) {
     for layer in layers.iter().rev() {
         if !layer_covers_point(layer, x, y) {
             continue;
         }
         if let LayerKind::Group { children, .. } = &layer.kind {
-            if let Some((hit, locked)) = pick_in_stack(children, x, y, doc_bounds, group_mode) {
-                let id = if group_mode { layer.id } else { hit };
-                return Some((id, locked || layer.locked || (group_mode && any_descendant_locked(layer))));
+            let before = out.len();
+            collect_hits_in_stack(children, x, y, doc_bounds, group_mode, vec_tol, out);
+            if group_mode && out.len() > before {
+                let any_locked = out[before..].iter().any(|&(_, l)| l) || layer.locked || any_descendant_locked(layer);
+                out.truncate(before);
+                if !out.iter().any(|&(id, _)| id == layer.id) {
+                    out.push((layer.id, any_locked));
+                }
             }
-        } else if layer_hits_point(layer, x, y, doc_bounds) {
-            return Some((layer.id, layer.locked));
+        } else if layer_hits_point(layer, x, y, doc_bounds, vec_tol) {
+            out.push((layer.id, layer.locked));
         }
     }
-    None
 }
 
 pub fn handle_layer_pick_at(session: &mut Session, args: &Value) -> Result<Value> {
@@ -113,6 +141,8 @@ pub fn handle_layer_pick_at(session: &mut Session, args: &Value) -> Result<Value
         .and_then(Value::as_f64)
         .ok_or_else(|| invalid("painter.layer.pickAt", "missing numeric `y`"))?
         .floor() as i32;
+    let vec_tol = args.get("tol").and_then(Value::as_f64).map_or(6, |t| (t.round() as i32).clamp(0, 12));
+    let cycle = args.get("cycle").and_then(Value::as_bool).unwrap_or(false);
     let default_target = session.slot::<PainterState>().map_or(MoveAutoTarget::Layer, |ws| ws.move_auto_target);
     let target = args.get("target").and_then(Value::as_str).and_then(MoveAutoTarget::from_id).unwrap_or(default_target);
     let select = args.get("select").and_then(Value::as_bool).unwrap_or(true);
@@ -121,12 +151,26 @@ pub fn handle_layer_pick_at(session: &mut Session, args: &Value) -> Result<Value
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
     let bounds = PixelRect::from_size(doc.size);
-    let candidate = bounds
-        .contains_point(x, y)
-        .then(|| pick_in_stack(&doc.layers, x, y, bounds, target == MoveAutoTarget::Group))
-        .flatten();
+    let mut hits = Vec::new();
+    if bounds.contains_point(x, y) {
+        collect_hits_in_stack(&doc.layers, x, y, bounds, target == MoveAutoTarget::Group, vec_tol, &mut hits);
+    }
+    let candidate = if cycle && hits.len() > 1 {
+        let unlocked: Vec<(u64, bool)> = hits.iter().copied().filter(|&(_, locked)| !locked).collect();
+        if unlocked.is_empty() {
+            hits.first().copied()
+        } else if let Some(cur_pos) = doc.active_layer_id.and_then(|aid| unlocked.iter().position(|&(id, _)| id == aid))
+        {
+            Some(unlocked[(cur_pos + 1) % unlocked.len()])
+        } else {
+            unlocked.first().copied()
+        }
+    } else {
+        hits.first().copied()
+    };
     let hit = candidate.and_then(|(id, locked)| (!locked).then_some(id));
     if select && let Some(id) = hit {
+        doc.push_layer_selection_history();
         if toggle {
             let mut sel = doc.move_layer_ids().to_vec();
             if let Some(pos) = sel.iter().position(|&x| x == id) {
@@ -153,13 +197,30 @@ pub fn handle_layer_pick_at(session: &mut Session, args: &Value) -> Result<Value
     }))
 }
 
-fn collect_marquee_layers(layers: &[LayerNode], rect: PixelRect, groups: bool, ids: &mut Vec<u64>) {
+fn is_marquee_excluded_background(layer: &LayerNode, doc_bounds: PixelRect) -> bool {
+    match &layer.kind {
+        LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) => true,
+        LayerKind::Raster(_) if layer.name.eq_ignore_ascii_case("background") => {
+            layer_content_bounds(layer, false).is_some_and(|b| b == doc_bounds)
+        }
+        _ => false,
+    }
+}
+
+fn collect_marquee_layers(
+    layers: &[LayerNode],
+    rect: PixelRect,
+    doc_bounds: PixelRect,
+    groups: bool,
+    ids: &mut Vec<u64>,
+) {
     for layer in layers.iter().rev().filter(|layer| layer.visible && layer.opacity > 0.0 && !layer.locked) {
         if let LayerKind::Group { children, .. } = &layer.kind
             && !groups
         {
-            collect_marquee_layers(children, rect, false, ids);
-        } else if !any_descendant_locked(layer)
+            collect_marquee_layers(children, rect, doc_bounds, false, ids);
+        } else if !is_marquee_excluded_background(layer, doc_bounds)
+            && !any_descendant_locked(layer)
             && layer_content_bounds(layer, false).is_some_and(|bounds| !bounds.intersect(&rect).is_empty())
         {
             ids.push(layer.id);
@@ -172,20 +233,30 @@ pub fn handle_layer_select_rect(session: &mut Session, args: &Value) -> Result<V
     let add = args.get("add").and_then(Value::as_bool).unwrap_or(false);
     let groups = session.slot::<PainterState>()?.move_auto_target == MoveAutoTarget::Group;
     let doc = session.slot_mut::<PainterDocumentSlot>()?.active_doc_mut().ok_or_else(no_doc)?;
+    let doc_bounds = PixelRect::from_size(doc.size);
     let mut ids = if add { doc.move_layer_ids().to_vec() } else { Vec::new() };
     let mut newly_hit = Vec::new();
-    collect_marquee_layers(&doc.layers, rect.intersect(&PixelRect::from_size(doc.size)), groups, &mut newly_hit);
+    collect_marquee_layers(&doc.layers, rect.intersect(&doc_bounds), doc_bounds, groups, &mut newly_hit);
     for id in newly_hit {
         if !ids.contains(&id) {
             ids.push(id);
         }
     }
-    if let Some(&id) = ids.first() {
-        doc.active_layer_id = Some(id);
-        doc.set_edit_target(LayerEditTarget::Content);
+    if !ids.is_empty() {
+        doc.push_layer_selection_history();
+        if let Some(&id) = ids.first() {
+            doc.active_layer_id = Some(id);
+            doc.set_edit_target(LayerEditTarget::Content);
+        }
+        doc.move_layer_selection = if ids.len() > 1 { ids } else { Vec::new() };
     }
-    doc.move_layer_selection = if ids.len() > 1 { ids } else { Vec::new() };
     Ok(json!({ "layer_ids": doc.move_layer_ids() }))
+}
+
+pub fn handle_layer_selection_undo(session: &mut Session, _args: &Value) -> Result<Value> {
+    let doc = session.slot_mut::<PainterDocumentSlot>()?.active_doc_mut().ok_or_else(no_doc)?;
+    let restored = doc.undo_layer_selection();
+    Ok(json!({ "restored": restored, "selected_ids": doc.move_layer_ids() }))
 }
 
 impl AlignMode {

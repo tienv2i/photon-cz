@@ -314,15 +314,114 @@ fn eval_filter_surface_for_preview(
     eval_filter_surface(op, base, size, mask, args)
 }
 
+fn is_per_pixel_adjustment(op: ActiveFilterOp) -> bool {
+    matches!(
+        op,
+        ActiveFilterOp::BrightnessContrast
+            | ActiveFilterOp::Levels
+            | ActiveFilterOp::Curves
+            | ActiveFilterOp::HueSaturation
+            | ActiveFilterOp::Vibrance
+            | ActiveFilterOp::Exposure
+            | ActiveFilterOp::ColorBalance
+            | ActiveFilterOp::Posterize
+            | ActiveFilterOp::Threshold
+            | ActiveFilterOp::BlackAndWhite
+            | ActiveFilterOp::PhotoFilter
+            | ActiveFilterOp::GradientMap
+            | ActiveFilterOp::ChannelMixer
+            | ActiveFilterOp::AddNoise
+    )
+}
+
+fn filter_padding_px(op: ActiveFilterOp, args: &Value) -> i32 {
+    match op {
+        ActiveFilterOp::GaussianBlur | ActiveFilterOp::HighPass => {
+            (arg_f32(args, "radius", 3.0, 0.1, 64.0) * 3.0).ceil() as i32
+        }
+        ActiveFilterOp::BoxBlur
+        | ActiveFilterOp::SurfaceBlur
+        | ActiveFilterOp::Median
+        | ActiveFilterOp::Minimum
+        | ActiveFilterOp::Maximum => arg_f32(args, "radius", 3.0, 0.5, 100.0).ceil() as i32 + 2,
+        ActiveFilterOp::MotionBlur => arg_f32(args, "distance", 12.0, 0.0, 200.0).ceil() as i32 + 2,
+        ActiveFilterOp::Sharpen => (arg_f32(args, "radius", 1.2, 0.1, 64.0) * 3.0).ceil() as i32,
+        ActiveFilterOp::ShadowsHighlights => 32,
+        _ => 0,
+    }
+}
+
+fn eval_filter_viewport_exact(
+    sess: &ActiveFilterSession,
+    size: PixelSize,
+    mask: Option<&SelectionMask>,
+    vp_region: PixelRect,
+    args: &Value,
+) -> TiledSurface {
+    let pad = filter_padding_px(sess.op, args).max(0);
+    let canvas = PixelRect::from_size(size);
+    let padded = PixelRect::new(
+        vp_region.x0.saturating_sub(pad),
+        vp_region.y0.saturating_sub(pad),
+        vp_region.x1.saturating_add(pad),
+        vp_region.y1.saturating_add(pad),
+    )
+    .intersect(&canvas);
+    if padded.is_empty() {
+        return (*sess.base_surface).clone();
+    }
+    let pw = padded.width();
+    let ph = padded.height();
+    let padded_size = PixelSize { width: pw, height: ph };
+    let sub_rgba = sess.base_surface.copy_rect_rgba8(padded, None);
+    let sub_base = TiledSurface::from_rgba8(pw, ph, &sub_rgba);
+    let sub_mask = mask.map(|m| {
+        let mut cov = vec![0.0f32; (pw as usize) * (ph as usize)];
+        for y in 0..ph as i32 {
+            let row = (y as usize) * (pw as usize);
+            for x in 0..pw as i32 {
+                cov[row + x as usize] = m.coverage_at(padded.x0 + x, padded.y0 + y);
+            }
+        }
+        SelectionMask::from_coverage(&cov, padded_size)
+    });
+    let sub_out = eval_filter_surface_for_preview(sess.op, &sub_base, padded_size, sub_mask.as_ref(), args);
+    let mut out = (*sess.base_surface).clone();
+    let ox = vp_region.x0 - padded.x0;
+    let oy = vp_region.y0 - padded.y0;
+    let vw = vp_region.width() as i32;
+    let vh = vp_region.height() as i32;
+    for ry in 0..vh {
+        for rx in 0..vw {
+            let px = sub_out.read_pixel(ox + rx, oy + ry);
+            out.write_pixel(vp_region.x0 + rx, vp_region.y0 + ry, px);
+        }
+    }
+    out
+}
+
 fn eval_filter_preview_cached(
     sess: &ActiveFilterSession,
     size: PixelSize,
     mask: Option<&SelectionMask>,
+    viewport: Option<PixelRect>,
     args: &Value,
 ) -> (TiledSurface, u32) {
+    const EXACT_BUDGET_PX: u64 = 4_200_000;
     let region = target_region(size, mask);
     if region.is_empty() {
         return ((*sess.base_surface).clone(), 1);
+    }
+    if let Some(vp) = viewport
+        && !matches!(sess.op, ActiveFilterOp::RadialBlur | ActiveFilterOp::Offset)
+    {
+        let vp_region = vp.intersect(&region);
+        if !vp_region.is_empty() && u64::from(vp_region.width()) * u64::from(vp_region.height()) <= EXACT_BUDGET_PX {
+            return (eval_filter_viewport_exact(sess, size, mask, vp_region, args), 1);
+        }
+    }
+    if is_per_pixel_adjustment(sess.op) && u64::from(region.width()) * u64::from(region.height()) <= EXACT_BUDGET_PX {
+        return (eval_filter_surface_for_preview(sess.op, &sess.base_surface, size, mask, args), 1);
     }
     let scale = preview_proxy_scale(region.width(), region.height());
     if scale <= 1 {
@@ -519,11 +618,14 @@ pub(crate) fn open_filter_modal(
 }
 
 pub fn handle_filter_preview(session: &mut Session, args: &Value) -> Result<Value> {
-    let sess = session
-        .slot::<PainterState>()?
-        .active_filter
-        .clone()
-        .ok_or_else(|| EngineError::Failed("no active filter preview session".to_string()))?;
+    let (sess, viewport) = {
+        let ws = session.slot::<PainterState>()?;
+        let sess = ws
+            .active_filter
+            .clone()
+            .ok_or_else(|| EngineError::Failed("no active filter preview session".to_string()))?;
+        (sess, ws.preview_viewport)
+    };
     let (doc_id, rev, dirty, proxy_scale) = {
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
         let doc = slot
@@ -532,7 +634,7 @@ pub fn handle_filter_preview(session: &mut Session, args: &Value) -> Result<Valu
             .ok_or_else(|| EngineError::Failed("target document no longer active".to_string()))?;
         let ch_mask = doc.channel_write_mask();
         let dirty = selection_dirty_rect(doc.size, doc.selection.as_ref());
-        let (raw, proxy_scale) = eval_filter_preview_cached(&sess, doc.size, doc.selection.as_ref(), args);
+        let (raw, proxy_scale) = eval_filter_preview_cached(&sess, doc.size, doc.selection.as_ref(), viewport, args);
         let next = ChannelWriteMask::apply_surface_mask(&sess.base_surface, doc.size, raw, ch_mask);
         let surf = doc.raster_surface_mut(sess.layer_id).map_err(EngineError::Failed)?;
         *surf = next;
@@ -1036,6 +1138,12 @@ mod tests {
         }
         let prev = handle_filter_preview(&mut session, &json!({ "radius": 32.0 }))?;
         assert!(prev["proxy_scale"].as_u64().unwrap_or(0) >= 2);
+
+        // 1b. With viewport_rect set, GaussianBlur evaluates at crisp 1:1 (`proxy_scale == 1`) inside viewport.
+        session.slot_mut::<PainterState>()?.preview_viewport = Some(PixelRect::new(0, 0, 512, 512));
+        let vp_prev = handle_filter_preview(&mut session, &json!({ "radius": 8.0 }))?;
+        assert_eq!(vp_prev["proxy_scale"].as_u64(), Some(1));
+        session.slot_mut::<PainterState>()?.preview_viewport = None;
 
         // Cancel restores exact original pixels.
         session.execute(CommandInvocation::new("ui.dialog.cancel", json!({})))?;

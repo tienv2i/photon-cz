@@ -9,6 +9,11 @@ use serde_json::{Value, json};
 use crate::doc::{LayerNode, PainterDocumentSlot};
 use crate::geom::PixelSize;
 
+/// Reserved ID for the automatic `Original` document snapshot.
+pub const ORIGINAL_SNAPSHOT_ID: u64 = u64::MAX;
+/// Reserved ID for the automatic `Last Saved` document snapshot.
+pub const LAST_SAVED_SNAPSHOT_ID: u64 = u64::MAX - 1;
+
 /// In-session milestone snapshot of a document's layer stack and canvas dimensions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocumentSnapshot {
@@ -56,9 +61,11 @@ pub fn handle_snapshot_restore(session: &mut Session, args: &Value) -> Result<Va
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(no_doc)?;
     let snap = doc
-        .snapshots
-        .iter()
-        .find(|s| s.id == id)
+        .original_snapshot
+        .as_deref()
+        .filter(|s| s.id == id)
+        .or_else(|| doc.last_saved_snapshot.as_deref().filter(|s| s.id == id))
+        .or_else(|| doc.snapshots.iter().find(|s| s.id == id))
         .cloned()
         .ok_or_else(|| EngineError::Failed(format!("snapshot {id} not found")))?;
     doc.size = snap.size;
@@ -137,6 +144,12 @@ mod tests {
         // Delete snapshot
         s.execute(CommandInvocation::new("painter.snapshot.delete", json!({ "id": snap_id })))?;
         assert!(s.slot::<PainterDocumentSlot>()?.active_doc().ok_or("doc")?.snapshots.is_empty());
+
+        // Original auto-snapshot is always present and can restore back to initial 1-layer state.
+        s.execute(CommandInvocation::new("painter.layer.add", json!({ "name": "Extra" })))?;
+        assert_eq!(s.slot::<PainterDocumentSlot>()?.active_doc().ok_or("doc")?.total_layer_count(), 4);
+        s.execute(CommandInvocation::new("painter.snapshot.restore", json!({ "id": super::ORIGINAL_SNAPSHOT_ID })))?;
+        assert_eq!(s.slot::<PainterDocumentSlot>()?.active_doc().ok_or("doc")?.total_layer_count(), 1);
         Ok(())
     }
 }

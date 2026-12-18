@@ -259,6 +259,7 @@ struct PainterApp {
     dragging_guide: Option<GuideDragState>,
     dragging_symmetry_center: bool,
     blend_widget_drag: Option<(photon_painter_engine::painter::BlendWidgetGeometry, &'static str, f64)>,
+    move_ctrl_pending: Option<input::move_input::MoveCtrlPending>,
     drag_box: Option<input::selection::DragBox>,
     lasso_draft: input::selection::PointSelectDraft,
     magnetic_lasso: input::magnetic::MagneticLasso,
@@ -407,6 +408,7 @@ impl PainterApp {
             dragging_guide: None,
             dragging_symmetry_center: false,
             blend_widget_drag: None,
+            move_ctrl_pending: None,
             drag_box: None,
             lasso_draft: Default::default(),
             magnetic_lasso: Default::default(),
@@ -774,6 +776,7 @@ impl PainterApp {
             layer_thumbs: self.gpu_cache.as_ref().map(|c| &c.layer_thumbs),
             channel_thumbs: self.gpu_cache.as_ref().map(|c| &c.channel_thumbs),
             preview_rect_uv,
+            preview_rect_border_only: active_box.is_none(),
             preview_line_uv,
             gradient_widget: self.live_gradient_widget_overlay(),
             preview_poly_uv,
@@ -4010,8 +4013,101 @@ mod tests {
         assert!(app.gpu_cache.as_ref().is_some_and(|c| {
             c.transform_preview
                 .as_ref()
-                .is_some_and(|tp| tp.moving_width <= 2050 && tp.moving_height <= 2050 && tp.below_tiles.is_empty())
+                .is_some_and(|tp| tp.moving_width <= 2050 && tp.moving_height <= 2050 && !tp.below_tiles.is_empty())
         }));
+    }
+
+    #[test]
+    fn move_tool_ux_alt_z_and_transitions_to_transform_polygon_select_cleanly() {
+        use iced::{Point, Size, keyboard, mouse};
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1000.0, 800.0]);
+        app.exec(
+            "test.new",
+            CommandInvocation::new("painter.doc.new", serde_json::json!({ "width": 200, "height": 200 })),
+        );
+        app.exec("test.l2", CommandInvocation::new("painter.layer.add", serde_json::json!({ "name": "Layer 2" })));
+        fill_active_test_rect(
+            &session,
+            photon_painter_engine::PixelRect::new(90, 90, 110, 110),
+            photon_painter_engine::Rgba8::rgb(20, 180, 90),
+        );
+        app.exec(
+            "test.move_tool",
+            CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "move" })),
+        );
+        app.refresh_snapshot();
+        assert!(app.snapshot.move_selection_box_uv.is_some());
+
+        // Inside-box drag moves Layer 2 even if clicking empty corner of its bounding box.
+        let stage_size = Size::new(1000.0, 800.0);
+        assert!(app.point_in_move_box([100.0, 100.0], stage_size));
+        assert!(!app.point_in_move_box([10.0, 10.0], stage_size));
+
+        // Ctrl+Click outside box -> pick Background (Layer 1) or toggle, then Alt+Z restores.
+        let active_id = || {
+            session
+                .lock()
+                .ok()
+                .and_then(|g| g.slot::<PainterDocumentSlot>().ok().and_then(|d| d.active_doc()?.active_layer_id))
+        };
+        let l2_id = active_id();
+        app.exec(
+            "test.pick_l1",
+            CommandInvocation::new("painter.layer.pickAt", serde_json::json!({ "x": 10.0, "y": 10.0 })),
+        );
+        assert_ne!(active_id(), l2_id);
+        let alt_z = crate::shortcuts::shortcut_command_with_scheme(
+            &keyboard::Key::Character("z".into()),
+            keyboard::Modifiers::ALT,
+            true,
+            false,
+            photon_painter_engine::CanvasControlScheme::Krita,
+        );
+        assert_eq!(alt_z.as_ref().map(|c| c.id.as_str()), Some("painter.layer.selectionUndo"));
+        if let Some(cmd) = alt_z {
+            app.exec("test.alt_z", cmd);
+        }
+        assert_eq!(active_id(), l2_id);
+
+        // Transition: Move -> Transform (Ctrl+T) clears move_selection_box_uv and opens transform_overlay.
+        app.exec("test.tf", CommandInvocation::new("painter.transform.begin", serde_json::json!({})));
+        assert!(app.snapshot.transform_overlay.is_some());
+        assert!(app.snapshot.move_selection_box_uv.is_none());
+        app.exec("test.tf_cancel", CommandInvocation::new("painter.transform.cancel", serde_json::json!({})));
+
+        // Transition: Move -> Polygonal Lasso clears move box and collects polygon points cleanly.
+        app.exec("test.lasso", CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "lasso" })));
+        if let Ok(mut g) = session.lock()
+            && let Ok(ws) = g.slot_mut::<photon_painter_engine::PainterState>()
+        {
+            ws.lasso_mode = photon_painter_engine::LassoMode::Polygonal;
+        }
+        app.refresh_snapshot();
+        assert!(app.snapshot.move_selection_box_uv.is_none());
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [20.0, 20.0],
+            stage_pos: Point::new(100.0, 100.0),
+            stage_size,
+        });
+        assert_eq!(app.lasso_draft.points.len(), 1);
+
+        // Transition: Polygonal Lasso -> MarqueeRect clears lasso_draft and starts clean marquee drag_box.
+        let _ = app.cancel_touch_stroke();
+        app.exec(
+            "test.marquee",
+            CommandInvocation::new("painter.tool.select", serde_json::json!({ "tool": "marquee_rect" })),
+        );
+        let _ = app.handle_stage_pointer(StagePointerEvent {
+            kind: StagePointerKind::Pressed(mouse::Button::Left),
+            doc_pos: [30.0, 30.0],
+            stage_pos: Point::new(120.0, 120.0),
+            stage_size,
+        });
+        assert!(app.drag_box.is_some_and(|b| b.tool == PainterTool::MarqueeRect));
     }
 
     #[test]

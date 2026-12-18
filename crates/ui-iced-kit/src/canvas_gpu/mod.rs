@@ -76,9 +76,9 @@ pub enum ActiveGpuPreview {
     OffsetQuads { backdrop: SplitBackdrop, quads: Vec<(RectPx, Handle)>, offset_px: [i32; 2] },
     /// Interactive affine/perspective/warp quad preview (Free Transform, Scale, Rotate, Warp).
     QuadTransform { backdrop: SplitBackdrop, quad: StageTransformQuad },
-    /// Single proxy texture rendered between `below` and `above` layers (Gradient drag, Vector edit,
-    /// and zero-mutation Levels / Curves / Adjustment / Filter live slider preview).
-    ProxyLayer { backdrop: SplitBackdrop, quad: StageLayerQuad },
+    /// Tiled `1:1` (or proxy) textures rendered between `below` and `above` layers (Gradient drag,
+    /// Vector edit, and zero-mutation Levels / Curves / Adjustment / Filter live slider preview).
+    ProxyLayer { backdrop: SplitBackdrop, quads: Vec<StageLayerQuad> },
     /// Top-most overlay mask rendered above all document layers (Quick Mask, Selection Brush tint,
     /// Color Range, Refine Edge, and Levels Alt-Clipping preview).
     OverlayMask { tiles: Option<Arc<SparseTileOverlay>>, full_proxy: Option<Handle>, opacity: f32 },
@@ -129,9 +129,9 @@ impl ActiveGpuPreview {
                 transform_quad: Some(quad.clone()),
                 top_overlay_quads: Vec::new(),
             },
-            Self::ProxyLayer { backdrop, quad } => CanvasRenderFrame {
+            Self::ProxyLayer { backdrop, quads } => CanvasRenderFrame {
                 overview: Some(backdrop.below_overview.clone()),
-                move_quads: vec![quad.clone()],
+                move_quads: quads.clone(),
                 above_quads: backdrop.above_quads.clone(),
                 transform_quad: None,
                 top_overlay_quads: Vec::new(),

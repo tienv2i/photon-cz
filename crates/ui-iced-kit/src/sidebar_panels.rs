@@ -119,22 +119,26 @@ pub fn history_panel_body<'a>(tokens: ThemeTokens, history: &'a HistoryPanelSpec
                 }),
                 &history.restore_snapshot_tooltip,
             );
-            let del_btn = with_tip(
-                tokens,
-                icon_button_enabled(
+            let row = if snap.pinned {
+                row![restore_btn].spacing(2).align_y(Alignment::Center).width(Length::Fill)
+            } else {
+                let del_btn = with_tip(
                     tokens,
-                    IconId::Close,
-                    ButtonVariant::Ghost,
-                    true,
-                    StudioEvent::RunCommand {
-                        command_id: "painter.snapshot.delete".to_string(),
-                        params: json!({ "id": sid }),
-                    },
-                ),
-                &history.delete_snapshot_tooltip,
-            );
-            snap_col =
-                snap_col.push(row![restore_btn, del_btn].spacing(2).align_y(Alignment::Center).width(Length::Fill));
+                    icon_button_enabled(
+                        tokens,
+                        IconId::Close,
+                        ButtonVariant::Ghost,
+                        true,
+                        StudioEvent::RunCommand {
+                            command_id: "painter.snapshot.delete".to_string(),
+                            params: json!({ "id": sid }),
+                        },
+                    ),
+                    &history.delete_snapshot_tooltip,
+                );
+                row![restore_btn, del_btn].spacing(2).align_y(Alignment::Center).width(Length::Fill)
+            };
+            snap_col = snap_col.push(row);
         }
         sections = sections.push(snap_col);
     }
