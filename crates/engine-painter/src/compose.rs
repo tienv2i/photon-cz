@@ -42,6 +42,7 @@ struct RegionCtx<'a> {
     clip_alpha: Option<&'a [u8]>,
     root_layers: &'a [LayerNode],
     clone_depth: u8,
+    in_nd_mask: bool,
 }
 
 const MAX_CLONE_DEPTH: u8 = 8;
@@ -59,6 +60,7 @@ impl<'a> RegionCtx<'a> {
             clip_alpha: None,
             root_layers,
             clone_depth: 0,
+            in_nd_mask: false,
         }
     }
 
@@ -80,6 +82,7 @@ impl<'a> RegionCtx<'a> {
             clip_alpha: None,
             root_layers,
             clone_depth,
+            in_nd_mask: false,
         }
     }
 
@@ -441,6 +444,124 @@ fn compute_layer_region_alpha(layer: &LayerNode, ctx: RegionCtx<'_>) -> Vec<u8> 
 
 fn composite_single_layer(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop: &mut [u8]) {
     let opacity = layer.opacity.clamp(0.0, 1.0);
+    let has_nd_filter = layer.filter_mask.as_ref().is_some_and(|fm| fm.enabled && fm.opacity > 0.0);
+    let has_nd_transform = layer.transform_mask.as_ref().is_some_and(|tm| tm.enabled && !tm.is_identity());
+    if !ctx.in_nd_mask && (has_nd_filter || has_nd_transform) && !matches!(layer.kind, LayerKind::Adjustment(_)) {
+        composite_layer_with_nd_masks(layer, opacity, ctx, backdrop);
+        return;
+    }
+    composite_layer_core(layer, layer.blend, opacity, layer.mask.as_ref(), ctx, backdrop);
+}
+
+fn sample_buf_bilinear(buf: &[u8], w: usize, h: usize, fx: f32, fy: f32) -> [u8; 4] {
+    if w == 0 || h == 0 || fx < -0.5 || fy < -0.5 || fx > w as f32 - 0.5 || fy > h as f32 - 0.5 {
+        return [0, 0, 0, 0];
+    }
+    let x0 = (fx.floor() as isize).clamp(0, w as isize - 1) as usize;
+    let y0 = (fy.floor() as isize).clamp(0, h as isize - 1) as usize;
+    let x1 = (x0 + 1).min(w - 1);
+    let y1 = (y0 + 1).min(h - 1);
+    let tx = (fx - fx.floor()).clamp(0.0, 1.0);
+    let ty = (fy - fy.floor()).clamp(0.0, 1.0);
+    let at = |x, y| {
+        let i = (y * w + x) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+    let (c00, c10, c01, c11) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+    let mut out = [0u8; 4];
+    for ch in 0..4 {
+        let top = f32::from(c00[ch]) * (1.0 - tx) + f32::from(c10[ch]) * tx;
+        let bot = f32::from(c01[ch]) * (1.0 - tx) + f32::from(c11[ch]) * tx;
+        out[ch] = (top * (1.0 - ty) + bot * ty).round().clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
+fn composite_layer_with_nd_masks(layer: &LayerNode, opacity: f32, ctx: RegionCtx<'_>, backdrop: &mut [u8]) {
+    let rw = ctx.region.width() as usize;
+    let rh = ctx.region.height() as usize;
+    if rw == 0 || rh == 0 {
+        return;
+    }
+    let mut iso_ctx =
+        RegionCtx::isolated_region(ctx.doc_width, ctx.doc_height, ctx.region, ctx.root_layers, ctx.clone_depth);
+    iso_ctx.in_nd_mask = true;
+    let mut iso_buf = vec![0u8; rw * rh * 4];
+
+    if let Some(tm) = layer.transform_mask.filter(|t| t.enabled && !t.is_identity()) {
+        let cx = ctx.doc_width as f32 * 0.5;
+        let cy = ctx.doc_height as f32 * 0.5;
+        let corners = [
+            (ctx.region.x0 as f32, ctx.region.y0 as f32),
+            (ctx.region.x1 as f32, ctx.region.y0 as f32),
+            (ctx.region.x0 as f32, ctx.region.y1 as f32),
+            (ctx.region.x1 as f32, ctx.region.y1 as f32),
+        ];
+        let (mut min_x, mut min_y, mut max_x, mut max_y) =
+            (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for (px, py) in corners {
+            let (sx, sy) = tm.inverse_map(px, py, cx, cy);
+            min_x = min_x.min(sx);
+            min_y = min_y.min(sy);
+            max_x = max_x.max(sx);
+            max_y = max_y.max(sy);
+        }
+        let src_region = PixelRect {
+            x0: (min_x.floor() as i32 - 1).max(0),
+            y0: (min_y.floor() as i32 - 1).max(0),
+            x1: (max_x.ceil() as i32 + 2).min(ctx.doc_width as i32),
+            y1: (max_y.ceil() as i32 + 2).min(ctx.doc_height as i32),
+        };
+        if !src_region.is_empty() {
+            let sw = src_region.width() as usize;
+            let sh = src_region.height() as usize;
+            let mut src_ctx =
+                RegionCtx::isolated_region(ctx.doc_width, ctx.doc_height, src_region, ctx.root_layers, ctx.clone_depth);
+            src_ctx.in_nd_mask = true;
+            let mut src_buf = vec![0u8; sw * sh * 4];
+            composite_layer_core(layer, BlendMode::Normal, 1.0, None, src_ctx, &mut src_buf);
+            for wy in ctx.region.y0..ctx.region.y1 {
+                let ly = (wy - ctx.region.y0) as usize;
+                for wx in ctx.region.x0..ctx.region.x1 {
+                    let lx = (wx - ctx.region.x0) as usize;
+                    let (sx, sy) = tm.inverse_map(wx as f32 + 0.5, wy as f32 + 0.5, cx, cy);
+                    let px = sample_buf_bilinear(
+                        &src_buf,
+                        sw,
+                        sh,
+                        sx - src_region.x0 as f32 - 0.5,
+                        sy - src_region.y0 as f32 - 0.5,
+                    );
+                    let di = (ly * rw + lx) * 4;
+                    iso_buf[di..di + 4].copy_from_slice(&px);
+                }
+            }
+        }
+    } else {
+        composite_layer_core(layer, BlendMode::Normal, 1.0, None, iso_ctx, &mut iso_buf);
+    }
+
+    if let Some(fm) = layer.filter_mask.as_ref().filter(|f| f.enabled && f.opacity > 0.0) {
+        composite_adjustment_region(
+            &fm.filter,
+            BlendMode::Normal,
+            fm.opacity.clamp(0.0, 1.0),
+            fm.mask.as_ref(),
+            iso_ctx,
+            &mut iso_buf,
+        );
+    }
+    composite_buffer_region(&iso_buf, layer.blend, opacity, layer.mask.as_ref(), ctx, backdrop);
+}
+
+fn composite_layer_core(
+    layer: &LayerNode,
+    blend: BlendMode,
+    opacity: f32,
+    mask: Option<&LayerMask>,
+    ctx: RegionCtx<'_>,
+    backdrop: &mut [u8],
+) {
     let has_fx_or_blending = layer.effects.has_any_enabled()
         || layer.effects.blend_if.is_active()
         || (layer.fill_opacity - 1.0).abs() > 1e-4;
@@ -448,13 +569,12 @@ fn composite_single_layer(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop: &mut 
         composite_layer_with_effects(layer, ctx, backdrop);
         return;
     }
-    let mask = layer.mask.as_ref();
     match &layer.kind {
         LayerKind::Raster(surface) => {
-            composite_surface_region(surface, layer.blend, opacity, mask, ctx, backdrop);
+            composite_surface_region(surface, blend, opacity, mask, ctx, backdrop);
         }
         LayerKind::File(file_data) => {
-            composite_surface_region(&file_data.surface, layer.blend, opacity, mask, ctx, backdrop);
+            composite_surface_region(&file_data.surface, blend, opacity, mask, ctx, backdrop);
         }
         LayerKind::Clone { source_id } => {
             if ctx.clone_depth >= MAX_CLONE_DEPTH {
@@ -472,28 +592,28 @@ fn composite_single_layer(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop: &mut 
                 ctx.clone_depth + 1,
             );
             composite_single_layer(src_node, iso_ctx, &mut isolated);
-            composite_buffer_region(&isolated, layer.blend, opacity, mask, ctx, backdrop);
+            composite_buffer_region(&isolated, blend, opacity, mask, ctx, backdrop);
         }
         LayerKind::Vector(vec_data) => {
-            composite_surface_region(&vec_data.cache, layer.blend, opacity, mask, ctx, backdrop);
+            composite_surface_region(&vec_data.cache, blend, opacity, mask, ctx, backdrop);
         }
         LayerKind::Blend(blend_data) => {
-            composite_surface_region(&blend_data.cache, layer.blend, opacity, mask, ctx, backdrop);
+            composite_surface_region(&blend_data.cache, blend, opacity, mask, ctx, backdrop);
         }
         LayerKind::Text(text_data) => {
-            composite_surface_region(&text_data.cache, layer.blend, opacity, mask, ctx, backdrop);
+            composite_surface_region(&text_data.cache, blend, opacity, mask, ctx, backdrop);
         }
         LayerKind::GradientFill(grad_data) => {
-            composite_surface_region(&grad_data.cache, layer.blend, opacity, mask, ctx, backdrop);
+            composite_surface_region(&grad_data.cache, blend, opacity, mask, ctx, backdrop);
         }
         LayerKind::SolidFill { color } => {
-            composite_solid_region(*color, layer.blend, opacity, mask, ctx, backdrop);
+            composite_solid_region(*color, blend, opacity, mask, ctx, backdrop);
         }
         LayerKind::Adjustment(adj) => {
-            composite_adjustment_region(adj, layer.blend, opacity, mask, ctx, backdrop);
+            composite_adjustment_region(adj, blend, opacity, mask, ctx, backdrop);
         }
         LayerKind::Group { children, pass_through, .. } => {
-            if (*pass_through || layer.blend == BlendMode::PassThrough)
+            if (*pass_through || blend == BlendMode::PassThrough)
                 && !has_inherit_alpha_child(children)
                 && (opacity - 1.0).abs() < 1e-4
                 && mask.is_none()
@@ -512,7 +632,7 @@ fn composite_single_layer(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop: &mut 
                     ctx.clone_depth,
                 );
                 composite_stack_region(children, iso_ctx, &mut isolated);
-                composite_buffer_region(&isolated, layer.blend, opacity, mask, ctx, backdrop);
+                composite_buffer_region(&isolated, blend, opacity, mask, ctx, backdrop);
             }
         }
     }

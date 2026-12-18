@@ -253,6 +253,62 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             false,
         ),
         cmd_schema(
+            "painter.mask.filter.set",
+            "Set Filter Mask",
+            "Attach or update a non-destructive filter/adjustment mask on a layer",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "kind": { "type": "string", "minLength": 1 },
+                    "filter": { "type": "object" },
+                    "enabled": { "type": "boolean" },
+                    "opacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+                }
+            }),
+            has_active_doc,
+            crate::nd_masks::handle_filter_mask_set,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.filter.remove",
+            "Remove Filter Mask",
+            "Remove the non-destructive filter mask from a layer",
+            json!({ "type": "object", "properties": { "id": { "type": "integer", "minimum": 1 } } }),
+            has_active_doc,
+            crate::nd_masks::handle_filter_mask_remove,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.transform.set",
+            "Set Transform Mask",
+            "Attach or update a non-destructive 2D affine transform mask on a layer",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "dx": { "type": "number" },
+                    "dy": { "type": "number" },
+                    "scale_x": { "type": "number", "minimum": 0.01, "maximum": 100.0 },
+                    "scale_y": { "type": "number", "minimum": 0.01, "maximum": 100.0 },
+                    "rotation_deg": { "type": "number" },
+                    "enabled": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            crate::nd_masks::handle_transform_mask_set,
+            true,
+        ),
+        cmd_schema(
+            "painter.mask.transform.remove",
+            "Remove Transform Mask",
+            "Remove the non-destructive transform mask from a layer",
+            json!({ "type": "object", "properties": { "id": { "type": "integer", "minimum": 1 } } }),
+            has_active_doc,
+            crate::nd_masks::handle_transform_mask_remove,
+            true,
+        ),
+        cmd_schema(
             "painter.layer.addClone",
             "New Clone Layer",
             "Create a non-destructive live clone layer referencing another layer by id",

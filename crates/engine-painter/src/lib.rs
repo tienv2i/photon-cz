@@ -72,6 +72,7 @@ pub mod mask;
 pub mod mask_handlers;
 mod move_lifecycle;
 pub mod move_ops;
+pub mod nd_masks;
 pub mod new_doc;
 pub mod new_doc_handlers;
 pub mod paint;

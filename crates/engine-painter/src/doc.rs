@@ -257,6 +257,65 @@ fn default_expanded() -> bool {
     true
 }
 
+/// Non-destructive filter/adjustment mask attached to a single [`LayerNode`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FilterMask {
+    #[serde(default = "default_expanded")]
+    pub enabled: bool,
+    #[serde(default = "default_fill_opacity")]
+    pub opacity: f32,
+    pub filter: AdjustmentData,
+    #[serde(default)]
+    pub mask: Option<LayerMask>,
+}
+
+/// Non-destructive 2D affine transform mask attached to a single [`LayerNode`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TransformMask {
+    #[serde(default = "default_expanded")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub dx: f32,
+    #[serde(default)]
+    pub dy: f32,
+    #[serde(default = "default_fill_opacity")]
+    pub scale_x: f32,
+    #[serde(default = "default_fill_opacity")]
+    pub scale_y: f32,
+    #[serde(default)]
+    pub rotation_deg: f32,
+}
+
+impl Default for TransformMask {
+    fn default() -> Self {
+        Self { enabled: true, dx: 0.0, dy: 0.0, scale_x: 1.0, scale_y: 1.0, rotation_deg: 0.0 }
+    }
+}
+
+impl TransformMask {
+    #[must_use]
+    pub fn is_identity(self) -> bool {
+        self.dx.abs() < 1e-4
+            && self.dy.abs() < 1e-4
+            && (self.scale_x - 1.0).abs() < 1e-4
+            && (self.scale_y - 1.0).abs() < 1e-4
+            && self.rotation_deg.abs() < 1e-4
+    }
+
+    /// Maps a destination pixel center `(wx, wy)` back to source pixel coordinates around pivot `(cx, cy)`.
+    #[must_use]
+    pub fn inverse_map(self, wx: f32, wy: f32, cx: f32, cy: f32) -> (f32, f32) {
+        let tx = wx - self.dx - cx;
+        let ty = wy - self.dy - cy;
+        let (sin, cos) = (-self.rotation_deg.to_radians()).sin_cos();
+        let rx = tx * cos - ty * sin;
+        let ry = tx * sin + ty * cos;
+        let sx = if self.scale_x.abs() < 1e-4 { 1.0 } else { self.scale_x };
+        let sy = if self.scale_y.abs() < 1e-4 { 1.0 } else { self.scale_y };
+        (rx / sx + cx, ry / sy + cy)
+    }
+}
+
 /// Single layer entry inside a layered painting document.
 fn default_fill_opacity() -> f32 {
     1.0
@@ -278,6 +337,10 @@ pub struct LayerNode {
     pub kind: LayerKind,
     #[serde(default)]
     pub mask: Option<LayerMask>,
+    #[serde(default)]
+    pub filter_mask: Option<FilterMask>,
+    #[serde(default)]
+    pub transform_mask: Option<TransformMask>,
     #[serde(default)]
     pub clip_to_below: bool,
     /// Krita-style Alpha Inheritance (`α`): clip this layer's alpha to the accumulated alpha
@@ -306,6 +369,8 @@ impl LayerNode {
             blend: BlendMode::Normal,
             kind,
             mask: None,
+            filter_mask: None,
+            transform_mask: None,
             clip_to_below: false,
             inherit_alpha: false,
             effects: LayerEffects::default(),
