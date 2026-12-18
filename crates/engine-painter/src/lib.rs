@@ -58,6 +58,7 @@ pub mod inline_text_handlers;
 #[cfg(test)]
 mod inline_text_tests;
 pub mod io;
+pub mod layer_links;
 pub mod layer_ops;
 pub mod layer_ops_handlers;
 #[cfg(test)]

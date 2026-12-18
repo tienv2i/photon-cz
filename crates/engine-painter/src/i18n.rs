@@ -1174,6 +1174,8 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.menu.layer.split", "Split", "Tách lớp"),
     ("painter.menu.layer.split_alpha", "Split Alpha into Mask", "Tách kênh Alpha thành mặt nạ"),
     ("painter.menu.layer.split_by_color", "Split Layer by Color", "Tách lớp theo màu"),
+    ("painter.menu.layer.new_clone", "Clone Layer", "Lớp nhân bản (Clone)"),
+    ("painter.menu.layer.reload_file", "Reload File Layer", "Tải lại lớp tệp"),
     ("painter.menu.layer.group", "Group Layers", "Nhóm lớp"),
     ("painter.menu.layer.ungroup", "Ungroup Layers", "Tách nhóm lớp"),
     ("painter.menu.layer.lock", "Lock Layer", "Khóa lớp"),

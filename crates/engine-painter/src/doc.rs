@@ -91,6 +91,13 @@ impl ColorMode {
     }
 }
 
+/// Backing data for an externally linked non-destructive [`LayerKind::File`] layer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FileLayerData {
+    pub path: String,
+    pub surface: TiledSurface,
+}
+
 /// Content carried by a [`LayerNode`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum LayerKind {
@@ -109,6 +116,12 @@ pub enum LayerKind {
     },
     GradientFill(GradientLayerData),
     Adjustment(AdjustmentData),
+    /// Non-destructive live reference to another layer (`source_id`) in the same document.
+    Clone {
+        source_id: u64,
+    },
+    /// Non-destructive externally linked image layer with a cached [`TiledSurface`].
+    File(FileLayerData),
 }
 
 impl LayerKind {
@@ -131,8 +144,53 @@ impl LayerKind {
             Self::SolidFill { .. } => "Fill",
             Self::GradientFill(_) => "Gradient",
             Self::Adjustment(_) => "Adjustment",
+            Self::Clone { .. } => "Clone",
+            Self::File(_) => "File",
         }
     }
+}
+
+/// Finds a layer anywhere in a nested layer slice by `id`.
+#[must_use]
+pub fn find_layer_in_slice(layers: &[LayerNode], id: u64) -> Option<&LayerNode> {
+    for layer in layers {
+        if layer.id == id {
+            return Some(layer);
+        }
+        match &layer.kind {
+            LayerKind::Group { children, .. } => {
+                if let Some(found) = find_layer_in_slice(children, id) {
+                    return Some(found);
+                }
+            }
+            LayerKind::Blend(b) => {
+                if let Some(found) = find_layer_in_slice(&b.keys, id) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Returns `true` if pointing a clone layer (`clone_id`) at `source_id` would form a cycle
+/// or reference a group containing `clone_id`.
+#[must_use]
+pub fn would_create_clone_cycle(layers: &[LayerNode], clone_id: u64, source_id: u64) -> bool {
+    let mut cur = source_id;
+    for _ in 0..64 {
+        if cur == clone_id {
+            return true;
+        }
+        let Some(node) = find_layer_in_slice(layers, cur) else { return false };
+        match &node.kind {
+            LayerKind::Clone { source_id: next } => cur = *next,
+            LayerKind::Group { children, .. } if find_layer_in_slice(children, clone_id).is_some() => return true,
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// Layer color tag matching PhotoCraft / Photoshop layer labels.
@@ -1073,6 +1131,7 @@ fn resize_layers_rec(layers: &mut [LayerNode], old_size: PixelSize, new_size: Pi
         }
         match &mut l.kind {
             LayerKind::Raster(surf) => *surf = surf.resized_bilinear(old_size, new_size),
+            LayerKind::File(f) => f.surface = f.surface.resized_bilinear(old_size, new_size),
             LayerKind::Vector(vec_data) => {
                 for sub in &mut vec_data.path.subpaths {
                     for k in &mut sub.knots {
@@ -1119,7 +1178,7 @@ fn resize_layers_rec(layers: &mut [LayerNode], old_size: PixelSize, new_size: Pi
                 blend.rebuild_cache(clip);
             }
             LayerKind::GradientFill(grad) => grad.scale_axes(sx, sy, new_size),
-            LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) => {}
+            LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) | LayerKind::Clone { .. } => {}
         }
     }
 }
@@ -1131,6 +1190,7 @@ fn translate_layers_rec(layers: &mut [LayerNode], dx: i32, dy: i32, clip: Option
         }
         match &mut l.kind {
             LayerKind::Raster(surf) => *surf = surf.translated(dx, dy, clip),
+            LayerKind::File(f) => f.surface = f.surface.translated(dx, dy, clip),
             LayerKind::Vector(vec_data) => vec_data.translate(f64::from(dx), f64::from(dy), clip),
             LayerKind::Text(text_data) => text_data.translate(f64::from(dx), f64::from(dy), clip, dpi, true),
             LayerKind::Group { children, .. } => translate_layers_rec(children, dx, dy, clip, dpi),
@@ -1158,7 +1218,7 @@ fn translate_layers_rec(layers: &mut [LayerNode], dx: i32, dy: i32, clip: Option
                     .map_or(PixelSize { width: 0, height: 0 }, |c| PixelSize { width: c.width(), height: c.height() });
                 grad.translate(f64::from(dx), f64::from(dy), sz);
             }
-            LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) => {}
+            LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) | LayerKind::Clone { .. } => {}
         }
     }
 }

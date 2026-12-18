@@ -28,12 +28,15 @@ impl SampleBuffer {
                     for x in 0..size.width as i32 {
                         let px = match &layer.kind {
                             LayerKind::Raster(s) => s.read_pixel(x, y),
+                            LayerKind::File(f) => f.surface.read_pixel(x, y),
                             LayerKind::Vector(v) => v.cache.read_pixel(x, y),
                             LayerKind::Blend(b) => b.cache.read_pixel(x, y),
                             LayerKind::Text(t) => t.cache.read_pixel(x, y),
                             LayerKind::GradientFill(g) => g.cache.read_pixel(x, y),
                             LayerKind::SolidFill { color } => [color.r, color.g, color.b, color.a],
-                            LayerKind::Group { .. } | LayerKind::Adjustment(_) => [0, 0, 0, 0],
+                            LayerKind::Group { .. } | LayerKind::Adjustment(_) | LayerKind::Clone { .. } => {
+                                [0, 0, 0, 0]
+                            }
                         };
                         let off = (y as usize * size.width as usize + x as usize) * 4;
                         buf[off..off + 4].copy_from_slice(&px);

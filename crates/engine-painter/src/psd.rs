@@ -1220,6 +1220,7 @@ fn flatten_layers_for_psd(layers: &[LayerNode], canvas: PixelSize, out: &mut Vec
 fn extract_tight_layer_rgba(kind: &LayerKind, canvas: PixelSize) -> (PixelRect, Vec<u8>) {
     let full = match kind {
         LayerKind::Raster(s) => s.to_rgba8(canvas.width, canvas.height),
+        LayerKind::File(f) => f.surface.to_rgba8(canvas.width, canvas.height),
         LayerKind::Vector(v) => v.cache.to_rgba8(canvas.width, canvas.height),
         LayerKind::Blend(b) => b.cache.to_rgba8(canvas.width, canvas.height),
         LayerKind::Text(t) => t.cache.to_rgba8(canvas.width, canvas.height),
@@ -1227,7 +1228,9 @@ fn extract_tight_layer_rgba(kind: &LayerKind, canvas: PixelSize) -> (PixelRect, 
         LayerKind::SolidFill { color } => {
             TiledSurface::solid_rect(PixelRect::from_size(canvas), *color).to_rgba8(canvas.width, canvas.height)
         }
-        LayerKind::Group { .. } | LayerKind::Adjustment(_) => return (PixelRect::EMPTY, Vec::new()),
+        LayerKind::Group { .. } | LayerKind::Adjustment(_) | LayerKind::Clone { .. } => {
+            return (PixelRect::EMPTY, Vec::new());
+        }
     };
     let w = canvas.width as usize;
     let h = canvas.height as usize;

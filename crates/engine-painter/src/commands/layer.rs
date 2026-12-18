@@ -253,6 +253,52 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             false,
         ),
         cmd_schema(
+            "painter.layer.addClone",
+            "New Clone Layer",
+            "Create a non-destructive live clone layer referencing another layer by id",
+            json!({
+                "type": "object",
+                "properties": {
+                    "source_id": { "type": "integer", "minimum": 1 },
+                    "name": { "type": "string" }
+                }
+            }),
+            has_active_doc,
+            crate::layer_links::handle_layer_add_clone,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.addFile",
+            "New File Layer",
+            "Create a non-destructive linked image layer backed by an external file path",
+            json!({
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": { "type": "string", "minLength": 1 },
+                    "name": { "type": "string" }
+                }
+            }),
+            has_active_doc,
+            crate::layer_links::handle_layer_add_file,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.reloadFile",
+            "Reload File Layer",
+            "Reload a linked file layer's cached pixels from its external path (or a new path)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1 },
+                    "path": { "type": "string", "minLength": 1 }
+                }
+            }),
+            has_active_doc,
+            crate::layer_links::handle_layer_reload_file,
+            true,
+        ),
+        cmd_schema(
             "painter.layer.splitAlpha",
             "Split Alpha into Mask",
             "Extract a raster layer's alpha channel into its layer mask and make RGB pixels opaque",

@@ -208,7 +208,7 @@ fn strip_and_collect_surfaces(
 ) -> Result<()> {
     for layer in layers {
         match &mut layer.kind {
-            LayerKind::Raster(surf) => {
+            LayerKind::Raster(surf) | LayerKind::File(crate::doc::FileLayerData { surface: surf, .. }) => {
                 if let Some(bounds) = surf.content_bounds() {
                     let w = bounds.width().max(1);
                     let h = bounds.height().max(1);
@@ -241,7 +241,7 @@ fn strip_and_collect_surfaces(
             LayerKind::Group { children, .. } => {
                 strip_and_collect_surfaces(children, refs, pngs)?;
             }
-            LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) => {}
+            LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) | LayerKind::Clone { .. } => {}
         }
     }
     Ok(())
@@ -256,7 +256,7 @@ fn restore_surfaces_and_caches<R: Read + std::io::Seek>(
 ) -> Result<()> {
     for layer in layers {
         match &mut layer.kind {
-            LayerKind::Raster(surf) => {
+            LayerKind::Raster(surf) | LayerKind::File(crate::doc::FileLayerData { surface: surf, .. }) => {
                 if let Some(r) = refs.get(&layer.id) {
                     let png_bytes = read_zip_entry_capped(zip, &r.entry, MAX_SURFACE_PNG_BYTES)?;
                     let (w, h, rgba) = decode_png_rgba8(&png_bytes).ok_or_else(|| {
@@ -278,7 +278,7 @@ fn restore_surfaces_and_caches<R: Read + std::io::Seek>(
                 g.rebuild_cache(crate::geom::PixelSize { width: bounds.width(), height: bounds.height() });
             }
             LayerKind::Group { children, .. } => restore_surfaces_and_caches(children, refs, zip, bounds, dpi)?,
-            LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) => {}
+            LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) | LayerKind::Clone { .. } => {}
         }
     }
     Ok(())

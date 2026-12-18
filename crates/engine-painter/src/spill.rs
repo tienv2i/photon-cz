@@ -296,7 +296,9 @@ fn count_layers_tiles(layers: &[LayerNode]) -> (usize, usize) {
             | LayerKind::Vector(_)
             | LayerKind::Blend(_)
             | LayerKind::Text(_)
-            | LayerKind::Adjustment(_) => {}
+            | LayerKind::Adjustment(_)
+            | LayerKind::Clone { .. }
+            | LayerKind::File(_) => {}
         }
         if let Some(mask) = &layer.mask {
             let mn = mask.tiles.len();
@@ -344,7 +346,9 @@ fn spill_layers_rec(
             | LayerKind::GradientFill(_)
             | LayerKind::Vector(_)
             | LayerKind::Text(_)
-            | LayerKind::Adjustment(_) => {}
+            | LayerKind::Adjustment(_)
+            | LayerKind::Clone { .. }
+            | LayerKind::File(_) => {}
         }
         if let Some(mask) = &mut layer.mask {
             let mut map = BTreeMap::new();
@@ -391,7 +395,9 @@ fn restore_layers_rec(
             | LayerKind::GradientFill(_)
             | LayerKind::Vector(_)
             | LayerKind::Text(_)
-            | LayerKind::Adjustment(_) => {}
+            | LayerKind::Adjustment(_)
+            | LayerKind::Clone { .. }
+            | LayerKind::File(_) => {}
         }
         if let Some(mask) = &mut layer.mask
             && let Some(map) = mask_iter.next()

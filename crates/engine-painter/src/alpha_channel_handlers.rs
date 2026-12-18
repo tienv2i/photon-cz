@@ -455,6 +455,8 @@ fn selection_from_layer_mask(mask: &LayerMask, size: PixelSize) -> Option<Select
 fn selection_from_layer_node(layer: &LayerNode, size: PixelSize) -> Option<SelectionMask> {
     match &layer.kind {
         LayerKind::Raster(surf) => selection_from_tiled_alpha(surf, size),
+        LayerKind::File(f) => selection_from_tiled_alpha(&f.surface, size),
+        LayerKind::Clone { .. } => None,
         LayerKind::Vector(v) => selection_from_tiled_alpha(&v.cache, size),
         LayerKind::Text(t) => selection_from_tiled_alpha(&t.cache, size),
         LayerKind::Blend(b) => selection_from_tiled_alpha(&b.cache, size),

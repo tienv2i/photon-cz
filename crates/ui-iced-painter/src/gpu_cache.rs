@@ -1213,7 +1213,13 @@ fn layer_allowed_for_gpu_preview(layer: &LayerNode) -> bool {
         && !layer.inherit_alpha
         && layer.blend == BlendMode::Normal
         && !layer.effects.has_any_enabled()
-        && !matches!(layer.kind, LayerKind::SolidFill { .. } | LayerKind::GradientFill(_) | LayerKind::Adjustment(_))
+        && !matches!(
+            layer.kind,
+            LayerKind::SolidFill { .. }
+                | LayerKind::GradientFill(_)
+                | LayerKind::Adjustment(_)
+                | LayerKind::Clone { .. }
+        )
 }
 
 fn check_layer_tree_for_gpu_preview(

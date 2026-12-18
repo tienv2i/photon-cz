@@ -565,6 +565,8 @@ pub(crate) fn collect_layer_rows(
             LayerKind::SolidFill { .. } => IconId::Fill,
             LayerKind::GradientFill(_) => IconId::Gradient,
             LayerKind::Adjustment(_) => IconId::Adjustments,
+            LayerKind::Clone { .. } => IconId::CloneStamp,
+            LayerKind::File(_) => IconId::FolderOpen,
         };
         let fill_swatch = match &l.kind {
             LayerKind::SolidFill { color } => Some(*color),

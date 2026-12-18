@@ -101,6 +101,9 @@ fn convert_layer_rec(layer: &mut LayerNode, mode: ColorMode) {
         LayerKind::Raster(surf) => {
             surf.map_tiles_in_place(|tile| constrain_rgba_slice_in_place(tile, mode));
         }
+        LayerKind::File(f) => {
+            f.surface.map_tiles_in_place(|tile| constrain_rgba_slice_in_place(tile, mode));
+        }
         LayerKind::Vector(vec_data) => {
             if let Some(fill) = vec_data.fill_color.as_mut() {
                 *fill = constrain_rgba_for_mode(*fill, mode);
@@ -152,7 +155,7 @@ fn convert_layer_rec(layer: &mut LayerNode, mode: ColorMode) {
             }
             blend.cache.map_tiles_in_place(|tile| constrain_rgba_slice_in_place(tile, mode));
         }
-        LayerKind::Adjustment(_) => {}
+        LayerKind::Adjustment(_) | LayerKind::Clone { .. } => {}
     }
 }
 

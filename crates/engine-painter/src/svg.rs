@@ -185,7 +185,7 @@ fn write_svg_layer(layer: &LayerNode, canvas: PixelSize, dpi: u16, out: &mut Str
                 f32::from(color.a) / 255.0
             ));
         }
-        LayerKind::Raster(surface) => {
+        LayerKind::Raster(surface) | LayerKind::File(crate::doc::FileLayerData { surface, .. }) => {
             let full = surface.to_rgba8(canvas.width, canvas.height);
             if let Some((rx, ry, rw, rh, cropped)) = crop_non_empty_rgba(&full, canvas.width, canvas.height) {
                 let img = RgbaImage::from_raw(rw, rh, cropped)
@@ -203,7 +203,7 @@ fn write_svg_layer(layer: &LayerNode, canvas: PixelSize, dpi: u16, out: &mut Str
                 ));
             }
         }
-        LayerKind::Adjustment(_) | LayerKind::GradientFill(_) => {}
+        LayerKind::Adjustment(_) | LayerKind::GradientFill(_) | LayerKind::Clone { .. } => {}
     }
     Ok(())
 }

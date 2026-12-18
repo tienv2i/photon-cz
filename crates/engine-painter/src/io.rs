@@ -427,7 +427,9 @@ fn layer_is_lossy_in_ora(layer: &LayerNode) -> bool {
         | LayerKind::Text(_)
         | LayerKind::Adjustment(_)
         | LayerKind::GradientFill(_)
-        | LayerKind::SolidFill { .. } => true,
+        | LayerKind::SolidFill { .. }
+        | LayerKind::Clone { .. }
+        | LayerKind::File(_) => true,
     }
 }
 
@@ -563,6 +565,8 @@ fn write_stack_nodes(
                 let entry_name = format!("data/layer_{}.png", *layer_seq);
                 let rgba = match other {
                     LayerKind::Raster(surface) => surface.to_rgba8(canvas.width, canvas.height),
+                    LayerKind::File(f) => f.surface.to_rgba8(canvas.width, canvas.height),
+                    LayerKind::Clone { .. } => vec![0u8; (canvas.width as usize) * (canvas.height as usize) * 4],
                     LayerKind::Vector(vec_data) => vec_data.cache.to_rgba8(canvas.width, canvas.height),
                     LayerKind::Blend(blend_data) => blend_data.cache.to_rgba8(canvas.width, canvas.height),
                     LayerKind::Text(text_data) => text_data.cache.to_rgba8(canvas.width, canvas.height),

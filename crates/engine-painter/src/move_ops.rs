@@ -75,6 +75,8 @@ fn layer_covers_point(layer: &LayerNode, x: i32, y: i32) -> bool {
 fn layer_hits_point(layer: &LayerNode, x: i32, y: i32, doc_bounds: PixelRect, vec_tol: i32) -> bool {
     match &layer.kind {
         LayerKind::Raster(surf) => surf.read_pixel(x, y)[3] > 0,
+        LayerKind::File(f) => f.surface.read_pixel(x, y)[3] > 0,
+        LayerKind::Clone { .. } => false,
         LayerKind::Vector(vec_data) => {
             if vec_data.cache.read_pixel(x, y)[3] > 0 {
                 return true;

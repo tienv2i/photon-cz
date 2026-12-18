@@ -25,6 +25,7 @@ pub fn layer_content_bounds(layer: &LayerNode, mask_only: bool) -> Option<PixelR
     }
     let body = match &layer.kind {
         LayerKind::Raster(surf) => surf.content_bounds(),
+        LayerKind::File(f) => f.surface.content_bounds(),
         LayerKind::Vector(vec_data) => vec_data.cache.content_bounds(),
         LayerKind::Blend(blend_data) => blend_data.cache.content_bounds(),
         LayerKind::Text(text_data) => text_data.cache.content_bounds(),
@@ -38,7 +39,7 @@ pub fn layer_content_bounds(layer: &LayerNode, mask_only: bool) -> Option<PixelR
             }
             (!acc.is_empty()).then_some(acc)
         }
-        LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) => {
+        LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) | LayerKind::Clone { .. } => {
             layer.mask.as_ref().and_then(LayerMask::content_bounds)
         }
     };
@@ -61,6 +62,11 @@ fn translate_kind_from_base(
     let iy = dy.round() as i32;
     match base {
         LayerKind::Raster(surf) => LayerKind::Raster(surf.translated(ix, iy, None)),
+        LayerKind::File(f) => LayerKind::File(crate::doc::FileLayerData {
+            path: f.path.clone(),
+            surface: f.surface.translated(ix, iy, None),
+        }),
+        LayerKind::Clone { source_id } => LayerKind::Clone { source_id: *source_id },
         LayerKind::Vector(vec_data) => {
             let mut next = vec_data.clone();
             next.translate(dx, dy, Some(bounds));

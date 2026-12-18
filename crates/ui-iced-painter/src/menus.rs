@@ -577,6 +577,14 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                                 json!({}),
                                 has_doc,
                             ),
+                            act(
+                                "layer.new_clone",
+                                "painter.menu.layer.new_clone",
+                                "",
+                                "painter.layer.addClone",
+                                json!({}),
+                                has_doc,
+                            ),
                             MenuNode::Separator,
                             act(
                                 "layer.adj.bc",

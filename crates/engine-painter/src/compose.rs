@@ -40,16 +40,36 @@ struct RegionCtx<'a> {
     /// Row stride of `backdrop` in pixels.
     dst_stride: usize,
     clip_alpha: Option<&'a [u8]>,
+    root_layers: &'a [LayerNode],
+    clone_depth: u8,
 }
+
+const MAX_CLONE_DEPTH: u8 = 8;
 
 impl<'a> RegionCtx<'a> {
     #[inline]
-    fn full_backdrop(doc_width: u32, doc_height: u32, region: PixelRect) -> Self {
-        Self { doc_width, doc_height, region, dst_x0: 0, dst_y0: 0, dst_stride: doc_width as usize, clip_alpha: None }
+    fn full_backdrop(doc_width: u32, doc_height: u32, region: PixelRect, root_layers: &'a [LayerNode]) -> Self {
+        Self {
+            doc_width,
+            doc_height,
+            region,
+            dst_x0: 0,
+            dst_y0: 0,
+            dst_stride: doc_width as usize,
+            clip_alpha: None,
+            root_layers,
+            clone_depth: 0,
+        }
     }
 
     #[inline]
-    fn isolated_region(doc_width: u32, doc_height: u32, region: PixelRect) -> Self {
+    fn isolated_region(
+        doc_width: u32,
+        doc_height: u32,
+        region: PixelRect,
+        root_layers: &'a [LayerNode],
+        clone_depth: u8,
+    ) -> Self {
         Self {
             doc_width,
             doc_height,
@@ -58,6 +78,8 @@ impl<'a> RegionCtx<'a> {
             dst_y0: region.y0,
             dst_stride: region.width() as usize,
             clip_alpha: None,
+            root_layers,
+            clone_depth,
         }
     }
 
@@ -84,7 +106,7 @@ pub fn flatten_slice(size: crate::geom::PixelSize, layers: &[LayerNode]) -> Vec<
     let h = size.height;
     let mut canvas = vec![0u8; (w as usize).saturating_mul(h as usize).saturating_mul(4)];
     let full = PixelRect { x0: 0, y0: 0, x1: w as i32, y1: h as i32 };
-    let ctx = RegionCtx::full_backdrop(w, h, full);
+    let ctx = RegionCtx::full_backdrop(w, h, full, layers);
     composite_stack_region(layers, ctx, &mut canvas);
     canvas
 }
@@ -97,7 +119,7 @@ pub fn flatten_slice_region(size: crate::geom::PixelSize, layers: &[LayerNode], 
     if w == 0 || h == 0 {
         return out;
     }
-    let ctx = RegionCtx::isolated_region(size.width, size.height, region);
+    let ctx = RegionCtx::isolated_region(size.width, size.height, region, layers, 0);
     composite_stack_region(layers, ctx, &mut out);
     out
 }
@@ -114,7 +136,7 @@ pub fn flatten_document(doc: &PainterDocument) -> Vec<u8> {
         }
     }
     let full = PixelRect { x0: 0, y0: 0, x1: w as i32, y1: h as i32 };
-    let ctx = RegionCtx::full_backdrop(w, h, full);
+    let ctx = RegionCtx::full_backdrop(w, h, full, &doc.layers);
     composite_stack_region(&doc.layers, ctx, &mut canvas);
     canvas
 }
@@ -139,7 +161,7 @@ pub fn flatten_document_region(doc: &PainterDocument, region: PixelRect, backdro
             }
         }
     }
-    let ctx = RegionCtx::full_backdrop(w, h, clipped);
+    let ctx = RegionCtx::full_backdrop(w, h, clipped, &doc.layers);
     composite_stack_region(&doc.layers, ctx, backdrop);
 }
 
@@ -149,7 +171,7 @@ pub fn sample_document_pixel(doc: &PainterDocument, x: i32, y: i32) -> [u8; 4] {
         return [0, 0, 0, 0];
     }
     let mut dst = if doc.background_rgba[3] > 0 { doc.background_rgba } else { [0, 0, 0, 0] };
-    sample_stack_pixel(&doc.layers, x, y, &mut dst);
+    sample_stack_pixel(&doc.layers, &doc.layers, 0, x, y, &mut dst);
     dst
 }
 
@@ -175,7 +197,7 @@ fn extract_backdrop_alpha(ctx: RegionCtx<'_>, backdrop: &[u8]) -> Vec<u8> {
     out
 }
 
-fn sample_stack_pixel(layers: &[LayerNode], x: i32, y: i32, dst: &mut [u8; 4]) {
+fn sample_stack_pixel(layers: &[LayerNode], root: &[LayerNode], depth: u8, x: i32, y: i32, dst: &mut [u8; 4]) {
     let mut i = 0;
     while i < layers.len() {
         let layer = &layers[i];
@@ -188,19 +210,27 @@ fn sample_stack_pixel(layers: &[LayerNode], x: i32, y: i32, dst: &mut [u8; 4]) {
             continue;
         }
         let base_clip = if layer.inherit_alpha { dst[3] } else { 255 };
-        let base_alpha = sample_layer_pixel(layer, x, y, base_clip, dst);
+        let base_alpha = sample_layer_pixel(layer, root, depth, x, y, base_clip, dst);
         for clipped in &layers[i + 1..end] {
             if !clipped.visible || clipped.opacity <= 0.0 || base_alpha == 0 {
                 continue;
             }
             let clip_a = if clipped.inherit_alpha { scale_u8_u8(base_alpha, dst[3]) } else { base_alpha };
-            let _ = sample_layer_pixel(clipped, x, y, clip_a, dst);
+            let _ = sample_layer_pixel(clipped, root, depth, x, y, clip_a, dst);
         }
         i = end;
     }
 }
 
-fn sample_layer_pixel(layer: &LayerNode, x: i32, y: i32, clip_a: u8, dst: &mut [u8; 4]) -> u8 {
+fn sample_layer_pixel(
+    layer: &LayerNode,
+    root: &[LayerNode],
+    depth: u8,
+    x: i32,
+    y: i32,
+    clip_a: u8,
+    dst: &mut [u8; 4],
+) -> u8 {
     let opacity = layer.opacity.clamp(0.0, 1.0);
     let mask_a = layer.mask.as_ref().map_or(255u8, |m| m.effective_alpha(x, y));
     if mask_a == 0 || clip_a == 0 {
@@ -225,11 +255,11 @@ fn sample_layer_pixel(layer: &LayerNode, x: i32, y: i32, clip_a: u8, dst: &mut [
                 && layer.mask.is_none()
                 && clip_a == 255
             {
-                sample_stack_pixel(children, x, y, dst);
+                sample_stack_pixel(children, root, depth, x, y, dst);
                 255
             } else {
                 let mut isolated = [0u8; 4];
-                sample_stack_pixel(children, x, y, &mut isolated);
+                sample_stack_pixel(children, root, depth, x, y, &mut isolated);
                 let src = apply_alpha_scales(isolated, mask_a, clip_a);
                 if src[3] > 0 {
                     *dst = composite_u8(layer.blend, *dst, src, opacity, x as u32, y as u32);
@@ -237,15 +267,29 @@ fn sample_layer_pixel(layer: &LayerNode, x: i32, y: i32, clip_a: u8, dst: &mut [
                 ((f32::from(src[3]) * opacity).round().clamp(0.0, 255.0)) as u8
             }
         }
+        LayerKind::Clone { source_id } => {
+            if depth >= MAX_CLONE_DEPTH {
+                return 0;
+            }
+            let Some(src_node) = crate::doc::find_layer_in_slice(root, *source_id) else { return 0 };
+            let mut isolated = [0u8; 4];
+            let _ = sample_layer_pixel(src_node, root, depth + 1, x, y, 255, &mut isolated);
+            let src = apply_alpha_scales(isolated, mask_a, clip_a);
+            if src[3] > 0 {
+                *dst = composite_u8(layer.blend, *dst, src, opacity, x as u32, y as u32);
+            }
+            ((f32::from(src[3]) * opacity).round().clamp(0.0, 255.0)) as u8
+        }
         _ => {
             let raw = match &layer.kind {
                 LayerKind::Raster(s) => s.read_pixel(x, y),
+                LayerKind::File(f) => f.surface.read_pixel(x, y),
                 LayerKind::Vector(v) => v.cache.read_pixel(x, y),
                 LayerKind::Blend(b) => b.cache.read_pixel(x, y),
                 LayerKind::Text(t) => t.cache.read_pixel(x, y),
                 LayerKind::GradientFill(g) => g.cache.read_pixel(x, y),
                 LayerKind::SolidFill { color } => [color.r, color.g, color.b, color.a],
-                LayerKind::Group { .. } | LayerKind::Adjustment(_) => [0, 0, 0, 0],
+                LayerKind::Group { .. } | LayerKind::Adjustment(_) | LayerKind::Clone { .. } => [0, 0, 0, 0],
             };
             let src = apply_alpha_scales(raw, mask_a, clip_a);
             if src[3] > 0 {
@@ -338,7 +382,8 @@ fn compute_layer_region_alpha(layer: &LayerNode, ctx: RegionCtx<'_>) -> Vec<u8> 
 
     if let LayerKind::Group { children, .. } = &layer.kind {
         let mut isolated = vec![0u8; rw * rh * 4];
-        let iso_ctx = RegionCtx::isolated_region(ctx.doc_width, ctx.doc_height, ctx.region);
+        let iso_ctx =
+            RegionCtx::isolated_region(ctx.doc_width, ctx.doc_height, ctx.region, ctx.root_layers, ctx.clone_depth);
         composite_stack_region(children, iso_ctx, &mut isolated);
         for wy in ctx.region.y0..ctx.region.y1 {
             let ly = (wy - ctx.region.y0) as usize;
@@ -361,6 +406,7 @@ fn compute_layer_region_alpha(layer: &LayerNode, ctx: RegionCtx<'_>) -> Vec<u8> 
             let lx = (wx - ctx.region.x0) as usize;
             let raw_a = match &layer.kind {
                 LayerKind::Raster(s) => s.read_pixel(wx, wy)[3],
+                LayerKind::File(f) => f.surface.read_pixel(wx, wy)[3],
                 LayerKind::Vector(v) => v.cache.read_pixel(wx, wy)[3],
                 LayerKind::Blend(b) => b.cache.read_pixel(wx, wy)[3],
                 LayerKind::Text(t) => t.cache.read_pixel(wx, wy)[3],
@@ -368,6 +414,18 @@ fn compute_layer_region_alpha(layer: &LayerNode, ctx: RegionCtx<'_>) -> Vec<u8> 
                 LayerKind::SolidFill { color } => color.a,
                 LayerKind::Adjustment(_) => 255,
                 LayerKind::Group { .. } => 0,
+                LayerKind::Clone { source_id } => {
+                    if ctx.clone_depth >= MAX_CLONE_DEPTH {
+                        0
+                    } else if let Some(src_node) = crate::doc::find_layer_in_slice(ctx.root_layers, *source_id) {
+                        let mut px = [0u8; 4];
+                        let _ =
+                            sample_layer_pixel(src_node, ctx.root_layers, ctx.clone_depth + 1, wx, wy, 255, &mut px);
+                        px[3]
+                    } else {
+                        0
+                    }
+                }
             };
             if raw_a == 0 {
                 continue;
@@ -394,6 +452,27 @@ fn composite_single_layer(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop: &mut 
     match &layer.kind {
         LayerKind::Raster(surface) => {
             composite_surface_region(surface, layer.blend, opacity, mask, ctx, backdrop);
+        }
+        LayerKind::File(file_data) => {
+            composite_surface_region(&file_data.surface, layer.blend, opacity, mask, ctx, backdrop);
+        }
+        LayerKind::Clone { source_id } => {
+            if ctx.clone_depth >= MAX_CLONE_DEPTH {
+                return;
+            }
+            let Some(src_node) = crate::doc::find_layer_in_slice(ctx.root_layers, *source_id) else { return };
+            let rw = ctx.region.width() as usize;
+            let rh = ctx.region.height() as usize;
+            let mut isolated = vec![0u8; rw * rh * 4];
+            let iso_ctx = RegionCtx::isolated_region(
+                ctx.doc_width,
+                ctx.doc_height,
+                ctx.region,
+                ctx.root_layers,
+                ctx.clone_depth + 1,
+            );
+            composite_single_layer(src_node, iso_ctx, &mut isolated);
+            composite_buffer_region(&isolated, layer.blend, opacity, mask, ctx, backdrop);
         }
         LayerKind::Vector(vec_data) => {
             composite_surface_region(&vec_data.cache, layer.blend, opacity, mask, ctx, backdrop);
@@ -425,7 +504,13 @@ fn composite_single_layer(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop: &mut 
                 let rw = ctx.region.width() as usize;
                 let rh = ctx.region.height() as usize;
                 let mut isolated = vec![0u8; rw * rh * 4];
-                let iso_ctx = RegionCtx::isolated_region(ctx.doc_width, ctx.doc_height, ctx.region);
+                let iso_ctx = RegionCtx::isolated_region(
+                    ctx.doc_width,
+                    ctx.doc_height,
+                    ctx.region,
+                    ctx.root_layers,
+                    ctx.clone_depth,
+                );
                 composite_stack_region(children, iso_ctx, &mut isolated);
                 composite_buffer_region(&isolated, layer.blend, opacity, mask, ctx, backdrop);
             }
@@ -685,7 +770,7 @@ fn composite_layer_with_effects(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop:
 
     let mut layer_rgba = vec![0u8; pw * ph * 4];
     let mut src_alpha = vec![0u8; pw * ph];
-    rasterize_layer_to_local(layer, padded, ctx.doc_width, ctx.doc_height, &mut layer_rgba, &mut src_alpha);
+    rasterize_layer_to_local(layer, padded, ctx, &mut layer_rgba, &mut src_alpha);
 
     let layer_op = layer.opacity.clamp(0.0, 1.0);
 
@@ -790,15 +875,15 @@ fn composite_layer_with_effects(layer: &LayerNode, ctx: RegionCtx<'_>, backdrop:
 fn rasterize_layer_to_local(
     layer: &LayerNode,
     padded: PixelRect,
-    doc_width: u32,
-    doc_height: u32,
+    ctx: RegionCtx<'_>,
     out_rgba: &mut [u8],
     out_alpha: &mut [u8],
 ) {
     let pw = padded.width() as usize;
     let mask = layer.mask.as_ref();
     if let LayerKind::Group { children, .. } = &layer.kind {
-        let iso_ctx = RegionCtx::isolated_region(doc_width, doc_height, padded);
+        let iso_ctx =
+            RegionCtx::isolated_region(ctx.doc_width, ctx.doc_height, padded, ctx.root_layers, ctx.clone_depth);
         composite_stack_region(children, iso_ctx, out_rgba);
         for wy in padded.y0..padded.y1 {
             let ly = (wy - padded.y0) as usize;
@@ -821,11 +906,24 @@ fn rasterize_layer_to_local(
             let lx = (wx - padded.x0) as usize;
             let raw = match &layer.kind {
                 LayerKind::Raster(s) => s.read_pixel(wx, wy),
+                LayerKind::File(f) => f.surface.read_pixel(wx, wy),
                 LayerKind::Vector(v) => v.cache.read_pixel(wx, wy),
                 LayerKind::Blend(b) => b.cache.read_pixel(wx, wy),
                 LayerKind::Text(t) => t.cache.read_pixel(wx, wy),
                 LayerKind::GradientFill(g) => g.cache.read_pixel(wx, wy),
                 LayerKind::SolidFill { color } => [color.r, color.g, color.b, color.a],
+                LayerKind::Clone { source_id } => {
+                    if ctx.clone_depth >= MAX_CLONE_DEPTH {
+                        [0, 0, 0, 0]
+                    } else if let Some(src_node) = crate::doc::find_layer_in_slice(ctx.root_layers, *source_id) {
+                        let mut px = [0u8; 4];
+                        let _ =
+                            sample_layer_pixel(src_node, ctx.root_layers, ctx.clone_depth + 1, wx, wy, 255, &mut px);
+                        px
+                    } else {
+                        [0, 0, 0, 0]
+                    }
+                }
                 LayerKind::Group { .. } | LayerKind::Adjustment(_) => [0, 0, 0, 0],
             };
             if raw[3] == 0 {
