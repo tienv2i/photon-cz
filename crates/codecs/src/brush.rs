@@ -100,7 +100,7 @@ fn read_bounded(path: &Path) -> Option<Vec<u8>> {
     Some(data)
 }
 
-/// Decodes a bounded brush stamp from `.gbr`, `.gih`, or PNG, downscaling to `<= 256 px` per side.
+/// Decodes a bounded brush stamp from `.gbr`, `.gih`, `.abr`, or PNG, downscaling to `<= 256 px` per side.
 pub fn load_stamp_image(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
     let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
     match ext.as_deref() {
@@ -112,6 +112,11 @@ pub fn load_stamp_image(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
         Some("gih") => {
             let data = read_bounded(path)?;
             let (w, h, rgba) = parse_gih_cell(&data, 0)?;
+            fit_stamp(w, h, rgba)
+        }
+        Some("abr") => {
+            let data = read_bounded(path)?;
+            let (w, h, rgba) = crate::abr::parse_abr_sample(&data, 0)?;
             fit_stamp(w, h, rgba)
         }
         _ => crate::decode::load_stamp_png(path),

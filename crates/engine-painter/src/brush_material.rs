@@ -164,7 +164,7 @@ pub(crate) fn image(session: &mut Session, args: &Value) -> Result<Value> {
     let image = match (req.source.as_str(), req.path) {
         ("clear", None) if req.mode.is_none() => None,
         ("sample", None) => Some(sample(session, color)?),
-        ("png" | "gbr" | "gih" | "file", Some(path)) if !path.is_empty() => {
+        ("png" | "gbr" | "gih" | "abr" | "file", Some(path)) if !path.is_empty() => {
             let mut image = PreparedPng::take(session, path)?;
             image.color = color;
             Some(image)
