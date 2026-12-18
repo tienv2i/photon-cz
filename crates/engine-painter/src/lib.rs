@@ -100,6 +100,7 @@ pub use selection_matting::{RefinePreview, poll_refine_preview};
 mod selection_segment;
 pub use selection_color_range::{ColorRangePreview, poll_color_range_preview};
 pub use selection_segment::{ObjectFinderPreview, poll_object_finder};
+mod content_aware_fill;
 mod outline_fill;
 pub mod selection_modify;
 pub mod selection_ops;

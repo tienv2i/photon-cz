@@ -1612,7 +1612,7 @@ struct ProximityCtx<'a> {
     max_rad: i32,
 }
 
-fn compute_heal_sampling_window(hole_bounds: PixelRect, doc_size: PixelSize) -> PixelRect {
+pub(crate) fn compute_heal_sampling_window(hole_bounds: PixelRect, doc_size: PixelSize) -> PixelRect {
     let max_dim = hole_bounds.width().max(hole_bounds.height()) as i32;
     let margin = (max_dim * 2).clamp(20, 128);
     expand_rect_clamped(hole_bounds, margin, doc_size)
@@ -1703,6 +1703,29 @@ impl SplitMix64 {
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     }
+}
+
+/// Runs content-aware synthesis + seamless cloning on a straight-RGBA8 window using soft `cov` (`0..=1`).
+pub(crate) fn content_aware_heal_rgba8(
+    w: usize,
+    h: usize,
+    src_rgba8: &[u8],
+    cov: &[f32],
+    mode: HealMode,
+    block_hint: f32,
+) -> Vec<u8> {
+    let mut img = Vec::with_capacity(w * h * 4);
+    for &px in src_rgba8.as_chunks::<4>().0 {
+        let pm = straight_to_premul(u8_to_f32(px));
+        img.extend_from_slice(&pm);
+    }
+    let healed = spot_heal_region(w, h, &img, cov, mode, block_hint);
+    let mut out = Vec::with_capacity(w * h * 4);
+    for &pm in healed.as_chunks::<4>().0 {
+        let st = f32_to_u8(premul_to_straight(pm));
+        out.extend_from_slice(&st);
+    }
+    out
 }
 
 fn spot_heal_region(w: usize, h: usize, img: &[f32], stroke_cov: &[f32], mode: HealMode, brush_size: f32) -> Vec<f32> {

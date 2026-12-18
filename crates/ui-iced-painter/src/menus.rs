@@ -186,6 +186,14 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         flags.can_fill_selection,
                     ),
                     act(
+                        "edit.content_aware_fill",
+                        "painter.menu.edit.content_aware_fill",
+                        "",
+                        "painter.dialog.edit.contentAwareFill",
+                        json!({}),
+                        flags.can_fill_selection && flags.has_selection && !flags.active_editing_mask,
+                    ),
+                    act(
                         "edit.stroke",
                         "painter.menu.edit.stroke",
                         "",

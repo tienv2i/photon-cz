@@ -2,7 +2,7 @@ use photon_painter_engine_core::registry::CommandSpec;
 use serde_json::{Value, json};
 
 use super::{cmd, cmd_schema};
-use crate::{selection_extra_handlers as select, selection_stroke_fill as edit};
+use crate::{content_aware_fill as caf, selection_extra_handlers as select, selection_stroke_fill as edit};
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     let related = json!({
@@ -72,6 +72,32 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             "Open Stroke options",
             edit::can_stroke,
             edit::handle_stroke_dialog,
+            false,
+        ),
+        cmd_schema(
+            "painter.edit.contentAwareFill",
+            "Content-Aware Fill",
+            "Synthesize surrounding pixels into the active selection using content-aware healing",
+            json!({
+                "type": "object",
+                "properties": {
+                    "mode": { "type": "string", "enum": ["content_aware", "proximity_match", "create_texture"] },
+                    "sample_all_layers": { "type": "boolean" },
+                    "output": { "type": "string", "enum": ["current_layer", "new_layer"] },
+                    "opacity": { "type": "number", "minimum": 1, "maximum": 100 },
+                    "preserve_transparency": { "type": "boolean" }
+                }
+            }),
+            caf::can_content_aware_fill,
+            caf::handle_content_aware_fill,
+            true,
+        ),
+        cmd(
+            "painter.dialog.edit.contentAwareFill",
+            "Content-Aware Fill Dialog",
+            "Open Content-Aware Fill options",
+            caf::can_content_aware_fill,
+            caf::handle_content_aware_fill_dialog,
             false,
         ),
     ]
