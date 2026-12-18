@@ -1158,6 +1158,10 @@ pub struct ColorPickerSpec {
 pub struct SwatchesPanelSpec {
     pub active_fg: Rgba8,
     pub add_current_label: String,
+    #[serde(default)]
+    pub import_tooltip: String,
+    #[serde(default)]
+    pub export_tooltip: String,
     pub swatches: Vec<SwatchEntrySpec>,
 }
 

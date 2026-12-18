@@ -39,7 +39,26 @@ pub fn swatches_panel_body<'a>(tokens: ThemeTokens, spec: &'a SwatchesPanelSpec)
         tooltip::Position::Top,
     );
 
-    let head = row![preview, space::horizontal(), add_btn].spacing(6).align_y(Alignment::Center);
+    let icon_btn = |icon: IconId, tip: &str, ev: StudioEvent| {
+        tooltip(
+            button(vector_icon_widget(icon, 13.0, tokens.text))
+                .width(Length::Fixed(24.0))
+                .height(Length::Fixed(24.0))
+                .padding(5)
+                .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
+                .on_press(ev),
+            container(text(tip.to_string()).size(tokens.raw.font_size_sm).color(tokens.text))
+                .padding(tip_pad)
+                .style(move |_| tokens.panel_style()),
+            tooltip::Position::Top,
+        )
+    };
+    let import_btn =
+        icon_btn(IconId::FolderOpen, &spec.import_tooltip, StudioEvent::ImportSwatches(spec.import_tooltip.clone()));
+    let export_btn =
+        icon_btn(IconId::Save, &spec.export_tooltip, StudioEvent::ExportSwatches(spec.export_tooltip.clone()));
+    let head =
+        row![preview, space::horizontal(), import_btn, export_btn, add_btn].spacing(4).align_y(Alignment::Center);
 
     let mut grid = column![].spacing(4);
     for chunk in spec.swatches.chunks(7) {

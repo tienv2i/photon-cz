@@ -43,6 +43,7 @@ mod filters_pack_tests;
 pub mod float_selection;
 pub mod gemini_dewatermark;
 pub mod geom;
+pub mod gpl;
 pub mod gradient;
 pub mod gradient_handlers;
 pub mod gradient_layer;

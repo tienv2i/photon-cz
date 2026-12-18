@@ -834,6 +834,44 @@ impl PainterApp {
         )
     }
 
+    pub(crate) fn open_swatches_gpl_dialog(&mut self, import: bool, title: String) -> Task<PainterMsg> {
+        use photon_painter_system_dialog::{FileFilterSpec, run_open_file_async};
+        let kind = if import { SystemDialogKind::OpenFile } else { SystemDialogKind::SaveFile };
+        let Some(id) = self.system_dialogs.begin(kind) else { return Task::none() };
+        let mut spec = SystemDialogSpec {
+            title: Some(title),
+            filters: vec![FileFilterSpec { name: "GIMP Palette", extensions: &["gpl"] }],
+            ..Default::default()
+        };
+        if !import {
+            spec.default_file_name = Some("palette.gpl".to_string());
+        }
+        Task::perform(
+            async move {
+                let res =
+                    if import { run_open_file_async(id, spec).await } else { run_save_file_async(id, spec).await };
+                res.path
+            },
+            move |path| PainterMsg::SwatchesGplFinished { import, id, path },
+        )
+    }
+
+    pub(crate) fn handle_swatches_gpl_finished(
+        &mut self,
+        import: bool,
+        id: u64,
+        path: Option<std::path::PathBuf>,
+    ) -> Task<PainterMsg> {
+        if self.system_dialogs.complete(id)
+            && let Some(path) = path
+        {
+            let cmd = if import { "painter.swatches.import" } else { "painter.swatches.export" };
+            let tag = if import { "swatches.import" } else { "swatches.export" };
+            self.exec(tag, CommandInvocation::new(cmd, serde_json::json!({ "path": path.to_string_lossy() })));
+        }
+        Task::none()
+    }
+
     fn refresh_brush_preview(&mut self) {
         use photon_painter_engine::painter::{
             brush_material::BrushPreview,

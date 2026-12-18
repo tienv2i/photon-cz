@@ -794,6 +794,8 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.colors.gamut.warm_cool", "Warm / Cool", "Nóng / Lạnh"),
     ("painter.colors.gamut.analogous", "Analogous", "Tương đồng"),
     ("painter.swatches.add", "Save FG", "Lưu màu"),
+    ("painter.swatches.import", "Import GPL Palette", "Nhập bảng màu GPL"),
+    ("painter.swatches.export", "Export GPL Palette", "Xuất bảng màu GPL"),
     ("painter.options.commit", "Commit", "Áp dụng"),
     ("painter.options.cancel", "Cancel", "Hủy"),
     ("painter.sidebar.color", "Color", "Màu sắc"),

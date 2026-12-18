@@ -660,6 +660,8 @@ impl PainterApp {
                 self.exec("swatches.add", CommandInvocation::new("painter.swatches.add", serde_json::json!({})));
                 Task::none()
             }
+            StudioEvent::ImportSwatches(title) => self.open_swatches_gpl_dialog(true, title),
+            StudioEvent::ExportSwatches(title) => self.open_swatches_gpl_dialog(false, title),
             StudioEvent::ToggleQuickMask => {
                 self.exec(
                     "tool_rail.qmask",

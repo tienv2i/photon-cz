@@ -93,6 +93,11 @@ pub enum PainterMsg {
         u64,
         Option<photon_painter_engine::painter::brush_material::PreparedPng>,
     ),
+    SwatchesGplFinished {
+        import: bool,
+        id: u64,
+        path: Option<std::path::PathBuf>,
+    },
     AiModelImportFinished(&'static str, photon_painter_system_dialog::SystemDialogResult),
 }
 

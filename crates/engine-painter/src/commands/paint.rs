@@ -66,6 +66,38 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             false,
         ),
         cmd_schema(
+            "painter.swatches.import",
+            "Import GPL Palette",
+            "Import swatches from a GIMP/Krita .gpl palette file",
+            json!({
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "replace": { "type": "boolean" }
+                }
+            }),
+            always_enabled,
+            crate::gpl::handle_swatches_import,
+            false,
+        ),
+        cmd_schema(
+            "painter.swatches.export",
+            "Export GPL Palette",
+            "Export Studio Swatches to a GIMP/Krita .gpl palette file",
+            json!({
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "name": { "type": "string" }
+                }
+            }),
+            always_enabled,
+            crate::gpl::handle_swatches_export,
+            false,
+        ),
+        cmd_schema(
             "painter.stroke.begin",
             "Begin Stroke",
             "Start an interactive paint/eraser stroke on active raster layer",

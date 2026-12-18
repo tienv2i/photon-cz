@@ -1239,6 +1239,8 @@ pub(crate) fn build_right_sidebar(
     let swatches_spec = SwatchesPanelSpec {
         active_fg: ws.fg_color,
         add_current_label: tr("painter.swatches.add"),
+        import_tooltip: tr("painter.swatches.import"),
+        export_tooltip: tr("painter.swatches.export"),
         swatches: ws.swatches.iter().map(|s| SwatchEntrySpec { name: s.name.clone(), color: s.color }).collect(),
     };
 

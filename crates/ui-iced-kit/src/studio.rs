@@ -78,6 +78,8 @@ pub enum StudioEvent {
     PickScreenColor,
     SelectSwatch(Rgba8),
     AddSwatch,
+    ImportSwatches(String),
+    ExportSwatches(String),
     ToggleQuickMask,
     CycleScreenMode,
     SelectSidebarTab { group_id: String, tab_index: usize },
