@@ -931,6 +931,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for InteractiveImageStage<'
             if sb.hit_test([bounds.width, bounds.height], [local.x, local.y]).is_some() {
                 return mouse::Interaction::Pointer;
             }
+            if should_hide_os_cursor_for_brush(self.interaction, self.overlay.as_ref()) {
+                // Hide the OS hardware crosshair when the GPU brush outline + center pip are rendered
+                // in-app, preventing the hardware cursor from visually racing ahead of the brush ring.
+                return mouse::Interaction::Hidden;
+            }
             return self.interaction;
         }
         mouse::Interaction::default()
@@ -1999,6 +2004,11 @@ fn draw_stabilizer_tether<Renderer: CoreRenderer>(
     }
 }
 
+fn should_hide_os_cursor_for_brush(interaction: mouse::Interaction, overlay: Option<&StageOverlay>) -> bool {
+    interaction == mouse::Interaction::Crosshair
+        && overlay.is_some_and(|ov| ov.brush_cursor.is_some() && ov.brush_resize_anchor_stage.is_none())
+}
+
 fn draw_brush_cursor<Renderer: CoreRenderer>(
     renderer: &mut Renderer,
     center: Point,
@@ -2084,10 +2094,11 @@ fn draw_brush_cursor<Renderer: CoreRenderer>(
     } else {
         draw_ellipse_outline(renderer, center, rx, ry, rot, dark, light, clip);
     }
-    if rx >= 8.0 {
-        dot(renderer, center.x, center.y, 2.2, dark);
-        dot(renderer, center.x, center.y, 1.1, light);
-    } else if rx < 2.0 {
+    if rx.max(ry) >= 2.0 {
+        let (r_dark, r_light) = if rx >= 8.0 { (2.2, 1.1) } else { (1.7, 0.85) };
+        dot(renderer, center.x, center.y, r_dark, dark);
+        dot(renderer, center.x, center.y, r_light, light);
+    } else {
         draw_tiny_brush_crosshair(renderer, center, rx, dark, light, clip);
     }
 }
@@ -3130,5 +3141,30 @@ mod tests {
         let br = space.to_doc(Point::new(750.0, 475.0));
         assert!((br[0] - 200.0).abs() < 1e-4);
         assert!((br[1] - 100.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn hides_os_crosshair_when_gpu_brush_cursor_is_active() {
+        use super::{InteractiveState, StageOverlay, should_hide_os_cursor_for_brush};
+        use iced::mouse;
+
+        let ov_with_brush = StageOverlay {
+            brush_cursor: Some(photon_painter_ui_kit::BrushCursorSpec {
+                diameter_px: 24.0,
+                angle_deg: 0.0,
+                roundness: 1.0,
+                is_square: false,
+            }),
+            ..StageOverlay::default()
+        };
+        assert!(should_hide_os_cursor_for_brush(mouse::Interaction::Crosshair, Some(&ov_with_brush)));
+        assert!(!should_hide_os_cursor_for_brush(mouse::Interaction::Grab, Some(&ov_with_brush)));
+        assert!(!should_hide_os_cursor_for_brush(mouse::Interaction::Crosshair, None));
+
+        let ov_resize = StageOverlay { brush_resize_anchor_stage: Some([100.0, 100.0]), ..ov_with_brush };
+        assert!(!should_hide_os_cursor_for_brush(mouse::Interaction::Crosshair, Some(&ov_resize)));
+
+        let state = InteractiveState::default();
+        assert!(state.dragging_scrollbar.is_none());
     }
 }
