@@ -59,17 +59,29 @@ pub fn run_gui(
 ) -> photon_painter_engine::Result<()> {
     let _ = start_time;
     let mut session = Session::painter_desktop();
+    let mut initial_status = None;
     if let Some(path) = initial_file {
         let resolved = resolve_startup_path(&path);
         let cmd = CommandInvocation::new("painter.doc.open", serde_json::json!({ "path": resolved.to_string_lossy() }));
-        let _ = session.execute(cmd);
+        if let Err(err) = session.execute(cmd) {
+            initial_status = Some(err.to_string());
+        }
     }
-    run_painter_gui(Arc::new(Mutex::new(session)), control_port, [1440.0, 900.0])
+    run_painter_gui_with_status(Arc::new(Mutex::new(session)), control_port, [1440.0, 900.0], initial_status)
         .map_err(|e| EngineError::Failed(format!("painter GUI runtime failed: {e}")))
 }
 
 /// Boots the maximized `photon-painter` Studio window.
 pub fn run_painter_gui(session: SharedSession, control_port: u16, init_dims: [f32; 2]) -> iced::Result {
+    run_painter_gui_with_status(session, control_port, init_dims, None)
+}
+
+fn run_painter_gui_with_status(
+    session: SharedSession,
+    control_port: u16,
+    init_dims: [f32; 2],
+    initial_status: Option<String>,
+) -> iced::Result {
     let chrome = detect_window_chrome_config();
     let custom_titlebar = chrome.custom_titlebar;
     let boot_font = session
@@ -78,7 +90,15 @@ pub fn run_painter_gui(session: SharedSession, control_port: u16, init_dims: [f3
         .and_then(|g| g.slot::<photon_painter_engine::UiState>().ok().map(|u| u.appearance.font_family))
         .unwrap_or_default();
     iced::application(
-        move || PainterApp::boot_with_chrome(Arc::clone(&session), control_port, init_dims, chrome.clone()),
+        move || {
+            PainterApp::boot_with_chrome(
+                Arc::clone(&session),
+                control_port,
+                init_dims,
+                chrome.clone(),
+                initial_status.clone(),
+            )
+        },
         PainterApp::update,
         PainterApp::view,
     )
@@ -228,7 +248,7 @@ struct PainterApp {
 impl PainterApp {
     #[cfg_attr(not(test), allow(dead_code))]
     fn boot(session: SharedSession, control_port: u16, init_dims: [f32; 2]) -> (Self, Task<PainterMsg>) {
-        Self::boot_with_chrome(session, control_port, init_dims, WindowChromeConfig::default())
+        Self::boot_with_chrome(session, control_port, init_dims, WindowChromeConfig::default(), None)
     }
 
     fn boot_with_chrome(
@@ -236,10 +256,11 @@ impl PainterApp {
         control_port: u16,
         init_dims: [f32; 2],
         chrome: WindowChromeConfig,
+        initial_status: Option<String>,
     ) -> (Self, Task<PainterMsg>) {
         let mut cache = None;
         let recovery_count = query_startup_recovery_count(&session);
-        let mut snapshot = sync_snapshot_with_cache(&session, &mut cache, None, None, None, None);
+        let mut snapshot = sync_snapshot_with_cache(&session, &mut cache, None, None, None, initial_status.clone());
         if recovery_count > 0
             && let Ok(guard) = session.lock()
             && let Ok(ui) = guard.slot::<photon_painter_engine::UiState>()
@@ -294,7 +315,7 @@ impl PainterApp {
             #[cfg(not(test))]
             system_clipboard: SystemClipboard::new(),
             pending_exit_window: None,
-            status_message: None,
+            status_message: initial_status,
             dialog_dragging: false,
             dialog_drag_cursor: None,
             dialog_pos: None,
@@ -980,7 +1001,9 @@ impl PainterApp {
                     });
                     self.control_server =
                         LiveControlServer::start(self.control_port, Arc::clone(&self.session), wake_cb).ok();
-                    self.status_message = control_server_status(self.control_port, self.control_server.is_some());
+                    if let Some(msg) = control_server_status(self.control_port, self.control_server.is_some()) {
+                        self.status_message = Some(msg);
+                    }
                     self.refresh_snapshot();
                 }
                 Task::none()

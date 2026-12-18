@@ -1365,3 +1365,50 @@ fn brush_set_updates_active_stroke_size_live_mid_stroke() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn doc_open_is_not_undoable_handles_file_uri_focus_and_clears_quick_mask() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("photon_painter_open_phase1_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| EngineError::Failed(e.to_string()))?;
+    let img_a = dir.join("first image.png");
+    let img_b = dir.join("second.png");
+    let rgba = vec![128u8; 4 * 4 * 4];
+    photon_painter_codecs::save_rgba8_png(&img_a, 4, 4, &rgba)?;
+    photon_painter_codecs::save_rgba8_png(&img_b, 4, 4, &rgba)?;
+
+    let mut s = boot_painter_session();
+    let hist_before = s.history_entries().len();
+    let uri_a = format!("file://{}", img_a.to_string_lossy().replace(' ', "%20"));
+    let rev0 = s.revision();
+    let out_a = s.execute(CommandInvocation::new("painter.doc.open", json!({ "path": uri_a })))?;
+    let id_a = out_a.data["doc_id"].as_u64().ok_or_else(|| EngineError::Failed("missing doc_id".into()))?;
+    assert!(s.revision() > rev0, "doc.open must still bump revision for RPC wakeups");
+    assert_eq!(s.history_entries().len(), hist_before, "doc.open must not append an undo snapshot");
+
+    // Enable Quick Mask on Tab A, then open Tab B in background (`focus: false`).
+    s.slot_mut::<PainterState>()?.quick_mask = true;
+    let out_b = s.execute(CommandInvocation::new(
+        "painter.doc.open",
+        json!({ "path": img_b.to_string_lossy(), "focus": false }),
+    ))?;
+    let id_b = out_b.data["doc_id"].as_u64().ok_or_else(|| EngineError::Failed("missing doc_id".into()))?;
+    assert_eq!(s.slot::<PainterDocumentSlot>()?.active_id, Some(id_a), "background open must keep Tab A active");
+    assert!(s.slot::<PainterState>()?.quick_mask, "background open must not clear Tab A quick mask");
+
+    // Focusing already-open Tab B clears quick_mask and still adds no undo snapshot.
+    let reopened_b =
+        s.execute(CommandInvocation::new("painter.doc.open", json!({ "path": img_b.to_string_lossy() })))?;
+    assert_eq!(reopened_b.data["format"], json!("already_open"));
+    assert_eq!(s.slot::<PainterDocumentSlot>()?.active_id, Some(id_b));
+    assert!(!s.slot::<PainterState>()?.quick_mask, "switching active tab must clear quick_mask");
+    assert_eq!(s.history_entries().len(), hist_before, "reopening an open tab must not append an undo snapshot");
+
+    // Switching via painter.doc.select also clears quick_mask.
+    s.slot_mut::<PainterState>()?.quick_mask = true;
+    s.execute(CommandInvocation::new("painter.doc.select", json!({ "id": id_a })))?;
+    assert!(!s.slot::<PainterState>()?.quick_mask, "doc.select must clear quick_mask when changing tabs");
+
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

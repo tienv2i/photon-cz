@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::color::BlendMode;
 use crate::compose::flatten_document;
 use crate::doc::{CanvasAnchor, CloseScope, ColorMode, PainterDocumentSlot, PendingUnsavedClose};
-use crate::io::{open_document_from_path, save_document_to_path};
+use crate::io::{open_document_from_path, resolve_startup_path, save_document_to_path};
 use crate::new_doc::{DocBgMode, DocBgPreset, NewDocumentDraft};
 use crate::retouch::{BlurBrushMode, RetouchState, ToneMode};
 use crate::tools::{LassoMode, MarqueeMode, PainterState, PainterTool};
@@ -61,12 +61,14 @@ pub fn handle_doc_open(session: &mut Session, args: &Value) -> Result<Value> {
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| invalid("painter.doc.open", "missing `path` string"))?;
+    let focus = args.get("focus").and_then(Value::as_bool).unwrap_or(true);
 
-    let resolved_path = std::fs::canonicalize(path_str).unwrap_or_else(|_| Path::new(path_str).to_path_buf());
+    let normalized = resolve_startup_path(Path::new(path_str));
+    let resolved_path = std::fs::canonicalize(&normalized).unwrap_or(normalized);
     let resolved_str = resolved_path.to_string_lossy().into_owned();
 
-    // If the exact same file is already open in a tab, focus it and bump open history.
-    if let Some((doc_id, title, w, h, layer_count)) = {
+    // If the exact same file is already open in a tab, focus it (when requested) and bump open history.
+    if let Some((doc_id, title, w, h, layer_count, prev_active)) = {
         let slot = session.slot::<PainterDocumentSlot>()?;
         slot.documents
             .iter()
@@ -75,11 +77,16 @@ pub fn handle_doc_open(session: &mut Session, args: &Value) -> Result<Value> {
                     .as_deref()
                     .is_some_and(|p| p == resolved_str || std::fs::canonicalize(p).is_ok_and(|cp| cp == resolved_path))
             })
-            .map(|d| (d.id, d.title.clone(), d.size.width, d.size.height, d.layers.len()))
+            .map(|d| (d.id, d.title.clone(), d.size.width, d.size.height, d.layers.len(), slot.active_id))
     } {
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
-        slot.select_document(doc_id);
+        if focus {
+            slot.select_document(doc_id);
+        }
         slot.record_recent(&resolved_path);
+        if focus && prev_active != Some(doc_id) {
+            clear_tab_transient_state(session);
+        }
         return Ok(json!({
             "doc_id": doc_id,
             "title": title,
@@ -99,8 +106,13 @@ pub fn handle_doc_open(session: &mut Session, args: &Value) -> Result<Value> {
     let layer_count = report.layer_count;
     let warnings = report.warnings.clone();
 
-    let slot = session.slot_mut::<PainterDocumentSlot>()?;
-    let doc_id = slot.push_document(report.document);
+    let doc_id = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        slot.push_document_with_focus(report.document, focus)
+    };
+    if focus {
+        clear_tab_transient_state(session);
+    }
     Ok(json!({
         "doc_id": doc_id,
         "title": title,
@@ -172,6 +184,14 @@ fn clear_path_selection_state(session: &mut Session) {
     if let Ok(ws) = session.slot_mut::<PainterState>() {
         ws.selected_path_node = None;
         ws.active_path_edit = None;
+    }
+}
+
+fn clear_tab_transient_state(session: &mut Session) {
+    if let Ok(ws) = session.slot_mut::<PainterState>() {
+        ws.selected_path_node = None;
+        ws.active_path_edit = None;
+        ws.quick_mask = false;
     }
 }
 
@@ -475,14 +495,19 @@ pub fn handle_doc_unsaved_cancel(session: &mut Session, _args: &Value) -> Result
 pub fn handle_doc_select(session: &mut Session, args: &Value) -> Result<Value> {
     let id =
         args.get("id").and_then(Value::as_u64).ok_or_else(|| invalid("painter.doc.select", "missing document `id`"))?;
-    let splash_open = {
+    let (splash_open, changed) = {
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let prev = slot.active_id;
         if !slot.select_document(id) {
             return Err(EngineError::Failed(format!("document {id} not found")));
         }
-        slot.splash_open
+        (slot.splash_open, prev != Some(id))
     };
-    clear_path_selection_state(session);
+    if changed {
+        clear_tab_transient_state(session);
+    } else {
+        clear_path_selection_state(session);
+    }
     Ok(json!({ "active_id": id, "splash_open": splash_open }))
 }
 

@@ -2,11 +2,11 @@
 
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use image::{DynamicImage, RgbaImage, imageops::FilterType};
 use photon_painter_codecs::{
-    DecodeBudget, decode_file_with_budget, encode_png_grayscale8, encode_png_rgba16, encode_rgba_image,
+    DecodeBudget, decode_rgba8_for_import, encode_png_grayscale8, encode_png_rgba16, encode_rgba_image,
 };
 use photon_painter_engine_core::{EngineError, Result};
 use zip::write::SimpleFileOptions;
@@ -46,6 +46,40 @@ pub struct ExportDocumentReport {
     pub height: u32,
     pub bytes_written: usize,
     pub warnings: Vec<String>,
+}
+
+/// Normalizes a CLI or RPC file path (decoding `file://` URIs into a filesystem [`PathBuf`]).
+pub fn resolve_startup_path(raw: &Path) -> PathBuf {
+    let raw_str = raw.to_string_lossy();
+    if let Some(rest) = raw_str.strip_prefix("file://") {
+        let stripped = rest.strip_prefix("localhost").unwrap_or(rest);
+        let bytes = stripped.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%'
+                && i + 2 < bytes.len()
+                && let (Some(h), Some(l)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+            {
+                out.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        return PathBuf::from(String::from_utf8_lossy(&out).into_owned());
+    }
+    raw.to_path_buf()
+}
+
+const fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 /// Imports a `.pcz`, `.ora`, `.psd`, `.svg` multi-layer archive/file or any raster image supported by `photon-painter-codecs`.
@@ -118,18 +152,9 @@ pub fn save_document_to_path(doc: &PainterDocument, path: &Path, quality: u8) ->
 
 fn open_flat_raster_file(path: &Path, doc_id: u64) -> Result<ImportDocumentReport> {
     let budget = DecodeBudget::default();
-    let decoded = decode_file_with_budget(path, &budget)?;
-    let full_rgba = match &decoded.pyramid {
-        Some(levels) => levels
-            .first()
-            .ok_or_else(|| EngineError::Failed("empty decoded mip pyramid".to_string()))?
-            .rgba8
-            .as_slice()
-            .to_vec(),
-        None => decoded.overview_rgba8.as_slice().to_vec(),
-    };
+    let decoded = decode_rgba8_for_import(path, &budget)?;
     let size = PixelSize { width: decoded.width.max(1), height: decoded.height.max(1) };
-    let surface = TiledSurface::from_rgba8(size.width, size.height, &full_rgba);
+    let surface = TiledSurface::from_rgba8(size.width, size.height, &decoded.rgba8);
     let layer = LayerNode::new(1, "Layer 0", LayerKind::Raster(surface));
     let doc = PainterDocument::from_layers(
         doc_id,

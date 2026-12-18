@@ -410,6 +410,55 @@ fn supports_exif_orient(mime: &str) -> bool {
     matches!(mime, "image/jpeg" | "image/png" | "image/tiff" | "image/webp")
 }
 
+/// Full-resolution RGBA8 raster decoded for direct document import (no mip pyramid allocated).
+pub struct ImportedRgbaImage {
+    pub name: String,
+    pub mime_type: String,
+    pub width: u32,
+    pub height: u32,
+    pub rgba8: Vec<u8>,
+}
+
+fn format_import_budget_error(name: &str, width: u32, height: u32, bytes: u64, budget_bytes: u64) -> EngineError {
+    EngineError::Failed(format!(
+        "image `{name}` ({width}×{height}, ~{} MiB RGBA) exceeds the {} MiB import memory budget",
+        bytes.div_ceil(1024 * 1024),
+        budget_bytes.div_ceil(1024 * 1024),
+    ))
+}
+
+/// Decodes `path` to tightly packed RGBA8 (applying EXIF orientation) without building a mip pyramid.
+///
+/// Rejects images whose decoded RGBA8 footprint exceeds `budget.ram_budget_bytes` instead of
+/// returning a downscaled overview buffer under full dimensions.
+pub fn decode_rgba8_for_import(path: &Path, budget: &DecodeBudget) -> Result<ImportedRgbaImage> {
+    let hdr = read_header_prefix(path)?;
+    let mime = detect_mime_type(path, &hdr)
+        .ok_or_else(|| EngineError::Failed(format!("unsupported or non-image MIME type for `{}`", path.display())))?;
+    let name =
+        path.file_name().map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
+    let orient = if supports_exif_orient(mime) { read_exif_orientation(path) } else { 1 };
+
+    if matches!(mime, "image/png" | "image/tiff" | "image/jpeg" | "image/webp" | "image/bmp" | "image/gif")
+        && let Some(fmt) = mime_to_image_format(mime)
+        && let Some((src_w, src_h)) = probe_dimensions_with_format(path, fmt)
+    {
+        let est_bytes = u64::from(src_w).saturating_mul(u64::from(src_h)).saturating_mul(4);
+        if est_bytes > budget.ram_budget_bytes {
+            return Err(format_import_budget_error(&name, src_w, src_h, est_bytes, budget.ram_budget_bytes));
+        }
+    }
+
+    let decoded = decode_dynamic_image_with_mime(path, mime)?;
+    let rgba = apply_exif_orientation_rgba(decoded.into_rgba8(), orient);
+    let (width, height) = rgba.dimensions();
+    let raw_bytes = u64::from(width).saturating_mul(u64::from(height)).saturating_mul(4);
+    if raw_bytes > budget.ram_budget_bytes {
+        return Err(format_import_budget_error(&name, width, height, raw_bytes, budget.ram_budget_bytes));
+    }
+    Ok(ImportedRgbaImage { name, mime_type: mime.to_string(), width, height, rgba8: rgba.into_raw() })
+}
+
 /// Decodes `path` to RGBA8 (applying EXIF orientation) and selects single-texture, `TiledLod` pyramid, or `Tier 3` streaming overview.
 pub fn decode_file_with_budget(path: &Path, budget: &DecodeBudget) -> Result<DecodedImageData> {
     let hdr = read_header_prefix(path)?;
@@ -535,5 +584,27 @@ mod tests {
 
         let zoomed_wide = [-100.0, 50.0, 1100.0, 650.0];
         assert_eq!(compute_edge_nav_overlap(canvas, zoomed_wide, EDGE_NAV_ZONE_WIDTH), (true, true));
+    }
+
+    #[test]
+    fn decode_rgba8_for_import_respects_ram_budget() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("photon_painter_import_budget_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).map_err(|e| EngineError::Failed(e.to_string()))?;
+        let png = dir.join("sample.png");
+        let rgba = vec![42u8; 8 * 8 * 4];
+        crate::save_rgba8_png(&png, 8, 8, &rgba)?;
+
+        let ok = decode_rgba8_for_import(&png, &DecodeBudget::default())?;
+        assert_eq!((ok.width, ok.height, ok.rgba8.len()), (8, 8, 8 * 8 * 4));
+
+        let tiny_budget = DecodeBudget { ram_budget_bytes: 100, ..DecodeBudget::default() };
+        let err = decode_rgba8_for_import(&png, &tiny_budget)
+            .err()
+            .ok_or_else(|| EngineError::Failed("expected err".into()))?;
+        assert!(err.to_string().contains("exceeds"), "unexpected error: {err}");
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

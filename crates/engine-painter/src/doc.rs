@@ -1606,14 +1606,20 @@ impl PainterDocumentSlot {
     }
 
     pub fn push_document(&mut self, doc: PainterDocument) -> u64 {
+        self.push_document_with_focus(doc, true)
+    }
+
+    pub fn push_document_with_focus(&mut self, doc: PainterDocument, focus: bool) -> u64 {
         let id = doc.id;
         self.next_doc_id = self.next_doc_id.max(id.saturating_add(1));
         if let Some(path) = doc.file_path.as_deref() {
             self.record_recent(Path::new(path));
         }
         self.documents.push(doc);
-        self.active_id = Some(id);
-        self.splash_open = false;
+        if focus {
+            self.active_id = Some(id);
+            self.splash_open = false;
+        }
         id
     }
 

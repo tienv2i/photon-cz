@@ -4,7 +4,6 @@
 //! app profiles such as `Session::editor`) and interact solely through [`CommandInvocation`]s and snapshots.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 pub use photon_painter_codecs::{MipLevel, choose_lod, decode_png_rgba8, downsample_2x_region, save_rgba8_png};
 pub use photon_painter_engine_core::registry::{CommandInfo, CommandRegistry, CommandSpec, Install, SlotInit, Table};
@@ -49,39 +48,7 @@ use photon_painter_engine_core::registry::{always_enabled, parse_params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// Normalizes a CLI startup path (decoding `file://` URIs into a filesystem [`PathBuf`]).
-pub fn resolve_startup_path(raw: &Path) -> PathBuf {
-    let raw_str = raw.to_string_lossy();
-    if let Some(rest) = raw_str.strip_prefix("file://") {
-        let stripped = rest.strip_prefix("localhost").unwrap_or(rest);
-        let bytes = stripped.as_bytes();
-        let mut out = Vec::with_capacity(bytes.len());
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'%'
-                && i + 2 < bytes.len()
-                && let (Some(h), Some(l)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
-            {
-                out.push((h << 4) | l);
-                i += 3;
-                continue;
-            }
-            out.push(bytes[i]);
-            i += 1;
-        }
-        return PathBuf::from(String::from_utf8_lossy(&out).into_owned());
-    }
-    raw.to_path_buf()
-}
-
-const fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
+pub use photon_painter_engine_painter::resolve_startup_path;
 
 /// Domain-agnostic key/value configuration slot demonstrating undoable module state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

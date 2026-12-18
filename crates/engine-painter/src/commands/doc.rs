@@ -110,13 +110,21 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             new_doc_handlers::handle_new_dialog_confirm,
             true,
         ),
-        cmd(
+        cmd_schema(
             "painter.doc.open",
-            "Open Image/ORA",
-            "Open an image or OpenRaster (.ora) file",
+            "Open Image/Project",
+            "Open a .pcz, .ora, .psd, .svg, or raster image file as a tab",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "focus": { "type": "boolean" }
+                },
+                "required": ["path"]
+            }),
             always_enabled,
             handlers::handle_doc_open,
-            true,
+            false,
         ),
         cmd_schema(
             "painter.doc.export",
