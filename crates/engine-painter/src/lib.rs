@@ -62,6 +62,7 @@ pub mod layer_ops;
 pub mod layer_ops_handlers;
 #[cfg(test)]
 mod layer_ops_tests;
+pub mod layer_split;
 mod lineart;
 pub mod liquify;
 pub mod liquify_handlers;

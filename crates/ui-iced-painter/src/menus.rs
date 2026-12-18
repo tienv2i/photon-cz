@@ -936,7 +936,6 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         json!({}),
                         has_doc,
                     ),
-                    MenuNode::Separator,
                     act(
                         "layer.rasterize",
                         "painter.menu.layer.rasterize",
@@ -969,6 +968,29 @@ pub fn build_painter_menu_bar(i18n: &I18nCatalog, locale: Locale, flags: MenuEna
                         json!({}),
                         has_doc,
                     ),
+                    MenuNode::Submenu {
+                        id: "layer.split".to_string(),
+                        label: tr("painter.menu.layer.split"),
+                        enabled: has_doc,
+                        children: vec![
+                            act(
+                                "layer.split_alpha",
+                                "painter.menu.layer.split_alpha",
+                                "",
+                                "painter.layer.splitAlpha",
+                                json!({}),
+                                has_doc,
+                            ),
+                            act(
+                                "layer.split_by_color",
+                                "painter.menu.layer.split_by_color",
+                                "",
+                                "painter.layer.splitByColor",
+                                json!({}),
+                                has_doc,
+                            ),
+                        ],
+                    },
                 ],
             },
             build_path_menu(&tr, has_doc, &flags),

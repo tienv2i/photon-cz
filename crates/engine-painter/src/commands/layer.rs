@@ -253,6 +253,32 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             false,
         ),
         cmd_schema(
+            "painter.layer.splitAlpha",
+            "Split Alpha into Mask",
+            "Extract a raster layer's alpha channel into its layer mask and make RGB pixels opaque",
+            json!({ "type": "object", "properties": { "id": { "type": "integer" } } }),
+            has_active_doc,
+            crate::layer_split::handle_layer_split_alpha,
+            true,
+        ),
+        cmd_schema(
+            "painter.layer.splitByColor",
+            "Split Layer by Color",
+            "Separate a raster layer's non-transparent pixels into one new raster layer per color",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "tolerance": { "type": "integer", "minimum": 0, "maximum": 64 },
+                    "max_layers": { "type": "integer", "minimum": 1, "maximum": 64 },
+                    "hide_source": { "type": "boolean" }
+                }
+            }),
+            has_active_doc,
+            crate::layer_split::handle_layer_split_by_color,
+            true,
+        ),
+        cmd_schema(
             "painter.layer.toggleClippingMask",
             "Toggle Clipping Mask",
             "Clip or release the active layer to the base layer below it",
