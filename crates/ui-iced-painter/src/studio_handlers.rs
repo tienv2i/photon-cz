@@ -317,6 +317,14 @@ impl PainterApp {
                 }
                 Task::none()
             }
+            StudioEvent::OptionTextChanged { id, value } => {
+                self.handle_option_text_changed(id, value);
+                Task::none()
+            }
+            StudioEvent::OptionTextSubmit { id, command_id, param_key } => {
+                self.handle_option_text_submit(id, command_id, param_key);
+                Task::none()
+            }
             StudioEvent::RunCommand { command_id, params } => {
                 self.dismiss_menus_for_command(&command_id);
                 if command_id == "painter.layer.updateAdjustment" {
@@ -1166,6 +1174,23 @@ impl PainterApp {
         };
         self.exec("tool_rail", CommandInvocation::new("painter.tool.select", params));
         Task::none()
+    }
+
+    fn handle_option_text_changed(&mut self, id: String, value: String) {
+        self.option_text_drafts.insert(id.clone(), value.clone());
+        for ctrl in &mut self.snapshot.options_bar.controls {
+            if let photon_painter_ui_kit::OptionControlSpec::TextInput { id: cid, value: cval, .. } = ctrl
+                && *cid == id
+            {
+                *cval = value.clone();
+            }
+        }
+    }
+
+    fn handle_option_text_submit(&mut self, id: String, command_id: String, param_key: String) {
+        if let Some(val) = self.option_text_drafts.remove(&id) {
+            self.exec("option_text.submit", CommandInvocation::new(command_id, serde_json::json!({ param_key: val })));
+        }
     }
 
     /// Enters Crop tool: if an active selection exists, its bounding box becomes the initial

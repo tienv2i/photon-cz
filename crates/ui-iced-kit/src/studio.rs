@@ -4,7 +4,7 @@
 
 use iced::widget::{
     button, center, column, container, mouse_area, opaque, pick_list, pin, row, scrollable, slider, space, stack, text,
-    tooltip,
+    text_input, tooltip,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Shadow, Size, Theme};
 use photon_painter_engine_ui::{ButtonVariant, IconId, Rgba8};
@@ -36,6 +36,8 @@ pub enum StudioEvent {
     CloseMenu,
     HoverSubmenu(Option<String>),
     RunCommand { command_id: String, params: Value },
+    OptionTextChanged { id: String, value: String },
+    OptionTextSubmit { id: String, command_id: String, param_key: String },
     SelectTool(String),
     SelectToolItem { id: String, sub_mode: Option<String> },
     ToggleToolFlyout(Option<String>),
@@ -1276,6 +1278,33 @@ fn option_control_widget_with_tip<'a>(
             .menu_style(move |_| tokens.pick_menu_style());
             with_tip_pos_enabled(tokens, pl, tip, tip_pos, show_tooltips)
         }
+        OptionControlSpec::TextInput {
+            id,
+            value,
+            placeholder,
+            width,
+            command_id,
+            param_key,
+            tooltip: tip,
+            enabled,
+        } => {
+            let mut ti = text_input(placeholder, value)
+                .width(Length::Fixed(*width))
+                .size(11.5)
+                .padding([3, 7])
+                .style(move |_, st| tokens.input_style(st));
+            if *enabled {
+                let id_in = id.clone();
+                let id_sub = id.clone();
+                let cmd = command_id.clone();
+                let key = param_key.clone();
+                ti = ti
+                    .on_input(move |v| StudioEvent::OptionTextChanged { id: id_in.clone(), value: v })
+                    .on_submit(StudioEvent::OptionTextSubmit { id: id_sub, command_id: cmd, param_key: key });
+            }
+            let boxed = container(ti).height(Length::Fixed(24.0)).align_y(Alignment::Center);
+            with_tip_pos_enabled(tokens, boxed, tip, tip_pos, show_tooltips)
+        }
         OptionControlSpec::OptionGroup { id, icon, active, open, enabled, controls } => {
             let selected = *active || *open;
             let color = if !enabled {
@@ -2146,6 +2175,7 @@ fn properties_controls_body<'a>(
             }
             OptionControlSpec::Scrubber { .. }
             | OptionControlSpec::Dropdown { .. }
+            | OptionControlSpec::TextInput { .. }
             | OptionControlSpec::OptionGroup { .. }
             | OptionControlSpec::PopoverTrigger { .. }
             | OptionControlSpec::GradientSwatchTrigger { .. }

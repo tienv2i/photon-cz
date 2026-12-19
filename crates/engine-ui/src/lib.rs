@@ -297,6 +297,7 @@ pub enum IconId {
     StrokeWidth = 133,
     BlendTool = 134,
     VectorBrush = 135,
+    Unlock = 136,
 }
 
 impl IconId {

@@ -33,8 +33,8 @@ pub use canvas_scrollbar::{
 };
 pub use color_wheel::{ColorSelectorMode, GamutMaskPreset, angular_distance_deg};
 pub use crop_overlay::{
-    CropAspectMode, CropCursor, CropHandle, CropRect, apply_crop_handle_drag, cursor_for_crop_handle,
-    hit_test_crop_handle,
+    CropAspectMode, CropConstraints, CropCursor, CropHandle, CropRect, apply_crop_handle_drag,
+    apply_crop_handle_drag_constrained, cursor_for_crop_handle, hit_test_crop_handle,
 };
 pub use desktop::{
     DesktopEnv, DesktopSessionEnv, FontScaleWatcher, MAX_FONT_SCALE, MIN_FONT_SCALE, TitlebarDoubleClickAction,

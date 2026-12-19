@@ -2371,15 +2371,19 @@ fn draw_crop_overlay<Renderer: CoreRenderer>(
     let Some(uv) = uv_opt else {
         return;
     };
-    let l = uv[0].min(uv[2]).clamp(0.0, 1.0);
-    let r = uv[0].max(uv[2]).clamp(0.0, 1.0);
-    let t = uv[1].min(uv[3]).clamp(0.0, 1.0);
-    let b = uv[1].max(uv[3]).clamp(0.0, 1.0);
+    let l = uv[0].min(uv[2]);
+    let r = uv[0].max(uv[2]);
+    let t = uv[1].min(uv[3]);
+    let b = uv[1].max(uv[3]);
+    let sl = l.clamp(0.0, 1.0);
+    let sr = r.clamp(0.0, 1.0);
+    let st = t.clamp(0.0, 1.0);
+    let sb = b.clamp(0.0, 1.0);
     let shade = Color::from_rgba(0.0, 0.0, 0.0, 0.52);
 
-    // 1. Dimmed outside shade (4 non-overlapping regions when unrotated)
+    // 1. Dimmed outside shade over canvas area outside the crop frame (4 non-overlapping regions when unrotated)
     if !m.is_rotated() {
-        let rects = [[0.0, 0.0, 1.0, t], [0.0, b, 1.0, 1.0], [0.0, t, l, b], [r, t, 1.0, b]];
+        let rects = [[0.0, 0.0, 1.0, st], [0.0, sb, 1.0, 1.0], [0.0, st, sl, sb], [sr, st, 1.0, sb]];
         for [rx0, ry0, rx1, ry1] in rects {
             let rw = (rx1 - rx0) * draw_w;
             let rh = (ry1 - ry0) * draw_h;
@@ -2398,8 +2402,9 @@ fn draw_crop_overlay<Renderer: CoreRenderer>(
         }
     }
 
-    // 2. Rule-of-thirds grid inside crop frame
-    let grid_col = Color::from_rgba(1.0, 1.0, 1.0, 0.42);
+    // 2. High-contrast rule-of-thirds grid inside crop frame (dark backing + crisp light line)
+    let grid_dark = Color::from_rgba(0.0, 0.0, 0.0, 0.34);
+    let grid_light = Color::from_rgba(1.0, 1.0, 1.0, 0.62);
     let third_x1 = l + (r - l) / 3.0;
     let third_x2 = l + (r - l) * (2.0 / 3.0);
     let third_y1 = t + (b - t) / 3.0;
@@ -2410,13 +2415,21 @@ fn draw_crop_overlay<Renderer: CoreRenderer>(
         ([l, third_y1], [r, third_y1]),
         ([l, third_y2], [r, third_y2]),
     ] {
-        draw_uv_segment_width(renderer, m, p0, p1, 1.0, grid_col);
+        draw_uv_segment_width(renderer, m, p0, p1, 2.2, grid_dark);
+        draw_uv_segment_width(renderer, m, p0, p1, 1.0, grid_light);
     }
 
-    // 3. Crisp white/accent frame border
+    // 3. High-contrast dual-stroke frame border (visible on both white and black canvases; accent tint when extending outside)
+    let extends_outside = l < -1e-4 || t < -1e-4 || r > 1.0 + 1e-4 || b > 1.0 + 1e-4;
     let corners = [[l, t], [r, t], [r, b], [l, b], [l, t]];
-    let frame_col = Color::from_rgba(1.0, 1.0, 1.0, 0.92);
+    let outer_col = if extends_outside {
+        Color::from_rgba(accent.r, accent.g, accent.b, 0.90)
+    } else {
+        Color::from_rgba(0.0, 0.0, 0.0, 0.65)
+    };
+    let frame_col = Color::from_rgba(1.0, 1.0, 1.0, 0.96);
     for pair in corners.windows(2) {
+        draw_uv_segment_width(renderer, m, pair[0], pair[1], 3.0, outer_col);
         draw_uv_segment_width(renderer, m, pair[0], pair[1], 1.5, frame_col);
     }
 

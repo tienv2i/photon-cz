@@ -93,6 +93,15 @@ pub enum CropCursor {
     ResizeNeSw,
 }
 
+/// Constraints applied during interactive crop dragging and resizing.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CropConstraints {
+    pub allow_outside: bool,
+    pub lock_width: bool,
+    pub lock_height: bool,
+    pub locked_ratio: Option<f64>,
+}
+
 /// Floating-point document-space crop rectangle `[x0, y0, x1, y1]` with `x1 > x0`, `y1 > y0`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CropRect {
@@ -104,6 +113,15 @@ pub struct CropRect {
 
 impl CropRect {
     pub fn from_xywh(x: f64, y: f64, w: f64, h: f64, doc_w: u32, doc_h: u32) -> Self {
+        Self::from_xywh_bounded(x, y, w, h, doc_w, doc_h, false)
+    }
+
+    pub fn from_xywh_bounded(x: f64, y: f64, w: f64, h: f64, doc_w: u32, doc_h: u32, allow_outside: bool) -> Self {
+        if allow_outside {
+            let cw = w.max(1.0);
+            let ch = h.max(1.0);
+            return Self { x0: x, y0: y, x1: x + cw, y1: y + ch };
+        }
         let max_w = f64::from(doc_w.max(1));
         let max_h = f64::from(doc_h.max(1));
         let cw = w.clamp(1.0, max_w);
@@ -114,6 +132,17 @@ impl CropRect {
     }
 
     pub fn from_corners(a: [f64; 2], b: [f64; 2], doc_w: u32, doc_h: u32) -> Self {
+        Self::from_corners_bounded(a, b, doc_w, doc_h, false)
+    }
+
+    pub fn from_corners_bounded(a: [f64; 2], b: [f64; 2], doc_w: u32, doc_h: u32, allow_outside: bool) -> Self {
+        if allow_outside {
+            let x0 = a[0].min(b[0]);
+            let y0 = a[1].min(b[1]);
+            let x1 = a[0].max(b[0]).max(x0 + 1.0);
+            let y1 = a[1].max(b[1]).max(y0 + 1.0);
+            return Self { x0, y0, x1, y1 };
+        }
         let max_w = f64::from(doc_w.max(1));
         let max_h = f64::from(doc_h.max(1));
         let x0 = a[0].min(b[0]).clamp(0.0, max_w);
@@ -172,18 +201,22 @@ impl CropRect {
     pub fn outside_shade_rects(self, doc_w: u32, doc_h: u32) -> Vec<[f64; 4]> {
         let dw = f64::from(doc_w);
         let dh = f64::from(doc_h);
+        let cx0 = self.x0.clamp(0.0, dw);
+        let cy0 = self.y0.clamp(0.0, dh);
+        let cx1 = self.x1.clamp(0.0, dw);
+        let cy1 = self.y1.clamp(0.0, dh);
         let mut out = Vec::with_capacity(4);
-        if self.y0 > 0.0 {
-            out.push([0.0, 0.0, dw, self.y0]);
+        if cy0 > 0.0 {
+            out.push([0.0, 0.0, dw, cy0]);
         }
-        if self.y1 < dh {
-            out.push([0.0, self.y1, dw, dh]);
+        if cy1 < dh {
+            out.push([0.0, cy1, dw, dh]);
         }
-        if self.x0 > 0.0 {
-            out.push([0.0, self.y0, self.x0, self.y1]);
+        if cx0 > 0.0 && cy1 > cy0 {
+            out.push([0.0, cy0, cx0, cy1]);
         }
-        if self.x1 < dw {
-            out.push([self.x1, self.y0, dw, self.y1]);
+        if cx1 < dw && cy1 > cy0 {
+            out.push([cx1, cy0, dw, cy1]);
         }
         out
     }
@@ -257,62 +290,85 @@ pub fn apply_crop_handle_drag(
     doc_h: u32,
     aspect: Option<f64>,
 ) -> CropRect {
+    apply_crop_handle_drag_constrained(
+        start,
+        handle,
+        delta_doc,
+        doc_w,
+        doc_h,
+        CropConstraints { allow_outside: false, lock_width: false, lock_height: false, locked_ratio: aspect },
+    )
+}
+
+/// Applies an interactive handle drag (`delta_doc`) to `start`, respecting `allow_outside`,
+/// `lock_width`, `lock_height`, and `locked_ratio`.
+pub fn apply_crop_handle_drag_constrained(
+    start: CropRect,
+    handle: CropHandle,
+    delta_doc: [f64; 2],
+    doc_w: u32,
+    doc_h: u32,
+    c: CropConstraints,
+) -> CropRect {
     let max_w = f64::from(doc_w.max(1));
     let max_h = f64::from(doc_h.max(1));
-    if handle == CropHandle::Move {
-        return CropRect::from_xywh(
+    if handle == CropHandle::Move || (c.lock_width && c.lock_height) {
+        return CropRect::from_xywh_bounded(
             start.x0 + delta_doc[0],
             start.y0 + delta_doc[1],
             start.width(),
             start.height(),
             doc_w,
             doc_h,
+            c.allow_outside,
         );
     }
-    let mut x0 = start.x0;
-    let mut y0 = start.y0;
-    let mut x1 = start.x1;
-    let mut y1 = start.y1;
+    let dx = if c.lock_width { 0.0 } else { delta_doc[0] };
+    let dy = if c.lock_height { 0.0 } else { delta_doc[1] };
+    let (mut x0, mut y0, mut x1, mut y1) = (start.x0, start.y0, start.x1, start.y1);
     match handle {
         CropHandle::TopLeft => {
-            x0 += delta_doc[0];
-            y0 += delta_doc[1];
+            x0 += dx;
+            y0 += dy;
         }
-        CropHandle::Top => y0 += delta_doc[1],
+        CropHandle::Top => y0 += dy,
         CropHandle::TopRight => {
-            x1 += delta_doc[0];
-            y0 += delta_doc[1];
+            x1 += dx;
+            y0 += dy;
         }
-        CropHandle::Right => x1 += delta_doc[0],
+        CropHandle::Right => x1 += dx,
         CropHandle::BottomRight => {
-            x1 += delta_doc[0];
-            y1 += delta_doc[1];
+            x1 += dx;
+            y1 += dy;
         }
-        CropHandle::Bottom => y1 += delta_doc[1],
+        CropHandle::Bottom => y1 += dy,
         CropHandle::BottomLeft => {
-            x0 += delta_doc[0];
-            y1 += delta_doc[1];
+            x0 += dx;
+            y1 += dy;
         }
-        CropHandle::Left => x0 += delta_doc[0],
+        CropHandle::Left => x0 += dx,
         CropHandle::Move | CropHandle::NewDrag | CropHandle::None => {}
     }
 
-    if let Some(r) = aspect.filter(|v| v.is_finite() && *v > 0.0) {
+    if let Some(r) = c.locked_ratio.filter(|v| v.is_finite() && *v > 0.0)
+        && !c.lock_width
+        && !c.lock_height
+    {
         let move_left = matches!(handle, CropHandle::TopLeft | CropHandle::Left | CropHandle::BottomLeft);
         let move_top = matches!(handle, CropHandle::TopLeft | CropHandle::Top | CropHandle::TopRight);
         let w = (x1 - x0).abs().max(1.0);
         let h = (y1 - y0).abs().max(1.0);
         match handle {
             CropHandle::Left | CropHandle::Right => {
-                let nh = (w / r).clamp(1.0, max_h);
+                let nh = if c.allow_outside { (w / r).max(1.0) } else { (w / r).clamp(1.0, max_h) };
                 let cy = (start.y0 + start.y1) * 0.5;
-                y0 = (cy - nh * 0.5).clamp(0.0, max_h - nh);
+                y0 = if c.allow_outside { cy - nh * 0.5 } else { (cy - nh * 0.5).clamp(0.0, max_h - nh) };
                 y1 = y0 + nh;
             }
             CropHandle::Top | CropHandle::Bottom => {
-                let nw = (h * r).clamp(1.0, max_w);
+                let nw = if c.allow_outside { (h * r).max(1.0) } else { (h * r).clamp(1.0, max_w) };
                 let cx = (start.x0 + start.x1) * 0.5;
-                x0 = (cx - nw * 0.5).clamp(0.0, max_w - nw);
+                x0 = if c.allow_outside { cx - nw * 0.5 } else { (cx - nw * 0.5).clamp(0.0, max_w - nw) };
                 x1 = x0 + nw;
             }
             CropHandle::TopLeft | CropHandle::TopRight | CropHandle::BottomRight | CropHandle::BottomLeft => {
@@ -332,7 +388,7 @@ pub fn apply_crop_handle_drag(
         }
     }
 
-    CropRect::from_corners([x0, y0], [x1, y1], doc_w, doc_h)
+    CropRect::from_corners_bounded([x0, y0], [x1, y1], doc_w, doc_h, c.allow_outside)
 }
 
 #[cfg(test)]
@@ -386,5 +442,41 @@ mod tests {
         assert_eq!(rect.with_y(500.0, 200, 150).y1, 150.0);
         assert_eq!(rect.with_w(0.0, 200, 150).width(), 1.0);
         assert_eq!(rect.with_h(999.0, 200, 150).height(), 150.0);
+    }
+
+    #[test]
+    fn constrained_drag_supports_allow_outside_and_dimension_locks() {
+        let rect = CropRect::from_xywh_bounded(20.0, 30.0, 60.0, 40.0, 200, 150, true);
+        let outside = apply_crop_handle_drag_constrained(
+            rect,
+            CropHandle::TopLeft,
+            [-50.0, -60.0],
+            200,
+            150,
+            CropConstraints { allow_outside: true, ..Default::default() },
+        );
+        assert_eq!(outside.as_array(), [-30.0, -30.0, 80.0, 70.0]);
+        assert_eq!(outside.outside_shade_rects(200, 150).len(), 2);
+
+        let lock_w = apply_crop_handle_drag_constrained(
+            rect,
+            CropHandle::BottomRight,
+            [40.0, 25.0],
+            200,
+            150,
+            CropConstraints { lock_width: true, ..Default::default() },
+        );
+        assert_eq!(lock_w.width(), 60.0);
+        assert_eq!(lock_w.height(), 65.0);
+
+        let lock_both = apply_crop_handle_drag_constrained(
+            rect,
+            CropHandle::BottomRight,
+            [15.0, 10.0],
+            200,
+            150,
+            CropConstraints { lock_width: true, lock_height: true, ..Default::default() },
+        );
+        assert_eq!(lock_both.as_array(), [35.0, 40.0, 95.0, 80.0]);
     }
 }

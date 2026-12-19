@@ -280,6 +280,7 @@ struct PainterApp {
     crop_draft: Option<[f64; 4]>,
     crop_drag: Option<(photon_painter_ui_kit::CropHandle, [f64; 2], photon_painter_ui_kit::CropRect)>,
     crop_preserve_pixels: bool,
+    option_text_drafts: std::collections::HashMap<String, String>,
     size_dialog: Option<components::size_dialog::SizeDialogState>,
     pointer_bits: Arc<AtomicU64>,
     window_pointer: Option<Point>,
@@ -450,6 +451,7 @@ impl PainterApp {
             crop_draft: None,
             crop_drag: None,
             crop_preserve_pixels: false,
+            option_text_drafts: std::collections::HashMap::new(),
             size_dialog: None,
             pointer_bits: Arc::new(AtomicU64::new(UNSET_POINTER_BITS)),
             window_pointer: None,
@@ -4870,6 +4872,10 @@ mod tests {
                                 assert_no_raw_key(opt_label, tool.id());
                             }
                         }
+                        OptionControlSpec::TextInput { placeholder, tooltip, .. } => {
+                            assert_no_raw_key(placeholder, tool.id());
+                            assert_no_raw_key(tooltip, tool.id());
+                        }
                         OptionControlSpec::PopoverTrigger { label, tooltip, .. } => {
                             assert_no_raw_key(label, tool.id());
                             assert_no_raw_key(tooltip, tool.id());
@@ -4992,6 +4998,7 @@ mod tests {
                     | OptionControlSpec::Slider { id, .. }
                     | OptionControlSpec::Scrubber { id, .. }
                     | OptionControlSpec::Dropdown { id, .. }
+                    | OptionControlSpec::TextInput { id, .. }
                     | OptionControlSpec::IconAction { id, .. }
                     | OptionControlSpec::ColorSwatch { id, .. } => Some(id.clone()),
                     OptionControlSpec::Label { .. } | OptionControlSpec::Divider => None,

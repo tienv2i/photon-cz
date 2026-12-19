@@ -581,6 +581,17 @@ pub enum OptionControlSpec {
         tooltip: String,
         enabled: bool,
     },
+    /// Compact single-line text input (`24 px`) for free-form toolbar parameters (e.g., crop ratio `16:9` / `1.5`).
+    TextInput {
+        id: String,
+        value: String,
+        placeholder: String,
+        width: f32,
+        command_id: String,
+        param_key: String,
+        tooltip: String,
+        enabled: bool,
+    },
     /// Compact trigger with a menu of choices and context-sensitive controls.
     OptionGroup {
         id: String,
