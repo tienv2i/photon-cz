@@ -161,6 +161,7 @@ Mỗi phase chạy test mục tiêu, cargo xtask layers và cargo xtask ci. Ki�
 | 0 | Pass — `VirtualPointerHost` L5 trên `iced 0.14.0`, 4/4 tests xanh (`0.00s`), không fork `iced` | Pass (`cargo xtask ci`) | `4c6fa05` |
 | 1 | Pass — `ui.pointer.*` L1 reducer/schema/idempotency + `LiveControlServer` lightweight wake + CLI/MCP parity | Pass (`cargo xtask ci`) | `317d43c` |
 | 2 | Pass — `VirtualCursorOverlay`, move coalescing, `PainterApp` live host wiring, tile-crossing stroke across 3 schemes | Pass (`cargo xtask ci`) | `383b04d` |
-| 3 | Pass — `resolve_inspect_target_point`, E2E matrix `En/Vi × Dark/Light × 1200×800/640×420`, CLI/MCP runnable examples, V1 hoàn tất | Pass (`cargo xtask ci`) | phase 3 commit |
+| 3 | Pass — `resolve_inspect_target_point`, E2E matrix `En/Vi × Dark/Light × 1200×800/640×420`, CLI/MCP runnable examples, V1 hoàn tất | Pass (`cargo xtask ci`) | `8228825` |
+| Live QA | Pass — Chạy GUI thật (`--control-port 17899 --new-window`), sửa 3 lỗi thực tế (`set_live_context` lúc `RpcWakeReady`, `needs_frame()` giữ `window::frames()` đến khi drain `acks` + dọn cursor khi `remove`, `coalesce_moves()` giữ nguyên waypoints khi đang nhấn vẽ chữ V) | Pass (`cargo xtask ci`) | live qa fix commit |
 | 4 | Chờ V1 | — | — |
 | 5 | Chờ quyết định thiết kế | — | — |

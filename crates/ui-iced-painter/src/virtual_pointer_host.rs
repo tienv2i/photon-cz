@@ -45,6 +45,22 @@ pub(crate) fn expanded_to_queued_event(ev: ExpandedPointerEvent) -> Option<Queue
 }
 
 impl PainterApp {
+    /// Publishes the live window geometry and backend capability to `VirtualPointerSlot`.
+    pub(crate) fn sync_virtual_pointer_live_context(&mut self) {
+        let viewport = self.virtual_pointer_bridge.viewport().unwrap_or(self.window_size);
+        let layout_rev = self.virtual_pointer_bridge.layout_rev();
+        let scale = self.scale_factor();
+        let targets = self.virtual_pointer_bridge.inspect_targets();
+        if let Ok(mut guard) = self.session.lock()
+            && let Ok(slot) = guard.slot_mut::<VirtualPointerSlot>()
+        {
+            slot.set_live_context("iced-wgpu", [viewport.width, viewport.height], scale, layout_rev);
+            if !targets.is_empty() {
+                slot.inspect_targets = targets;
+            }
+        }
+    }
+
     /// Syncs live window geometry into `VirtualPointerSlot` and moves queued events to the bridge.
     /// Deliberately avoids calling `refresh_snapshot()` (Performance Invariant #1).
     pub(crate) fn handle_virtual_pointer_wake(&mut self) -> Task<PainterMsg> {
@@ -52,7 +68,7 @@ impl PainterApp {
         let layout_rev = self.virtual_pointer_bridge.layout_rev();
         let scale = self.scale_factor();
         let targets = self.virtual_pointer_bridge.inspect_targets();
-        let events = {
+        let (events, live_ids) = {
             let Ok(mut guard) = self.session.lock() else {
                 return Task::none();
             };
@@ -63,8 +79,16 @@ impl PainterApp {
             if !targets.is_empty() {
                 slot.inspect_targets = targets;
             }
-            slot.drain_pending_events()
+            let live_ids: Vec<String> = slot.pointers.keys().cloned().collect();
+            (slot.drain_pending_events(), live_ids)
         };
+
+        // Drop cursor overlays for any pointer IDs that were removed via `ui.pointer.remove`.
+        for cursor in self.virtual_pointer_bridge.cursors() {
+            if !live_ids.contains(&cursor.id) {
+                self.virtual_pointer_bridge.remove_cursor(&cursor.id);
+            }
+        }
 
         for ev in events {
             match ev.kind {

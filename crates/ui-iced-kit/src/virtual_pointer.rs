@@ -129,22 +129,37 @@ impl Default for BridgeInner {
     }
 }
 
-/// Coalesces consecutive `CursorMoved` events for the same pointer while preserving
-/// every non-move event boundary (`ButtonPressed`, `ButtonReleased`, `WheelScrolled`, etc.).
+/// Coalesces consecutive unpressed hover `CursorMoved` events for the same pointer while
+/// preserving every non-move boundary AND every intermediate waypoint while a button is pressed
+/// (so curved/polygonal brushstrokes are never flattened into straight lines).
 fn coalesce_moves(events: Vec<QueuedVirtualEvent>) -> Vec<QueuedVirtualEvent> {
     let mut out: Vec<QueuedVirtualEvent> = Vec::with_capacity(events.len());
+    let mut pressed_by_ptr: std::collections::BTreeMap<String, bool> = std::collections::BTreeMap::new();
     for ev in events {
-        let is_move = matches!(ev.event, Event::Mouse(mouse::Event::CursorMoved { .. }));
-        if is_move
-            && let Some(last) = out.last_mut()
-            && last.pointer_id == ev.pointer_id
-            && last.request_id == ev.request_id
-            && matches!(last.event, Event::Mouse(mouse::Event::CursorMoved { .. }))
-        {
-            *last = ev;
-            continue;
+        match ev.event {
+            Event::Mouse(mouse::Event::ButtonPressed(_)) => {
+                pressed_by_ptr.insert(ev.pointer_id.clone(), true);
+                out.push(ev);
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(_)) => {
+                pressed_by_ptr.insert(ev.pointer_id.clone(), false);
+                out.push(ev);
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                let is_pressed = pressed_by_ptr.get(&ev.pointer_id).copied().unwrap_or(false);
+                if !is_pressed
+                    && let Some(last) = out.last_mut()
+                    && last.pointer_id == ev.pointer_id
+                    && last.request_id == ev.request_id
+                    && matches!(last.event, Event::Mouse(mouse::Event::CursorMoved { .. }))
+                {
+                    *last = ev;
+                    continue;
+                }
+                out.push(ev);
+            }
+            _ => out.push(ev),
         }
-        out.push(ev);
     }
     out
 }
@@ -170,6 +185,13 @@ impl VirtualPointerBridge {
     #[must_use]
     pub fn has_pending(&self) -> bool {
         self.inner.lock().map(|g| !g.queue.is_empty()).unwrap_or(false)
+    }
+
+    /// Returns `true` whenever a redraw frame is needed to dispatch queued events,
+    /// drain completion acks, or propagate a real-user cancellation back to the engine.
+    #[must_use]
+    pub fn needs_frame(&self) -> bool {
+        self.inner.lock().map(|g| !g.queue.is_empty() || !g.acks.is_empty() || g.user_intervened).unwrap_or(false)
     }
 
     pub fn pending_count(&self) -> usize {
@@ -1081,11 +1103,13 @@ mod tests {
         });
 
         let drained = bridge.drain_queue();
-        assert_eq!(drained.len(), 4);
+        // Unpressed hover moves (0,1,2) coalesce to 2; pressed drag waypoints (4,5) are ALL kept!
+        assert_eq!(drained.len(), 5);
         assert_eq!(drained[0].position, Point::new(3.0, 10.0));
         assert!(matches!(drained[1].event, Event::Mouse(mouse::Event::ButtonPressed(_))));
-        assert_eq!(drained[2].position, Point::new(20.0, 10.0));
-        assert!(matches!(drained[3].event, Event::Mouse(mouse::Event::ButtonReleased(_))));
+        assert_eq!(drained[2].position, Point::new(10.0, 10.0));
+        assert_eq!(drained[3].position, Point::new(20.0, 10.0));
+        assert!(matches!(drained[4].event, Event::Mouse(mouse::Event::ButtonReleased(_))));
     }
 
     #[test]

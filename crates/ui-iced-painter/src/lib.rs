@@ -572,7 +572,7 @@ impl PainterApp {
             } else {
                 Subscription::none()
             },
-            if self.virtual_pointer_bridge.has_pending() {
+            if self.virtual_pointer_bridge.needs_frame() {
                 window::frames().map(|_| PainterMsg::VirtualPointerFrame)
             } else {
                 Subscription::none()
@@ -1180,6 +1180,7 @@ impl PainterApp {
                         Some(ptr_cb),
                     )
                     .ok();
+                    self.sync_virtual_pointer_live_context();
                     if !self.new_window
                         && let Some(server) = self.control_server.as_ref()
                     {
