@@ -899,6 +899,7 @@ pub fn register(install: &mut Install) {
     install.add_table(ui_table());
     install.add_table(pointer_table());
     install.add_table(settings::settings_table());
+    install.add_before_command(virtual_pointer::guard_active_write_lease);
 }
 
 /// Command table for engine-driven UI, control, theme, window, and dialog operations.

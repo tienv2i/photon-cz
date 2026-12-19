@@ -9,6 +9,7 @@
 //! reports `live_required: true` when no live GUI shell is attached.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::time::{Duration, Instant};
 
 use photon_painter_engine_core::registry::{CommandSpec, Table, always_enabled, parse_params};
 use photon_painter_engine_core::{EngineError, Result, Session};
@@ -286,6 +287,8 @@ pub struct VirtualPointerSlot {
     pub frame_id: u64,
     pub pointers: BTreeMap<String, PointerState>,
     pub active_write_lease: Option<String>,
+    pub lease_expires_at: Option<Instant>,
+    pub lease_timeout_ms: u64,
     pub pending_events: VecDeque<ExpandedPointerEvent>,
     pub last_results: BTreeMap<u64, PointerDispatchResult>,
     pub inspect_targets: Vec<PointerInspectTarget>,
@@ -311,6 +314,8 @@ impl Default for VirtualPointerSlot {
             frame_id: 0,
             pointers: BTreeMap::new(),
             active_write_lease: None,
+            lease_expires_at: None,
+            lease_timeout_ms: DEFAULT_TIMEOUT_MS,
             pending_events: VecDeque::new(),
             last_results: BTreeMap::new(),
             inspect_targets: Vec::new(),
@@ -373,6 +378,24 @@ impl VirtualPointerSlot {
         v
     }
 
+    /// Configures the write-lease timeout (clamped to `50..=30_000` ms) so a dead worker
+    /// can never hold a virtual pointer drag lease indefinitely.
+    pub fn set_lease_timeout_ms(&mut self, timeout_ms: u64) {
+        self.lease_timeout_ms = timeout_ms.clamp(50, 30_000);
+    }
+
+    /// Expires and cancels an active write lease whose deadline has passed.
+    pub fn expire_stale_lease(&mut self) -> Option<String> {
+        let expired = self.lease_expires_at.is_some_and(|deadline| Instant::now() >= deadline);
+        if !expired {
+            return None;
+        }
+        let holder = self.active_write_lease.clone()?;
+        self.lease_expires_at = None;
+        let _ = self.cancel(&holder, None);
+        Some(holder)
+    }
+
     pub fn drain_pending_events(&mut self) -> Vec<ExpandedPointerEvent> {
         self.pending_events.drain(..).collect()
     }
@@ -417,6 +440,7 @@ impl VirtualPointerSlot {
             }
             if release_lease {
                 self.active_write_lease = None;
+                self.lease_expires_at = None;
             }
         }
     }
@@ -499,6 +523,7 @@ impl VirtualPointerSlot {
         }
         if self.active_write_lease.as_deref() == Some(id) {
             self.active_write_lease = None;
+            self.lease_expires_at = None;
         }
         if let Some(rid) = cancelled_req
             && let Some(res) = self.last_results.get_mut(&rid)
@@ -526,6 +551,7 @@ impl VirtualPointerSlot {
         let _ = reason;
         self.pending_events.clear();
         self.active_write_lease = None;
+        self.lease_expires_at = None;
         count
     }
 
@@ -556,6 +582,7 @@ impl VirtualPointerSlot {
         layout_rev: Option<u64>,
         actions: &[PointerAction],
     ) -> Result<PointerDispatchResult> {
+        let _ = self.expire_stale_lease();
         let owner = normalize_owner(owner)?;
         if !self.pointers.contains_key(id) {
             return Err(vp_err("ui.pointer", format!("unknown pointer `{id}`")));
@@ -627,8 +654,10 @@ impl VirtualPointerSlot {
         sim_state.capture = has_down;
         if has_down {
             self.active_write_lease = Some(id.to_string());
+            self.lease_expires_at = Some(Instant::now() + Duration::from_millis(self.lease_timeout_ms));
         } else if self.active_write_lease.as_deref() == Some(id) {
             self.active_write_lease = None;
+            self.lease_expires_at = None;
         }
         self.pointers.insert(id.to_string(), sim_state);
 
@@ -1048,6 +1077,38 @@ fn hash_dispatch_payload(layout_rev: Option<u64>, actions: &[PointerAction]) -> 
     hash
 }
 
+/// `before_command` guard preventing direct tool/document switches from racing an active
+/// virtual pointer drag lease (`down`..`up`/`cancel`), after expiring any stale lease first.
+pub(crate) fn guard_active_write_lease(session: &mut Session, spec: &CommandSpec) -> Result<()> {
+    let is_guarded = matches!(
+        spec.id,
+        "painter.tool.select"
+            | "painter.doc.select"
+            | "painter.doc.new"
+            | "painter.doc.open"
+            | "painter.doc.close"
+            | "painter.doc.closeOthers"
+            | "painter.doc.closeRight"
+            | "painter.doc.closeSaved"
+            | "painter.doc.closeAll"
+            | "painter.doc.openSplash"
+    );
+    if !is_guarded {
+        return Ok(());
+    }
+    let Ok(slot) = session.slot_mut::<VirtualPointerSlot>() else {
+        return Ok(());
+    };
+    let _ = slot.expire_stale_lease();
+    if let Some(holder) = slot.active_write_lease.as_deref() {
+        return Err(EngineError::Disabled {
+            command: spec.id.to_string(),
+            reason: format!("busy: active virtual pointer write lease held by `{holder}`"),
+        });
+    }
+    Ok(())
+}
+
 /// Command table for `ui.pointer.*` (zero GUI, registered in `engine-ui`).
 pub fn pointer_table() -> Table {
     ("engine-ui-pointer", pointer_specs)
@@ -1241,10 +1302,15 @@ fn cmd_pointer_dispatch(s: &mut Session, params: &Value) -> Result<Value> {
         seq: u64,
         #[serde(default)]
         layout_rev: Option<u64>,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
         actions: Vec<PointerAction>,
     }
     let p: P = parse_params("ui.pointer.dispatch", params)?;
     let slot = s.slot_mut::<VirtualPointerSlot>()?;
+    if let Some(ms) = p.timeout_ms {
+        slot.set_lease_timeout_ms(ms);
+    }
     let res = slot.dispatch(&p.id, &p.owner, p.seq, p.layout_rev, &p.actions)?;
     serde_json::to_value(res).map_err(|e| vp_err("ui.pointer", e.to_string()))
 }
@@ -1272,6 +1338,7 @@ fn cmd_pointer_inspect(s: &mut Session, params: &Value) -> Result<Value> {
         return Err(vp_err("ui.pointer.inspect", format!("unknown layer `{layer}`")));
     }
     let slot = s.slot_mut::<VirtualPointerSlot>()?;
+    let _ = slot.expire_stale_lease();
     slot.inspect_requested = true;
     let pointer = p.id.as_deref().and_then(|id| slot.pointers.get(id)).cloned();
     let visible_only = p.visible_only.unwrap_or(false);
@@ -1314,7 +1381,8 @@ fn cmd_pointer_status(s: &mut Session, params: &Value) -> Result<Value> {
         id: Option<String>,
     }
     let p: P = parse_params("ui.pointer.status", params)?;
-    let slot = s.slot::<VirtualPointerSlot>()?;
+    let slot = s.slot_mut::<VirtualPointerSlot>()?;
+    let _ = slot.expire_stale_lease();
     if let Some(rid) = p.request_id {
         let res =
             slot.last_results.get(&rid).ok_or_else(|| vp_err("ui.pointer", format!("unknown request_id {rid}")))?;

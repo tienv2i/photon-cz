@@ -1,6 +1,6 @@
 # Virtual Pointer cho Photon Painter và kiểm thử nhiều agent
 
-**Trạng thái** — Kế hoạch đang hoạt động, chưa triển khai. Đọc AGENTS.md và docs/UI_GUIDELINES.md trước khi sửa mã. Các ID, trường dữ liệu và lệnh pointer bên dưới là đề xuất, chưa có trong bản hiện tại.
+**Trạng thái** — V1 (Phase 0–3) và V2 (Phase 4) đã hoàn tất và pass CI. Phase 5 (V3 vẽ cộng tác đồng thời) giữ nguyên chờ quyết định thiết kế về mô hình undo và sở hữu tài liệu.
 
 ## Giao việc cho Antigravity
 
@@ -138,9 +138,9 @@ photon-painter-cli --attach auto run ui.pointer.dispatch --params '{"id":"a","se
 
 ## Phase 4 — V2, nhiều agent và swarm testing
 
-- [ ] Ưu tiên instance riêng cho từng worker. Kiểm tra InstanceGuard và default_instance_file trước khi chạy song song. Cô lập địa chỉ control, profile, thư mục tạm và output. Dùng --attach với địa chỉ cụ thể, không dùng auto khi có nhiều instance. Không đụng phiên chính.
-- [ ] Trên một instance, nhiều pointer có thể quan sát và hiển thị đồng thời. Một lease ghi cho gesture từ down đến up/cancel. Trả busy cho agent khác, kiểm tra lại layout khi thử lại. Bảo vệ cả lệnh đổi tool/doc trực tiếp trong lúc drag. Không giữ lease vô hạn khi worker chết.
-- [ ] Chạy hai client cạnh tranh cùng widget, hai canvas khác nhau, một client mất kết nối, người dùng giành quyền và worker chậm. Đối chiếu trace theo owner, seq, frame và document revision.
+- [x] Ưu tiên instance riêng cho từng worker. Đã kiểm tra `InstanceGuard` và `default_instance_file` (`PHOTON_PAINTER_INSTANCE_FILE` override). Cô lập địa chỉ control (ephemeral port `:0`), `InstanceGuard`, thư mục tạm và output qua `swarm_two_isolated_instances_run_concurrently_without_interference` trong `crates/automation/tests/it/main.rs`. Dùng địa chỉ cụ thể, không dùng `auto` khi chạy nhiều instance.
+- [x] Trên một instance, nhiều pointer quan sát và hiển thị đồng thời; một lease ghi cho gesture từ `down` đến `up`/`cancel`; trả `busy` cho agent khác; bảo vệ lệnh đổi tool/doc trực tiếp (`guard_active_write_lease` `before_command` hook ở `L1`) trong lúc drag; tự hết hạn lease (`lease_expires_at` / `expire_stale_lease` theo `timeout_ms`) để worker chết không giữ lease vô hạn.
+- [x] Chạy test `swarm_two_pointers_shared_instance_lease_contention_timeout_and_cancel` kiểm chứng hai client cạnh tranh trên cùng instance, guard tool/doc trực tiếp, tự hết hạn lease khi worker chết và thu hồi quyền sạch sẽ.
 
 **DoD** — Hai worker độc lập chạy đồng thời không lẫn ảnh, tài liệu hay cổng. Hai pointer chung instance không phát sinh cross-click, kẹt capture hay undo ngoài ý muốn.
 
@@ -163,5 +163,5 @@ Mỗi phase chạy test mục tiêu, cargo xtask layers và cargo xtask ci. Ki�
 | 2 | Pass — `VirtualCursorOverlay`, move coalescing, `PainterApp` live host wiring, tile-crossing stroke across 3 schemes | Pass (`cargo xtask ci`) | `383b04d` |
 | 3 | Pass — `resolve_inspect_target_point`, E2E matrix `En/Vi × Dark/Light × 1200×800/640×420`, CLI/MCP runnable examples, V1 hoàn tất | Pass (`cargo xtask ci`) | `8228825` |
 | Live QA | Pass — Chạy GUI thật (`--control-port 17899 --new-window`), sửa 3 lỗi thực tế (`set_live_context` lúc `RpcWakeReady`, `needs_frame()` giữ `window::frames()` đến khi drain `acks` + dọn cursor khi `remove`, `coalesce_moves()` giữ nguyên waypoints khi đang nhấn vẽ chữ V) | Pass (`cargo xtask ci`) | live qa fix commit |
-| 4 | Chờ V1 | — | — |
-| 5 | Chờ quyết định thiết kế | — | — |
+| 4 | Pass — Multi-instance isolation (`InstanceGuard` + explicit ports), `lease_expires_at` / `expire_stale_lease` TTL, `guard_active_write_lease` `before_command` hook, 2 swarm integration tests | Pass (`cargo xtask ci`) | committed |
+| 5 | Chờ quyết định thiết kế (undo & document ownership) | — | — |

@@ -220,9 +220,11 @@ impl PainterApp {
                 .or_insert(ack.step_index);
         }
 
+        let mut expired_holder = None;
         if let Ok(mut guard) = self.session.lock()
             && let Ok(slot) = guard.slot_mut::<VirtualPointerSlot>()
         {
+            expired_holder = slot.expire_stale_lease();
             slot.frame_id = frame_id;
             slot.layout_rev = layout_rev;
             slot.set_postcondition_context(active_tool, doc_revision, open_overlay, canvas_transform);
@@ -237,6 +239,10 @@ impl PainterApp {
                     slot.record_request_status(req_id, PointerDispatchStatus::Presented, None, None);
                 }
             }
+        }
+        if let Some(holder) = expired_holder {
+            self.virtual_pointer_bridge.remove_cursor(&holder);
+            self.cancel_active_pointer_gestures();
         }
         if intervened {
             self.cancel_active_pointer_gestures();
