@@ -869,7 +869,12 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                 "properties": {
                     "width": { "type": "integer", "minimum": 1, "maximum": crate::doc::MAX_CANVAS_SIDE },
                     "height": { "type": "integer", "minimum": 1, "maximum": crate::doc::MAX_CANVAS_SIDE },
-                    "anchor": { "type": "string", "enum": crate::doc::CanvasAnchor::ALL }
+                    "anchor": { "type": "string", "enum": crate::doc::CanvasAnchor::ALL },
+                    "bg_choice": {
+                        "type": "string",
+                        "enum": ["keep_current", "transparent", "white", "black", "custom"]
+                    },
+                    "bg_color": { "type": "string", "description": "Hex RGB color (#RRGGBB) when bg_choice is custom" }
                 }
             }),
             has_active_doc,

@@ -1104,6 +1104,13 @@ impl PainterDocument {
 
     /// Expands or trims canvas bounds without scaling layer pixels, anchored by `anchor`.
     pub fn resize_canvas(&mut self, new_w: u32, new_h: u32, anchor: CanvasAnchor) {
+        self.resize_canvas_with_bg(new_w, new_h, anchor, None);
+    }
+
+    /// Expands or trims canvas bounds around `anchor`, optionally updating the canvas backdrop
+    /// color (`bg_rgba`), while translating and clipping layers, masks, selections, guides, and
+    /// alpha channels consistently.
+    pub fn resize_canvas_with_bg(&mut self, new_w: u32, new_h: u32, anchor: CanvasAnchor, bg_rgba: Option<[u8; 4]>) {
         let clamped_w = new_w.clamp(1, MAX_CANVAS_SIDE);
         let clamped_h = new_h.clamp(1, MAX_CANVAS_SIDE);
         let new_size = PixelSize { width: clamped_w, height: clamped_h };
@@ -1119,9 +1126,18 @@ impl PainterDocument {
             let limit = if g.horizontal { new_size.height as f32 } else { new_size.width as f32 };
             g.pos_px >= 0.0 && g.pos_px <= limit
         });
+        self.selection = self.selection.take().and_then(|sel| {
+            let shifted = sel.translated(dx, dy, new_size);
+            (!shifted.is_empty()).then_some(shifted)
+        });
+        self.last_selection = self.last_selection.take().and_then(|sel| {
+            let shifted = sel.translated(dx, dy, new_size);
+            (!shifted.is_empty()).then_some(shifted)
+        });
+        if let Some(bg) = bg_rgba {
+            self.background_rgba = bg;
+        }
         self.size = new_size;
-        self.selection = None;
-        self.last_selection = None;
         self.pan = [0.0, 0.0];
         self.touch();
     }
@@ -1160,12 +1176,98 @@ pub use crate::TransformAnchor as CanvasAnchor;
 
 pub(crate) const MAX_CANVAS_SIDE: u32 = 32_768;
 
-fn canvas_offset(anchor: CanvasAnchor, old: PixelSize, new: PixelSize) -> (i32, i32) {
+pub fn canvas_offset(anchor: CanvasAnchor, old: PixelSize, new: PixelSize) -> (i32, i32) {
     let [u, v] = anchor.uv();
     // Preserve the existing center convention for odd expansions and trims.
     let dx = (f64::from(new.width) - f64::from(old.width)) * u;
     let dy = (f64::from(new.height) - f64::from(old.height)) * v;
     (dx as i32, dy as i32)
+}
+
+/// Geometry preview for a pending Canvas Size operation, guaranteed to match commit placement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CanvasSizePreview {
+    pub old_size: PixelSize,
+    pub new_size: PixelSize,
+    pub offset_x: i32,
+    pub offset_y: i32,
+    pub clipped: bool,
+}
+
+pub fn preview_canvas_size(old_size: PixelSize, new_w: u32, new_h: u32, anchor: CanvasAnchor) -> CanvasSizePreview {
+    let new_size = PixelSize { width: new_w.clamp(1, MAX_CANVAS_SIDE), height: new_h.clamp(1, MAX_CANVAS_SIDE) };
+    let (offset_x, offset_y) = canvas_offset(anchor, old_size, new_size);
+    let clipped = new_size.width < old_size.width || new_size.height < old_size.height;
+    CanvasSizePreview { old_size, new_size, offset_x, offset_y, clipped }
+}
+
+/// Background extension fill choice for Canvas Size and Pad & Fill resizing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CanvasBgChoice {
+    #[default]
+    KeepCurrent,
+    Transparent,
+    White,
+    Black,
+    Custom,
+}
+
+impl CanvasBgChoice {
+    pub const ALL: [Self; 5] = [Self::KeepCurrent, Self::Transparent, Self::White, Self::Black, Self::Custom];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::KeepCurrent => "keep_current",
+            Self::Transparent => "transparent",
+            Self::White => "white",
+            Self::Black => "black",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "keep_current" | "keep" => Some(Self::KeepCurrent),
+            "transparent" | "clear" => Some(Self::Transparent),
+            "white" => Some(Self::White),
+            "black" => Some(Self::Black),
+            "custom" => Some(Self::Custom),
+            _ => None,
+        }
+    }
+
+    pub const fn i18n_key(self) -> &'static str {
+        match self {
+            Self::KeepCurrent => "painter.dialog.bg_keep_current",
+            Self::Transparent => "painter.dialog.bg_transparent",
+            Self::White => "painter.dialog.bg_white",
+            Self::Black => "painter.dialog.bg_black",
+            Self::Custom => "painter.dialog.bg_custom",
+        }
+    }
+
+    pub const fn resolve_rgba(self, custom_rgb: [u8; 3], current_rgba: [u8; 4]) -> [u8; 4] {
+        match self {
+            Self::KeepCurrent => current_rgba,
+            Self::Transparent => [0, 0, 0, 0],
+            Self::White => [255, 255, 255, 255],
+            Self::Black => [0, 0, 0, 255],
+            Self::Custom => [custom_rgb[0], custom_rgb[1], custom_rgb[2], 255],
+        }
+    }
+}
+
+/// Parses `#RRGGBB` or `RRGGBB` hex color strings into RGB bytes.
+pub fn parse_hex_rgb(raw: &str) -> Option<[u8; 3]> {
+    let s = raw.trim().strip_prefix('#').unwrap_or_else(|| raw.trim());
+    if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let r = u8::from_str_radix(&s[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&s[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&s[4..6], 16).ok()?;
+    Some([r, g, b])
 }
 
 fn resize_layers_rec(layers: &mut [LayerNode], old_size: PixelSize, new_size: PixelSize, dpi: u16) {

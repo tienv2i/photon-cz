@@ -205,8 +205,9 @@ pub use dirty_tiles::{
     update_document_composite_incremental,
 };
 pub use doc::{
-    ColorMode, LayerKind, LayerLabelColor, LayerNode, LazyFontCatalog, MAX_RECENT_FILES, PainterDocument,
-    PainterDocumentSlot, PainterHistoryStore, RecentEntry, SharedRgbaBuffer, normalize_deg,
+    CanvasAnchor, CanvasBgChoice, CanvasSizePreview, ColorMode, LayerKind, LayerLabelColor, LayerNode, LazyFontCatalog,
+    MAX_RECENT_FILES, PainterDocument, PainterDocumentSlot, PainterHistoryStore, RecentEntry, SharedRgbaBuffer,
+    canvas_offset, normalize_deg, parse_hex_rgb, preview_canvas_size,
 };
 pub use effects::{
     BevelEmbossEffect, BlendIfRamp, ColorOverlayEffect, DropShadowEffect, GradientOverlayEffect, InnerGlowEffect,

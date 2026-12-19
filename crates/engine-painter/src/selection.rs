@@ -197,7 +197,13 @@ impl SelectionMask {
         if self.is_empty() || size.width == 0 || size.height == 0 {
             return Self::empty();
         }
-        if dx == 0 && dy == 0 {
+        let canvas = PixelRect::from_size(size);
+        if dx == 0
+            && dy == 0
+            && self
+                .bounds
+                .is_some_and(|b| canvas.x0 <= b.x0 && canvas.y0 <= b.y0 && b.x1 <= canvas.x1 && b.y1 <= canvas.y1)
+        {
             return self.clone();
         }
         let side = TILE_SIZE as i32;
@@ -205,7 +211,6 @@ impl SelectionMask {
         let td_y = dy.div_euclid(side);
         let ox = dx.rem_euclid(side) as usize;
         let oy = dy.rem_euclid(side) as usize;
-        let canvas = PixelRect::from_size(size);
 
         let mut dst_coords = BTreeSet::new();
         for &(tx, ty) in self.tiles.keys() {

@@ -116,3 +116,86 @@ fn canvas_dialog_invalid_anchor_shows_local_error_and_reset_restores_center() ->
     }
     Ok(())
 }
+
+#[test]
+fn canvas_size_translates_and_clips_selection_guides_and_matches_preview() -> Result<()> {
+    let mut session = sample()?;
+    // Create a selection, a guide, and resize with bottom-right anchor (expands top/left).
+    session.execute(CommandInvocation::new("painter.select.rect", json!({"x":2,"y":3,"width":4,"height":3})))?;
+    session.execute(CommandInvocation::new("painter.guides.add", json!({"horizontal":true,"pos_px":5.0})))?;
+    session.execute(CommandInvocation::new("painter.guides.add", json!({"horizontal":false,"pos_px":6.0})))?;
+    let expected_preview = crate::preview_canvas_size(
+        crate::PixelSize { width: 12, height: 10 },
+        20,
+        18,
+        crate::CanvasAnchor::BottomRight,
+    );
+    assert_eq!((expected_preview.offset_x, expected_preview.offset_y), (8, 8));
+    assert!(!expected_preview.clipped);
+
+    let res = session.execute(CommandInvocation::new(
+        "painter.doc.canvasSize",
+        json!({"width":20,"height":18,"anchor":"bottom_right","bg_choice":"custom","bg_color":"#112233"}),
+    ))?;
+    assert_eq!(res.data["offset_x"], 8);
+    assert_eq!(res.data["offset_y"], 8);
+    assert_eq!(res.data["bg_rgba"], json!([0x11, 0x22, 0x33, 0xFF]));
+
+    {
+        let doc =
+            session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(|| EngineError::Failed("no doc".into()))?;
+        let sel = doc.selection.as_ref().ok_or_else(|| EngineError::Failed("selection lost on expand".into()))?;
+        assert_eq!(sel.byte_at(2 + 8, 3 + 8), 255);
+        assert_eq!(sel.byte_at(2, 3), 0);
+        assert_eq!(doc.guides.len(), 2);
+        assert_eq!(doc.guides[0].pos_px, 13.0);
+        assert_eq!(doc.guides[1].pos_px, 14.0);
+        assert_eq!(doc.background_rgba, [0x11, 0x22, 0x33, 0xFF]);
+    }
+
+    // Crop from top_left so the shifted selection is partially clipped and guides outside vanish.
+    session.execute(CommandInvocation::new(
+        "painter.doc.canvasSize",
+        json!({"width":12,"height":12,"anchor":"top_left"}),
+    ))?;
+    {
+        let doc =
+            session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(|| EngineError::Failed("no doc".into()))?;
+        let sel = doc
+            .selection
+            .as_ref()
+            .ok_or_else(|| EngineError::Failed("selection should survive partial crop".into()))?;
+        assert_eq!(sel.byte_at(10, 11), 255);
+        assert_eq!(sel.bounds().map(|b| (b.x0, b.y0, b.x1, b.y1)), Some((10, 11, 12, 12)));
+        assert!(doc.guides.is_empty());
+    }
+
+    // Undo restores previous background_rgba, selection, and guides.
+    session.undo()?;
+    session.undo()?;
+    {
+        let doc =
+            session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(|| EngineError::Failed("no doc".into()))?;
+        assert_eq!(doc.size, crate::PixelSize { width: 12, height: 10 });
+        assert_eq!(doc.background_rgba, [0, 0, 0, 0]);
+        assert_eq!(doc.selection.as_ref().and_then(|s| s.bounds()).map(|b| (b.x0, b.y0)), Some((2, 3)));
+    }
+    Ok(())
+}
+
+#[test]
+fn canvas_size_rejects_invalid_bg_choice_and_color() -> Result<()> {
+    let mut session = sample()?;
+    let orig = pixels(&session)?;
+    for args in [
+        json!({"bg_choice":"neon"}),
+        json!({"bg_choice":"custom"}),
+        json!({"bg_choice":"custom","bg_color":"#123"}),
+        json!({"bg_choice":"custom","bg_color":"nothex"}),
+    ] {
+        let res = session.execute(CommandInvocation::new("painter.doc.canvasSize", args));
+        assert!(matches!(res, Err(EngineError::InvalidParams { .. })));
+        assert_eq!(pixels(&session)?, orig);
+    }
+    Ok(())
+}
