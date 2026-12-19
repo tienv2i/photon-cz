@@ -1,6 +1,6 @@
 # Virtual Pointer cho Photon Painter và kiểm thử nhiều agent
 
-**Trạng thái** — V1 (Phase 0–3) và V2 (Phase 4) đã hoàn tất và pass CI. Phase 5 (V3 vẽ cộng tác đồng thời) giữ nguyên chờ quyết định thiết kế về mô hình undo và sở hữu tài liệu.
+**Trạng thái** — Đã hoàn tất toàn bộ phạm vi V1 (Phase 0–3) và V2 (Phase 4) và pass `cargo xtask ci`. Phạm vi vẽ cộng tác đồng thời (V3) được lược bỏ theo quyết định người dùng; plan đã được lưu trữ vào `docs/plans/archive/`.
 
 ## Giao việc cho Antigravity
 
@@ -8,7 +8,7 @@ Dán nguyên đoạn sau vào Antigravity tại thư mục gốc repo.
 
 > Đọc AGENTS.md, docs/UI_GUIDELINES.md và docs/plans/virtual-pointer-swarm.md. Làm Phase 0 trước, sau đó tiếp tục Phase 1–3 theo thứ tự nếu từng gate đạt. Mục tiêu V1 là điều khiển GUI thật của Painter qua CLI và MCP mà không chiếm chuột hệ điều hành. Đừng sửa cấu hình desktop hoặc dùng Cua Driver để giả lập kết quả. Giữ thay đổi của người dùng, không reset worktree. Mỗi phase cập nhật checklist và bằng chứng trong plan, chạy cargo xtask ci, chỉ commit phần mình làm khi xanh, một commit mỗi phase. Nếu gate kỹ thuật không đạt, ghi bằng chứng, lựa chọn và điểm cần quyết định, không tuyên bố pass. Dừng ở V1, báo SHA, test, hạn chế và lệnh tái hiện. Chưa triển khai V2/V3 hay khởi chạy agent phụ.
 
-Để làm tiếp sau V1, giao riêng “Đọc plan virtual-pointer-swarm, kiểm tra bằng chứng V1 rồi làm Phase 4. Giữ nguyên giới hạn Phase 5.” Chỉ mở Phase 5 sau khi thống nhất mô hình undo và sở hữu tài liệu.
+Để làm tiếp sau V1, giao riêng “Đọc plan virtual-pointer-swarm, kiểm tra bằng chứng V1 rồi làm Phase 4.” (V3 vẽ cộng tác đồng thời đã được lược bỏ khỏi phạm vi.)
 
 ## Phạm vi và nguyên tắc
 
@@ -144,14 +144,6 @@ photon-painter-cli --attach auto run ui.pointer.dispatch --params '{"id":"a","se
 
 **DoD** — Hai worker độc lập chạy đồng thời không lẫn ảnh, tài liệu hay cổng. Hai pointer chung instance không phát sinh cross-click, kẹt capture hay undo ngoài ý muốn.
 
-## Phase 5 — V3, nghiên cứu vẽ cộng tác
-
-- [ ] Kiểm kê active tool, layer, brush, FG/BG, selection, viewport, clipboard, ActiveStrokeSession và history đang dùng chung. Đề xuất state riêng từng agent, giới hạn bộ nhớ và giao thức lease theo document/layer.
-- [ ] Thử hai nét trên hai layer khác nhau với snapshot đầu nét, dirty tiles và thứ tự commit xác định. Chặn cùng layer, xóa/reorder layer, transform toàn tài liệu hoặc undo xung đột. Quyết định undo toàn cục hay theo agent trước khi cho ghi song song.
-- [ ] So sánh checksum, replay, undo/redo, cancel một agent và độ trễ với baseline tuần tự. Không giữ khóa Session xuyên xử lý nặng.
-
-**DoD** — Chỉ công bố vẽ đồng thời khi replay cho kết quả xác định, undo đúng, không mất pixel và có benchmark. Nếu chưa đạt, giữ V2.
-
 ## Gate và nhật ký bàn giao
 
 Mỗi phase chạy test mục tiêu, cargo xtask layers và cargo xtask ci. Kiểm tra git diff --check và staged diff trước commit. Nếu CI lỗi, ghi lệnh, lỗi và baseline, sửa lỗi thuộc phạm vi rồi chạy lại. Không đánh dấu hoàn thành hay commit phase đỏ. Khi toàn bộ phạm vi đã thống nhất hoàn tất, chuyển plan và walkthrough sang docs/plans/archive/ trong commit cuối. Giữ plan hoạt động nếu còn phase đang chờ.
@@ -163,5 +155,4 @@ Mỗi phase chạy test mục tiêu, cargo xtask layers và cargo xtask ci. Ki�
 | 2 | Pass — `VirtualCursorOverlay`, move coalescing, `PainterApp` live host wiring, tile-crossing stroke across 3 schemes | Pass (`cargo xtask ci`) | `383b04d` |
 | 3 | Pass — `resolve_inspect_target_point`, E2E matrix `En/Vi × Dark/Light × 1200×800/640×420`, CLI/MCP runnable examples, V1 hoàn tất | Pass (`cargo xtask ci`) | `8228825` |
 | Live QA | Pass — Chạy GUI thật (`--control-port 17899 --new-window`), sửa 3 lỗi thực tế (`set_live_context` lúc `RpcWakeReady`, `needs_frame()` giữ `window::frames()` đến khi drain `acks` + dọn cursor khi `remove`, `coalesce_moves()` giữ nguyên waypoints khi đang nhấn vẽ chữ V) | Pass (`cargo xtask ci`) | live qa fix commit |
-| 4 | Pass — Multi-instance isolation (`InstanceGuard` + explicit ports), `lease_expires_at` / `expire_stale_lease` TTL, `guard_active_write_lease` `before_command` hook, 2 swarm integration tests | Pass (`cargo xtask ci`) | committed |
-| 5 | Chờ quyết định thiết kế (undo & document ownership) | — | — |
+| 4 | Pass — Multi-instance isolation (`InstanceGuard` + explicit ports), `lease_expires_at` / `expire_stale_lease` TTL, `guard_active_write_lease` `before_command` hook, 2 swarm integration tests | Pass (`cargo xtask ci`) | `56e9cf7` |
