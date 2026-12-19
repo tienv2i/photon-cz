@@ -3,6 +3,7 @@ use photon_painter_engine_ui::{DialogChoice, DialogFieldKind, DialogFieldSpec};
 use serde_json::{Value, json};
 
 use super::invalid;
+use crate::dimensions::MAX_DPI;
 use crate::doc::{CanvasAnchor, MAX_CANVAS_SIDE, PainterDocumentSlot};
 
 fn parse_dim_field(args: &Value, key: &str, fallback: u32) -> u32 {
@@ -25,7 +26,7 @@ pub fn handle_doc_resize(session: &mut Session, args: &Value) -> Result<Value> {
     };
     let width = parse_dim_field(args, "width", cur_w);
     let height = parse_dim_field(args, "height", cur_h);
-    let dpi = parse_dim_field(args, "dpi", u32::from(cur_dpi)).clamp(1, 2400) as u16;
+    let dpi = parse_dim_field(args, "dpi", u32::from(cur_dpi)).clamp(1, u32::from(MAX_DPI)) as u16;
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     doc.resize_image(width, height, dpi);
@@ -72,7 +73,7 @@ pub fn handle_dialog_image_size(session: &mut Session, _args: &Value) -> Result<
     let field_specs = vec![
         num_field("width", "Width (px)", "painter.dialog.width_px", f64::from(MAX_CANVAS_SIDE)),
         num_field("height", "Height (px)", "painter.dialog.height_px", f64::from(MAX_CANVAS_SIDE)),
-        num_field("dpi", "Resolution (PPI)", "painter.new_doc.resolution", 2400.0),
+        num_field("dpi", "Resolution (PPI)", "painter.new_doc.resolution", f64::from(MAX_DPI)),
     ];
     session.execute(photon_painter_engine_core::CommandInvocation::new(
         "ui.dialog.open",

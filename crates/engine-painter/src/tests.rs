@@ -1,3 +1,4 @@
+mod dimensions;
 mod size;
 
 use photon_painter_engine_core::registry::Install;

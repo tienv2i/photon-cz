@@ -32,6 +32,7 @@ pub mod colorize_mask;
 mod commands;
 pub mod compose;
 pub mod curve_math;
+pub mod dimensions;
 pub mod dirty_tiles;
 pub mod doc;
 pub mod effects;
@@ -194,6 +195,10 @@ pub use color_picker::{
 };
 pub use compose::{
     CompositeOutput, build_document_composite, flatten_document, flatten_document_region, flatten_slice,
+};
+pub use dimensions::{
+    LORA_768_PRESETS, LORA_1024_PRESETS, MAX_DPI, PAPER_PRESETS, RATIO_PRESETS, STANDARD_SIZE_PRESETS, SizeBinding,
+    SizeField, SizePresetItem, SizeUnit, find_size_preset, fit_ratio_to_grid, format_ratio, parse_ratio_text,
 };
 pub use dirty_tiles::{
     DIRTY_TILE_SIZE, TileRect, dirty_tiles_for_rect, update_composite_dirty_tiles,
