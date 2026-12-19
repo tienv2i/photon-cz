@@ -536,6 +536,8 @@ pub struct StageOverlay {
     pub selection_phase: f32,
     /// Live rubber-band box in normalized image UVs `[u0, v0, u1, v1]`.
     pub preview_rect_uv: Option<[f32; 4]>,
+    /// Interactive Crop frame in normalized image UVs `[u0, v0, u1, v1]` (outside shade, thirds grid, 8 handles).
+    pub crop_overlay_uv: Option<[f32; 4]>,
     /// When `true`, `preview_rect_uv` renders only the crisp border without translucent fill.
     pub preview_rect_border_only: bool,
     /// Live rubber-band line in normalized image UVs `([u0, v0], [u1, v1])` (e.g. Gradient tool).
@@ -1294,6 +1296,7 @@ fn draw_stage_overlay<Renderer>(
         if let Some(sel_handle) = &overlay.selection_outline {
             draw_rotated_image(renderer, sel_handle, stage.rad, img_bounds, clip);
         }
+        draw_crop_overlay(renderer, &m, stage.draw_w, stage.draw_h, overlay.crop_overlay_uv, border_col);
         if let Some([u0, v0, u1, v1]) = overlay.preview_rect_uv {
             if m.is_rotated() {
                 let (l, r, t, b) = (u0.min(u1), u0.max(u1), v0.min(v1), v0.max(v1));
@@ -2355,6 +2358,87 @@ fn draw_gradient_widget<Renderer: CoreRenderer>(
     }
     draw_uv_marker(renderer, m, gw.start_uv, 9.0, true, true, border_col);
     draw_uv_marker(renderer, m, gw.end_uv, 9.0, false, true, border_col);
+}
+
+fn draw_crop_overlay<Renderer: CoreRenderer>(
+    renderer: &mut Renderer,
+    m: &UvMap,
+    draw_w: f32,
+    draw_h: f32,
+    uv_opt: Option<[f32; 4]>,
+    accent: Color,
+) {
+    let Some(uv) = uv_opt else {
+        return;
+    };
+    let l = uv[0].min(uv[2]).clamp(0.0, 1.0);
+    let r = uv[0].max(uv[2]).clamp(0.0, 1.0);
+    let t = uv[1].min(uv[3]).clamp(0.0, 1.0);
+    let b = uv[1].max(uv[3]).clamp(0.0, 1.0);
+    let shade = Color::from_rgba(0.0, 0.0, 0.0, 0.52);
+
+    // 1. Dimmed outside shade (4 non-overlapping regions when unrotated)
+    if !m.is_rotated() {
+        let rects = [[0.0, 0.0, 1.0, t], [0.0, b, 1.0, 1.0], [0.0, t, l, b], [r, t, 1.0, b]];
+        for [rx0, ry0, rx1, ry1] in rects {
+            let rw = (rx1 - rx0) * draw_w;
+            let rh = (ry1 - ry0) * draw_h;
+            if rw > 0.5 && rh > 0.5 {
+                let (px, py) = m.map([rx0, ry0]);
+                renderer.fill_quad(
+                    Quad {
+                        bounds: Rectangle::new(Point::new(px, py), Size::new(rw, rh)),
+                        border: Border::default(),
+                        shadow: Shadow::default(),
+                        snap: true,
+                    },
+                    shade,
+                );
+            }
+        }
+    }
+
+    // 2. Rule-of-thirds grid inside crop frame
+    let grid_col = Color::from_rgba(1.0, 1.0, 1.0, 0.42);
+    let third_x1 = l + (r - l) / 3.0;
+    let third_x2 = l + (r - l) * (2.0 / 3.0);
+    let third_y1 = t + (b - t) / 3.0;
+    let third_y2 = t + (b - t) * (2.0 / 3.0);
+    for (p0, p1) in [
+        ([third_x1, t], [third_x1, b]),
+        ([third_x2, t], [third_x2, b]),
+        ([l, third_y1], [r, third_y1]),
+        ([l, third_y2], [r, third_y2]),
+    ] {
+        draw_uv_segment_width(renderer, m, p0, p1, 1.0, grid_col);
+    }
+
+    // 3. Crisp white/accent frame border
+    let corners = [[l, t], [r, t], [r, b], [l, b], [l, t]];
+    let frame_col = Color::from_rgba(1.0, 1.0, 1.0, 0.92);
+    for pair in corners.windows(2) {
+        draw_uv_segment_width(renderer, m, pair[0], pair[1], 1.5, frame_col);
+    }
+
+    // 4. Eight resize handles (corners + edge midpoints)
+    let mx = (l + r) * 0.5;
+    let my = (t + b) * 0.5;
+    let handles = [[l, t], [mx, t], [r, t], [r, my], [r, b], [mx, b], [l, b], [l, my]];
+    let hs = 8.0f32;
+    let half = hs * 0.5;
+    let handle_border = Color::from_rgba(accent.r, accent.g, accent.b, 0.95);
+    for uv_pt in handles {
+        let (hx, hy) = m.map(uv_pt);
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle::new(Point::new(hx - half, hy - half), Size::new(hs, hs)),
+                border: Border { color: handle_border, width: 1.5, radius: 1.0.into() },
+                shadow: Shadow::default(),
+                snap: true,
+            },
+            Color::WHITE,
+        );
+    }
 }
 
 fn draw_uv_segment<Renderer: CoreRenderer>(renderer: &mut Renderer, m: &UvMap, a: [f32; 2], b: [f32; 2], color: Color) {

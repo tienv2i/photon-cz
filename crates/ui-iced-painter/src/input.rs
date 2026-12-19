@@ -735,6 +735,9 @@ impl PainterApp {
                 if self.snapshot.active_tool == PainterTool::Gradient {
                     self.try_begin_active_gradient_redraw();
                 }
+                if self.try_begin_crop_drag(ev.doc_pos) {
+                    return Task::none();
+                }
                 if self.snapshot.active_tool == PainterTool::MarqueeRect
                     && !self.modifiers.shift()
                     && !self.modifiers.alt()
@@ -753,9 +756,7 @@ impl PainterApp {
                     };
                     let op = self.selection_gesture_op();
                     self.drag_box = Some(DragBox { tool, start: ev.doc_pos, end, op });
-                    if self.snapshot.active_tool == PainterTool::Crop {
-                        self.crop_draft = None;
-                    }
+                    self.crop_drag = None;
                 }
             }
             PainterTool::Pen | PainterTool::CurvaturePen => self.on_pen_press(ev),
@@ -874,7 +875,59 @@ impl PainterApp {
         Task::none()
     }
 
+    fn try_begin_crop_drag(&mut self, doc_pos: [f64; 2]) -> bool {
+        if self.snapshot.active_tool != PainterTool::Crop {
+            return false;
+        }
+        let Some([x0, y0, x1, y1]) = self.crop_draft else {
+            return false;
+        };
+        let Some(doc) = self.snapshot.active_doc.as_ref() else {
+            return false;
+        };
+        let rect = photon_painter_ui_kit::CropRect::from_corners([x0, y0], [x1, y1], doc.width, doc.height);
+        let zoom = f64::from(doc.zoom_override.unwrap_or(1.0).max(0.05));
+        let hit = photon_painter_ui_kit::hit_test_crop_handle(doc_pos, rect, (10.0 / zoom).max(2.0));
+        if hit == photon_painter_ui_kit::CropHandle::NewDrag {
+            return false;
+        }
+        self.crop_drag = Some((hit, doc_pos, rect));
+        true
+    }
+
+    fn finish_crop_drag_box(&mut self, a: [f64; 2], b: [f64; 2], bw: f64, bh: f64) {
+        self.crop_drag = None;
+        if bw >= 2.0 && bh >= 2.0 {
+            self.crop_draft = Some([a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]);
+        } else if self.crop_draft.is_none()
+            && let Some(doc) = self.snapshot.active_doc.as_ref()
+        {
+            // Clicking without dragging in init mode creates a full-canvas crop frame.
+            self.crop_draft = Some([0.0, 0.0, f64::from(doc.width), f64::from(doc.height)]);
+        }
+    }
+
     fn step_drag_box_move(&mut self, doc_pos: [f64; 2], prev_doc: Option<[f64; 2]>) {
+        if let Some((handle, start_doc, start_rect)) = self.crop_drag
+            && let Some(doc) = self.snapshot.active_doc.as_ref()
+        {
+            let aspect = self.session.lock().ok().and_then(|g| {
+                g.slot::<PainterState>().ok().and_then(|ws| {
+                    photon_painter_ui_kit::CropAspectMode::from_id(&ws.crop_ratio)
+                        .and_then(|m| m.ratio(doc.width, doc.height))
+                })
+            });
+            let next = photon_painter_ui_kit::apply_crop_handle_drag(
+                start_rect,
+                handle,
+                [doc_pos[0] - start_doc[0], doc_pos[1] - start_doc[1]],
+                doc.width,
+                doc.height,
+                aspect,
+            );
+            self.crop_draft = Some(next.as_array());
+            return;
+        }
         let grad_line = if let Some(DragBox { tool, start, end, .. }) = &mut self.drag_box {
             if self.space_held
                 && let Some(prev) = prev_doc
@@ -2003,6 +2056,9 @@ impl PainterApp {
         if btn == mouse::Button::Left && self.finish_blend_widget_drag() {
             return Task::none();
         }
+        if btn == mouse::Button::Left && self.crop_drag.take().is_some() {
+            return Task::none();
+        }
         if btn == mouse::Button::Left && self.transform_drag.take().is_some() {
             let needs_flush = self.transform_interactive_cpu
                 || self
@@ -2065,8 +2121,8 @@ impl PainterApp {
                             }),
                         ),
                     );
-                } else if tool == PainterTool::Crop && bw >= 2.0 && bh >= 2.0 {
-                    self.crop_draft = Some([a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]);
+                } else if tool == PainterTool::Crop {
+                    self.finish_crop_drag_box(a, b, bw, bh);
                 } else if tool == PainterTool::Shape {
                     let (sa, sb) = constrain_shape_box(
                         a,

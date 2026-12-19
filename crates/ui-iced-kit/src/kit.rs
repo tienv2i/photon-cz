@@ -81,6 +81,84 @@ pub fn icon_button_enabled<'a, Message: Clone + 'a>(
     b.into()
 }
 
+/// Reusable lock toggle icon button (`26×26 px`, `Ghost` idle, accent highlight when locked).
+pub fn size_lock_button<'a, Message: Clone + 'a>(
+    tokens: ThemeTokens,
+    locked: bool,
+    tip: String,
+    msg: Message,
+) -> Element<'a, Message> {
+    let icon_color = if locked { tokens.accent } else { tokens.text_muted };
+    let btn = button(
+        container(vector_icon_widget(IconId::Lock, 13.0, icon_color))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+    )
+    .width(Length::Fixed(26.0))
+    .height(Length::Fixed(26.0))
+    .padding(0)
+    .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, locked))
+    .on_press(msg);
+    iced::widget::tooltip(
+        btn,
+        container(text(tip).size(tokens.raw.font_size_sm)).padding([3, 6]).style(move |_| tokens.panel_style()),
+        iced::widget::tooltip::Position::Top,
+    )
+    .into()
+}
+
+/// Reusable single-line text input styled for dense modal forms (`DesignTokens`).
+pub fn form_input_field<'a, Message: Clone + 'a>(
+    tokens: ThemeTokens,
+    placeholder: &'a str,
+    value: &'a str,
+    on_change: Option<impl Fn(String) -> Message + 'a>,
+) -> Element<'a, Message> {
+    let mut ti = text_input(placeholder, value)
+        .width(Length::Fill)
+        .size(tokens.raw.font_size_md)
+        .padding([5, 8])
+        .style(move |_, st| tokens.input_style(st));
+    if let Some(f) = on_change {
+        ti = ti.on_input(f);
+    }
+    ti.into()
+}
+
+/// Reusable standard-height modal action button (`Reset`, `OK`, `Apply`, `Cancel`).
+pub fn form_action_button<'a, Message: Clone + 'a>(
+    tokens: ThemeTokens,
+    label: String,
+    variant: ButtonVariant,
+    msg: Message,
+) -> Element<'a, Message> {
+    button(container(text(label).size(tokens.raw.font_size_sm)).height(Length::Fill).align_y(Alignment::Center))
+        .height(Length::Fixed(ButtonSize::Standard.min_height()))
+        .padding([0, 14])
+        .style(move |_, st| tokens.button_style(st, variant, false))
+        .on_press(msg)
+        .into()
+}
+
+/// Reusable compact `24×24 px` Ghost close button for modal card headers.
+pub fn form_close_button<'a, Message: Clone + 'a>(tokens: ThemeTokens, msg: Message) -> Element<'a, Message> {
+    button(
+        container(vector_icon_widget(IconId::Close, 14.0, tokens.text_muted))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+    )
+    .width(Length::Fixed(24.0))
+    .height(Length::Fixed(24.0))
+    .padding(0)
+    .style(move |_, st| tokens.button_style(st, ButtonVariant::Ghost, false))
+    .on_press(msg)
+    .into()
+}
+
 /// Renders an enabled icon button (`Minimize`, `Maximize`, `Close`, ...) sized uniformly with `ui-egui`.
 pub fn icon_button<'a, Message: Clone + 'a>(
     tokens: ThemeTokens,

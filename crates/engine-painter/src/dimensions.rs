@@ -19,6 +19,7 @@ const MM_PER_INCH: f64 = 25.4;
 pub enum SizeUnit {
     #[default]
     Px,
+    Percent,
     Pt,
     In,
     Cm,
@@ -26,11 +27,13 @@ pub enum SizeUnit {
 }
 
 impl SizeUnit {
-    pub const ALL: [Self; 5] = [Self::Px, Self::Pt, Self::In, Self::Cm, Self::Mm];
+    pub const ALL: [Self; 6] = [Self::Px, Self::Percent, Self::Pt, Self::In, Self::Cm, Self::Mm];
+    pub const PX_OR_PERCENT: [Self; 2] = [Self::Px, Self::Percent];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Px => "px",
+            Self::Percent => "%",
             Self::Pt => "pt",
             Self::In => "in",
             Self::Cm => "cm",
@@ -41,6 +44,7 @@ impl SizeUnit {
     pub fn from_key(key: &str) -> Option<Self> {
         match key.trim().to_ascii_lowercase().as_str() {
             "px" | "pixel" | "pixels" => Some(Self::Px),
+            "%" | "percent" | "pct" => Some(Self::Percent),
             "pt" | "point" | "points" => Some(Self::Pt),
             "in" | "inch" | "inches" => Some(Self::In),
             "cm" | "centimeter" | "centimeters" => Some(Self::Cm),
@@ -50,10 +54,11 @@ impl SizeUnit {
     }
 
     /// Pixels covered by one unit at the given `dpi` (`1 pt = 1/72 in`).
+    /// For `Percent`, returns `1.0`; callers should prefer `to_pixels_with_base`/`from_pixels_with_base`.
     pub fn pixels_per_unit(self, dpi: f64) -> f64 {
         let dpi = dpi.max(1.0);
         match self {
-            Self::Px => 1.0,
+            Self::Px | Self::Percent => 1.0,
             Self::Pt => dpi / PT_PER_INCH,
             Self::In => dpi,
             Self::Cm => dpi / CM_PER_INCH,
@@ -69,9 +74,24 @@ impl SizeUnit {
         px / self.pixels_per_unit(dpi)
     }
 
+    pub fn to_pixels_with_base(self, val: f64, dpi: f64, base_px: f64) -> f64 {
+        match self {
+            Self::Percent => (val / 100.0) * base_px.max(1.0),
+            _ => self.to_pixels(val, dpi),
+        }
+    }
+
+    pub fn from_pixels_with_base(self, px: f64, dpi: f64, base_px: f64) -> f64 {
+        match self {
+            Self::Percent => (px / base_px.max(1.0)) * 100.0,
+            _ => self.from_pixels(px, dpi),
+        }
+    }
+
     pub const fn decimals(self) -> usize {
         match self {
             Self::Px => 0,
+            Self::Percent => 1,
             Self::Pt | Self::In | Self::Cm | Self::Mm => 2,
         }
     }

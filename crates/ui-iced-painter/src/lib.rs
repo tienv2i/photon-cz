@@ -277,6 +277,9 @@ struct PainterApp {
     vector_brush_last_move: Option<Instant>,
     width_drag: Option<([f64; 2], [f64; 2])>,
     crop_draft: Option<[f64; 4]>,
+    crop_drag: Option<(photon_painter_ui_kit::CropHandle, [f64; 2], photon_painter_ui_kit::CropRect)>,
+    crop_preserve_pixels: bool,
+    size_dialog: Option<components::size_dialog::SizeDialogState>,
     pointer_bits: Arc<AtomicU64>,
     window_pointer: Option<Point>,
     last_pointer: Option<Point>,
@@ -293,6 +296,18 @@ struct PainterApp {
     rpc_wake_pending: Arc<AtomicBool>,
     last_synced_session_rev: u64,
     recovery_count: usize,
+}
+
+fn map_crop_cursor(c: photon_painter_ui_kit::CropCursor) -> mouse::Interaction {
+    use photon_painter_ui_kit::CropCursor;
+    match c {
+        CropCursor::Crosshair => mouse::Interaction::Crosshair,
+        CropCursor::Grab => mouse::Interaction::Grab,
+        CropCursor::ResizeHorizontal => mouse::Interaction::ResizingHorizontally,
+        CropCursor::ResizeVertical => mouse::Interaction::ResizingVertically,
+        CropCursor::ResizeNwSe => mouse::Interaction::ResizingDiagonallyDown,
+        CropCursor::ResizeNeSw => mouse::Interaction::ResizingDiagonallyUp,
+    }
 }
 
 impl PainterApp {
@@ -430,6 +445,9 @@ impl PainterApp {
             vector_brush_last_move: None,
             width_drag: None,
             crop_draft: None,
+            crop_drag: None,
+            crop_preserve_pixels: false,
+            size_dialog: None,
             pointer_bits: Arc::new(AtomicU64::new(UNSET_POINTER_BITS)),
             window_pointer: None,
             last_pointer: None,
@@ -576,6 +594,18 @@ impl PainterApp {
     fn compute_cursor_override(&self) -> Option<mouse::Interaction> {
         if self.panning {
             Some(mouse::Interaction::Grabbing)
+        } else if let Some((handle, _, _)) = self.crop_drag {
+            let rot = self.snapshot.active_doc.as_ref().map_or(0.0, |d| f64::from(d.view_rotation_deg));
+            Some(map_crop_cursor(photon_painter_ui_kit::cursor_for_crop_handle(handle, rot)))
+        } else if self.snapshot.active_tool == PainterTool::Crop
+            && let Some([x0, y0, x1, y1]) = self.crop_draft
+            && let Some(doc_pos) = self.last_doc_pointer
+            && let Some(doc) = self.snapshot.active_doc.as_ref()
+        {
+            let rect = photon_painter_ui_kit::CropRect::from_corners([x0, y0], [x1, y1], doc.width, doc.height);
+            let zoom = f64::from(doc.zoom_override.unwrap_or(1.0).max(0.05));
+            let hit = photon_painter_ui_kit::hit_test_crop_handle(doc_pos, rect, (10.0 / zoom).max(2.0));
+            Some(map_crop_cursor(photon_painter_ui_kit::cursor_for_crop_handle(hit, f64::from(doc.view_rotation_deg))))
         } else if let Some(gd) = self.dragging_guide {
             let horiz = gd.horizontal ^ self.modifiers.alt();
             Some(if horiz { mouse::Interaction::ResizingVertically } else { mouse::Interaction::ResizingHorizontally })
@@ -632,10 +662,17 @@ impl PainterApp {
             .filter(|(t, _, _)| {
                 *t != PainterTool::Gradient
                     && *t != PainterTool::Shape
+                    && *t != PainterTool::Crop
                     && !(*t == PainterTool::MarqueeRect && self.snapshot.marquee_mode == MarqueeMode::Ellipse)
             })
-            .map(|(_, a, b)| [a[0], a[1], b[0], b[1]])
+            .map(|(_, a, b)| [a[0], a[1], b[0], b[1]]);
+        let crop_box = drag_box
+            .filter(|(t, _, _)| *t == PainterTool::Crop)
+            .map(|(_, a, b)| [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])])
             .or(self.crop_draft);
+        let crop_overlay_uv = crop_box.map(|[x0, y0, x1, y1]| {
+            [(x0 as f32) / doc_w, (y0 as f32) / doc_h, (x1 as f32) / doc_w, (y1 as f32) / doc_h]
+        });
         let preview_rect_uv = active_box
             .map(|[x0, y0, x1, y1]| {
                 [(x0 as f32) / doc_w, (y0 as f32) / doc_h, (x1 as f32) / doc_w, (y1 as f32) / doc_h]
@@ -792,6 +829,8 @@ impl PainterApp {
             layer_thumbs: self.gpu_cache.as_ref().map(|c| &c.layer_thumbs),
             channel_thumbs: self.gpu_cache.as_ref().map(|c| &c.channel_thumbs),
             preview_rect_uv,
+            crop_overlay_uv,
+            size_dialog: self.size_dialog.as_ref(),
             preview_rect_border_only: active_box.is_none(),
             preview_line_uv,
             gradient_widget: self.live_gradient_widget_overlay(),
@@ -1156,6 +1195,7 @@ impl PainterApp {
             }
             PainterMsg::LevelsDialog(ev) => self.handle_levels_dialog_event(ev),
             PainterMsg::CurvesDialog(ev) => self.handle_curves_dialog_event(ev),
+            PainterMsg::SizeDialog(ev) => self.handle_size_dialog_event(ev),
             PainterMsg::LiquifyDialog(ev) => self.handle_liquify_event(ev),
             PainterMsg::LiquifyGlobal(action) => self.handle_liquify_global_action(action),
             PainterMsg::LiquifyStagePointer(ev) => self.handle_liquify_stage_pointer(ev),

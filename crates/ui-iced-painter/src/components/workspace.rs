@@ -79,6 +79,7 @@ pub enum PainterMsg {
     },
     LevelsDialog(photon_painter_ui_iced_kit::LevelsDialogEvent),
     CurvesDialog(photon_painter_ui_iced_kit::CurvesDialogEvent),
+    SizeDialog(super::size_dialog::SizeDialogMsg),
     LiquifyDialog(photon_painter_ui_iced_kit::StudioDialogEvent),
     LiquifyGlobal(String),
     LiquifyStagePointer(StagePointerEvent),
@@ -119,6 +120,8 @@ pub struct CanvasGpuView<'a> {
     pub layer_thumbs: Option<&'a LayerThumbMap>,
     pub channel_thumbs: Option<&'a LayerThumbMap>,
     pub preview_rect_uv: Option<[f32; 4]>,
+    pub crop_overlay_uv: Option<[f32; 4]>,
+    pub size_dialog: Option<&'a super::size_dialog::SizeDialogState>,
     pub preview_rect_border_only: bool,
     pub preview_line_uv: Option<([f32; 2], [f32; 2])>,
     pub gradient_widget: Option<photon_painter_ui_iced_kit::StageGradientWidget>,
@@ -228,6 +231,7 @@ pub fn view<'a>(
             .map(PainterMsg::Studio);
 
     let new_doc_inputs = gpu.new_doc_inputs;
+    let size_dlg_opt = gpu.size_dialog;
     let center_surface: Element<'a, PainterMsg> = if snap.splash_open {
         studio::splash_workspace_screen(tokens, &snap.splash).map(PainterMsg::Studio)
     } else {
@@ -464,6 +468,23 @@ pub fn view<'a>(
         return floating_tone_dialog_overlay(tokens, base, card, snap.dialog_pos, window_size);
     }
 
+    if let Some(size_dlg) = size_dlg_opt {
+        let card = super::size_dialog::size_dialog_card(tokens, size_dlg, |k| size_dlg.tr(k), PainterMsg::SizeDialog);
+        return iced::widget::stack![
+            base,
+            iced::widget::container(iced::widget::container(card).center_x(Length::Fill).center_y(Length::Fill))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_| iced::widget::container::Style {
+                    background: Some(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.45).into()),
+                    ..Default::default()
+                }),
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into();
+    }
+
     if let Some(model) = snap.ui_dialog.clone() {
         if snap.refine_controls.is_some() {
             use photon_painter_engine::IconId;
@@ -588,6 +609,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                 guides.push(pg);
             }
             let preview_rect_uv = gpu.preview_rect_uv;
+            let crop_overlay_uv = gpu.crop_overlay_uv;
             let preview_rect_border_only = gpu.preview_rect_border_only;
             let preview_line_uv = gpu.preview_line_uv;
             let gradient_widget = gpu.gradient_widget.clone();
@@ -612,6 +634,7 @@ fn canvas_stage<'a>(tokens: ThemeTokens, snap: &'a PainterSnapshot, gpu: CanvasG
                     selection_offset_uv: sel_offset_uv,
                     selection_phase: gpu.selection_phase,
                     preview_rect_uv,
+                    crop_overlay_uv,
                     preview_rect_border_only,
                     preview_line_uv,
                     gradient_widget: gradient_widget.clone(),

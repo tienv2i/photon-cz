@@ -365,14 +365,8 @@ impl PainterApp {
                         );
                         return Task::none();
                     }
-                    if let Some([x0, y0, x1, y1]) = self.crop_draft.take() {
-                        self.exec(
-                            "crop.commit",
-                            CommandInvocation::new(
-                                "painter.doc.crop",
-                                serde_json::json!({ "x0": x0, "y0": y0, "x1": x1, "y1": y1 }),
-                            ),
-                        );
+                    if self.crop_draft.is_some() {
+                        self.commit_active_crop();
                     } else if self.snapshot.active_tool == PainterTool::Lasso
                         && self.snapshot.lasso_mode == LassoMode::Polygonal
                         && self.lasso_draft.points.len() >= 3

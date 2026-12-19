@@ -166,18 +166,20 @@ pub struct DialogViewModel {
 }
 
 impl DialogViewModel {
-    /// Align short forms of dimension inputs and optional anchor grid in two columns.
+    /// Align short forms of dimension inputs, selects, and optional anchor grid in two columns.
     pub fn compact_label_width(&self) -> Option<f32> {
-        let compact = (2..=4).contains(&self.fields.len())
+        let compact = (2..=8).contains(&self.fields.len())
             && self.fields.iter().all(|field| {
-                field.label.chars().count() <= 16
+                field.label.chars().count() <= 24
                     && match field.kind {
                         DialogFieldKind::Number { min, max, .. } => max - min > 400.0,
-                        DialogFieldKind::AnchorGrid { .. } => true,
+                        DialogFieldKind::AnchorGrid { .. }
+                        | DialogFieldKind::LocalizedSelect { .. }
+                        | DialogFieldKind::Text => true,
                         _ => false,
                     }
             });
-        compact.then_some(132.0)
+        compact.then_some(136.0)
     }
 
     /// Estimate only the opening position. Resizing uses the measured bounds of the rendered card.
@@ -240,11 +242,14 @@ impl DialogViewModel {
                 let number_value = raw
                     .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok())))
                     .unwrap_or(default_num);
+                let bg_is_custom = dialog.fields.get("bg_choice").and_then(Value::as_str) == Some("custom");
+                let disabled = spec.disabled
+                    || (spec.key == "bg_color" && dialog.fields.contains_key("bg_choice") && !bg_is_custom);
                 DialogFieldModel {
                     key: spec.key,
                     label: spec.label,
                     kind: spec.kind,
-                    disabled: spec.disabled,
+                    disabled,
                     text_value,
                     bool_value,
                     number_value,

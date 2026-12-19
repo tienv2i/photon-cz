@@ -361,14 +361,8 @@ impl PainterApp {
                         );
                         return Task::none();
                     }
-                    if let Some([x0, y0, x1, y1]) = self.crop_draft.take() {
-                        self.exec(
-                            "crop.commit",
-                            CommandInvocation::new(
-                                "painter.doc.crop",
-                                serde_json::json!({ "x0": x0, "y0": y0, "x1": x1, "y1": y1 }),
-                            ),
-                        );
+                    if self.crop_draft.is_some() {
+                        self.commit_active_crop();
                     } else if self.snapshot.pen_knots.len() >= 2 {
                         self.dragging_pen_handle = false;
                         self.pen_options_dirty = false;
@@ -398,6 +392,7 @@ impl PainterApp {
                         return Task::none();
                     }
                     self.crop_draft = None;
+                    self.crop_drag = None;
                     self.drag_box = None;
                     self.lasso_draft.clear();
                     self.dragging_pen_handle = false;
@@ -1158,7 +1153,12 @@ impl PainterApp {
         self.drag_box = None;
         self.lasso_draft.clear();
         self.quick_select_draft.clear();
-        self.crop_draft = None;
+        self.crop_drag = None;
+        if id == "crop" {
+            self.enter_crop_tool();
+        } else {
+            self.crop_draft = None;
+        }
         self.eyedropping = false;
         let params = match sub_mode {
             Some(sub) => serde_json::json!({ "tool": id, "sub_mode": sub }),
@@ -1166,5 +1166,44 @@ impl PainterApp {
         };
         self.exec("tool_rail", CommandInvocation::new("painter.tool.select", params));
         Task::none()
+    }
+
+    /// Enters Crop tool: if an active selection exists, its bounding box becomes the initial
+    /// crop frame; otherwise enters init mode (`crop_draft = None`, nothing drawn).
+    pub(crate) fn enter_crop_tool(&mut self) {
+        let sel_rect = self.session.lock().ok().and_then(|g| {
+            let slot = g.slot::<photon_painter_engine::PainterDocumentSlot>().ok()?;
+            let doc = slot.active_doc()?;
+            let b = doc.selection.as_ref()?.bounds()?;
+            (!b.is_empty()).then_some([f64::from(b.x0), f64::from(b.y0), f64::from(b.x1), f64::from(b.y1)])
+        });
+        self.crop_draft = sel_rect;
+        self.crop_drag = None;
+    }
+
+    /// Commits the active crop frame, auto-fits the canvas to view, and initializes a new
+    /// full-canvas crop frame matching the post-crop document bounds.
+    pub(crate) fn commit_active_crop(&mut self) {
+        let Some([x0, y0, x1, y1]) = self.crop_draft.take() else {
+            return;
+        };
+        self.crop_drag = None;
+        self.exec(
+            "crop.commit",
+            CommandInvocation::new(
+                "painter.doc.crop",
+                serde_json::json!({
+                    "x0": x0,
+                    "y0": y0,
+                    "x1": x1,
+                    "y1": y1,
+                    "preserve_pixels": self.crop_preserve_pixels,
+                }),
+            ),
+        );
+        self.exec("crop.fit", CommandInvocation::new("painter.view.fit", serde_json::json!({})));
+        if let Some(doc) = self.snapshot.active_doc.as_ref() {
+            self.crop_draft = Some([0.0, 0.0, f64::from(doc.width), f64::from(doc.height)]);
+        }
     }
 }

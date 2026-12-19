@@ -1026,6 +1026,7 @@ impl PainterApp {
         self.sync_camera_raw_ui_from_session();
         self.sync_ai_studio_ui_from_session();
         self.sync_ai_models_ui_from_session();
+        self.sync_size_dialog_from_session();
         if let Some(draft) = self.gradient_editor.as_ref()
             && let Ok(guard) = self.session.lock()
             && let Ok(ws) = guard.slot::<photon_painter_engine::PainterState>()
@@ -1245,6 +1246,110 @@ impl PainterApp {
         let rect = photon_painter_engine::PixelRect::new(x0, y0, x1, y1)
             .intersect(&photon_painter_engine::PixelRect::new(0, 0, doc.width as i32, doc.height as i32));
         (!rect.is_empty()).then_some(rect)
+    }
+
+    fn sync_size_dialog_from_session(&mut self) {
+        let Ok(guard) = self.session.lock() else {
+            return;
+        };
+        let Ok(ui) = guard.slot::<photon_painter_engine::UiState>() else {
+            return;
+        };
+        let active = ui
+            .dialogs
+            .last()
+            .filter(|d| d.kind == "painter.image_size" || d.kind == "painter.canvas_size")
+            .map(|d| (d.id, d.kind == "painter.image_size"));
+        let Some((dlg_id, is_img)) = active else {
+            self.size_dialog = None;
+            return;
+        };
+        let needs_new = self.size_dialog.as_ref().is_none_or(|s| s.dialog_id != dlg_id);
+        if needs_new {
+            let Some((w, h, dpi, bg)) = guard
+                .slot::<PainterDocumentSlot>()
+                .ok()
+                .and_then(|s| s.active_doc().map(|d| (d.size.width, d.size.height, d.dpi, d.background_rgba)))
+            else {
+                return;
+            };
+            self.size_dialog =
+                Some(crate::components::size_dialog::SizeDialogState::new(dlg_id, is_img, w, h, dpi, bg));
+        }
+        if let Some(dlg) = self.size_dialog.as_mut() {
+            dlg.sync_labels(|k| ui.i18n.tr(ui.locale, k));
+        }
+    }
+
+    pub(crate) fn handle_size_dialog_event(
+        &mut self,
+        ev: crate::components::size_dialog::SizeDialogMsg,
+    ) -> Task<PainterMsg> {
+        use crate::components::size_dialog::SizeDialogMsg;
+        match ev {
+            SizeDialogMsg::Cancel => {
+                self.size_dialog = None;
+                self.exec("size_dialog.cancel", CommandInvocation::new("ui.dialog.cancel", serde_json::json!({})));
+            }
+            SizeDialogMsg::Apply | SizeDialogMsg::Ok => {
+                let close_after = matches!(ev, SizeDialogMsg::Ok);
+                let Some(dlg) = self.size_dialog.as_ref() else {
+                    return Task::none();
+                };
+                if dlg.bg_choice == photon_painter_engine::CanvasBgChoice::Custom
+                    && photon_painter_engine::parse_hex_rgb(&dlg.bg_color).is_none()
+                {
+                    let msg = dlg.tr("painter.dialog.invalid_bg_color");
+                    if let Some(d) = self.size_dialog.as_mut() {
+                        d.error = Some(msg);
+                    }
+                    return Task::none();
+                }
+                let [w, h] = dlg.binding.pixel_size();
+                let dpi = dlg.binding.dpi.round().clamp(1.0, 2400.0) as u16;
+                let (cmd_id, params) = if dlg.is_image_size {
+                    (
+                        "painter.doc.resize",
+                        serde_json::json!({
+                            "width": w,
+                            "height": h,
+                            "dpi": dpi,
+                            "mode": dlg.mode.id(),
+                            "filter": dlg.filter.id(),
+                            "bg_choice": dlg.bg_choice.id(),
+                            "bg_color": dlg.bg_color,
+                        }),
+                    )
+                } else {
+                    (
+                        "painter.doc.canvasSize",
+                        serde_json::json!({
+                            "width": w,
+                            "height": h,
+                            "anchor": dlg.anchor.id(),
+                            "bg_choice": dlg.bg_choice.id(),
+                            "bg_color": dlg.bg_color,
+                        }),
+                    )
+                };
+                self.exec("size_dialog.confirm", CommandInvocation::new(cmd_id, params));
+                if close_after {
+                    self.size_dialog = None;
+                    self.exec("size_dialog.close", CommandInvocation::new("ui.dialog.cancel", serde_json::json!({})));
+                } else if let Some(d) = self.size_dialog.as_mut() {
+                    d.orig_w = w;
+                    d.orig_h = h;
+                    d.orig_dpi = dpi;
+                    d.error = None;
+                }
+            }
+            other => {
+                if let Some(dlg) = self.size_dialog.as_mut() {
+                    dlg.apply_event(&other);
+                }
+            }
+        }
+        Task::none()
     }
 }
 
