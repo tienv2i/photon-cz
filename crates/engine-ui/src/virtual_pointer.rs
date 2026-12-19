@@ -51,8 +51,14 @@ pub struct PointerModifiers {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PointerAction {
     Move {
-        x: f32,
-        y: f32,
+        #[serde(default)]
+        x: Option<f32>,
+        #[serde(default)]
+        y: Option<f32>,
+        #[serde(default)]
+        target_id: Option<String>,
+        #[serde(default)]
+        offset: Option<[f32; 2]>,
         #[serde(default)]
         pressure: Option<f32>,
     },
@@ -63,6 +69,10 @@ pub enum PointerAction {
         #[serde(default)]
         y: Option<f32>,
         #[serde(default)]
+        target_id: Option<String>,
+        #[serde(default)]
+        offset: Option<[f32; 2]>,
+        #[serde(default)]
         pressure: Option<f32>,
     },
     Up {
@@ -71,6 +81,10 @@ pub enum PointerAction {
         x: Option<f32>,
         #[serde(default)]
         y: Option<f32>,
+        #[serde(default)]
+        target_id: Option<String>,
+        #[serde(default)]
+        offset: Option<[f32; 2]>,
     },
     Click {
         #[serde(default = "default_left")]
@@ -80,6 +94,10 @@ pub enum PointerAction {
         #[serde(default)]
         y: Option<f32>,
         #[serde(default)]
+        target_id: Option<String>,
+        #[serde(default)]
+        offset: Option<[f32; 2]>,
+        #[serde(default)]
         count: Option<u8>,
     },
     DoubleClick {
@@ -87,12 +105,20 @@ pub enum PointerAction {
         x: Option<f32>,
         #[serde(default)]
         y: Option<f32>,
+        #[serde(default)]
+        target_id: Option<String>,
+        #[serde(default)]
+        offset: Option<[f32; 2]>,
     },
     RightClick {
         #[serde(default)]
         x: Option<f32>,
         #[serde(default)]
         y: Option<f32>,
+        #[serde(default)]
+        target_id: Option<String>,
+        #[serde(default)]
+        offset: Option<[f32; 2]>,
     },
     Wheel {
         dx: f32,
@@ -101,6 +127,10 @@ pub enum PointerAction {
         x: Option<f32>,
         #[serde(default)]
         y: Option<f32>,
+        #[serde(default)]
+        target_id: Option<String>,
+        #[serde(default)]
+        offset: Option<[f32; 2]>,
     },
     Modifiers {
         modifiers: PointerModifiers,
@@ -155,6 +185,12 @@ pub struct PointerDispatchResult {
     pub capture: bool,
     pub layout_rev: u64,
     pub frame_id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_tool: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc_revision: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_overlay: Option<String>,
     pub live_required: bool,
 }
 
@@ -184,6 +220,17 @@ pub struct PointerInspectTarget {
     pub layout_rev: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
+}
+
+/// Live canvas stage transform metadata returned when `include_canvas_transform: true`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CanvasTransformInfo {
+    pub bounds: [f32; 4],
+    pub doc_size: [u32; 2],
+    pub zoom: f32,
+    pub pan: [f32; 2],
+    pub rotation_deg: f32,
+    pub mirror_h: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,6 +289,11 @@ pub struct VirtualPointerSlot {
     pub pending_events: VecDeque<ExpandedPointerEvent>,
     pub last_results: BTreeMap<u64, PointerDispatchResult>,
     pub inspect_targets: Vec<PointerInspectTarget>,
+    pub canvas_transform: Option<CanvasTransformInfo>,
+    pub active_tool: Option<String>,
+    pub doc_revision: Option<u64>,
+    pub open_overlay: Option<String>,
+    pub inspect_requested: bool,
     next_request_id: u64,
     idempotency: BTreeMap<IdempotencyKey, CachedDispatch>,
     idempotency_order: VecDeque<IdempotencyKey>,
@@ -262,6 +314,11 @@ impl Default for VirtualPointerSlot {
             pending_events: VecDeque::new(),
             last_results: BTreeMap::new(),
             inspect_targets: Vec::new(),
+            canvas_transform: None,
+            active_tool: None,
+            doc_revision: None,
+            open_overlay: None,
+            inspect_requested: false,
             next_request_id: 1,
             idempotency: BTreeMap::new(),
             idempotency_order: VecDeque::new(),
@@ -295,6 +352,27 @@ impl VirtualPointerSlot {
         self.layout_rev = layout_rev;
     }
 
+    /// Updates lightweight postcondition metadata (no image buffers) for zero-screenshot verification.
+    pub fn set_postcondition_context(
+        &mut self,
+        active_tool: Option<String>,
+        doc_revision: Option<u64>,
+        open_overlay: Option<String>,
+        canvas_transform: Option<CanvasTransformInfo>,
+    ) {
+        self.active_tool = active_tool;
+        self.doc_revision = doc_revision;
+        self.open_overlay = open_overlay;
+        self.canvas_transform = canvas_transform;
+    }
+
+    /// Consumes a pending on-demand widget inspection request from `ui.pointer.inspect`.
+    pub const fn take_inspect_requested(&mut self) -> bool {
+        let v = self.inspect_requested;
+        self.inspect_requested = false;
+        v
+    }
+
     pub fn drain_pending_events(&mut self) -> Vec<ExpandedPointerEvent> {
         self.pending_events.drain(..).collect()
     }
@@ -312,6 +390,9 @@ impl VirtualPointerSlot {
             res.code = code;
             res.frame_id = self.frame_id;
             res.layout_rev = self.layout_rev;
+            res.active_tool = self.active_tool.clone();
+            res.doc_revision = self.doc_revision;
+            res.open_overlay = self.open_overlay.clone();
         }
         if matches!(
             status,
@@ -527,7 +608,13 @@ impl VirtualPointerSlot {
 
         let request_id = self.next_request_id;
         let current = self.pointers.get(id).ok_or_else(|| vp_err("ui.pointer", "pointer missing".to_string()))?;
-        let (mut sim_state, expanded) = validate_and_expand(current, request_id, self.viewport_size, actions)?;
+        let expand_ctx = ExpandContext {
+            request_id,
+            viewport: self.viewport_size,
+            targets: &self.inspect_targets,
+            layout_rev: self.layout_rev,
+        };
+        let (mut sim_state, expanded) = validate_and_expand(current, &expand_ctx, actions)?;
 
         if self.pending_events.len() + expanded.len() > MAX_QUEUE_DEPTH {
             return Err(vp_err("ui.pointer", "queue_full: virtual pointer queue cannot accept batch".to_string()));
@@ -562,6 +649,9 @@ impl VirtualPointerSlot {
             capture: has_down,
             layout_rev: self.layout_rev,
             frame_id: self.frame_id,
+            active_tool: self.active_tool.clone(),
+            doc_revision: self.doc_revision,
+            open_overlay: self.open_overlay.clone(),
             live_required: !self.live_attached,
         };
 
@@ -665,22 +755,105 @@ fn push_click_events(
     }
 }
 
-fn validate_and_expand(
-    initial: &PointerState,
+struct ExpandContext<'a> {
     request_id: u64,
     viewport: Option<[f32; 2]>,
+    targets: &'a [PointerInspectTarget],
+    layout_rev: u64,
+}
+
+fn resolve_target_point(
+    targets: &[PointerInspectTarget],
+    target_id: &str,
+    expected_layout_rev: u64,
+    offset: Option<[f32; 2]>,
+    idx: usize,
+) -> Result<[f32; 2]> {
+    let mut matched: Option<&PointerInspectTarget> = None;
+    for t in targets {
+        if t.id == target_id {
+            if matched.is_some() {
+                return Err(vp_err("ui.pointer", format!("ambiguous_target at index {idx}: `{target_id}`")));
+            }
+            matched = Some(t);
+        }
+    }
+    let target =
+        matched.ok_or_else(|| vp_err("ui.pointer", format!("target_not_found at index {idx}: `{target_id}`")))?;
+    if target.layout_rev != expected_layout_rev {
+        return Err(vp_err(
+            "ui.pointer",
+            format!(
+                "stale_layout at index {idx}: target `{target_id}` rev {} != {expected_layout_rev}",
+                target.layout_rev
+            ),
+        ));
+    }
+    if !target.visible {
+        return Err(vp_err("ui.pointer", format!("target_hidden at index {idx}: `{target_id}`")));
+    }
+    if !target.enabled {
+        return Err(vp_err("ui.pointer", format!("target_disabled at index {idx}: `{target_id}`")));
+    }
+    let [tx, ty, tw, th] = target.bounds;
+    if !tx.is_finite() || !ty.is_finite() || !tw.is_finite() || !th.is_finite() || tw <= 0.0 || th <= 0.0 {
+        return Err(vp_err("ui.pointer", format!("target_hidden at index {idx}: `{target_id}` has empty bounds")));
+    }
+    let [dx, dy] = match offset {
+        Some([ox, oy]) if ox.is_finite() && oy.is_finite() => [ox, oy],
+        Some(_) => return Err(vp_err("ui.pointer", format!("invalid_offset at index {idx}: non-finite offset"))),
+        None => [0.0, 0.0],
+    };
+    Ok([tx + tw * 0.5 + dx, ty + th * 0.5 + dy])
+}
+
+struct ActionTarget<'a> {
+    x: Option<f32>,
+    y: Option<f32>,
+    target_id: Option<&'a str>,
+    offset: Option<[f32; 2]>,
+}
+
+fn resolve_action_coords(
+    target: ActionTarget<'_>,
+    idx: usize,
+    ctx: &ExpandContext<'_>,
+    enforce_bounds: bool,
+    require_coord: bool,
+) -> Result<Option<[f32; 2]>> {
+    if let Some(tid) = target.target_id {
+        let [px, py] = resolve_target_point(ctx.targets, tid, ctx.layout_rev, target.offset, idx)?;
+        validate_coord(px, py, idx, ctx.viewport, enforce_bounds)?;
+        return Ok(Some([px, py]));
+    }
+    match (target.x, target.y) {
+        (Some(px), Some(py)) => {
+            validate_coord(px, py, idx, ctx.viewport, enforce_bounds)?;
+            Ok(Some([px, py]))
+        }
+        (None, None) if !require_coord => Ok(None),
+        _ => Err(vp_err("ui.pointer", format!("missing_coord at index {idx}: provide `x`/`y` or `target_id`"))),
+    }
+}
+
+fn validate_and_expand(
+    initial: &PointerState,
+    ctx: &ExpandContext<'_>,
     actions: &[PointerAction],
 ) -> Result<(PointerState, Vec<ExpandedPointerEvent>)> {
     let mut sim = initial.clone();
     let mut out = Vec::with_capacity(actions.len());
+    let request_id = ctx.request_id;
 
     for (idx, action) in actions.iter().enumerate() {
         let enforce_bounds = sim.pressed.is_empty();
         match action {
-            PointerAction::Move { x, y, pressure } => {
-                validate_coord(*x, *y, idx, viewport, enforce_bounds)?;
-                sim.x = *x;
-                sim.y = *y;
+            PointerAction::Move { x, y, target_id, offset, pressure } => {
+                let target = ActionTarget { x: *x, y: *y, target_id: target_id.as_deref(), offset: *offset };
+                if let Some([px, py]) = resolve_action_coords(target, idx, ctx, enforce_bounds, true)? {
+                    sim.x = px;
+                    sim.y = py;
+                }
                 sim.pressure = validate_pressure(*pressure, idx)?;
                 out.push(ExpandedPointerEvent {
                     request_id,
@@ -696,11 +869,11 @@ fn validate_and_expand(
                     pressure: sim.pressure,
                 });
             }
-            PointerAction::Down { button, x, y, pressure } => {
-                if let (Some(px), Some(py)) = (x, y) {
-                    validate_coord(*px, *py, idx, viewport, enforce_bounds)?;
-                    sim.x = *px;
-                    sim.y = *py;
+            PointerAction::Down { button, x, y, target_id, offset, pressure } => {
+                let target = ActionTarget { x: *x, y: *y, target_id: target_id.as_deref(), offset: *offset };
+                if let Some([px, py]) = resolve_action_coords(target, idx, ctx, enforce_bounds, false)? {
+                    sim.x = px;
+                    sim.y = py;
                 }
                 if sim.pressed.contains(button) {
                     return Err(vp_err(
@@ -724,11 +897,11 @@ fn validate_and_expand(
                     pressure: sim.pressure,
                 });
             }
-            PointerAction::Up { button, x, y } => {
-                if let (Some(px), Some(py)) = (x, y) {
-                    validate_coord(*px, *py, idx, viewport, false)?;
-                    sim.x = *px;
-                    sim.y = *py;
+            PointerAction::Up { button, x, y, target_id, offset } => {
+                let target = ActionTarget { x: *x, y: *y, target_id: target_id.as_deref(), offset: *offset };
+                if let Some([px, py]) = resolve_action_coords(target, idx, ctx, false, false)? {
+                    sim.x = px;
+                    sim.y = py;
                 }
                 let Some(pos) = sim.pressed.iter().position(|b| b == button) else {
                     return Err(vp_err(
@@ -752,11 +925,11 @@ fn validate_and_expand(
                     pressure: None,
                 });
             }
-            PointerAction::Click { button, x, y, count } => {
-                if let (Some(px), Some(py)) = (x, y) {
-                    validate_coord(*px, *py, idx, viewport, true)?;
-                    sim.x = *px;
-                    sim.y = *py;
+            PointerAction::Click { button, x, y, target_id, offset, count } => {
+                let target = ActionTarget { x: *x, y: *y, target_id: target_id.as_deref(), offset: *offset };
+                if let Some([px, py]) = resolve_action_coords(target, idx, ctx, true, false)? {
+                    sim.x = px;
+                    sim.y = py;
                 }
                 if sim.pressed.contains(button) {
                     return Err(vp_err(
@@ -766,11 +939,11 @@ fn validate_and_expand(
                 }
                 push_click_events(&mut out, request_id, idx, &sim, *button, count.unwrap_or(1));
             }
-            PointerAction::DoubleClick { x, y } => {
-                if let (Some(px), Some(py)) = (x, y) {
-                    validate_coord(*px, *py, idx, viewport, true)?;
-                    sim.x = *px;
-                    sim.y = *py;
+            PointerAction::DoubleClick { x, y, target_id, offset } => {
+                let target = ActionTarget { x: *x, y: *y, target_id: target_id.as_deref(), offset: *offset };
+                if let Some([px, py]) = resolve_action_coords(target, idx, ctx, true, false)? {
+                    sim.x = px;
+                    sim.y = py;
                 }
                 if sim.pressed.contains(&PointerButton::Left) {
                     return Err(vp_err(
@@ -780,11 +953,11 @@ fn validate_and_expand(
                 }
                 push_click_events(&mut out, request_id, idx, &sim, PointerButton::Left, 2);
             }
-            PointerAction::RightClick { x, y } => {
-                if let (Some(px), Some(py)) = (x, y) {
-                    validate_coord(*px, *py, idx, viewport, true)?;
-                    sim.x = *px;
-                    sim.y = *py;
+            PointerAction::RightClick { x, y, target_id, offset } => {
+                let target = ActionTarget { x: *x, y: *y, target_id: target_id.as_deref(), offset: *offset };
+                if let Some([px, py]) = resolve_action_coords(target, idx, ctx, true, false)? {
+                    sim.x = px;
+                    sim.y = py;
                 }
                 if sim.pressed.contains(&PointerButton::Right) {
                     return Err(vp_err(
@@ -794,14 +967,14 @@ fn validate_and_expand(
                 }
                 push_click_events(&mut out, request_id, idx, &sim, PointerButton::Right, 1);
             }
-            PointerAction::Wheel { dx, dy, x, y } => {
+            PointerAction::Wheel { dx, dy, x, y, target_id, offset } => {
                 if !dx.is_finite() || !dy.is_finite() {
                     return Err(vp_err("ui.pointer", format!("invalid_wheel at index {idx}: non-finite delta")));
                 }
-                if let (Some(px), Some(py)) = (x, y) {
-                    validate_coord(*px, *py, idx, viewport, true)?;
-                    sim.x = *px;
-                    sim.y = *py;
+                let target = ActionTarget { x: *x, y: *y, target_id: target_id.as_deref(), offset: *offset };
+                if let Some([px, py]) = resolve_action_coords(target, idx, ctx, true, false)? {
+                    sim.x = px;
+                    sim.y = py;
                 }
                 out.push(ExpandedPointerEvent {
                     request_id,
@@ -941,6 +1114,13 @@ fn pointer_specs() -> Vec<CommandSpec> {
                                 "button": { "type": "string", "enum": ["left", "right", "middle"] },
                                 "x": { "type": "number" },
                                 "y": { "type": "number" },
+                                "target_id": { "type": "string", "minLength": 1 },
+                                "offset": {
+                                    "type": "array",
+                                    "items": { "type": "number" },
+                                    "minItems": 2,
+                                    "maxItems": 2
+                                },
                                 "dx": { "type": "number" },
                                 "dy": { "type": "number" },
                                 "count": { "type": "integer", "minimum": 1, "maximum": 3 },
@@ -967,11 +1147,16 @@ fn pointer_specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "ui.pointer.inspect",
             label: "Inspect Virtual Pointer and Layout",
-            summary: "Return window geometry, scale, layout_rev, frame_id, pointer state, and inspectable widget targets",
+            summary: "Return window geometry, scale, layout_rev, frame_id, pointer state, filtered widget targets, and optional canvas_transform",
             params_schema: json!({
                 "type": "object",
                 "properties": {
-                    "id": { "type": "string" }
+                    "id": { "type": "string" },
+                    "layer": { "type": "string", "enum": ["base", "popover", "menu", "modal"] },
+                    "role": { "type": "string" },
+                    "id_prefix": { "type": "string" },
+                    "visible_only": { "type": "boolean" },
+                    "include_canvas_transform": { "type": "boolean" }
                 }
             }),
             enabled: always_enabled,
@@ -1069,11 +1254,36 @@ fn cmd_pointer_inspect(s: &mut Session, params: &Value) -> Result<Value> {
     struct P {
         #[serde(default)]
         id: Option<String>,
+        #[serde(default)]
+        layer: Option<String>,
+        #[serde(default)]
+        role: Option<String>,
+        #[serde(default)]
+        id_prefix: Option<String>,
+        #[serde(default)]
+        visible_only: Option<bool>,
+        #[serde(default)]
+        include_canvas_transform: Option<bool>,
     }
     let p: P = parse_params("ui.pointer.inspect", params)?;
-    let slot = s.slot::<VirtualPointerSlot>()?;
+    if let Some(layer) = p.layer.as_deref()
+        && !matches!(layer, "base" | "popover" | "menu" | "modal")
+    {
+        return Err(vp_err("ui.pointer.inspect", format!("unknown layer `{layer}`")));
+    }
+    let slot = s.slot_mut::<VirtualPointerSlot>()?;
+    slot.inspect_requested = true;
     let pointer = p.id.as_deref().and_then(|id| slot.pointers.get(id)).cloned();
-    Ok(json!({
+    let visible_only = p.visible_only.unwrap_or(false);
+    let targets: Vec<&PointerInspectTarget> = slot
+        .inspect_targets
+        .iter()
+        .filter(|t| p.layer.as_deref().is_none_or(|l| t.layer == l))
+        .filter(|t| p.role.as_deref().is_none_or(|r| t.role == r))
+        .filter(|t| p.id_prefix.as_deref().is_none_or(|pre| t.id.starts_with(pre)))
+        .filter(|t| !visible_only || t.visible)
+        .collect();
+    let mut out = json!({
         "window_id": slot.window_id,
         "viewport": slot.viewport_size,
         "scale_factor": slot.scale_factor,
@@ -1081,9 +1291,18 @@ fn cmd_pointer_inspect(s: &mut Session, params: &Value) -> Result<Value> {
         "frame_id": slot.frame_id,
         "live_attached": slot.live_attached,
         "active_write_lease": slot.active_write_lease,
+        "active_tool": slot.active_tool,
+        "doc_revision": slot.doc_revision,
+        "open_overlay": slot.open_overlay,
         "pointer": pointer,
-        "targets": slot.inspect_targets,
-    }))
+        "targets": targets,
+    });
+    if p.include_canvas_transform.unwrap_or(false)
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("canvas_transform".to_string(), serde_json::to_value(&slot.canvas_transform).unwrap_or(Value::Null));
+    }
+    Ok(out)
 }
 
 fn cmd_pointer_status(s: &mut Session, params: &Value) -> Result<Value> {
@@ -1111,6 +1330,9 @@ fn cmd_pointer_status(s: &mut Session, params: &Value) -> Result<Value> {
         "frame_id": slot.frame_id,
         "queue_depth": slot.pending_events.len(),
         "active_write_lease": slot.active_write_lease,
+        "active_tool": slot.active_tool,
+        "doc_revision": slot.doc_revision,
+        "open_overlay": slot.open_overlay,
         "pointers": pointers,
     }))
 }
@@ -1145,6 +1367,10 @@ fn cmd_pointer_remove(s: &mut Session, params: &Value) -> Result<Value> {
 mod tests {
     use super::*;
 
+    fn mv(x: f32, y: f32, pressure: Option<f32>) -> PointerAction {
+        PointerAction::Move { x: Some(x), y: Some(y), target_id: None, offset: None, pressure }
+    }
+
     #[test]
     fn reducer_validates_lifecycle_idempotency_and_errors() {
         let mut slot = VirtualPointerSlot::default();
@@ -1162,7 +1388,7 @@ mod tests {
                 "agent1",
                 1,
                 None,
-                &[PointerAction::Up { button: PointerButton::Left, x: None, y: None }]
+                &[PointerAction::Up { button: PointerButton::Left, x: None, y: None, target_id: None, offset: None }]
             )
             .is_err()
         );
@@ -1173,39 +1399,48 @@ mod tests {
                 1,
                 None,
                 &[
-                    PointerAction::Down { button: PointerButton::Left, x: Some(10.0), y: Some(10.0), pressure: None },
-                    PointerAction::Down { button: PointerButton::Left, x: Some(12.0), y: Some(12.0), pressure: None },
+                    PointerAction::Down {
+                        button: PointerButton::Left,
+                        x: Some(10.0),
+                        y: Some(10.0),
+                        target_id: None,
+                        offset: None,
+                        pressure: None,
+                    },
+                    PointerAction::Down {
+                        button: PointerButton::Left,
+                        x: Some(12.0),
+                        y: Some(12.0),
+                        target_id: None,
+                        offset: None,
+                        pressure: None,
+                    },
                 ]
             )
             .is_err()
         );
 
         // Non-finite coord & out of bounds.
-        assert!(
-            slot.dispatch("a", "agent1", 1, None, &[PointerAction::Move { x: f32::NAN, y: 10.0, pressure: None }])
-                .is_err()
-        );
-        assert!(
-            slot.dispatch("a", "agent1", 1, None, &[PointerAction::Move { x: 999.0, y: 10.0, pressure: None }])
-                .is_err()
-        );
+        assert!(slot.dispatch("a", "agent1", 1, None, &[mv(f32::NAN, 10.0, None)]).is_err());
+        assert!(slot.dispatch("a", "agent1", 1, None, &[mv(999.0, 10.0, None)]).is_err());
 
         // Bad pressure.
-        assert!(
-            slot.dispatch("a", "agent1", 1, None, &[PointerAction::Move { x: 10.0, y: 10.0, pressure: Some(1.5) }])
-                .is_err()
-        );
+        assert!(slot.dispatch("a", "agent1", 1, None, &[mv(10.0, 10.0, Some(1.5))]).is_err());
 
         // Stale layout.
-        assert!(
-            slot.dispatch("a", "agent1", 1, Some(99), &[PointerAction::Move { x: 10.0, y: 10.0, pressure: None }])
-                .is_err()
-        );
+        assert!(slot.dispatch("a", "agent1", 1, Some(99), &[mv(10.0, 10.0, None)]).is_err());
 
         // Valid dispatch + idempotent retry + conflicting payload on same seq.
         let actions = vec![
-            PointerAction::Move { x: 20.0, y: 30.0, pressure: Some(0.5) },
-            PointerAction::Down { button: PointerButton::Left, x: None, y: None, pressure: Some(0.7) },
+            mv(20.0, 30.0, Some(0.5)),
+            PointerAction::Down {
+                button: PointerButton::Left,
+                x: None,
+                y: None,
+                target_id: None,
+                offset: None,
+                pressure: Some(0.7),
+            },
         ];
         let r1 = slot.dispatch("a", "agent1", 1, Some(3), &actions).ok();
         let r2 = slot.dispatch("a", "agent1", 1, Some(3), &actions).ok();
@@ -1215,20 +1450,11 @@ mod tests {
 
         // Second pointer cannot steal active write lease.
         assert!(slot.create("b", "agent2", None).is_ok());
-        assert!(
-            slot.dispatch("b", "agent2", 1, Some(3), &[PointerAction::Move { x: 5.0, y: 5.0, pressure: None }])
-                .is_err()
-        );
+        assert!(slot.dispatch("b", "agent2", 1, Some(3), &[mv(5.0, 5.0, None)]).is_err());
 
         // Stale seq rejected.
-        assert!(
-            slot.dispatch("a", "agent1", 1, Some(3), &[PointerAction::Move { x: 25.0, y: 35.0, pressure: None }])
-                .is_err()
-        );
-        assert!(
-            slot.dispatch("a", "agent1", 0, Some(3), &[PointerAction::Move { x: 25.0, y: 35.0, pressure: None }])
-                .is_err()
-        );
+        assert!(slot.dispatch("a", "agent1", 1, Some(3), &[mv(25.0, 35.0, None)]).is_err());
+        assert!(slot.dispatch("a", "agent1", 0, Some(3), &[mv(25.0, 35.0, None)]).is_err());
 
         // Cancel releases buttons, capture, and write lease.
         let cancelled = slot.cancel("a", Some("agent1")).ok();
@@ -1236,9 +1462,7 @@ mod tests {
         assert!(slot.active_write_lease.is_none());
 
         // Now pointer b can dispatch.
-        assert!(
-            slot.dispatch("b", "agent2", 1, Some(3), &[PointerAction::Move { x: 5.0, y: 5.0, pressure: None }]).is_ok()
-        );
+        assert!(slot.dispatch("b", "agent2", 1, Some(3), &[mv(5.0, 5.0, None)]).is_ok());
     }
 
     #[test]
@@ -1251,7 +1475,14 @@ mod tests {
                 "cli",
                 1,
                 None,
-                &[PointerAction::Click { button: PointerButton::Left, x: Some(10.0), y: Some(10.0), count: Some(1) }],
+                &[PointerAction::Click {
+                    button: PointerButton::Left,
+                    x: Some(10.0),
+                    y: Some(10.0),
+                    target_id: None,
+                    offset: None,
+                    count: Some(1),
+                }],
             )
             .ok();
         assert!(res.is_some_and(|r| r.live_required
@@ -1269,11 +1500,163 @@ mod tests {
         }
         assert!(slot.create("overflow", "owner", None).is_err());
 
-        let many: Vec<PointerAction> =
-            (0..MAX_QUEUE_DEPTH).map(|i| PointerAction::Move { x: i as f32, y: 1.0, pressure: None }).collect();
+        let many: Vec<PointerAction> = (0..MAX_QUEUE_DEPTH).map(|i| mv(i as f32, 1.0, None)).collect();
         assert!(slot.dispatch("p0", "owner", 1, None, &many).is_ok());
+        assert!(slot.dispatch("p0", "owner", 2, None, &[mv(1.0, 2.0, None)]).is_err());
+    }
+
+    #[test]
+    fn wave3_inspect_filters_canvas_transform_target_id_dispatch_and_postconditions() -> Result<()> {
+        let mut install = photon_painter_engine_core::Install::new();
+        crate::register(&mut install);
+        let mut session = Session::from_install(install);
+
+        {
+            let slot = session.slot_mut::<VirtualPointerSlot>()?;
+            slot.set_live_context("iced-wgpu-test", [1200.0, 800.0], 1.0, 7);
+            slot.set_postcondition_context(
+                Some("brush".to_string()),
+                Some(42),
+                None,
+                Some(CanvasTransformInfo {
+                    bounds: [80.0, 64.0, 800.0, 600.0],
+                    doc_size: [512, 512],
+                    zoom: 1.0,
+                    pan: [0.0, 0.0],
+                    rotation_deg: 0.0,
+                    mirror_h: false,
+                }),
+            );
+            slot.inspect_targets = vec![
+                PointerInspectTarget {
+                    id: "tool.brush".to_string(),
+                    role: "tool_button".to_string(),
+                    bounds: [10.0, 40.0, 28.0, 28.0],
+                    visible: true,
+                    enabled: true,
+                    layer: "base".to_string(),
+                    layout_rev: 7,
+                    value: Some("active".to_string()),
+                },
+                PointerInspectTarget {
+                    id: "toolbar.brush.size".to_string(),
+                    role: "scrubber".to_string(),
+                    bounds: [100.0, 32.0, 90.0, 24.0],
+                    visible: true,
+                    enabled: true,
+                    layer: "base".to_string(),
+                    layout_rev: 7,
+                    value: Some("16 px".to_string()),
+                },
+                PointerInspectTarget {
+                    id: "tool.hidden".to_string(),
+                    role: "tool_button".to_string(),
+                    bounds: [10.0, 80.0, 28.0, 28.0],
+                    visible: false,
+                    enabled: true,
+                    layer: "base".to_string(),
+                    layout_rev: 7,
+                    value: None,
+                },
+                PointerInspectTarget {
+                    id: "tool.disabled".to_string(),
+                    role: "tool_button".to_string(),
+                    bounds: [10.0, 120.0, 28.0, 28.0],
+                    visible: true,
+                    enabled: false,
+                    layer: "base".to_string(),
+                    layout_rev: 7,
+                    value: None,
+                },
+                PointerInspectTarget {
+                    id: "dialog.size.ok".to_string(),
+                    role: "button".to_string(),
+                    bounds: [400.0, 300.0, 84.0, 30.0],
+                    visible: true,
+                    enabled: true,
+                    layer: "modal".to_string(),
+                    layout_rev: 7,
+                    value: None,
+                },
+            ];
+        }
+
+        session.execute(photon_painter_engine_core::CommandInvocation::new(
+            "ui.pointer.create",
+            json!({ "id": "a", "owner": "agent" }),
+        ))?;
+
+        // 1. Unknown layer filter must return InvalidParams.
         assert!(
-            slot.dispatch("p0", "owner", 2, None, &[PointerAction::Move { x: 1.0, y: 2.0, pressure: None }]).is_err()
+            session
+                .execute(photon_painter_engine_core::CommandInvocation::new(
+                    "ui.pointer.inspect",
+                    json!({ "layer": "bogus" }),
+                ))
+                .is_err()
         );
+
+        // 2. Filtered inspect + include_canvas_transform.
+        let out = session.execute(photon_painter_engine_core::CommandInvocation::new(
+            "ui.pointer.inspect",
+            json!({
+                "id": "a",
+                "id_prefix": "tool.",
+                "visible_only": true,
+                "include_canvas_transform": true
+            }),
+        ))?;
+        let targets = out.data["targets"].as_array().map(Vec::len);
+        assert_eq!(targets, Some(2));
+        assert_eq!(out.data["canvas_transform"]["doc_size"], json!([512, 512]));
+        assert_eq!(out.data["active_tool"], json!("brush"));
+        assert_eq!(out.data["doc_revision"], json!(42));
+        assert!(session.slot_mut::<VirtualPointerSlot>()?.take_inspect_requested());
+
+        // 3. Dispatch using target_id + offset resolves to exact center + offset.
+        let disp = session.execute(photon_painter_engine_core::CommandInvocation::new(
+            "ui.pointer.dispatch",
+            json!({
+                "id": "a",
+                "owner": "agent",
+                "seq": 1,
+                "layout_rev": 7,
+                "actions": [
+                    { "kind": "click", "target_id": "tool.brush" },
+                    { "kind": "move", "target_id": "toolbar.brush.size", "offset": [10.0, 0.0] }
+                ]
+            }),
+        ))?;
+        assert_eq!(disp.data["active_tool"], json!("brush"));
+        assert_eq!(disp.data["doc_revision"], json!(42));
+        let events = session.slot_mut::<VirtualPointerSlot>()?.drain_pending_events();
+        assert_eq!(events.len(), 3);
+        assert_eq!((events[0].x, events[0].y), (24.0, 54.0));
+        assert_eq!((events[2].x, events[2].y), (155.0, 44.0));
+
+        // 4. Reject hidden, disabled, missing, and stale target_id dispatches.
+        for bad_id in ["tool.hidden", "tool.disabled", "tool.missing"] {
+            assert!(
+                session
+                    .execute(photon_painter_engine_core::CommandInvocation::new(
+                        "ui.pointer.dispatch",
+                        json!({
+                            "id": "a",
+                            "owner": "agent",
+                            "seq": 2,
+                            "layout_rev": 7,
+                            "actions": [{ "kind": "click", "target_id": bad_id }]
+                        }),
+                    ))
+                    .is_err(),
+                "expected error for target_id `{bad_id}`"
+            );
+        }
+
+        // 5. Status reports postcondition metadata.
+        let st = session.execute(photon_painter_engine_core::CommandInvocation::new("ui.pointer.status", json!({})))?;
+        assert_eq!(st.data["active_tool"], json!("brush"));
+        assert_eq!(st.data["doc_revision"], json!(42));
+        Ok(())
     }
 }

@@ -35,7 +35,7 @@ pub use studio_dialog::{
 };
 pub use tokens::{DesignTokens, Rgba8};
 pub use virtual_pointer::{
-    DEFAULT_OWNER, DEFAULT_TIMEOUT_MS, DEFAULT_WINDOW_ID, ExpandedEventKind, ExpandedPointerEvent,
+    CanvasTransformInfo, DEFAULT_OWNER, DEFAULT_TIMEOUT_MS, DEFAULT_WINDOW_ID, ExpandedEventKind, ExpandedPointerEvent,
     MAX_ACTIONS_PER_REQUEST, MAX_QUEUE_DEPTH, MAX_VIRTUAL_POINTERS, PointerAction, PointerButton, PointerCapabilities,
     PointerDispatchResult, PointerDispatchStatus, PointerInspectTarget, PointerModifiers, PointerState,
     VirtualPointerSlot, pointer_table,

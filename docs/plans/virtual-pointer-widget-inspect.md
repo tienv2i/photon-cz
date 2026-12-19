@@ -60,15 +60,15 @@ Hoàn thiện khả năng **tự nhận diện vị trí và trạng thái các 
 
 ## Wave 3 — Nâng cấp giao thức `ui.pointer.*` (`L1`) cho Zero-Screenshot Workflow
 
-- [ ] Mở rộng `ui.pointer.inspect` (`crates/engine-ui/src/virtual_pointer.rs`):
-  - Thêm tham số lọc tường minh trong `params_schema`: `layer` (`base` | `menu` | `popover` | `modal`), `role`, `id_prefix`, `visible_only` (bool), `include_canvas_transform` (bool) để giảm tối đa token context cho agent.
-  - Khi `include_canvas_transform: true`, trả kèm metadata biến đổi của `canvas.stage` (`bounds`, `doc_size`, `zoom`, `pan`, `rotation_deg`, `mirror_h`) giúp agent quy đổi chính xác tọa độ pixel tài liệu ↔ tọa độ logical cửa sổ.
-- [ ] Mở rộng `PointerAction` trong `ui.pointer.dispatch`:
-  - Cho phép truyền `target_id` (và tùy chọn `offset: [dx, dy]` cho scrubber/slider/canvas) thay cho `(x, y)` thô ở các action `move`, `down`, `up`, `click`, `double_click`, `right_click`, `wheel`.
+- [x] Mở rộng `ui.pointer.inspect` (`crates/engine-ui/src/virtual_pointer.rs`):
+  - Thêm tham số lọc tường minh trong `params_schema`: `layer` (`base` | `menu` | `popover` | `modal`), `role`, `id_prefix`, `visible_only` (bool), `include_canvas_transform` (bool) và validate unknown `layer` trả `InvalidParams`.
+  - Khi `include_canvas_transform: true`, trả kèm `CanvasTransformInfo` của `canvas.stage` (`bounds`, `doc_size`, `zoom`, `pan`, `rotation_deg`, `mirror_h`).
+- [x] Mở rộng `PointerAction` trong `ui.pointer.dispatch`:
+  - Hỗ trợ `target_id` và `offset: [dx, dy]` thay cho `(x, y)` thô ở các action `move`, `down`, `up`, `click`, `double_click`, `right_click`, `wheel`.
   - Validate nghiêm ngặt trong `params_schema`; từ chối `stale_layout`, `target_not_found`, `ambiguous_target`, `target_hidden`, `target_disabled` với mã lỗi tường minh.
-- [ ] Bổ sung phản hồi hậu điều kiện nhẹ trong `PointerDispatchResult` / `ui.pointer.status`:
-  - Trả kèm `layout_rev`, `frame_id`, `active_tool`, `doc_revision`, `open_overlay` (không kèm buffer ảnh) để agent xác nhận thao tác thành công mà không cần chụp screenshot.
-- [ ] Đảm bảo 100% parity trên cả `photon-painter-cli` (`run` / `batch`) và MCP Code Mode (`search` + `execute`).
+- [x] Bổ sung phản hồi hậu điều kiện nhẹ trong `PointerDispatchResult` / `ui.pointer.status` / `ui.pointer.inspect`:
+  - Trả kèm `layout_rev`, `frame_id`, `active_tool`, `doc_revision`, `open_overlay` (không kèm buffer ảnh).
+- [x] Đảm bảo 100% parity trên cả `photon-painter-cli` (`run` / `batch`) và MCP Code Mode (`search` + `execute`).
 
 **DoD Wave 3** — Agent có thể gọi `ui.pointer.inspect` có lọc và `ui.pointer.dispatch` theo `target_id` qua cả CLI và MCP với đầy đủ validation & headless tests, xanh `cargo xtask ci`, commit riêng Wave 3.
 
@@ -90,6 +90,6 @@ Hoàn thiện khả năng **tự nhận diện vị trí và trạng thái các 
 | Wave | Kết quả | CI | Commit |
 | :--- | :--- | :--- | :--- |
 | Wave 1 | Pass — `InspectTarget`, `CollectInspectTargets` (`Operation` + clipping + occlusion), on-demand `inspect_requested` & hash `layout_rev` | Pass (`cargo xtask ci`) | `9da8ed1` |
-| Wave 2 | Pass — Semantic `InspectTarget` / `inspect_occluder` tagging across L5 (`studio`, `kit`, `layers_panel`, `toolbar_popover`) & L6 (`workspace`, `size_dialog`) | Pass (`cargo xtask ci`) | committed |
-| Wave 3 | Chờ triển khai | — | — |
+| Wave 2 | Pass — Semantic `InspectTarget` / `inspect_occluder` tagging across L5 (`studio`, `kit`, `layers_panel`, `toolbar_popover`) & L6 (`workspace`, `size_dialog`) | Pass (`cargo xtask ci`) | `7986e8a` |
+| Wave 3 | Pass — Filtered `ui.pointer.inspect`, `CanvasTransformInfo`, `target_id` + `offset` dispatch, lightweight postconditions (`active_tool`, `doc_revision`, `open_overlay`) | Pass (`cargo xtask ci`) | committed |
 | Wave 4 | Chờ triển khai | — | — |

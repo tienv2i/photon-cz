@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 use iced::{Event, Point, Task, mouse};
 use photon_painter_engine::{
-    ExpandedEventKind, ExpandedPointerEvent, PointerButton, PointerDispatchStatus, VirtualPointerSlot,
+    CanvasTransformInfo, ExpandedEventKind, ExpandedPointerEvent, PointerButton, PointerDispatchStatus,
+    VirtualPointerSlot,
 };
 use photon_painter_ui_iced_kit::QueuedVirtualEvent;
 
@@ -54,16 +55,59 @@ pub(crate) fn expanded_to_queued_event(ev: ExpandedPointerEvent) -> Option<Queue
 }
 
 impl PainterApp {
+    fn build_postcondition_context(
+        &self,
+        targets: &[photon_painter_engine::PointerInspectTarget],
+    ) -> (Option<String>, Option<u64>, Option<String>, Option<CanvasTransformInfo>) {
+        let active_tool =
+            serde_json::to_value(self.snapshot.active_tool).ok().and_then(|v| v.as_str().map(str::to_string));
+        let doc_revision = self.snapshot.active_doc.as_ref().map(|d| d.revision);
+        let open_overlay = if self.size_dialog.is_some() {
+            Some("modal:size".to_string())
+        } else if self.snapshot.ui_dialog.is_some() {
+            Some("modal:dialog".to_string())
+        } else if self.snapshot.new_doc_dialog.is_some() {
+            Some("modal:new_doc".to_string())
+        } else if let Some(menu) = self.open_menu_id.as_deref() {
+            Some(format!("menu:{menu}"))
+        } else if let Some((pop, _, _)) = self.active_toolbar_popover.as_ref() {
+            Some(format!("popover:{pop}"))
+        } else {
+            None
+        };
+        let canvas_transform = self.snapshot.active_doc.as_ref().and_then(|doc| {
+            let stage = targets.iter().find(|t| t.id == "canvas.stage")?;
+            let [_, _, sw, sh] = stage.bounds;
+            let w = doc.width.max(1) as f32;
+            let h = doc.height.max(1) as f32;
+            let pad_w = (sw - 32.0).max(64.0);
+            let pad_h = (sh - 32.0).max(64.0);
+            let fit_zoom = (pad_w / w).min(pad_h / h).min(4.0);
+            let zoom = doc.zoom_override.unwrap_or(fit_zoom).max(0.05);
+            Some(CanvasTransformInfo {
+                bounds: stage.bounds,
+                doc_size: [doc.width, doc.height],
+                zoom,
+                pan: doc.pan,
+                rotation_deg: doc.view_rotation_rad.to_degrees(),
+                mirror_h: doc.view_mirror_h,
+            })
+        });
+        (active_tool, doc_revision, open_overlay, canvas_transform)
+    }
+
     /// Publishes the live window geometry and backend capability to `VirtualPointerSlot`.
     pub(crate) fn sync_virtual_pointer_live_context(&mut self) {
         let viewport = self.virtual_pointer_bridge.viewport().unwrap_or(self.window_size);
         let layout_rev = self.virtual_pointer_bridge.layout_rev();
         let scale = self.scale_factor();
         let targets = self.virtual_pointer_bridge.inspect_targets();
+        let (active_tool, doc_revision, open_overlay, canvas_transform) = self.build_postcondition_context(&targets);
         if let Ok(mut guard) = self.session.lock()
             && let Ok(slot) = guard.slot_mut::<VirtualPointerSlot>()
         {
             slot.set_live_context("iced-wgpu", [viewport.width, viewport.height], scale, layout_rev);
+            slot.set_postcondition_context(active_tool, doc_revision, open_overlay, canvas_transform);
             if !targets.is_empty() {
                 slot.inspect_targets = targets;
             }
@@ -77,7 +121,8 @@ impl PainterApp {
         let layout_rev = self.virtual_pointer_bridge.layout_rev();
         let scale = self.scale_factor();
         let targets = self.virtual_pointer_bridge.inspect_targets();
-        let (events, live_ids) = {
+        let (active_tool, doc_revision, open_overlay, canvas_transform) = self.build_postcondition_context(&targets);
+        let (events, live_ids, inspect_req) = {
             let Ok(mut guard) = self.session.lock() else {
                 return Task::none();
             };
@@ -85,12 +130,17 @@ impl PainterApp {
                 return Task::none();
             };
             slot.set_live_context("iced-wgpu", [viewport.width, viewport.height], scale, layout_rev);
+            slot.set_postcondition_context(active_tool, doc_revision, open_overlay, canvas_transform);
             if !targets.is_empty() {
                 slot.inspect_targets = targets;
             }
+            let inspect_req = slot.take_inspect_requested();
             let live_ids: Vec<String> = slot.pointers.keys().cloned().collect();
-            (slot.drain_pending_events(), live_ids)
+            (slot.drain_pending_events(), live_ids, inspect_req)
         };
+        if inspect_req {
+            self.virtual_pointer_bridge.request_inspect();
+        }
 
         // Drop cursor overlays for any pointer IDs that were removed via `ui.pointer.remove`.
         for cursor in self.virtual_pointer_bridge.cursors() {
@@ -154,11 +204,14 @@ impl PainterApp {
         let intervened = self.virtual_pointer_bridge.take_user_intervened();
         let acks = self.virtual_pointer_bridge.drain_acks();
         let frame_id = self.virtual_pointer_bridge.frame_id();
+        let layout_rev = self.virtual_pointer_bridge.layout_rev();
+        let targets = self.virtual_pointer_bridge.inspect_targets();
 
-        if !intervened && acks.is_empty() {
+        if !intervened && acks.is_empty() && targets.is_empty() {
             return Task::none();
         }
 
+        let (active_tool, doc_revision, open_overlay, canvas_transform) = self.build_postcondition_context(&targets);
         let mut max_step_by_req: BTreeMap<u64, usize> = BTreeMap::new();
         for ack in &acks {
             max_step_by_req
@@ -171,6 +224,11 @@ impl PainterApp {
             && let Ok(slot) = guard.slot_mut::<VirtualPointerSlot>()
         {
             slot.frame_id = frame_id;
+            slot.layout_rev = layout_rev;
+            slot.set_postcondition_context(active_tool, doc_revision, open_overlay, canvas_transform);
+            if !targets.is_empty() {
+                slot.inspect_targets = targets;
+            }
             if intervened {
                 let _ = slot.cancel_all("user_intervention");
                 self.virtual_pointer_bridge.clear_cursors();
@@ -268,8 +326,21 @@ mod tests {
                     1,
                     Some(0),
                     &[
-                        PointerAction::Move { x: 100.0, y: 100.0, pressure: None },
-                        PointerAction::Down { button: PointerButton::Left, x: None, y: None, pressure: None },
+                        PointerAction::Move {
+                            x: Some(100.0),
+                            y: Some(100.0),
+                            target_id: None,
+                            offset: None,
+                            pressure: None,
+                        },
+                        PointerAction::Down {
+                            button: PointerButton::Left,
+                            x: None,
+                            y: None,
+                            target_id: None,
+                            offset: None,
+                            pressure: None,
+                        },
                     ],
                 )
                 .is_ok()
