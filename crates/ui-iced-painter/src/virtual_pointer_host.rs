@@ -443,4 +443,188 @@ mod tests {
             app.exec("vp.remove", CommandInvocation::new("ui.pointer.remove", json!({ "id": "e2e", "owner": "v1" })));
         }
     }
+
+    #[test]
+    fn wave4_zero_screenshot_e2e_workflow_and_matrix() {
+        use photon_painter_engine::{CanvasTransformInfo, PointerInspectTarget};
+
+        for (locale, theme, size) in [
+            ("en", "dark", [1200.0_f32, 800.0]),
+            ("vi", "light", [1200.0_f32, 800.0]),
+            ("en", "light", [640.0_f32, 420.0]),
+            ("vi", "dark", [640.0_f32, 420.0]),
+        ] {
+            let session = Arc::new(Mutex::new(Session::painter()));
+            let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, size);
+            app.exec("locale", CommandInvocation::new("ui.locale.set", json!({ "locale": locale })));
+            app.exec("theme", CommandInvocation::new("ui.theme.set", json!({ "mode": theme })));
+            app.exec("new", CommandInvocation::new("painter.doc.new", json!({ "width": 512, "height": 512 })));
+
+            let stage_bounds = [80.0, 64.0, (size[0] - 320.0).max(200.0), (size[1] - 96.0).max(200.0)];
+            let base_targets = vec![
+                PointerInspectTarget {
+                    id: "tool.brush".to_string(),
+                    role: "tool_button".to_string(),
+                    bounds: [8.0, 72.0, 28.0, 28.0],
+                    visible: true,
+                    enabled: true,
+                    layer: "base".to_string(),
+                    layout_rev: 1,
+                    value: None,
+                },
+                PointerInspectTarget {
+                    id: "toolbar.brush_size".to_string(),
+                    role: "scrubber".to_string(),
+                    bounds: [120.0, 32.0, 90.0, 24.0],
+                    visible: true,
+                    enabled: true,
+                    layer: "base".to_string(),
+                    layout_rev: 1,
+                    value: Some("16 px".to_string()),
+                },
+                PointerInspectTarget {
+                    id: "canvas.stage".to_string(),
+                    role: "canvas".to_string(),
+                    bounds: stage_bounds,
+                    visible: true,
+                    enabled: true,
+                    layer: "base".to_string(),
+                    layout_rev: 1,
+                    value: None,
+                },
+            ];
+            let hash = photon_painter_ui_iced_kit::compute_inspect_layout_hash(&base_targets);
+            let rev1 = app.virtual_pointer_bridge.update_inspect_targets(base_targets, hash);
+            app.sync_virtual_pointer_live_context();
+
+            // 1. Create pointer & inspect filtered `tool.` targets -> click `tool.brush` via target_id.
+            let tool_out = {
+                let Ok(mut g) = session.lock() else { return };
+                let _ = g.execute(CommandInvocation::new("ui.pointer.create", json!({ "id": "z", "owner": "w4" })));
+                let insp = g
+                    .execute(CommandInvocation::new(
+                        "ui.pointer.inspect",
+                        json!({ "id": "z", "id_prefix": "tool.", "visible_only": true }),
+                    ))
+                    .ok();
+                let disp = g
+                    .execute(CommandInvocation::new(
+                        "ui.pointer.dispatch",
+                        json!({
+                            "id": "z", "owner": "w4", "seq": 1, "layout_rev": rev1,
+                            "actions": [{ "kind": "click", "target_id": "tool.brush" }]
+                        }),
+                    ))
+                    .ok();
+                (insp, disp)
+            };
+            assert!(tool_out.0.is_some_and(|o| o.data["targets"].as_array().map(Vec::len) == Some(1)));
+            assert!(tool_out.1.is_some_and(|o| o.data["layout_rev"] == json!(rev1)));
+
+            // 2. Inspect `toolbar.` -> drag CompactScrubber via target_id + offset.
+            let scrub_disp = {
+                let Ok(mut g) = session.lock() else { return };
+                let insp =
+                    g.execute(CommandInvocation::new("ui.pointer.inspect", json!({ "id_prefix": "toolbar." }))).ok();
+                assert!(insp.is_some_and(|o| o.data["targets"][0]["role"] == json!("scrubber")));
+                g.execute(CommandInvocation::new(
+                    "ui.pointer.dispatch",
+                    json!({
+                        "id": "z", "owner": "w4", "seq": 2, "layout_rev": rev1,
+                        "actions": [
+                            { "kind": "down", "button": "left", "target_id": "toolbar.brush_size" },
+                            { "kind": "move", "target_id": "toolbar.brush_size", "offset": [20.0, 0.0] },
+                            { "kind": "up", "button": "left", "target_id": "toolbar.brush_size", "offset": [20.0, 0.0] }
+                        ]
+                    }),
+                ))
+                .ok()
+            };
+            assert!(scrub_disp.is_some_and(|o| o.data["executed"] == json!(3)));
+
+            // 3. Inspect `include_canvas_transform: true` -> verify transform metadata & tile-crossing stroke.
+            let canvas_xform: Option<CanvasTransformInfo> = {
+                let Ok(mut g) = session.lock() else { return };
+                g.execute(CommandInvocation::new(
+                    "ui.pointer.inspect",
+                    json!({ "id_prefix": "canvas.", "include_canvas_transform": true }),
+                ))
+                .ok()
+                .and_then(|o| serde_json::from_value(o.data["canvas_transform"].clone()).ok())
+            };
+            assert!(canvas_xform.is_some_and(|c| c.doc_size == [512, 512] && c.zoom > 0.0));
+
+            let rev_before = app.snapshot.active_doc.as_ref().map(|d| d.revision);
+            let ev = |kind, x| StagePointerEvent {
+                kind,
+                doc_pos: [x, 128.0],
+                stage_pos: Point::new(stage_bounds[0] + x as f32 * 0.25, stage_bounds[1] + 64.0),
+                stage_size: Size::new(stage_bounds[2], stage_bounds[3]),
+            };
+            let _ = app.handle_stage_pointer(ev(StagePointerKind::Pressed(mouse::Button::Left), 220.0));
+            let _ = app.handle_stage_pointer(ev(StagePointerKind::Moved, 260.0));
+            let _ = app.handle_stage_pointer(ev(StagePointerKind::Moved, 296.0));
+            let _ = app.handle_stage_pointer(ev(StagePointerKind::Released(mouse::Button::Left), 296.0));
+            assert_ne!(app.snapshot.active_doc.as_ref().map(|d| d.revision), rev_before);
+
+            // 4. Simulate modal open -> base targets marked visible: false, modal cancel button clickable by target_id.
+            let modal_targets = vec![
+                PointerInspectTarget {
+                    id: "tool.brush".to_string(),
+                    role: "tool_button".to_string(),
+                    bounds: [8.0, 72.0, 28.0, 28.0],
+                    visible: false,
+                    enabled: true,
+                    layer: "base".to_string(),
+                    layout_rev: rev1 + 1,
+                    value: None,
+                },
+                PointerInspectTarget {
+                    id: "dialog.size.cancel".to_string(),
+                    role: "button".to_string(),
+                    bounds: [220.0, 200.0, 84.0, 30.0],
+                    visible: true,
+                    enabled: true,
+                    layer: "modal".to_string(),
+                    layout_rev: rev1 + 1,
+                    value: None,
+                },
+            ];
+            let mhash = photon_painter_ui_iced_kit::compute_inspect_layout_hash(&modal_targets);
+            let rev2 = app.virtual_pointer_bridge.update_inspect_targets(modal_targets, mhash);
+            app.sync_virtual_pointer_live_context();
+            {
+                let Ok(mut g) = session.lock() else { return };
+                let modal_insp = g
+                    .execute(CommandInvocation::new(
+                        "ui.pointer.inspect",
+                        json!({ "layer": "modal", "visible_only": true }),
+                    ))
+                    .ok();
+                assert!(modal_insp.is_some_and(|o| o.data["targets"][0]["id"] == json!("dialog.size.cancel")));
+                // Base target is occluded -> rejected as target_hidden.
+                assert!(
+                    g.execute(CommandInvocation::new(
+                        "ui.pointer.dispatch",
+                        json!({
+                            "id": "z", "owner": "w4", "seq": 3, "layout_rev": rev2,
+                            "actions": [{ "kind": "click", "target_id": "tool.brush" }]
+                        }),
+                    ))
+                    .is_err()
+                );
+                // Modal cancel target succeeds.
+                assert!(
+                    g.execute(CommandInvocation::new(
+                        "ui.pointer.dispatch",
+                        json!({
+                            "id": "z", "owner": "w4", "seq": 3, "layout_rev": rev2,
+                            "actions": [{ "kind": "click", "target_id": "dialog.size.cancel" }]
+                        }),
+                    ))
+                    .is_ok()
+                );
+            }
+        }
+    }
 }

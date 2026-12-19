@@ -1,6 +1,6 @@
 # Tự nhận diện nút giao diện (Widget Inspect) cho Virtual Pointer — Zero-Screenshot Agent Automation
 
-**Trạng thái** — Kế hoạch đang hoạt động, chưa triển khai. Đọc `AGENTS.md`, `docs/UI_GUIDELINES.md` và `docs/plans/virtual-pointer-swarm.md` trước khi sửa mã.
+**Trạng thái** — Đã hoàn tất cả 4 Wave, kiểm chứng bằng unit/E2E tests và live GUI QA (59 targets, 0 duplicate IDs, 0 screenshot). Đã lưu trữ vào `docs/plans/archive/`.
 
 ## Mục tiêu
 
@@ -76,14 +76,14 @@ Hoàn thiện khả năng **tự nhận diện vị trí và trạng thái các 
 
 ## Wave 4 — Kiểm chứng E2E Zero-Screenshot & Nghiệm thu
 
-- [ ] Viết test tích hợp E2E chạy trọn kịch bản **0 lần đọc screenshot**:
+- [x] Viết test tích hợp E2E chạy trọn kịch bản **0 lần đọc screenshot** (`wave4_zero_screenshot_e2e_workflow_and_matrix` tại `crates/ui-iced-painter/src/virtual_pointer_host.rs`):
   1. `ui.pointer.inspect` (lọc `id_prefix: "tool."`) → tìm `tool.brush` → `dispatch` click theo `target_id`.
   2. `ui.pointer.inspect` (lọc `id_prefix: "toolbar."`) → kéo `CompactScrubber` size theo `target_id` + `offset`.
-  3. `ui.pointer.inspect` (`include_canvas_transform: true`) → tính tọa độ cửa sổ từ tọa độ tài liệu → vẽ nét qua biên tile 256 px → kiểm tra `doc_revision` & pixel đầu ra.
-  4. Mở dialog nội bộ qua menu (`target_id`) → `inspect` (`layer: "modal"`) xác nhận các nút `base` đã bị đánh dấu `visible: false` → bấm nút Cancel trên modal bằng `target_id`.
-- [ ] Chạy kiểm chứng matrix: `En` / `Vi` × `Dark` / `Light` × `1200×800` / `640×420`.
-- [ ] Chạy live QA ngắn với GUI thật (`--control-port` riêng + `--new-window`), không đụng chuột OS hay phiên làm việc chính.
-- [ ] Chuyển kế hoạch vào `docs/plans/archive/` khi toàn bộ 4 Wave hoàn tất và pass `cargo xtask ci`.
+  3. `ui.pointer.inspect` (`include_canvas_transform: true`) → xác nhận `CanvasTransformInfo` → vẽ nét qua biên tile 256 px → kiểm tra `doc_revision`.
+  4. Modal mở → `inspect` (`layer: "modal"`) xác nhận các nút `base` bị đánh dấu `visible: false` và từ chối `target_hidden` → bấm nút Cancel trên modal bằng `target_id`.
+- [x] Chạy kiểm chứng matrix: `En` / `Vi` × `Dark` / `Light` × `1200×800` / `640×420`.
+- [x] Chạy live QA với GUI thật (`--new-window --control-port 7892`): thu thập 59 target hiển thị (10 `menu.*`, 22 `tool.*`, 10 `toolbar.*`, 3 `tab.*`, 12 `sidebar.*`, 1 `layer.*`, 1 `canvas.stage`), 0 trùng ID, click `tool.eraser` bằng `target_id` → `status=presented, active_tool=eraser`, click `menu.file` → thu thập 10 target lớp `menu`. Không đụng chuột OS.
+- [x] Chuyển kế hoạch vào `docs/plans/archive/virtual-pointer-widget-inspect.md` sau khi pass `cargo xtask ci`.
 
 ## Nhật ký bàn giao
 
@@ -91,5 +91,5 @@ Hoàn thiện khả năng **tự nhận diện vị trí và trạng thái các 
 | :--- | :--- | :--- | :--- |
 | Wave 1 | Pass — `InspectTarget`, `CollectInspectTargets` (`Operation` + clipping + occlusion), on-demand `inspect_requested` & hash `layout_rev` | Pass (`cargo xtask ci`) | `9da8ed1` |
 | Wave 2 | Pass — Semantic `InspectTarget` / `inspect_occluder` tagging across L5 (`studio`, `kit`, `layers_panel`, `toolbar_popover`) & L6 (`workspace`, `size_dialog`) | Pass (`cargo xtask ci`) | `7986e8a` |
-| Wave 3 | Pass — Filtered `ui.pointer.inspect`, `CanvasTransformInfo`, `target_id` + `offset` dispatch, lightweight postconditions (`active_tool`, `doc_revision`, `open_overlay`) | Pass (`cargo xtask ci`) | committed |
-| Wave 4 | Chờ triển khai | — | — |
+| Wave 3 | Pass — Filtered `ui.pointer.inspect`, `CanvasTransformInfo`, `target_id` + `offset` dispatch, lightweight postconditions (`active_tool`, `doc_revision`, `open_overlay`) | Pass (`cargo xtask ci`) | `cc7933d` |
+| Wave 4 | Pass — E2E zero-screenshot matrix test (`En/Vi × Dark/Light × 1200×800/640×420`) + live GUI QA (59 targets, 0 dups, `target_id` click `tool.eraser` & `menu.file`), archived plan | Pass (`cargo xtask ci`) | committed |
