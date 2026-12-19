@@ -228,6 +228,7 @@ pub(crate) fn build_options_bar(
             id: "crop.ratio".to_string(),
             options: vec![
                 ("free".to_string(), tr("painter.crop.ratio_free")),
+                ("original".to_string(), tr("painter.crop.ratio_original")),
                 ("1:1".to_string(), "1:1".to_string()),
                 ("4:3".to_string(), "4:3".to_string()),
                 ("16:9".to_string(), "16:9".to_string()),
@@ -236,7 +237,7 @@ pub(crate) fn build_options_bar(
             selected: ws.crop_ratio.clone(),
             command_id: "painter.crop.set".to_string(),
             param_key: "ratio".to_string(),
-            width: 92.0,
+            width: 108.0,
             tooltip: tr("painter.crop.ratio"),
             enabled: true,
         }],

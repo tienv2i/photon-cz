@@ -283,3 +283,17 @@ fn image_size_pad_fill_resamples_selection_and_rejects_invalid_options() -> Resu
     assert_eq!(doc.selection.as_ref().and_then(|s| s.bounds()).map(|b| (b.x0, b.y0, b.x1, b.y1)), Some((0, 0, 6, 10)));
     Ok(())
 }
+
+#[test]
+fn crop_options_accept_original_and_3x2_and_reject_invalid() -> Result<()> {
+    let mut session = sample()?;
+    for valid in ["free", "original", "1:1", "4:3", "3:2", "16:9"] {
+        let out = session.execute(CommandInvocation::new("painter.crop.set", json!({"ratio": valid})))?;
+        assert_eq!(out.data["ratio"], valid);
+    }
+    let err = session.execute(CommandInvocation::new("painter.crop.set", json!({"ratio": "7:11"})));
+    assert!(matches!(err, Err(EngineError::InvalidParams { .. })));
+    let err = session.execute(CommandInvocation::new("painter.crop.set", json!({"ratio": 16})));
+    assert!(matches!(err, Err(EngineError::InvalidParams { .. })));
+    Ok(())
+}

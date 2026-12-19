@@ -292,7 +292,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             "Configure Crop aspect ratio preset",
             json!({
                 "type": "object",
-                "properties": { "ratio": { "type": "string", "enum": ["free", "1:1", "4:3", "16:9", "3:2"] } }
+                "properties": { "ratio": { "type": "string", "enum": ["free", "original", "1:1", "4:3", "16:9", "3:2"] } }
             }),
             always_enabled,
             paint_handlers::handle_crop_options_set,

@@ -7,6 +7,7 @@ pub mod brush_overlay;
 pub mod button;
 pub mod canvas_scrollbar;
 pub mod color_wheel;
+pub mod crop_overlay;
 pub mod desktop;
 pub mod dialog;
 pub mod icons;
@@ -31,6 +32,10 @@ pub use canvas_scrollbar::{
     CANVAS_SCROLLBAR_INSET, CANVAS_SCROLLBAR_THICKNESS, CanvasScrollbarAxis, CanvasScrollbarsLayout,
 };
 pub use color_wheel::{ColorSelectorMode, GamutMaskPreset, angular_distance_deg};
+pub use crop_overlay::{
+    CropAspectMode, CropCursor, CropHandle, CropRect, apply_crop_handle_drag, cursor_for_crop_handle,
+    hit_test_crop_handle,
+};
 pub use desktop::{
     DesktopEnv, DesktopSessionEnv, FontScaleWatcher, MAX_FONT_SCALE, MIN_FONT_SCALE, TitlebarDoubleClickAction,
     WindowButtonLayout, WindowChromeConfig, WindowChromeMetrics, WindowControlButton, WindowResizeEdge,

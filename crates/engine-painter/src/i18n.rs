@@ -364,6 +364,7 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.retouch.saturate", "Saturate", "Tăng bão hòa"),
     ("painter.crop.ratio", "Ratio", "Tỷ lệ"),
     ("painter.crop.ratio_free", "Free", "Tự do"),
+    ("painter.crop.ratio_original", "Original", "Tỷ lệ gốc"),
     ("painter.filter.offset_x", "Horizontal (px)", "Ngang (px)"),
     ("painter.filter.offset_y", "Vertical (px)", "Dọc (px)"),
     ("painter.filter.wrap", "Wrap Around", "Lặp vô hạn (Wrap)"),

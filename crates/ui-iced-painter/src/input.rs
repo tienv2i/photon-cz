@@ -894,7 +894,8 @@ impl PainterApp {
                 *end = if matches!(*tool, PainterTool::MarqueeRect | PainterTool::Shape) {
                     doc_pos
                 } else if *tool == PainterTool::Crop {
-                    constrain_crop_end(*start, doc_pos, crop_ratio.as_deref(), self.modifiers.shift())
+                    let doc_size = self.snapshot.active_doc.as_ref().map(|d| (d.width, d.height));
+                    constrain_crop_end(*start, doc_pos, crop_ratio.as_deref(), doc_size, self.modifiers.shift())
                 } else {
                     constrain_drag_end(*tool, *start, doc_pos, self.modifiers.shift())
                 };
@@ -2608,8 +2609,15 @@ pub(crate) fn constrain_move_delta(dx: f64, dy: f64) -> (f64, f64) {
     }
 }
 
-pub(crate) fn constrain_crop_end(start: [f64; 2], pos: [f64; 2], ratio: Option<&str>, shift: bool) -> [f64; 2] {
+pub(crate) fn constrain_crop_end(
+    start: [f64; 2],
+    pos: [f64; 2],
+    ratio: Option<&str>,
+    doc_size: Option<(u32, u32)>,
+    shift: bool,
+) -> [f64; 2] {
     let aspect = match ratio {
+        Some("original") => doc_size.map(|(w, h)| f64::from(w.max(1)) / f64::from(h.max(1))),
         Some("1:1") => Some(1.0),
         Some("4:3") => Some(4.0 / 3.0),
         Some("16:9") => Some(16.0 / 9.0),
