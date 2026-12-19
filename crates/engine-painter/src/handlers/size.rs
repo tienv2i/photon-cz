@@ -10,16 +10,21 @@ use crate::doc::{
 use crate::geom::PixelSize;
 use crate::resample::{ImageResizeMode, ResampleFilter, preview_image_size};
 
-fn parse_dim_field(args: &Value, key: &str, fallback: u32) -> u32 {
-    args.get(key)
-        .and_then(|v| {
-            v.as_f64()
-                .map(|n| n.round() as u32)
-                .or_else(|| v.as_u64().map(|n| n as u32))
-                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u32>().ok()))
-        })
-        .unwrap_or(fallback)
-        .clamp(1, MAX_CANVAS_SIDE)
+fn parse_dim_field(cmd_id: &'static str, args: &Value, key: &str, fallback: u32, max_val: u32) -> Result<u32> {
+    let Some(v) = args.get(key) else {
+        return Ok(fallback.clamp(1, max_val));
+    };
+    let num = if let Some(n) = v.as_f64() {
+        n
+    } else if let Some(s) = v.as_str() {
+        s.trim().parse::<f64>().map_err(|_| invalid(cmd_id, format!("invalid {key} '{s}'")))?
+    } else {
+        return Err(invalid(cmd_id, format!("{key} must be a positive number")));
+    };
+    if !num.is_finite() || num < 1.0 {
+        return Err(invalid(cmd_id, format!("{key} must be >= 1")));
+    }
+    Ok((num.round() as u32).clamp(1, max_val))
 }
 
 fn parse_bg_rgba(cmd_id: &'static str, args: &Value, cur_bg: [u8; 4]) -> Result<Option<[u8; 4]>> {
@@ -51,9 +56,9 @@ pub fn handle_doc_resize(session: &mut Session, args: &Value) -> Result<Value> {
         let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         (doc.size.width, doc.size.height, doc.dpi, doc.background_rgba)
     };
-    let width = parse_dim_field(args, "width", cur_w);
-    let height = parse_dim_field(args, "height", cur_h);
-    let dpi = parse_dim_field(args, "dpi", u32::from(cur_dpi)).clamp(1, u32::from(MAX_DPI)) as u16;
+    let width = parse_dim_field("painter.doc.resize", args, "width", cur_w, MAX_CANVAS_SIDE)?;
+    let height = parse_dim_field("painter.doc.resize", args, "height", cur_h, MAX_CANVAS_SIDE)?;
+    let dpi = parse_dim_field("painter.doc.resize", args, "dpi", u32::from(cur_dpi), u32::from(MAX_DPI))? as u16;
     let mode = match args.get("mode") {
         None => ImageResizeMode::Exact,
         Some(value) => value
@@ -95,8 +100,8 @@ pub fn handle_doc_canvas_size(session: &mut Session, args: &Value) -> Result<Val
         let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
         (doc.size.width, doc.size.height, doc.background_rgba)
     };
-    let width = parse_dim_field(args, "width", cur_w);
-    let height = parse_dim_field(args, "height", cur_h);
+    let width = parse_dim_field("painter.doc.canvasSize", args, "width", cur_w, MAX_CANVAS_SIDE)?;
+    let height = parse_dim_field("painter.doc.canvasSize", args, "height", cur_h, MAX_CANVAS_SIDE)?;
     let anchor = match args.get("anchor") {
         None => CanvasAnchor::Center,
         Some(value) => value

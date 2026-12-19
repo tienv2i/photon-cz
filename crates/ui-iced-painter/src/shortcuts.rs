@@ -143,6 +143,19 @@ impl PainterApp {
         key: &keyboard::Key,
         modifiers: keyboard::Modifiers,
     ) -> Option<Task<PainterMsg>> {
+        if self.size_dialog.is_some() {
+            if matches!(key, keyboard::Key::Named(keyboard::key::Named::Escape)) {
+                return Some(self.handle_size_dialog_event(crate::components::size_dialog::SizeDialogMsg::Cancel));
+            }
+            if matches!(key, keyboard::Key::Named(keyboard::key::Named::Enter))
+                && !modifiers.shift()
+                && !modifiers.alt()
+                && !modifiers.command()
+            {
+                return Some(self.handle_size_dialog_event(crate::components::size_dialog::SizeDialogMsg::Ok));
+            }
+            return Some(Task::none());
+        }
         if let Some(dlg) = self.snapshot.ui_dialog.as_ref() {
             if matches!(key, keyboard::Key::Named(keyboard::key::Named::Escape)) {
                 self.pending_dialog_preview = None;

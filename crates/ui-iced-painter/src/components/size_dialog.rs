@@ -263,6 +263,30 @@ impl SizeDialogState {
         }
     }
 
+    pub fn validate_inputs(&self) -> Option<String> {
+        let valid_pos = |s: &str| s.trim().parse::<f64>().is_ok_and(|v| v.is_finite() && v > 0.0);
+        if !valid_pos(&self.binding.width_text) || !valid_pos(&self.binding.height_text) {
+            return Some(self.tr("painter.dialog.invalid_number"));
+        }
+        if self.is_image_size && self.dpi_text.trim().parse::<u16>().ok().is_none_or(|d| !(1..=2400).contains(&d)) {
+            return Some(self.tr("painter.dialog.invalid_number"));
+        }
+        if self.bg_choice == CanvasBgChoice::Custom && photon_painter_engine::parse_hex_rgb(&self.bg_color).is_none() {
+            return Some(self.tr("painter.dialog.invalid_bg_color"));
+        }
+        None
+    }
+
+    pub fn refresh_after_apply(&mut self, w: u32, h: u32, dpi: u16, bg_rgba: [u8; 4]) {
+        self.orig_w = w;
+        self.orig_h = h;
+        self.orig_dpi = dpi;
+        self.orig_bg_rgba = bg_rgba;
+        self.error = None;
+        self.sync_unit_text(SizeField::Width);
+        self.sync_unit_text(SizeField::Height);
+    }
+
     fn sync_unit_text(&mut self, field: SizeField) {
         let is_w = field == SizeField::Width;
         let unit = if is_w { self.binding.width_unit } else { self.binding.height_unit };
@@ -302,6 +326,7 @@ impl std::fmt::Display for PresetChoice {
 pub fn size_dialog_card<'a>(
     tokens: ThemeTokens,
     state: &'a SizeDialogState,
+    max_h: f32,
     tr: impl Fn(&str) -> String,
     map: fn(SizeDialogMsg) -> super::workspace::PainterMsg,
 ) -> Element<'a, super::workspace::PainterMsg> {
@@ -319,9 +344,11 @@ pub fn size_dialog_card<'a>(
 
     // Width row: [________] [px/% ▾] [Lock]
     let w_enabled = state.binding.is_editable(SizeField::Width);
+    let w_placeholder = tr("painter.dialog.width");
+    let w_label = format!("{} ({})", w_placeholder, state.binding.width_unit.label());
     let w_input = form_input_field(
         tokens,
-        "Width",
+        "",
         &state.binding.width_text,
         w_enabled.then_some(move |s| map(SizeDialogMsg::WidthText(s))),
     );
@@ -334,8 +361,7 @@ pub fn size_dialog_card<'a>(
     .style(move |_, st| tokens.pick_list_style(st))
     .menu_style(move |_| tokens.pick_menu_style());
     let w_row = row![
-        container(text(tr("painter.dialog.width_px")).size(tokens.raw.font_size_sm).color(tokens.text_muted))
-            .width(label_w),
+        container(text(w_label).size(tokens.raw.font_size_sm).color(tokens.text_muted)).width(label_w),
         w_input,
         w_unit_dd,
         mk_lock_btn(SizeField::Width),
@@ -345,9 +371,11 @@ pub fn size_dialog_card<'a>(
 
     // Height row: [________] [px/% ▾] [Lock]
     let h_enabled = state.binding.is_editable(SizeField::Height);
+    let h_placeholder = tr("painter.dialog.height");
+    let h_label = format!("{} ({})", h_placeholder, state.binding.height_unit.label());
     let h_input = form_input_field(
         tokens,
-        "Height",
+        "",
         &state.binding.height_text,
         h_enabled.then_some(move |s| map(SizeDialogMsg::HeightText(s))),
     );
@@ -360,8 +388,7 @@ pub fn size_dialog_card<'a>(
     .style(move |_, st| tokens.pick_list_style(st))
     .menu_style(move |_| tokens.pick_menu_style());
     let h_row = row![
-        container(text(tr("painter.dialog.height_px")).size(tokens.raw.font_size_sm).color(tokens.text_muted))
-            .width(label_w),
+        container(text(h_label).size(tokens.raw.font_size_sm).color(tokens.text_muted)).width(label_w),
         h_input,
         h_unit_dd,
         mk_lock_btn(SizeField::Height),
@@ -540,8 +567,11 @@ pub fn size_dialog_card<'a>(
     .align_y(Alignment::Center)
     .width(Length::Fill);
 
-    container(column![header, body, footer].spacing(12).width(Length::Fill))
+    let body_scroll = iced::widget::scrollable(body).height(Length::Shrink);
+
+    container(column![header, body_scroll, footer].spacing(12).width(Length::Fill))
         .width(Length::Fixed(460.0))
+        .max_height(max_h)
         .padding(16)
         .style(move |_| tokens.panel_style())
         .into()

@@ -1078,7 +1078,7 @@ impl PainterDocument {
         let dx = -target.x0;
         let dy = -target.y0;
         let dpi = self.dpi;
-        translate_layers_rec(&mut self.layers, dx, dy, clip, dpi);
+        translate_layers_rec(&mut self.layers, dx, dy, new_bounds, clip, dpi);
         for ch in &mut self.alpha_channels {
             ch.surface = ch.surface.translated_clipped(dx, dy, clip);
         }
@@ -1157,7 +1157,7 @@ impl PainterDocument {
                 let dx = preview.content_rect.x0;
                 let dy = preview.content_rect.y0;
                 let new_bounds = PixelRect::from_size(new_size);
-                translate_layers_rec(&mut self.layers, dx, dy, Some(new_bounds), clamped_dpi);
+                translate_layers_rec(&mut self.layers, dx, dy, new_bounds, Some(new_bounds), clamped_dpi);
                 for ch in &mut self.alpha_channels {
                     ch.surface = ch.surface.translated_clipped(dx, dy, Some(new_bounds));
                 }
@@ -1174,6 +1174,8 @@ impl PainterDocument {
                 });
             }
             self.pan = [0.0, 0.0];
+        } else if clamped_dpi != self.dpi {
+            refresh_text_layers_dpi_rec(&mut self.layers, clamped_dpi);
         }
         if let Some(bg) = bg_rgba {
             self.background_rgba = bg;
@@ -1200,7 +1202,7 @@ impl PainterDocument {
         // Expanding the canvas keeps preserved out-of-bounds pixels intact so non-destructive crops recover cleanly.
         let clip = (new_size.width < self.size.width || new_size.height < self.size.height).then_some(new_bounds);
         let dpi = self.dpi;
-        translate_layers_rec(&mut self.layers, dx, dy, clip, dpi);
+        translate_layers_rec(&mut self.layers, dx, dy, new_bounds, clip, dpi);
         for ch in &mut self.alpha_channels {
             ch.surface = ch.surface.translated_clipped(dx, dy, clip);
         }
@@ -1424,7 +1426,14 @@ fn resize_layers_rec(
     }
 }
 
-fn translate_layers_rec(layers: &mut [LayerNode], dx: i32, dy: i32, clip: Option<PixelRect>, dpi: u16) {
+fn translate_layers_rec(
+    layers: &mut [LayerNode],
+    dx: i32,
+    dy: i32,
+    canvas_bounds: PixelRect,
+    clip: Option<PixelRect>,
+    dpi: u16,
+) {
     for l in layers {
         if let Some(mask) = l.mask.as_mut() {
             *mask = mask.translated_clipped(dx, dy, clip);
@@ -1434,9 +1443,9 @@ fn translate_layers_rec(layers: &mut [LayerNode], dx: i32, dy: i32, clip: Option
             LayerKind::File(f) => f.surface = f.surface.translated(dx, dy, clip),
             LayerKind::Vector(vec_data) => vec_data.translate(f64::from(dx), f64::from(dy), clip),
             LayerKind::Text(text_data) => text_data.translate(f64::from(dx), f64::from(dy), clip, dpi, true),
-            LayerKind::Group { children, .. } => translate_layers_rec(children, dx, dy, clip, dpi),
+            LayerKind::Group { children, .. } => translate_layers_rec(children, dx, dy, canvas_bounds, clip, dpi),
             LayerKind::Blend(blend) => {
-                translate_layers_rec(&mut blend.keys, dx, dy, clip, dpi);
+                translate_layers_rec(&mut blend.keys, dx, dy, canvas_bounds, clip, dpi);
                 if let Some(spine) = &mut blend.spec.spine {
                     let fx = f64::from(dx);
                     let fy = f64::from(dy);
@@ -1451,15 +1460,24 @@ fn translate_layers_rec(layers: &mut [LayerNode], dx: i32, dy: i32, clip: Option
                         }
                     }
                 }
-                let bounds = clip.unwrap_or_else(|| PixelRect::from_size(PixelSize { width: 1, height: 1 }));
-                blend.rebuild_cache(bounds);
+                blend.rebuild_cache(canvas_bounds);
             }
             LayerKind::GradientFill(grad) => {
-                let sz = clip
-                    .map_or(PixelSize { width: 0, height: 0 }, |c| PixelSize { width: c.width(), height: c.height() });
+                let sz = PixelSize { width: canvas_bounds.width(), height: canvas_bounds.height() };
                 grad.translate(f64::from(dx), f64::from(dy), sz);
             }
             LayerKind::SolidFill { .. } | LayerKind::Adjustment(_) | LayerKind::Clone { .. } => {}
+        }
+    }
+}
+
+fn refresh_text_layers_dpi_rec(layers: &mut [LayerNode], dpi: u16) {
+    for l in layers {
+        match &mut l.kind {
+            LayerKind::Text(text_data) => text_data.translate(0.0, 0.0, None, dpi, true),
+            LayerKind::Group { children, .. } => refresh_text_layers_dpi_rec(children, dpi),
+            LayerKind::Blend(blend) => refresh_text_layers_dpi_rec(&mut blend.keys, dpi),
+            _ => {}
         }
     }
 }

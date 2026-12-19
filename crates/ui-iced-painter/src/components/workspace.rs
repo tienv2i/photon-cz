@@ -472,16 +472,20 @@ pub fn view<'a>(
     }
 
     if let Some(size_dlg) = size_dlg_opt {
-        let card = super::size_dialog::size_dialog_card(tokens, size_dlg, |k| size_dlg.tr(k), PainterMsg::SizeDialog);
+        let max_h = (window_size.height - 24.0).max(200.0);
+        let card =
+            super::size_dialog::size_dialog_card(tokens, size_dlg, max_h, |k| size_dlg.tr(k), PainterMsg::SizeDialog);
         return iced::widget::stack![
             base,
-            iced::widget::container(iced::widget::container(card).center_x(Length::Fill).center_y(Length::Fill))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(move |_| iced::widget::container::Style {
-                    background: Some(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.45).into()),
-                    ..Default::default()
-                }),
+            iced::widget::opaque(
+                iced::widget::container(iced::widget::container(card).center_x(Length::Fill).center_y(Length::Fill))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(move |_| iced::widget::container::Style {
+                        background: Some(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.45).into()),
+                        ..Default::default()
+                    }),
+            ),
         ]
         .width(Length::Fill)
         .height(Length::Fill)
