@@ -14,7 +14,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::color::BlendMode;
 use crate::compose::flatten_document;
-use crate::doc::{LayerKind, LayerNode, PainterDocument};
+use crate::doc::{LayerKind, LayerNode, MAX_CANVAS_SIDE, PainterDocument};
 use crate::geom::PixelSize;
 use crate::mask::LayerMask;
 use crate::surface::TiledSurface;
@@ -26,7 +26,6 @@ const MAX_STACK_XML_BYTES: usize = 16 * 1024 * 1024;
 const MAX_LAYER_PNG_BYTES: usize = 256 * 1024 * 1024;
 const MAX_TOTAL_PIXEL_BYTES: usize = 512 * 1024 * 1024;
 const MAX_ORA_LAYERS: usize = 4096;
-const MAX_CANVAS_SIDE: u32 = 32_768;
 
 /// Outcome metadata returned after opening `.ora` or flat raster image files.
 #[derive(Clone, Debug)]

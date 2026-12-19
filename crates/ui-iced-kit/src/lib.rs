@@ -156,7 +156,7 @@ pub enum KitEvent {
     DialogFieldChanged { window_id: u64, dialog_id: u64, field: String, value: Value },
     DialogLivePreviewToggled { window_id: u64, dialog_id: u64, enabled: bool },
     DialogDragStart,
-    DialogResizeStart,
+    DialogResizeStart { pointer: iced::Point, bottom_right: iced::Point },
     Picker(StudioEvent),
     CloseContextMenu,
 }

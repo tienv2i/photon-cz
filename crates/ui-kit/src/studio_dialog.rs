@@ -1,8 +1,8 @@
 //! Pure layout metrics & localized view-model for 5-region Canvas Studio Dialogs (`L4`, zero GUI).
 
 use photon_painter_engine_ui::{
-    DesignTokens, DialogChoice, DialogFieldKind, DialogFieldSpec, I18nCatalog, IconId, Locale, StudioDialogState,
-    StudioLeftMode, StudioViewMode,
+    DesignTokens, DialogFieldKind, DialogFieldSpec, I18nCatalog, IconId, Locale, StudioDialogState, StudioLeftMode,
+    StudioViewMode,
 };
 use serde_json::Value;
 
@@ -298,15 +298,7 @@ fn resolve_field_model(
     locale: Locale,
 ) -> DialogFieldModel {
     let label = spec.label_key.as_deref().map_or_else(|| spec.label.clone(), |k| i18n.tr(locale, k));
-    let kind = match &spec.kind {
-        DialogFieldKind::LocalizedSelect { options } => DialogFieldKind::LocalizedSelect {
-            options: options
-                .iter()
-                .map(|o| DialogChoice { value: o.value.clone(), label: i18n.tr(locale, &o.label) })
-                .collect(),
-        },
-        other => other.clone(),
-    };
+    let kind = spec.kind.localized(i18n, locale);
     let raw = values.get(&spec.key);
     let text_value = match raw {
         Some(Value::String(s)) => s.clone(),

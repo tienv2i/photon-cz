@@ -3,6 +3,8 @@
 use photon_painter_engine_ui::{ButtonVariant, DesignTokens, DialogButtonSlot, DialogFieldKind, DialogState, UiState};
 use serde_json::Value;
 
+pub const ANCHOR_CELL_SIZE: f32 = 24.0;
+
 /// Standardized layout dimensions for centered modal dialogs across `ui-iced` and `ui-egui`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DialogMetrics {
@@ -164,6 +166,35 @@ pub struct DialogViewModel {
 }
 
 impl DialogViewModel {
+    /// Align short forms of dimension inputs and optional anchor grid in two columns.
+    pub fn compact_label_width(&self) -> Option<f32> {
+        let compact = (2..=4).contains(&self.fields.len())
+            && self.fields.iter().all(|field| {
+                field.label.chars().count() <= 16
+                    && match field.kind {
+                        DialogFieldKind::Number { min, max, .. } => max - min > 400.0,
+                        DialogFieldKind::AnchorGrid { .. } => true,
+                        _ => false,
+                    }
+            });
+        compact.then_some(132.0)
+    }
+
+    /// Estimate only the opening position. Resizing uses the measured bounds of the rendered card.
+    pub fn compact_form_height(&self, metrics: DialogMetrics) -> Option<f32> {
+        self.compact_label_width()?;
+        let chrome = metrics.max_height - metrics.body_max_height(metrics.max_height, !self.tabs.is_empty());
+        let rows = self
+            .fields
+            .iter()
+            .map(|field| match field.kind {
+                DialogFieldKind::AnchorGrid { .. } => 3.0 * ANCHOR_CELL_SIZE + 4.0 * metrics.border_width,
+                _ => crate::ButtonSize::Standard.min_height(),
+            })
+            .sum::<f32>();
+        Some(chrome + 2.0 * metrics.body_padding + rows + (self.fields.len() - 1) as f32 * metrics.section_spacing)
+    }
+
     /// Builds a localized, ready-to-render dialog model from engine `UiState`.
     pub fn from_active(ui: &UiState) -> Option<Self> {
         let dialog = ui.dialogs.last()?;
@@ -382,6 +413,33 @@ mod tests {
             assert_eq!(model.fields[0].label, "Ô nhập kiểm tra IME");
             assert_eq!(model.fields[0].text_value, "Tiếng Việt có dấu");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn compact_form_reserves_grid_space_and_keeps_error_below_inputs() -> Result<(), Box<dyn std::error::Error>> {
+        let number = serde_json::json!({"kind":"number","min":1.0,"max":32768.0,"step":1.0});
+        let dialog: DialogState = serde_json::from_value(serde_json::json!({
+            "id":1, "kind":"size", "title":"Size", "confirm_command":"test.size", "buttons":[],
+            "fields":{"width":32,"height":24,"anchor":"center"},
+            "field_specs":[
+                {"key":"width","label":"Width","kind":number},
+                {"key":"height","label":"Height","kind":number},
+                {"key":"anchor","label":"Anchor","kind":{"kind":"anchor_grid",
+                    "options":vec![serde_json::json!({"value":"center","label":"Center"});9]}}
+            ]
+        }))?;
+        let mut model = DialogViewModel::from_dialog(&UiState::default(), &dialog);
+        let metrics = DialogMetrics::from_tokens(&DesignTokens::from_mode(photon_painter_engine_ui::UiThemeMode::Dark));
+        let h = model.compact_form_height(metrics).ok_or("missing compact layout")?;
+        let [_, y] = metrics.initial_top_left([640.0, 420.0], [metrics.card_width, h]);
+        assert!(y > 12.0 && y + h + 32.0 <= 408.0);
+        model.error = Some("Choose an anchor point.".into());
+        assert_eq!(model.compact_form_height(metrics), Some(h));
+        model.fields[2].kind = model.fields[0].kind.clone();
+        assert!(model.compact_form_height(metrics).is_some_and(|height| height < h));
+        model.fields[0].label = "A long label that needs its own row".into();
+        assert_eq!(model.compact_label_width(), None);
         Ok(())
     }
 

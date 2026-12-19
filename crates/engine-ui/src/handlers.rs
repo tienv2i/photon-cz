@@ -360,8 +360,13 @@ pub(crate) fn cmd_dialog_press_button(s: &mut Session, params: &Value) -> Result
             Ok(json!({ "dialog_id": id, "button_id": btn.id, "result": out.data }))
         }
         Err(err) => {
-            let msg = err.to_string();
             let ui = s.slot_mut::<UiState>()?;
+            let msg = match &err {
+                EngineError::InvalidParams { message, .. } => {
+                    ui.i18n.get(ui.locale, message).map_or_else(|| err.to_string(), str::to_owned)
+                }
+                _ => err.to_string(),
+            };
             if let Ok(idx) = ui.find_dialog_index(Some(id)) {
                 ui.dialogs[idx].error = Some(msg);
                 ui.bump_revision();

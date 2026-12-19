@@ -297,6 +297,11 @@ fn render_toolbar_field<'a, Message: Clone + 'a>(
             .menu_style(move |_| tokens.pick_menu_style())
             .into()
         }
+        DialogFieldKind::AnchorGrid { options } => {
+            crate::kit::anchor_grid(tokens, options, &field.text_value, enabled, move |value| {
+                map(StudioDialogEvent::FieldChanged(key.clone(), Value::String(value)))
+            })
+        }
         DialogFieldKind::LocalizedSelect { options } => {
             let selected = options.iter().find(|o| o.value == field.text_value).cloned();
             pick_list(options.clone(), selected, move |choice: DialogChoice| {
@@ -478,6 +483,11 @@ fn render_sidebar_field<'a, Message: Clone + 'a>(
             .style(move |_, st| tokens.pick_list_style(st))
             .menu_style(move |_| tokens.pick_menu_style());
             column![lbl, pl].spacing(2).width(Length::Fill).into()
+        }
+        DialogFieldKind::AnchorGrid { options } => {
+            crate::kit::anchor_grid(tokens, options, &field.text_value, enabled, move |value| {
+                map(StudioDialogEvent::FieldChanged(key.clone(), Value::String(value)))
+            })
         }
         DialogFieldKind::LocalizedSelect { options } => {
             let selected = options.iter().find(|o| o.value == field.text_value).cloned();

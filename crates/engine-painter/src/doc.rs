@@ -1078,8 +1078,8 @@ impl PainterDocument {
 
     /// Resamples the entire document (raster layers & metadata) to `(new_w, new_h, new_dpi)`.
     pub fn resize_image(&mut self, new_w: u32, new_h: u32, new_dpi: u16) {
-        let clamped_w = new_w.clamp(1, 32_768);
-        let clamped_h = new_h.clamp(1, 32_768);
+        let clamped_w = new_w.clamp(1, MAX_CANVAS_SIDE);
+        let clamped_h = new_h.clamp(1, MAX_CANVAS_SIDE);
         let old_size = self.size;
         let new_size = PixelSize { width: clamped_w, height: clamped_h };
         let clamped_dpi = new_dpi.clamp(1, 2400);
@@ -1104,11 +1104,11 @@ impl PainterDocument {
 
     /// Expands or trims canvas bounds without scaling layer pixels, anchored by `anchor`.
     pub fn resize_canvas(&mut self, new_w: u32, new_h: u32, anchor: CanvasAnchor) {
-        let clamped_w = new_w.clamp(1, 32_768);
-        let clamped_h = new_h.clamp(1, 32_768);
+        let clamped_w = new_w.clamp(1, MAX_CANVAS_SIDE);
+        let clamped_h = new_h.clamp(1, MAX_CANVAS_SIDE);
         let new_size = PixelSize { width: clamped_w, height: clamped_h };
         let new_bounds = PixelRect::from_size(new_size);
-        let (dx, dy) = anchor.offset(self.size, new_size);
+        let (dx, dy) = canvas_offset(anchor, self.size, new_size);
         let dpi = self.dpi;
         translate_layers_rec(&mut self.layers, dx, dy, Some(new_bounds), dpi);
         for ch in &mut self.alpha_channels {
@@ -1156,33 +1156,16 @@ fn rebuild_ancestor_blends_rec(layers: &mut [LayerNode], child_id: u64, bounds: 
     rebuilt
 }
 
-/// Anchor placement when expanding or cropping canvas bounds via `Canvas Size…`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CanvasAnchor {
-    #[default]
-    Center,
-    TopLeft,
-    BottomRight,
-}
+pub use crate::TransformAnchor as CanvasAnchor;
 
-impl CanvasAnchor {
-    pub fn from_key(raw: &str) -> Self {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "top_left" | "top-left" | "topleft" => Self::TopLeft,
-            "bottom_right" | "bottom-right" | "bottomright" => Self::BottomRight,
-            _ => Self::Center,
-        }
-    }
+pub(crate) const MAX_CANVAS_SIDE: u32 = 32_768;
 
-    fn offset(self, old_size: PixelSize, new_size: PixelSize) -> (i32, i32) {
-        let dw = (new_size.width as i32) - (old_size.width as i32);
-        let dh = (new_size.height as i32) - (old_size.height as i32);
-        match self {
-            Self::Center => (dw / 2, dh / 2),
-            Self::TopLeft => (0, 0),
-            Self::BottomRight => (dw, dh),
-        }
-    }
+fn canvas_offset(anchor: CanvasAnchor, old: PixelSize, new: PixelSize) -> (i32, i32) {
+    let [u, v] = anchor.uv();
+    // Preserve the existing center convention for odd expansions and trims.
+    let dx = (f64::from(new.width) - f64::from(old.width)) * u;
+    let dy = (f64::from(new.height) - f64::from(old.height)) * v;
+    (dx as i32, dy as i32)
 }
 
 fn resize_layers_rec(layers: &mut [LayerNode], old_size: PixelSize, new_size: PixelSize, dpi: u16) {

@@ -851,8 +851,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             json!({
                 "type": "object",
                 "properties": {
-                    "width": { "type": "integer", "minimum": 1, "maximum": 32768 },
-                    "height": { "type": "integer", "minimum": 1, "maximum": 32768 },
+                    "width": { "type": "integer", "minimum": 1, "maximum": crate::doc::MAX_CANVAS_SIDE },
+                    "height": { "type": "integer", "minimum": 1, "maximum": crate::doc::MAX_CANVAS_SIDE },
                     "dpi": { "type": "integer", "minimum": 1, "maximum": 2400 }
                 }
             }),
@@ -863,13 +863,13 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.doc.canvasSize",
             "Canvas Size",
-            "Expand or crop canvas bounds without scaling pixels",
+            "Expand or crop canvas width and height around one of nine anchor positions without scaling pixels",
             json!({
                 "type": "object",
                 "properties": {
-                    "width": { "type": "integer", "minimum": 1, "maximum": 32768 },
-                    "height": { "type": "integer", "minimum": 1, "maximum": 32768 },
-                    "anchor": { "type": "string", "enum": ["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right"] }
+                    "width": { "type": "integer", "minimum": 1, "maximum": crate::doc::MAX_CANVAS_SIDE },
+                    "height": { "type": "integer", "minimum": 1, "maximum": crate::doc::MAX_CANVAS_SIDE },
+                    "anchor": { "type": "string", "enum": crate::doc::CanvasAnchor::ALL }
                 }
             }),
             has_active_doc,

@@ -381,9 +381,12 @@ impl PainterApp {
                 self.dialog_dragging = true;
                 self.dialog_drag_cursor = None;
             }
-            KitEvent::DialogResizeStart => {
+            KitEvent::DialogResizeStart { pointer, bottom_right } => {
                 self.dialog_resizing = true;
-                self.dialog_resize_cursor = None;
+                self.dialog_resize_cursor = Some(pointer);
+                if let Some([x, y]) = self.dialog_pos {
+                    self.dialog_size = Some([bottom_right.x - x, bottom_right.y - y]);
+                }
             }
             KitEvent::Picker(ev) => return self.handle_studio_event(ev),
             _ => {}
@@ -1058,7 +1061,13 @@ impl PainterApp {
                 let card_size = if id == u64::MAX {
                     photon_painter_ui_iced_kit::new_document::new_document_default_size(self.window_size)
                 } else {
-                    [metrics.card_width.min(cap_w), cap_h.min(440.0)]
+                    let height = self
+                        .snapshot
+                        .ui_dialog
+                        .as_ref()
+                        .and_then(|model| model.compact_form_height(metrics))
+                        .unwrap_or(440.0);
+                    [metrics.card_width.min(cap_w), cap_h.min(height)]
                 };
                 metrics.initial_top_left(avail, card_size)
             });

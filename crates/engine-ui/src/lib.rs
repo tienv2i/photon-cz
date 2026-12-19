@@ -312,12 +312,31 @@ pub enum DialogFieldKind {
     LocalizedSelect {
         options: Vec<DialogChoice>,
     },
+    /// Nine localized positions in row-major order, starting at the top left.
+    AnchorGrid {
+        options: Box<[DialogChoice; 9]>,
+    },
     Number {
         min: f64,
         max: f64,
         step: f64,
     },
     Info,
+}
+
+impl DialogFieldKind {
+    pub fn localized(&self, i18n: &I18nCatalog, locale: Locale) -> Self {
+        let mut kind = self.clone();
+        let choices: &mut [DialogChoice] = match &mut kind {
+            Self::LocalizedSelect { options } => options,
+            Self::AnchorGrid { options } => options.as_mut(),
+            _ => return kind,
+        };
+        for choice in choices {
+            choice.label = i18n.tr(locale, &choice.label);
+        }
+        kind
+    }
 }
 
 /// Value and label for a localized dialog choice.
@@ -470,18 +489,7 @@ impl DialogState {
                 key: f.key.clone(),
                 label: f.label_key.as_deref().map_or_else(|| f.label.clone(), |k| i18n.tr(locale, k)),
                 label_key: f.label_key.clone(),
-                kind: match &f.kind {
-                    DialogFieldKind::LocalizedSelect { options } => DialogFieldKind::LocalizedSelect {
-                        options: options
-                            .iter()
-                            .map(|option| DialogChoice {
-                                value: option.value.clone(),
-                                label: i18n.tr(locale, &option.label),
-                            })
-                            .collect(),
-                    },
-                    kind => kind.clone(),
-                },
+                kind: f.kind.localized(i18n, locale),
                 disabled: f.disabled,
             })
             .collect()

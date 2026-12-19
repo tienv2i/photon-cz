@@ -1,3 +1,5 @@
+mod size;
+
 use photon_painter_engine_core::registry::Install;
 use photon_painter_engine_core::{CommandInvocation, EngineError, Result, Session};
 use serde_json::json;

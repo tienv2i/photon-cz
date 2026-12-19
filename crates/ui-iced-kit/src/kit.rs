@@ -23,6 +23,9 @@ pub use crate::pill::{action_icon_button, floating_pill_bar, vector_icon_widget}
 use crate::theme::ThemeTokens;
 use crate::{ControlLookup, KitEvent};
 
+mod anchor_grid;
+pub use anchor_grid::anchor_grid;
+
 /// Renders a themed toolbar/action button strictly bound to a registered `control_id`.
 pub fn action_button<'a>(
     tokens: ThemeTokens,
@@ -126,9 +129,11 @@ pub fn dialog_button<'a>(
     let label = label.into();
     let pad = ButtonSize::Standard.padding();
     let min_inner_w = (84.0 - pad[0] * 2.0).max(0.0);
+    // Iced drops zero-height children. Balance the width spacers to keep the label centered.
     let content = column![
-        space().width(Length::Fixed(min_inner_w)).height(Length::Fixed(0.0)),
+        space().width(min_inner_w).height(1),
         text(label).size(ButtonSize::Standard.font_size(&tokens.raw)).wrapping(text::Wrapping::None),
+        space().width(min_inner_w).height(1),
     ]
     .spacing(0)
     .align_x(Alignment::Center);
@@ -184,6 +189,11 @@ pub fn dialog_field_row<'a>(
             }
             segmented_group(tokens, &options, &field.text_value, !field.disabled, move |chosen| {
                 KitEvent::DialogFieldChanged { window_id, dialog_id, field: fld.clone(), value: json!(chosen) }
+            })
+        }
+        DialogFieldKind::AnchorGrid { options } => {
+            anchor_grid(tokens, &options, &field.text_value, !field.disabled, move |value| {
+                KitEvent::DialogFieldChanged { window_id, dialog_id, field: fld.clone(), value: json!(value) }
             })
         }
         DialogFieldKind::LocalizedSelect { options } => {
@@ -284,19 +294,17 @@ pub fn thumb_tile_button<'a, Message: Clone + 'a>(
 
 /// Renders a bottom-right corner resize grip inside a dialog footer strip.
 pub fn dialog_resize_grip<'a>(tokens: ThemeTokens, size_px: f32) -> Element<'a, KitEvent> {
-    let grip: Element<'a, KitEvent> = Element::new(ResizeGrip { color: tokens.text_muted, size_px });
-    mouse_area(grip)
-        .on_press(KitEvent::DialogResizeStart)
-        .interaction(mouse::Interaction::ResizingDiagonallyDown)
-        .into()
+    Element::new(ResizeGrip { color: tokens.text_muted, size_px })
 }
+
+const GRIP_INSET: f32 = 3.0;
 
 struct ResizeGrip {
     color: Color,
     size_px: f32,
 }
 
-impl<Message, Renderer> Widget<Message, Theme, Renderer> for ResizeGrip
+impl<Renderer> Widget<KitEvent, Theme, Renderer> for ResizeGrip
 where
     Renderer: CoreRenderer,
 {
@@ -352,14 +360,42 @@ where
     fn update(
         &mut self,
         _tree: &mut Tree,
-        _event: &iced::Event,
-        _layout: Layout<'_>,
-        _cursor: mouse::Cursor,
+        event: &iced::Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
         _renderer: &Renderer,
         _clipboard: &mut dyn Clipboard,
-        _shell: &mut Shell<'_, Message>,
+        shell: &mut Shell<'_, KitEvent>,
         _viewport: &Rectangle,
     ) {
+        let bounds = layout.bounds();
+        let pointer = match event {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => cursor.position(),
+            iced::Event::Touch(iced::touch::Event::FingerPressed { position, .. }) => Some(*position),
+            _ => None,
+        };
+        if let Some(pointer) = pointer.filter(|point| bounds.contains(*point)) {
+            // Include the grip inset and the outer card hairline.
+            let inset = GRIP_INSET + 1.0;
+            let bottom_right = Point::new(bounds.x + bounds.width + inset, bounds.y + bounds.height + inset);
+            shell.publish(KitEvent::DialogResizeStart { pointer, bottom_right });
+            shell.capture_event();
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &Renderer,
+    ) -> mouse::Interaction {
+        if cursor.is_over(layout.bounds()) {
+            mouse::Interaction::ResizingDiagonallyDown
+        } else {
+            mouse::Interaction::default()
+        }
     }
 }
 
@@ -562,7 +598,7 @@ pub fn dialog_footer_strip_resizable<'a>(
         .width(Length::Fill)
         .height(Length::Shrink)
         .align_x(iced::alignment::Horizontal::Right)
-        .padding(Padding { top: 0.0, right: 3.0, bottom: 3.0, left: 0.0 });
+        .padding(Padding { top: 0.0, right: GRIP_INSET, bottom: GRIP_INSET, left: 0.0 });
     stack![footer_bar, column![space::vertical(), grip_overlay].width(Length::Fill).height(Length::Fill)]
         .width(Length::Fill)
         .height(Length::Shrink)
@@ -819,6 +855,7 @@ fn dialog_model_card<'a>(
     tools: &[(&str, IconId)],
 ) -> Element<'a, KitEvent> {
     let metrics = DialogMetrics::from_tokens(&tokens.raw);
+    let compact_label_width = model.compact_label_width();
     let header = dialog_header_strip(
         tokens,
         metrics,
@@ -839,14 +876,14 @@ fn dialog_model_card<'a>(
             continue;
         }
         let label = field.label.clone();
-        let inline = field.is_inline_row();
+        let inline = field.is_inline_row() || compact_label_width.is_some();
         let is_toggle = matches!(field.kind, DialogFieldKind::Toggle);
         let toggle_labels = [model.toggle_on_label.as_str(), model.toggle_off_label.as_str()];
         let control = dialog_field_row(tokens, window_id, model.id, field, metrics, toggle_labels);
         if inline {
             let mut r = row![
                 container(text(label).size(metrics.label_font_size).color(tokens.text_muted))
-                    .width(Length::Fixed(metrics.inline_label_width)),
+                    .width(Length::Fixed(compact_label_width.unwrap_or(metrics.inline_label_width))),
             ]
             .spacing(10)
             .width(Length::Fill)
