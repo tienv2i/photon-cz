@@ -477,14 +477,20 @@ pub fn view<'a>(
             super::size_dialog::size_dialog_card(tokens, size_dlg, max_h, |k| size_dlg.tr(k), PainterMsg::SizeDialog);
         return iced::widget::stack![
             base,
-            iced::widget::opaque(
-                iced::widget::container(iced::widget::container(card).center_x(Length::Fill).center_y(Length::Fill))
+            photon_painter_ui_iced_kit::inspect_occluder(
+                "dialog.size.backdrop",
+                photon_painter_ui_iced_kit::InspectLayer::Modal,
+                iced::widget::opaque(
+                    iced::widget::container(
+                        iced::widget::container(card).center_x(Length::Fill).center_y(Length::Fill)
+                    )
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .style(move |_| iced::widget::container::Style {
                         background: Some(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.45).into()),
                         ..Default::default()
                     }),
+                ),
             ),
         ]
         .width(Length::Fill)

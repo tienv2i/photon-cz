@@ -203,13 +203,14 @@ impl PainterApp {
     pub(crate) fn handle_virtual_pointer_frame(&mut self) -> Task<PainterMsg> {
         let intervened = self.virtual_pointer_bridge.take_user_intervened();
         let acks = self.virtual_pointer_bridge.drain_acks();
+        let inspect_dirty = self.virtual_pointer_bridge.take_inspect_dirty();
         let frame_id = self.virtual_pointer_bridge.frame_id();
         let layout_rev = self.virtual_pointer_bridge.layout_rev();
-        let targets = self.virtual_pointer_bridge.inspect_targets();
 
-        if !intervened && acks.is_empty() && targets.is_empty() {
+        if !intervened && acks.is_empty() && !inspect_dirty {
             return Task::none();
         }
+        let targets = if inspect_dirty { self.virtual_pointer_bridge.inspect_targets() } else { Vec::new() };
 
         let (active_tool, doc_revision, open_overlay, canvas_transform) = self.build_postcondition_context(&targets);
         let mut max_step_by_req: BTreeMap<u64, usize> = BTreeMap::new();
@@ -227,8 +228,9 @@ impl PainterApp {
             expired_holder = slot.expire_stale_lease();
             slot.frame_id = frame_id;
             slot.layout_rev = layout_rev;
-            slot.set_postcondition_context(active_tool, doc_revision, open_overlay, canvas_transform);
-            if !targets.is_empty() {
+            let next_canvas = if inspect_dirty { canvas_transform } else { slot.canvas_transform.clone() };
+            slot.set_postcondition_context(active_tool, doc_revision, open_overlay, next_canvas);
+            if inspect_dirty {
                 slot.inspect_targets = targets;
             }
             if intervened {

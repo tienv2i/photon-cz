@@ -110,6 +110,7 @@ struct BridgeInner {
     pressed_by_ptr: std::collections::BTreeMap<String, bool>,
     inspect_targets: Vec<PointerInspectTarget>,
     inspect_requested: bool,
+    inspect_dirty: bool,
     last_inspect_hash: Option<u64>,
     inspect_collection_count: u64,
     overlay_visible: bool,
@@ -128,6 +129,7 @@ impl Default for BridgeInner {
             pressed_by_ptr: std::collections::BTreeMap::new(),
             inspect_targets: Vec::new(),
             inspect_requested: false,
+            inspect_dirty: false,
             last_inspect_hash: None,
             inspect_collection_count: 0,
             overlay_visible: true,
@@ -206,7 +208,22 @@ impl VirtualPointerBridge {
     pub fn needs_frame(&self) -> bool {
         self.inner
             .lock()
-            .map(|g| !g.queue.is_empty() || !g.acks.is_empty() || g.user_intervened || g.inspect_requested)
+            .map(|g| {
+                !g.queue.is_empty() || !g.acks.is_empty() || g.user_intervened || g.inspect_requested || g.inspect_dirty
+            })
+            .unwrap_or(false)
+    }
+
+    /// Atomically consumes the `inspect_dirty` flag set after an on-demand inspection pass.
+    #[must_use]
+    pub fn take_inspect_dirty(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|mut g| {
+                let v = g.inspect_dirty;
+                g.inspect_dirty = false;
+                v
+            })
             .unwrap_or(false)
     }
 
@@ -243,6 +260,7 @@ impl VirtualPointerBridge {
                 t.layout_rev = rev;
             }
             g.inspect_targets = targets;
+            g.inspect_dirty = true;
             g.inspect_collection_count = g.inspect_collection_count.saturating_add(1);
             rev
         } else {

@@ -386,7 +386,13 @@ pub fn menubar_dropdown_overlay<'a, Message: 'a>(
             MenuNode::Action { id, label, shortcut, command_id, params, enabled, checked } => {
                 let row_el =
                     menu_action_row(tokens, m, label, shortcut, command_id, params.clone(), *enabled, *checked, true);
-                let meta = crate::inspect::InspectMeta::new(format!("menu.{open_menu_id}.{id}"), "menu_item")
+                let menu_item_id =
+                    if id.starts_with(open_menu_id) && id.as_bytes().get(open_menu_id.len()) == Some(&b'.') {
+                        format!("menu.{id}")
+                    } else {
+                        format!("menu.{open_menu_id}.{id}")
+                    };
+                let meta = crate::inspect::InspectMeta::new(menu_item_id, "menu_item")
                     .layer(crate::inspect::InspectLayer::Menu)
                     .enabled(*enabled)
                     .value_opt(checked.map(|c| if c { "checked".to_string() } else { "unchecked".to_string() }));
@@ -398,7 +404,13 @@ pub fn menubar_dropdown_overlay<'a, Message: 'a>(
                     active_sub = Some((cur_y - 4.0, children));
                 }
                 let sub_row = menu_submenu_row(tokens, m, id, label, *enabled);
-                let meta = crate::inspect::InspectMeta::new(format!("menu.{open_menu_id}.{id}"), "submenu")
+                let submenu_id = if id.starts_with(open_menu_id) && id.as_bytes().get(open_menu_id.len()) == Some(&b'.')
+                {
+                    format!("menu.{id}")
+                } else {
+                    format!("menu.{open_menu_id}.{id}")
+                };
+                let meta = crate::inspect::InspectMeta::new(submenu_id, "submenu")
                     .layer(crate::inspect::InspectLayer::Menu)
                     .enabled(*enabled);
                 rows = rows.push(crate::inspect::inspect_target(meta, sub_row));
