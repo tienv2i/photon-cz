@@ -1,0 +1,795 @@
+//! Live `iced` 0.14 virtual pointer host widget (`L5`).
+//!
+//! Wraps the application's live root [`Element`] without creating a second UI tree.
+//! Queued virtual events are drained inside [`Widget::update`] on `RedrawRequested`
+//! and dispatched through the exact same `overlay` -> `base` pipeline that
+//! `iced_runtime::UserInterface::update` uses, sharing the live `widget::Tree`,
+//! `layout::Node`, `Renderer`, `Clipboard`, and `Shell`.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::overlay;
+use iced::advanced::renderer;
+use iced::advanced::widget::{self, Operation, Tree, Widget};
+use iced::advanced::{Clipboard, Shell};
+use iced::event;
+use iced::mouse;
+use iced::window;
+use iced::{Element, Event, Length, Point, Rectangle, Size, Vector};
+
+/// A single queued virtual input event bound to a logical client coordinate.
+#[derive(Clone, Debug)]
+pub struct QueuedVirtualEvent {
+    pub request_id: u64,
+    pub step_index: usize,
+    pub pointer_id: String,
+    pub event: Event,
+    pub position: Point,
+}
+
+/// Dispatch result reported by the live `iced` widget tree for one virtual event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VirtualEventAck {
+    pub request_id: u64,
+    pub step_index: usize,
+    pub pointer_id: String,
+    pub captured_by_overlay: bool,
+    pub captured: bool,
+}
+
+/// Shared non-blocking state between the control transport and the live `VirtualPointerHost`.
+#[derive(Default)]
+struct BridgeInner {
+    queue: VecDeque<QueuedVirtualEvent>,
+    acks: VecDeque<VirtualEventAck>,
+    user_intervened: bool,
+    last_viewport: Option<Size>,
+    layout_rev: u64,
+}
+
+/// Thread-safe handle connecting RPC/app logic to the live `VirtualPointerHost` widget.
+#[derive(Clone, Default)]
+pub struct VirtualPointerBridge {
+    inner: Arc<Mutex<BridgeInner>>,
+}
+
+impl VirtualPointerBridge {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn push(&self, ev: QueuedVirtualEvent) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.queue.push_back(ev);
+        }
+    }
+
+    #[must_use]
+    pub fn has_pending(&self) -> bool {
+        self.inner.lock().map(|g| !g.queue.is_empty()).unwrap_or(false)
+    }
+
+    pub fn pending_count(&self) -> usize {
+        self.inner.lock().map(|g| g.queue.len()).unwrap_or(0)
+    }
+
+    pub fn drain_queue(&self) -> Vec<QueuedVirtualEvent> {
+        self.inner.lock().map(|mut g| g.queue.drain(..).collect()).unwrap_or_default()
+    }
+
+    pub fn clear_queue(&self) -> usize {
+        self.inner
+            .lock()
+            .map(|mut g| {
+                let n = g.queue.len();
+                g.queue.clear();
+                n
+            })
+            .unwrap_or(0)
+    }
+
+    pub fn push_ack(&self, ack: VirtualEventAck) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.acks.push_back(ack);
+        }
+    }
+
+    pub fn drain_acks(&self) -> Vec<VirtualEventAck> {
+        self.inner.lock().map(|mut g| g.acks.drain(..).collect()).unwrap_or_default()
+    }
+
+    pub fn take_user_intervened(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|mut g| {
+                let v = g.user_intervened;
+                g.user_intervened = false;
+                v
+            })
+            .unwrap_or(false)
+    }
+
+    pub fn set_viewport(&self, size: Size) {
+        if let Ok(mut g) = self.inner.lock()
+            && g.last_viewport != Some(size)
+        {
+            g.last_viewport = Some(size);
+            g.layout_rev = g.layout_rev.saturating_add(1);
+        }
+    }
+
+    #[must_use]
+    pub fn viewport(&self) -> Option<Size> {
+        self.inner.lock().ok().and_then(|g| g.last_viewport)
+    }
+
+    #[must_use]
+    pub fn layout_rev(&self) -> u64 {
+        self.inner.lock().map(|g| g.layout_rev).unwrap_or(0)
+    }
+}
+
+/// Thin wrapper widget that dispatches queued virtual pointer events into its live `content`.
+pub struct VirtualPointerHost<'a, Message, Theme, Renderer> {
+    content: Element<'a, Message, Theme, Renderer>,
+    bridge: VirtualPointerBridge,
+}
+
+impl<'a, Message, Theme, Renderer> VirtualPointerHost<'a, Message, Theme, Renderer> {
+    #[must_use]
+    pub fn new(content: impl Into<Element<'a, Message, Theme, Renderer>>, bridge: VirtualPointerBridge) -> Self {
+        Self { content: content.into(), bridge }
+    }
+}
+
+struct DispatchCtx<'a, 'b, Message, Renderer> {
+    tree: &'a mut Tree,
+    layout: Layout<'a>,
+    renderer: &'a Renderer,
+    clipboard: &'a mut dyn Clipboard,
+    shell: &'a mut Shell<'b, Message>,
+    viewport: &'a Rectangle,
+}
+
+impl<Message, Theme, Renderer> VirtualPointerHost<'_, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn dispatch_virtual_event(&mut self, ctx: &mut DispatchCtx<'_, '_, Message, Renderer>, item: QueuedVirtualEvent) {
+        let Some(child_tree) = ctx.tree.children.first_mut() else {
+            return;
+        };
+        let Some(child_layout) = ctx.layout.children().next() else {
+            return;
+        };
+        let cursor = mouse::Cursor::Available(item.position);
+        let bounds = ctx.layout.bounds();
+
+        let mut captured_by_overlay = false;
+        let mut messages = Vec::new();
+        let mut invalid_layout = false;
+        let mut invalid_widgets = false;
+        let mut redraw = window::RedrawRequest::Wait;
+
+        {
+            let maybe_overlay = self
+                .content
+                .as_widget_mut()
+                .overlay(child_tree, child_layout, ctx.renderer, ctx.viewport, Vector::ZERO)
+                .map(overlay::Nested::new);
+
+            if let Some(mut ov) = maybe_overlay {
+                let ov_layout = ov.layout(ctx.renderer, bounds.size());
+                let mut ov_shell = Shell::new(&mut messages);
+                ov.update(&item.event, Layout::new(&ov_layout), cursor, ctx.renderer, ctx.clipboard, &mut ov_shell);
+                captured_by_overlay = ov_shell.event_status() == event::Status::Captured;
+                invalid_layout |= ov_shell.is_layout_invalid();
+                invalid_widgets |= ov_shell.are_widgets_invalid();
+                redraw = redraw.min(ov_shell.redraw_request());
+            }
+        }
+
+        let base_status = if captured_by_overlay {
+            event::Status::Ignored
+        } else {
+            let mut base_shell = Shell::new(&mut messages);
+            self.content.as_widget_mut().update(
+                child_tree,
+                &item.event,
+                child_layout,
+                cursor,
+                ctx.renderer,
+                ctx.clipboard,
+                &mut base_shell,
+                ctx.viewport,
+            );
+            invalid_layout |= base_shell.is_layout_invalid();
+            invalid_widgets |= base_shell.are_widgets_invalid();
+            redraw = redraw.min(base_shell.redraw_request());
+            base_shell.event_status()
+        };
+
+        for msg in messages {
+            ctx.shell.publish(msg);
+        }
+        if invalid_layout {
+            ctx.shell.invalidate_layout();
+        }
+        if invalid_widgets {
+            ctx.shell.invalidate_widgets();
+        }
+        if redraw != window::RedrawRequest::Wait {
+            ctx.shell.request_redraw_at(redraw);
+        }
+
+        let captured = captured_by_overlay || base_status == event::Status::Captured;
+        self.bridge.push_ack(VirtualEventAck {
+            request_id: item.request_id,
+            step_index: item.step_index,
+            pointer_id: item.pointer_id,
+            captured_by_overlay,
+            captured,
+        });
+    }
+}
+
+impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for VirtualPointerHost<'_, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.content.as_widget().size_hint()
+    }
+
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
+        let Some(child_tree) = tree.children.first_mut() else {
+            return layout::Node::new(limits.max());
+        };
+        let node = self.content.as_widget_mut().layout(child_tree, renderer, limits);
+        let size = node.size();
+        self.bridge.set_viewport(size);
+        layout::Node::with_children(size, vec![node])
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        if let (Some(child_tree), Some(child_layout)) = (tree.children.first(), layout.children().next()) {
+            self.content.as_widget().draw(child_tree, renderer, theme, style, child_layout, cursor, viewport);
+        }
+    }
+
+    fn tag(&self) -> widget::tree::Tag {
+        widget::tree::Tag::stateless()
+    }
+
+    fn state(&self) -> widget::tree::State {
+        widget::tree::State::None
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+        if let (Some(child_tree), Some(child_layout)) = (tree.children.first_mut(), layout.children().next()) {
+            self.content.as_widget_mut().operate(child_tree, child_layout, renderer, operation);
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        // Real user press or wheel cancels any queued virtual interaction and proceeds untouched.
+        let is_real_intervention =
+            matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. }));
+        if is_real_intervention && self.bridge.has_pending() {
+            let _ = self.bridge.clear_queue();
+            if let Ok(mut g) = self.bridge.inner.lock() {
+                g.user_intervened = true;
+            }
+        }
+
+        // Drain queued virtual events on RedrawRequested so they run on the live tree without
+        // requiring real OS cursor movement.
+        if matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
+            let pending = self.bridge.drain_queue();
+            if !pending.is_empty() {
+                let mut ctx = DispatchCtx { tree, layout, renderer, clipboard, shell, viewport };
+                for item in pending {
+                    self.dispatch_virtual_event(&mut ctx, item);
+                }
+            }
+        }
+
+        if let (Some(child_tree), Some(child_layout)) = (tree.children.first_mut(), layout.children().next()) {
+            self.content.as_widget_mut().update(
+                child_tree,
+                event,
+                child_layout,
+                cursor,
+                renderer,
+                clipboard,
+                shell,
+                viewport,
+            );
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        if let (Some(child_tree), Some(child_layout)) = (tree.children.first(), layout.children().next()) {
+            self.content.as_widget().mouse_interaction(child_tree, child_layout, cursor, viewport, renderer)
+        } else {
+            mouse::Interaction::None
+        }
+    }
+
+    fn overlay<'a>(
+        &'a mut self,
+        tree: &'a mut Tree,
+        layout: Layout<'a>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'a, Message, Theme, Renderer>> {
+        let child_tree = tree.children.first_mut()?;
+        let child_layout = layout.children().next()?;
+        self.content.as_widget_mut().overlay(child_tree, child_layout, renderer, viewport, translation)
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<VirtualPointerHost<'a, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    fn from(host: VirtualPointerHost<'a, Message, Theme, Renderer>) -> Self {
+        Self::new(host)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::Theme;
+    use iced::advanced::widget::tree;
+    use iced::widget::{button, text};
+    use std::time::Instant;
+
+    /// Minimal live-tree driver matching `iced_runtime::UserInterface::update`.
+    fn run_live_update<Message>(
+        mut host: VirtualPointerHost<'_, Message, Theme, ()>,
+        tree: &mut Option<Tree>,
+        bounds: Size,
+        event: Event,
+        real_cursor: mouse::Cursor,
+    ) -> Vec<Message> {
+        let renderer = ();
+        let mut clipboard = NoopClipboard;
+        let limits = layout::Limits::new(Size::ZERO, bounds);
+        let viewport = Rectangle::with_size(bounds);
+
+        let live_tree = match tree.as_mut() {
+            Some(t) => {
+                host.diff(t);
+                t
+            }
+            None => {
+                let t = Tree::new(Element::new(host));
+                *tree = Some(t);
+                // Caller rebuilds host before update; unreachable only if missing.
+                return Vec::new();
+            }
+        };
+        let node = host.layout(live_tree, &renderer, &limits);
+        let mut messages = Vec::new();
+        let mut shell = Shell::new(&mut messages);
+        host.update(
+            live_tree,
+            &event,
+            Layout::new(&node),
+            real_cursor,
+            &renderer,
+            &mut clipboard,
+            &mut shell,
+            &viewport,
+        );
+        messages
+    }
+
+    fn init_live_tree<Message>(host: VirtualPointerHost<'_, Message, Theme, ()>, bounds: Size) -> Tree {
+        let mut tree = Tree::new(&host.content);
+        let mut outer = Tree::new(Element::new(host));
+        // Rebuild cleanly: outer children[0] matches content.
+        if let Some(child) = outer.children.first_mut() {
+            std::mem::swap(child, &mut tree);
+        }
+        let _ = bounds;
+        outer
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum Msg {
+        BaseClicked,
+        OverlayClicked,
+        DragDown,
+        DragMove,
+        DragUp,
+    }
+
+    struct DragWidget {
+        bounds: Rectangle,
+    }
+
+    #[derive(Default)]
+    struct DragState {
+        dragging: bool,
+    }
+
+    impl Widget<Msg, Theme, ()> for DragWidget {
+        fn size(&self) -> Size<Length> {
+            Size::new(Length::Fixed(self.bounds.width), Length::Fixed(self.bounds.height))
+        }
+
+        fn layout(&mut self, _tree: &mut Tree, _renderer: &(), _limits: &layout::Limits) -> layout::Node {
+            layout::Node::new(self.bounds.size())
+        }
+
+        fn draw(
+            &self,
+            _tree: &Tree,
+            _renderer: &mut (),
+            _theme: &Theme,
+            _style: &renderer::Style,
+            _layout: Layout<'_>,
+            _cursor: mouse::Cursor,
+            _viewport: &Rectangle,
+        ) {
+        }
+
+        fn tag(&self) -> tree::Tag {
+            tree::Tag::of::<DragState>()
+        }
+
+        fn state(&self) -> tree::State {
+            tree::State::new(DragState::default())
+        }
+
+        fn update(
+            &mut self,
+            tree: &mut Tree,
+            event: &Event,
+            layout: Layout<'_>,
+            cursor: mouse::Cursor,
+            _renderer: &(),
+            _clipboard: &mut dyn Clipboard,
+            shell: &mut Shell<'_, Msg>,
+            _viewport: &Rectangle,
+        ) {
+            let st = tree.state.downcast_mut::<DragState>();
+            match event {
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if cursor.is_over(layout.bounds()) => {
+                    st.dragging = true;
+                    shell.publish(Msg::DragDown);
+                    shell.capture_event();
+                }
+                Event::Mouse(mouse::Event::CursorMoved { .. }) if st.dragging => {
+                    shell.publish(Msg::DragMove);
+                    shell.capture_event();
+                }
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if st.dragging => {
+                    st.dragging = false;
+                    shell.publish(Msg::DragUp);
+                    shell.capture_event();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    struct BaseWithOverlay<'a> {
+        base: Element<'a, Msg, Theme, ()>,
+        overlay_rect: Rectangle,
+    }
+
+    impl Widget<Msg, Theme, ()> for BaseWithOverlay<'_> {
+        fn size(&self) -> Size<Length> {
+            Size::new(Length::Fill, Length::Fill)
+        }
+
+        fn layout(&mut self, tree: &mut Tree, renderer: &(), limits: &layout::Limits) -> layout::Node {
+            let child = self.base.as_widget_mut().layout(&mut tree.children[0], renderer, limits);
+            layout::Node::with_children(limits.max(), vec![child])
+        }
+
+        fn draw(
+            &self,
+            _tree: &Tree,
+            _renderer: &mut (),
+            _theme: &Theme,
+            _style: &renderer::Style,
+            _layout: Layout<'_>,
+            _cursor: mouse::Cursor,
+            _viewport: &Rectangle,
+        ) {
+        }
+
+        fn children(&self) -> Vec<Tree> {
+            vec![Tree::new(&self.base)]
+        }
+
+        fn diff(&self, tree: &mut Tree) {
+            tree.diff_children(std::slice::from_ref(&self.base));
+        }
+
+        fn update(
+            &mut self,
+            tree: &mut Tree,
+            event: &Event,
+            layout: Layout<'_>,
+            cursor: mouse::Cursor,
+            renderer: &(),
+            clipboard: &mut dyn Clipboard,
+            shell: &mut Shell<'_, Msg>,
+            viewport: &Rectangle,
+        ) {
+            if let Some(child_layout) = layout.children().next() {
+                self.base.as_widget_mut().update(
+                    &mut tree.children[0],
+                    event,
+                    child_layout,
+                    cursor,
+                    renderer,
+                    clipboard,
+                    shell,
+                    viewport,
+                );
+            }
+        }
+
+        fn overlay<'a>(
+            &'a mut self,
+            _tree: &'a mut Tree,
+            _layout: Layout<'a>,
+            _renderer: &(),
+            _viewport: &Rectangle,
+            _translation: Vector,
+        ) -> Option<overlay::Element<'a, Msg, Theme, ()>> {
+            Some(overlay::Element::new(Box::new(TestMenuOverlay { rect: self.overlay_rect })))
+        }
+    }
+
+    struct TestMenuOverlay {
+        rect: Rectangle,
+    }
+
+    impl overlay::Overlay<Msg, Theme, ()> for TestMenuOverlay {
+        fn layout(&mut self, _renderer: &(), _bounds: Size) -> layout::Node {
+            layout::Node::new(self.rect.size()).move_to(self.rect.position())
+        }
+
+        fn draw(
+            &self,
+            _renderer: &mut (),
+            _theme: &Theme,
+            _style: &renderer::Style,
+            _layout: Layout<'_>,
+            _cursor: mouse::Cursor,
+        ) {
+        }
+
+        fn update(
+            &mut self,
+            event: &Event,
+            layout: Layout<'_>,
+            cursor: mouse::Cursor,
+            _renderer: &(),
+            _clipboard: &mut dyn Clipboard,
+            shell: &mut Shell<'_, Msg>,
+        ) {
+            if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)))
+                && cursor.is_over(layout.bounds())
+            {
+                shell.publish(Msg::OverlayClicked);
+                shell.capture_event();
+            }
+        }
+    }
+
+    struct NoopClipboard;
+    impl Clipboard for NoopClipboard {
+        fn read(&self, _kind: iced::advanced::clipboard::Kind) -> Option<String> {
+            None
+        }
+        fn write(&mut self, _kind: iced::advanced::clipboard::Kind, _contents: String) {}
+    }
+
+    fn push_click(bridge: &VirtualPointerBridge, req: u64, pos: Point) {
+        bridge.push(QueuedVirtualEvent {
+            request_id: req,
+            step_index: 0,
+            pointer_id: "a".to_string(),
+            event: Event::Mouse(mouse::Event::CursorMoved { position: pos }),
+            position: pos,
+        });
+        bridge.push(QueuedVirtualEvent {
+            request_id: req,
+            step_index: 1,
+            pointer_id: "a".to_string(),
+            event: Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            position: pos,
+        });
+        bridge.push(QueuedVirtualEvent {
+            request_id: req,
+            step_index: 2,
+            pointer_id: "a".to_string(),
+            event: Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            position: pos,
+        });
+    }
+
+    #[test]
+    fn phase0_stock_button_click_with_real_cursor_unavailable() {
+        let bridge = VirtualPointerBridge::new();
+        let bounds = Size::new(400.0, 300.0);
+
+        let build = || {
+            let btn: Element<'_, Msg, Theme, ()> =
+                button(text("OK")).width(80.0).height(32.0).on_press(Msg::BaseClicked).into();
+            VirtualPointerHost::new(btn, bridge.clone())
+        };
+
+        let mut tree = Some(init_live_tree(build(), bounds));
+
+        push_click(&bridge, 1, Point::new(20.0, 12.0));
+        let messages = run_live_update(
+            build(),
+            &mut tree,
+            bounds,
+            Event::Window(window::Event::RedrawRequested(Instant::now())),
+            mouse::Cursor::Unavailable,
+        );
+
+        assert_eq!(messages, vec![Msg::BaseClicked]);
+        let acks = bridge.drain_acks();
+        assert_eq!(acks.len(), 3);
+        assert!(acks.iter().all(|a| !a.captured_by_overlay));
+    }
+
+    #[test]
+    fn phase0_overlay_receives_before_base_and_fires_once() {
+        let bridge = VirtualPointerBridge::new();
+        let bounds = Size::new(400.0, 300.0);
+
+        let build = || {
+            let base: Element<'_, Msg, Theme, ()> = button(text("Under")).on_press(Msg::BaseClicked).into();
+            let root: Element<'_, Msg, Theme, ()> = Element::new(BaseWithOverlay {
+                base,
+                overlay_rect: Rectangle::new(Point::ORIGIN, Size::new(120.0, 40.0)),
+            });
+            VirtualPointerHost::new(root, bridge.clone())
+        };
+
+        let mut tree = Some(init_live_tree(build(), bounds));
+
+        push_click(&bridge, 2, Point::new(20.0, 12.0));
+        let messages = run_live_update(
+            build(),
+            &mut tree,
+            bounds,
+            Event::Window(window::Event::RedrawRequested(Instant::now())),
+            mouse::Cursor::Unavailable,
+        );
+
+        assert_eq!(messages, vec![Msg::OverlayClicked]);
+        let acks = bridge.drain_acks();
+        assert!(acks.iter().any(|a| a.captured_by_overlay));
+    }
+
+    #[test]
+    fn phase0_drag_preserves_widget_state_across_down_move_up() {
+        let bridge = VirtualPointerBridge::new();
+        let bounds = Size::new(400.0, 300.0);
+
+        let build = || {
+            let drag: Element<'_, Msg, Theme, ()> =
+                Element::new(DragWidget { bounds: Rectangle::new(Point::ORIGIN, Size::new(200.0, 200.0)) });
+            VirtualPointerHost::new(drag, bridge.clone())
+        };
+
+        let mut tree = Some(init_live_tree(build(), bounds));
+
+        bridge.push(QueuedVirtualEvent {
+            request_id: 3,
+            step_index: 0,
+            pointer_id: "a".to_string(),
+            event: Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            position: Point::new(50.0, 50.0),
+        });
+        bridge.push(QueuedVirtualEvent {
+            request_id: 3,
+            step_index: 1,
+            pointer_id: "a".to_string(),
+            event: Event::Mouse(mouse::Event::CursorMoved { position: Point::new(90.0, 80.0) }),
+            position: Point::new(90.0, 80.0),
+        });
+        bridge.push(QueuedVirtualEvent {
+            request_id: 3,
+            step_index: 2,
+            pointer_id: "a".to_string(),
+            event: Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            position: Point::new(90.0, 80.0),
+        });
+
+        let messages = run_live_update(
+            build(),
+            &mut tree,
+            bounds,
+            Event::Window(window::Event::RedrawRequested(Instant::now())),
+            mouse::Cursor::Unavailable,
+        );
+
+        assert_eq!(messages, vec![Msg::DragDown, Msg::DragMove, Msg::DragUp]);
+    }
+
+    #[test]
+    fn phase0_real_user_press_cancels_pending_virtual_queue() {
+        let bridge = VirtualPointerBridge::new();
+        let bounds = Size::new(400.0, 300.0);
+
+        let build = || {
+            let btn: Element<'_, Msg, Theme, ()> =
+                button(text("OK")).width(80.0).height(32.0).on_press(Msg::BaseClicked).into();
+            VirtualPointerHost::new(btn, bridge.clone())
+        };
+
+        let mut tree = Some(init_live_tree(build(), bounds));
+        push_click(&bridge, 4, Point::new(20.0, 12.0));
+        assert!(bridge.has_pending());
+
+        let _ = run_live_update(
+            build(),
+            &mut tree,
+            bounds,
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            mouse::Cursor::Available(Point::new(20.0, 12.0)),
+        );
+        assert!(!bridge.has_pending());
+        assert!(bridge.take_user_intervened());
+    }
+}

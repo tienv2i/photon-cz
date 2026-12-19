@@ -39,6 +39,7 @@ pub mod tone_graph;
 pub(crate) mod tool_flyout;
 pub mod toolbar_popover;
 pub mod touch_gesture;
+pub mod virtual_pointer;
 
 use iced::futures::Stream;
 use iced::futures::sink::SinkExt;
