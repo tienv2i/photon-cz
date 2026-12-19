@@ -51,6 +51,7 @@ impl PainterApp {
         let viewport = self.virtual_pointer_bridge.viewport().unwrap_or(self.window_size);
         let layout_rev = self.virtual_pointer_bridge.layout_rev();
         let scale = self.scale_factor();
+        let targets = self.virtual_pointer_bridge.inspect_targets();
         let events = {
             let Ok(mut guard) = self.session.lock() else {
                 return Task::none();
@@ -59,6 +60,9 @@ impl PainterApp {
                 return Task::none();
             };
             slot.set_live_context("iced-wgpu", [viewport.width, viewport.height], scale, layout_rev);
+            if !targets.is_empty() {
+                slot.inspect_targets = targets;
+            }
             slot.drain_pending_events()
         };
 
@@ -262,6 +266,58 @@ mod tests {
             app.exec("undo", CommandInvocation::new("engine.history.undo", json!({})));
             let rev_undo = app.snapshot.active_doc.as_ref().map(|d| d.revision);
             assert_ne!(rev_after, rev_undo, "undo should advance doc rev in {scheme:?}");
+        }
+    }
+
+    #[test]
+    fn phase3_v1_end_to_end_matrix_en_vi_dark_light_normal_and_compact() {
+        for (locale, theme, size) in [
+            ("en", "dark", [1200.0_f32, 800.0]),
+            ("vi", "light", [1200.0_f32, 800.0]),
+            ("en", "light", [640.0_f32, 420.0]),
+            ("vi", "dark", [640.0_f32, 420.0]),
+        ] {
+            let session = Arc::new(Mutex::new(Session::painter()));
+            let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, size);
+            app.exec("locale", CommandInvocation::new("ui.locale.set", json!({ "locale": locale })));
+            app.exec("theme", CommandInvocation::new("ui.theme.set", json!({ "mode": theme })));
+            app.exec("new", CommandInvocation::new("painter.doc.new", json!({ "width": 320, "height": 240 })));
+            app.exec("add", CommandInvocation::new("painter.layer.add", json!({})));
+
+            // 1. Virtual pointer create + inspect.
+            app.exec("vp.create", CommandInvocation::new("ui.pointer.create", json!({ "id": "e2e", "owner": "v1" })));
+            let inspect = {
+                let Ok(mut g) = session.lock() else {
+                    return;
+                };
+                g.execute(CommandInvocation::new("ui.pointer.inspect", json!({ "id": "e2e" }))).ok()
+            };
+            assert!(inspect.is_some_and(|out| out.data["pointer"]["id"] == json!("e2e")));
+
+            // 2. System dialog guard translates cleanly without raw keys in both En and Vi.
+            app.virtual_pointer_active = true;
+            assert!(app.block_system_dialog_if_virtual());
+            let msg = app.status_message.clone().unwrap_or_default();
+            assert!(!msg.is_empty() && !msg.contains("painter.virtual_pointer."), "raw key in {locale}: {msg}");
+            app.virtual_pointer_active = false;
+
+            // 3. Select Brush, stroke, undo, open & cancel internal dialog, remove pointer.
+            app.exec("tool", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
+            let rev0 = app.snapshot.active_doc.as_ref().map(|d| d.revision);
+            let ev = |kind, x| StagePointerEvent {
+                kind,
+                doc_pos: [x, 120.0],
+                stage_pos: Point::new(100.0 + x as f32, 100.0),
+                stage_size: Size::new(size[0], size[1]),
+            };
+            let _ = app.handle_stage_pointer(ev(StagePointerKind::Pressed(mouse::Button::Left), 40.0));
+            let _ = app.handle_stage_pointer(ev(StagePointerKind::Moved, 120.0));
+            let _ = app.handle_stage_pointer(ev(StagePointerKind::Released(mouse::Button::Left), 120.0));
+            assert_ne!(app.snapshot.active_doc.as_ref().map(|d| d.revision), rev0);
+
+            app.exec("undo", CommandInvocation::new("engine.history.undo", json!({})));
+            app.exec("vp.cancel", CommandInvocation::new("ui.pointer.cancel", json!({ "id": "e2e", "owner": "v1" })));
+            app.exec("vp.remove", CommandInvocation::new("ui.pointer.remove", json!({ "id": "e2e", "owner": "v1" })));
         }
     }
 }

@@ -18,6 +18,40 @@ use iced::event;
 use iced::mouse;
 use iced::window;
 use iced::{Background, Border, Color, Element, Event, Length, Point, Rectangle, Shadow, Size, Vector};
+use photon_painter_engine_ui::PointerInspectTarget;
+
+/// Resolves a stable widget `id` from an inspection snapshot into a safe hit-test center point.
+/// Rejects stale layouts, ambiguous duplicate IDs, hidden, disabled, and empty bounds instead of guessing.
+pub fn resolve_inspect_target_point(
+    targets: &[PointerInspectTarget],
+    id: &str,
+    expected_layout_rev: u64,
+) -> Result<[f32; 2], &'static str> {
+    let mut matched: Option<&PointerInspectTarget> = None;
+    for t in targets {
+        if t.id == id {
+            if matched.is_some() {
+                return Err("ambiguous_target");
+            }
+            matched = Some(t);
+        }
+    }
+    let target = matched.ok_or("target_not_found")?;
+    if target.layout_rev != expected_layout_rev {
+        return Err("stale_layout");
+    }
+    if !target.visible {
+        return Err("target_hidden");
+    }
+    if !target.enabled {
+        return Err("target_disabled");
+    }
+    let [x, y, w, h] = target.bounds;
+    if !x.is_finite() || !y.is_finite() || !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
+        return Err("target_hidden");
+    }
+    Ok([x + w * 0.5, y + h * 0.5])
+}
 
 /// Visual state of one active virtual cursor drawn in the non-interactive overlay.
 #[derive(Clone, Debug, PartialEq)]
@@ -71,6 +105,7 @@ struct BridgeInner {
     queue: VecDeque<QueuedVirtualEvent>,
     acks: VecDeque<VirtualEventAck>,
     cursors: Vec<VirtualCursorVisual>,
+    inspect_targets: Vec<PointerInspectTarget>,
     overlay_visible: bool,
     user_intervened: bool,
     last_viewport: Option<Size>,
@@ -84,6 +119,7 @@ impl Default for BridgeInner {
             queue: VecDeque::new(),
             acks: VecDeque::new(),
             cursors: Vec::new(),
+            inspect_targets: Vec::new(),
             overlay_visible: true,
             user_intervened: false,
             last_viewport: None,
@@ -201,6 +237,17 @@ impl VirtualPointerBridge {
     #[must_use]
     pub fn frame_id(&self) -> u64 {
         self.inner.lock().map(|g| g.frame_id).unwrap_or(0)
+    }
+
+    pub fn set_inspect_targets(&self, targets: Vec<PointerInspectTarget>) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.inspect_targets = targets;
+        }
+    }
+
+    #[must_use]
+    pub fn inspect_targets(&self) -> Vec<PointerInspectTarget> {
+        self.inner.lock().map(|g| g.inspect_targets.clone()).unwrap_or_default()
     }
 
     pub fn clear_queue(&self) -> usize {
@@ -1051,5 +1098,35 @@ mod tests {
         assert!(!bridge.overlay_visible());
         bridge.remove_cursor("a");
         assert!(bridge.cursors().is_empty());
+    }
+
+    #[test]
+    fn phase3_resolve_inspect_target_rejects_ambiguous_hidden_disabled_and_stale() {
+        let mk = |id: &str, visible, enabled, w, rev| PointerInspectTarget {
+            id: id.to_string(),
+            role: "button".to_string(),
+            bounds: [10.0, 20.0, w, 30.0],
+            visible,
+            enabled,
+            layer: "toolbar".to_string(),
+            layout_rev: rev,
+            value: None,
+        };
+        let targets = vec![
+            mk("tool.brush", true, true, 28.0, 5),
+            mk("dup", true, true, 28.0, 5),
+            mk("dup", true, true, 28.0, 5),
+            mk("hidden", false, true, 28.0, 5),
+            mk("disabled", true, false, 28.0, 5),
+            mk("clipped", true, true, 0.0, 5),
+        ];
+
+        assert_eq!(resolve_inspect_target_point(&targets, "tool.brush", 5), Ok([24.0, 35.0]));
+        assert_eq!(resolve_inspect_target_point(&targets, "tool.brush", 4), Err("stale_layout"));
+        assert_eq!(resolve_inspect_target_point(&targets, "dup", 5), Err("ambiguous_target"));
+        assert_eq!(resolve_inspect_target_point(&targets, "hidden", 5), Err("target_hidden"));
+        assert_eq!(resolve_inspect_target_point(&targets, "disabled", 5), Err("target_disabled"));
+        assert_eq!(resolve_inspect_target_point(&targets, "clipped", 5), Err("target_hidden"));
+        assert_eq!(resolve_inspect_target_point(&targets, "missing", 5), Err("target_not_found"));
     }
 }

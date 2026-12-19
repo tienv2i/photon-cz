@@ -99,7 +99,7 @@ pub use toolbar_popover::{
 };
 pub use virtual_pointer::{
     QueuedVirtualEvent, VirtualCursorVisual, VirtualEventAck, VirtualPointerBridge, VirtualPointerHost,
-    virtual_cursor_color,
+    resolve_inspect_target_point, virtual_cursor_color,
 };
 
 /// Embedded Noto Sans Regular font (`NotoSans-Regular.ttf`) — no system `fontdb` scan.

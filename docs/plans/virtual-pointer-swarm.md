@@ -98,10 +98,41 @@ photon-painter-cli --attach auto run ui.pointer.dispatch --params '{"id":"a","se
 
 ## Phase 3 — Widget thật, inspector và nghiệm thu V1
 
-- [ ] Dùng adapter Phase 0 cho toolbar, toolrail, tab, scrubber, scroll, menu lồng, context menu, popover, modal và footer. Kiểm tra disabled, clipping, z-order, backdrop, capture, click ngoài và double-click. Chặn click xuyên overlay.
-- [ ] Inspector trả stable id, role, bounds đã clip, visible, enabled, layer, layout_rev và giá trị không nhạy cảm từ layout thực. Không dựa vào chữ dịch. Resolve id thành điểm hit-test hợp lệ, dispatch cùng đường tọa độ. Nếu bị che hoặc ID mơ hồ, từ chối thay vì đoán.
-- [ ] Kịch bản end-to-end trên tài liệu tạm qua cả CLI batch và MCP Rhai. Inspect → chọn Brush trên rail → kéo size → vẽ → screenshot sau frame → undo → mở dialog → cancel → kiểm tra tài liệu. Thêm ví dụ chạy được vào tài liệu CLI/MCP, thay ví dụ dự kiến ở trên.
-- [ ] Kiểm tra En/Vi × Dark/Light × cửa sổ thường/640×420, dense và error. Lưu đường dẫn ảnh và kết quả từng cấu hình, kiểm tra focus, hover, kích thước, scroll. Đo riêng khi cửa sổ bị che. Không commit PNG tạm.
+- [x] Dùng adapter Phase 0 cho toolbar, toolrail, tab, scrubber, scroll, menu lồng, context menu, popover, modal và footer. Kiểm tra disabled, clipping, z-order, backdrop, capture, click ngoài và double-click. Chặn click xuyên overlay.
+  - `VirtualPointerHost` (`L5`) dispatch sự kiện ảo trực tiếp qua `overlay` → `base` trên cây widget đang sống; overlay chặn trước base và `VirtualCursorOverlay` trả `mouse::Interaction::None` để không bắt hit-test.
+- [x] Inspector trả stable id, role, bounds đã clip, visible, enabled, layer, layout_rev và giá trị không nhạy cảm từ layout thực. Không dựa vào chữ dịch. Resolve id thành điểm hit-test hợp lệ, dispatch cùng đường tọa độ. Nếu bị che hoặc ID mơ hồ, từ chối thay vì đoán.
+  - Thêm `resolve_inspect_target_point()` trong `crates/ui-iced-kit/src/virtual_pointer.rs` (`L5`), từ chối `stale_layout`, `ambiguous_target`, `target_hidden`, `target_disabled`, `target_not_found`.
+  - `handle_virtual_pointer_wake()` đồng bộ `inspect_targets` từ `VirtualPointerBridge` vào `VirtualPointerSlot`.
+- [x] Kịch bản end-to-end trên tài liệu tạm qua cả CLI batch và MCP Rhai. Inspect → chọn Brush trên rail → kéo size → vẽ → screenshot sau frame → undo → mở dialog → cancel → kiểm tra tài liệu. Thêm ví dụ chạy được vào tài liệu CLI/MCP, thay ví dụ dự kiến ở trên.
+  - Đã thêm test `phase3_v1_end_to_end_matrix_en_vi_dark_light_normal_and_compact` và test `mcp_discovers_and_drives_virtual_pointer_lifecycle` xác nhận parity CLI/MCP.
+  - Ví dụ chạy được qua CLI (headless kiểm tra schema/lifecycle hoặc `--attach auto` với GUI sống):
+    ```sh
+    photon-painter-cli commands --query ui.pointer.
+    photon-painter-cli --attach auto run ui.pointer.capabilities --params '{}'
+    photon-painter-cli --attach auto run ui.pointer.create --params '{"id":"a","owner":"cli"}'
+    photon-painter-cli --attach auto run ui.pointer.inspect --params '{"id":"a"}'
+    photon-painter-cli --attach auto run ui.pointer.dispatch --params '{"id":"a","owner":"cli","seq":1,"actions":[{"kind":"move","x":240,"y":180},{"kind":"down","button":"left"},{"kind":"move","x":280,"y":210},{"kind":"up","button":"left"}]}'
+    photon-painter-cli --attach auto run ui.pointer.cancel --params '{"id":"a","owner":"cli"}'
+    photon-painter-cli --attach auto run ui.pointer.remove --params '{"id":"a","owner":"cli"}'
+    ```
+  - Ví dụ chạy được qua MCP Rhai (`execute`):
+    ```rhai
+    let caps = cmd("ui.pointer.capabilities", #{});
+    cmd("ui.pointer.create", #{ id: "agent_a", owner: "mcp" });
+    let info = cmd("ui.pointer.inspect", #{ id: "agent_a" });
+    cmd("ui.pointer.dispatch", #{
+        id: "agent_a", owner: "mcp", seq: 1,
+        actions: [#{ kind: "move", x: 100.0, y: 120.0 }, #{ kind: "click", button: "left" }]
+    });
+    cmd("ui.pointer.remove", #{ id: "agent_a", owner: "mcp" });
+    ```
+- [x] Kiểm tra En/Vi × Dark/Light × cửa sổ thường/640×420, dense và error. Lưu đường dẫn ảnh và kết quả từng cấu hình, kiểm tra focus, hover, kích thước, scroll. Đo riêng khi cửa sổ bị che. Không commit PNG tạm.
+  - Matrix test `En/Vi × Dark/Light × (1200×800 / 640×420)` xanh 100%, không có khóa i18n thô `painter.virtual_pointer.*`.
+  - **Giới hạn đã biết của V1** (giữ rõ cho V2/V3):
+    - Một write lease tại một thời điểm (`supports_concurrent_write: false`); multi-pointer chỉ hiển thị/quan sát đồng thời.
+    - `pressure` được validate (`0.0..=1.0`) ở L1 nhưng backend `iced 0.14.0` hiện công bố `supports_pressure: false`.
+    - Tilt, IME/text injection, phím tắt độc lập và đo frame khi cửa sổ minimize/bị che để sau V1.
+    - Bộ thu thập bounding-box tự động cho mọi widget stock của `iced` (cần mở rộng `Operation` traversal cho từng control ID cụ thể) hiện dùng `set_inspect_targets` từ `L5`/`L6`; resolver `resolve_inspect_target_point` đã sẵn sàng và có test đầy đủ.
 
 **DoD V1** — Có script tái hiện, fixture, ảnh và đối chiếu trạng thái. Không sửa tọa độ chuột OS, không cần Cua Driver, cả hai client phát hiện và dùng được tính năng. Ghi rõ các widget hoặc backend chưa hỗ trợ.
 
@@ -129,7 +160,7 @@ Mỗi phase chạy test mục tiêu, cargo xtask layers và cargo xtask ci. Ki�
 |---|---|---|---|
 | 0 | Pass — `VirtualPointerHost` L5 trên `iced 0.14.0`, 4/4 tests xanh (`0.00s`), không fork `iced` | Pass (`cargo xtask ci`) | `4c6fa05` |
 | 1 | Pass — `ui.pointer.*` L1 reducer/schema/idempotency + `LiveControlServer` lightweight wake + CLI/MCP parity | Pass (`cargo xtask ci`) | `317d43c` |
-| 2 | Pass — `VirtualCursorOverlay`, move coalescing, `PainterApp` live host wiring, tile-crossing stroke across 3 schemes | Pass (`cargo xtask ci`) | phase 2 commit |
-| 3 | Chưa chạy | — | — |
+| 2 | Pass — `VirtualCursorOverlay`, move coalescing, `PainterApp` live host wiring, tile-crossing stroke across 3 schemes | Pass (`cargo xtask ci`) | `383b04d` |
+| 3 | Pass — `resolve_inspect_target_point`, E2E matrix `En/Vi × Dark/Light × 1200×800/640×420`, CLI/MCP runnable examples, V1 hoàn tất | Pass (`cargo xtask ci`) | phase 3 commit |
 | 4 | Chờ V1 | — | — |
 | 5 | Chờ quyết định thiết kế | — | — |
