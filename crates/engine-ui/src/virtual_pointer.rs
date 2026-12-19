@@ -388,21 +388,6 @@ impl VirtualPointerSlot {
         let snapshot = state.clone();
         self.pending_events.retain(|e| e.pointer_id != id);
         let req_id = cancelled_req.unwrap_or(0);
-        for (i, btn) in held_buttons.into_iter().enumerate() {
-            self.pending_events.push_back(ExpandedPointerEvent {
-                request_id: req_id,
-                step_index: i,
-                pointer_id: id.to_string(),
-                kind: ExpandedEventKind::Up,
-                x,
-                y,
-                button: Some(btn),
-                dx: 0.0,
-                dy: 0.0,
-                modifiers: mods,
-                pressure: None,
-            });
-        }
         self.pending_events.push_back(ExpandedPointerEvent {
             request_id: req_id,
             step_index: 0,
@@ -416,6 +401,21 @@ impl VirtualPointerSlot {
             modifiers: PointerModifiers::default(),
             pressure: None,
         });
+        for (i, btn) in held_buttons.into_iter().enumerate() {
+            self.pending_events.push_back(ExpandedPointerEvent {
+                request_id: req_id,
+                step_index: i + 1,
+                pointer_id: id.to_string(),
+                kind: ExpandedEventKind::Up,
+                x,
+                y,
+                button: Some(btn),
+                dx: 0.0,
+                dy: 0.0,
+                modifiers: mods,
+                pressure: None,
+            });
+        }
         if self.active_write_lease.as_deref() == Some(id) {
             self.active_write_lease = None;
         }

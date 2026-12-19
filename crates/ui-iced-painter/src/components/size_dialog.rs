@@ -90,8 +90,11 @@ impl SizeDialogState {
         let keys = [
             "painter.menu.image.size",
             "painter.menu.image.canvas_size",
+            "painter.dialog.width",
+            "painter.dialog.height",
             "painter.dialog.width_px",
             "painter.dialog.height_px",
+            "painter.dialog.invalid_number",
             "painter.dialog.ratio",
             "painter.dialog.presets",
             "painter.dialog.preset_custom",
@@ -177,6 +180,7 @@ impl SizeDialogState {
                 self.binding.toggle_lock(*f);
             }
             SizeDialogMsg::Preset(id) => {
+                self.error = None;
                 self.preset_id = id.clone();
                 if let Some(p) = find_size_preset(id) {
                     self.binding.apply_preset(p);
@@ -185,6 +189,7 @@ impl SizeDialogState {
                 }
             }
             SizeDialogMsg::DpiText(t) => {
+                self.error = None;
                 self.dpi_text = t.clone();
                 if let Ok(d) = t.trim().parse::<u16>()
                     && (1..=2400).contains(&d)
@@ -225,6 +230,7 @@ impl SizeDialogState {
     }
 
     fn apply_dim_text(&mut self, field: SizeField, text: &str) {
+        self.error = None;
         let is_w = field == SizeField::Width;
         let unit = if is_w { self.binding.width_unit } else { self.binding.height_unit };
         let base_px = f64::from(if is_w { self.orig_w } else { self.orig_h });

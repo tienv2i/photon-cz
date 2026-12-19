@@ -416,21 +416,23 @@ fn apply_crop_xywh(ws: &mut PainterState, p: &ParsedCropSetArgs, doc_id: u64, do
         r[1] = ny;
         r[3] = ny + h;
     }
-    if let Some(nw_in) = p.width {
+    if let Some(nw_in) = p.width
+        && !ws.crop_lock_width
+        && !(locked_ratio.is_some() && ws.crop_lock_height)
+    {
         let nw = ws.crop_width_unit.to_px(nw_in, doc_w).max(1.0);
         r[2] = r[0] + nw;
-        if let Some(ratio) = locked_ratio
-            && !ws.crop_lock_height
-        {
+        if let Some(ratio) = locked_ratio {
             r[3] = r[1] + (nw / ratio).max(1.0);
         }
     }
-    if let Some(nh_in) = p.height {
+    if let Some(nh_in) = p.height
+        && !ws.crop_lock_height
+        && !(locked_ratio.is_some() && ws.crop_lock_width)
+    {
         let nh = ws.crop_height_unit.to_px(nh_in, doc_h).max(1.0);
         r[3] = r[1] + nh;
-        if let Some(ratio) = locked_ratio
-            && !ws.crop_lock_width
-        {
+        if let Some(ratio) = locked_ratio {
             r[2] = r[0] + (nh * ratio).max(1.0);
         }
     }

@@ -1079,6 +1079,7 @@ impl PainterApp {
         self.sync_camera_raw_ui_from_session();
         self.sync_ai_studio_ui_from_session();
         self.sync_ai_models_ui_from_session();
+        self.option_text_drafts.clear();
         self.sync_size_dialog_from_session();
         self.sync_crop_ui_from_session(prev_geometry.0);
         if let Some(draft) = self.gradient_editor.as_ref()

@@ -198,6 +198,12 @@ impl VirtualPointerBridge {
         self.inner.lock().map(|g| !g.queue.is_empty() || !g.acks.is_empty() || g.user_intervened).unwrap_or(false)
     }
 
+    /// Returns `true` when there are queued events or held virtual buttons (excluding idle visible cursors).
+    #[must_use]
+    pub fn has_pending_or_held(&self) -> bool {
+        self.inner.lock().map(|g| !g.queue.is_empty() || g.pressed_by_ptr.values().any(|&p| p)).unwrap_or(false)
+    }
+
     /// Returns `true` when there are queued events, active cursors, or held virtual buttons.
     #[must_use]
     pub fn has_active_or_pending(&self) -> bool {
@@ -346,12 +352,19 @@ impl VirtualPointerBridge {
 pub struct VirtualPointerHost<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
     bridge: VirtualPointerBridge,
+    on_modifiers: Option<Box<dyn Fn(iced::keyboard::Modifiers) -> Message + 'a>>,
 }
 
 impl<'a, Message, Theme, Renderer> VirtualPointerHost<'a, Message, Theme, Renderer> {
     #[must_use]
     pub fn new(content: impl Into<Element<'a, Message, Theme, Renderer>>, bridge: VirtualPointerBridge) -> Self {
-        Self { content: content.into(), bridge }
+        Self { content: content.into(), bridge, on_modifiers: None }
+    }
+
+    #[must_use]
+    pub fn on_modifiers(mut self, f: impl Fn(iced::keyboard::Modifiers) -> Message + 'a) -> Self {
+        self.on_modifiers = Some(Box::new(f));
+        self
     }
 }
 
@@ -375,6 +388,11 @@ where
         let Some(child_layout) = ctx.layout.children().next() else {
             return;
         };
+        if let Event::Keyboard(iced::keyboard::Event::ModifiersChanged(mods)) = item.event
+            && let Some(on_mods) = &self.on_modifiers
+        {
+            ctx.shell.publish(on_mods(mods));
+        }
         let cursor = mouse::Cursor::Available(item.position);
         let bounds = ctx.layout.bounds();
 

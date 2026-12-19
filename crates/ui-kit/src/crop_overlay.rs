@@ -312,7 +312,8 @@ pub fn apply_crop_handle_drag_constrained(
 ) -> CropRect {
     let max_w = f64::from(doc_w.max(1));
     let max_h = f64::from(doc_h.max(1));
-    if handle == CropHandle::Move || (c.lock_width && c.lock_height) {
+    let dims_fixed = (c.lock_width && c.lock_height) || (c.locked_ratio.is_some() && (c.lock_width || c.lock_height));
+    if handle == CropHandle::Move || dims_fixed {
         return CropRect::from_xywh_bounded(
             start.x0 + delta_doc[0],
             start.y0 + delta_doc[1],
@@ -372,7 +373,14 @@ pub fn apply_crop_handle_drag_constrained(
                 x1 = x0 + nw;
             }
             CropHandle::TopLeft | CropHandle::TopRight | CropHandle::BottomRight | CropHandle::BottomLeft => {
-                let (nw, nh) = if w >= h * r { (w, w / r) } else { (h * r, h) };
+                let (mut nw, mut nh) = if w >= h * r { (w, w / r) } else { (h * r, h) };
+                if !c.allow_outside {
+                    let avail_w = if move_left { x1 } else { max_w - x0 }.max(1.0);
+                    let avail_h = if move_top { y1 } else { max_h - y0 }.max(1.0);
+                    let scale = (avail_w / nw).min(avail_h / nh).min(1.0);
+                    nw = (nw * scale).max(1.0);
+                    nh = (nh * scale).max(1.0);
+                }
                 if move_left {
                     x0 = x1 - nw;
                 } else {

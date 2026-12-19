@@ -909,7 +909,9 @@ impl PainterApp {
         let body =
             widget::container(ui).width(Length::Fill).height(Length::Fill).style(move |_| tokens.shell_style()).into();
         let frame = wrap_with_window_frame(tokens, &self.chrome, false, body, PainterMsg::WindowChrome);
-        VirtualPointerHost::new(frame, self.virtual_pointer_bridge.clone()).into()
+        VirtualPointerHost::new(frame, self.virtual_pointer_bridge.clone())
+            .on_modifiers(PainterMsg::ModifiersChanged)
+            .into()
     }
 
     fn handle_key_pressed(

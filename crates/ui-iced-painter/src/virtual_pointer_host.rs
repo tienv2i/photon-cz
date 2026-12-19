@@ -123,7 +123,7 @@ impl PainterApp {
                 }
             }
         }
-        self.virtual_pointer_active = self.virtual_pointer_bridge.has_active_or_pending();
+        self.virtual_pointer_active = self.virtual_pointer_bridge.has_pending_or_held();
         Task::none()
     }
 
@@ -183,13 +183,13 @@ impl PainterApp {
         if intervened {
             self.cancel_active_pointer_gestures();
         }
-        self.virtual_pointer_active = self.virtual_pointer_bridge.has_active_or_pending();
+        self.virtual_pointer_active = self.virtual_pointer_bridge.has_pending_or_held();
         Task::none()
     }
 
     /// Returns true if an OS system dialog should be blocked because a virtual pointer is active.
     pub(crate) fn block_system_dialog_if_virtual(&mut self) -> bool {
-        if self.virtual_pointer_active || self.virtual_pointer_bridge.has_active_or_pending() {
+        if self.virtual_pointer_active || self.virtual_pointer_bridge.has_pending_or_held() {
             let msg = self.session.lock().ok().and_then(|g| {
                 g.slot::<photon_painter_engine::UiState>()
                     .ok()

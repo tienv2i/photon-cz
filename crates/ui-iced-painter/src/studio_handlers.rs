@@ -611,10 +611,7 @@ impl PainterApp {
                 );
                 Task::none()
             }
-            StudioEvent::PickScreenColor => Task::perform(
-                photon_painter_system_dialog::run_pick_screen_color_async(),
-                PainterMsg::ScreenColorPicked,
-            ),
+            StudioEvent::PickScreenColor => self.handle_pick_screen_color(),
             StudioEvent::SnapPickerWarning { gamut } => {
                 let dialog_id = self.snapshot.color_picker.as_ref().map(|p| p.dialog_id);
                 self.exec(
@@ -1183,6 +1180,13 @@ impl PainterApp {
         Task::none()
     }
 
+    fn handle_pick_screen_color(&mut self) -> Task<PainterMsg> {
+        if self.block_system_dialog_if_virtual() {
+            return Task::none();
+        }
+        Task::perform(photon_painter_system_dialog::run_pick_screen_color_async(), PainterMsg::ScreenColorPicked)
+    }
+
     fn handle_option_text_changed(&mut self, id: String, value: String) {
         self.option_text_drafts.insert(id.clone(), value.clone());
         for ctrl in &mut self.snapshot.options_bar.controls {
@@ -1195,8 +1199,17 @@ impl PainterApp {
     }
 
     fn handle_option_text_submit(&mut self, id: String, command_id: String, param_key: String) {
-        if let Some(val) = self.option_text_drafts.remove(&id) {
+        let val = self.option_text_drafts.remove(&id).or_else(|| {
+            self.snapshot.options_bar.controls.iter().find_map(|ctrl| match ctrl {
+                photon_painter_ui_kit::OptionControlSpec::TextInput { id: cid, value, .. } if *cid == id => {
+                    Some(value.clone())
+                }
+                _ => None,
+            })
+        });
+        if let Some(val) = val {
             self.exec("option_text.submit", CommandInvocation::new(command_id, serde_json::json!({ param_key: val })));
+            self.refresh_snapshot();
         }
     }
 
