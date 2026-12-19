@@ -289,8 +289,17 @@ pub fn toolbar_popover_overlay<'a, Message: Clone + 'a>(
         .on_press(on_dismiss.clone())
         .on_right_press(on_dismiss)
         .into();
-    let positioned: Element<'a, Message> =
-        PopoverCardPin { content: opaque(card), anchor, anchor_h, window_size }.into();
+    let positioned: Element<'a, Message> = PopoverCardPin {
+        content: crate::inspect::inspect_occluder(
+            "popover.surface",
+            crate::inspect::InspectLayer::Popover,
+            opaque(card),
+        ),
+        anchor,
+        anchor_h,
+        window_size,
+    }
+    .into();
 
     iced::widget::stack![base, dismiss, positioned].width(Length::Fill).height(Length::Fill).into()
 }

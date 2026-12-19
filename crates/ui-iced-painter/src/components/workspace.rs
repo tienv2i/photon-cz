@@ -874,16 +874,18 @@ fn render_pixel_stage<'a>(
         above_quads,
         split_view: None,
     };
-    InteractiveImageStage {
-        stage,
-        doc_width: doc.width,
-        doc_height: doc.height,
-        interaction,
-        overlay,
-        transform_quad,
-        on_pointer: Box::new(on_pointer),
-    }
-    .into()
+    photon_painter_ui_iced_kit::inspect_target(
+        photon_painter_ui_iced_kit::InspectMeta::new("canvas.stage", "canvas"),
+        InteractiveImageStage {
+            stage,
+            doc_width: doc.width,
+            doc_height: doc.height,
+            interaction,
+            overlay,
+            transform_quad,
+            on_pointer: Box::new(on_pointer),
+        },
+    )
 }
 
 fn project_doc_to_stage_clamped(doc: &ActiveDocSummary, origin_doc: [f64; 2], bounds: Size) -> [f32; 2] {

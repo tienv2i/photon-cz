@@ -204,6 +204,7 @@ pub fn dialog_button<'a>(
 ) -> Element<'a, KitEvent> {
     let active = variant == ButtonVariant::Primary;
     let button_id = button_id.into();
+    let inspect_id = format!("dialog.{dialog_id}.{button_id}");
     let label = label.into();
     let pad = ButtonSize::Standard.padding();
     let min_inner_w = (84.0 - pad[0] * 2.0).max(0.0);
@@ -215,12 +216,15 @@ pub fn dialog_button<'a>(
     ]
     .spacing(0)
     .align_x(Alignment::Center);
-    button(container(content).height(Length::Fill).align_y(Alignment::Center))
+    let btn = button(container(content).height(Length::Fill).align_y(Alignment::Center))
         .height(Length::Fixed(ButtonSize::Standard.min_height()))
         .padding([0, pad[0] as u16])
         .style(move |_, st| tokens.button_style(st, variant, active))
-        .on_press(KitEvent::DialogButtonPressed { window_id, dialog_id, button_id })
-        .into()
+        .on_press(KitEvent::DialogButtonPressed { window_id, dialog_id, button_id });
+    crate::inspect::inspect_target(
+        crate::inspect::InspectMeta::new(inspect_id, "button").layer(crate::inspect::InspectLayer::Modal),
+        btn,
+    )
 }
 
 /// Renders one typed field row inside a modal dialog from shared `ui-kit` [`DialogFieldModel`].
@@ -715,11 +719,15 @@ pub fn modal_overlay<'a, Message: 'a>(
         card_box = card_box.max_height(cap_h.min(avail_h_from_y));
     }
     let card = opaque(card_box);
-    let backdrop = opaque(
-        container(pin(card).x(pos_x).y(pos_y))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(move |_| tokens.backdrop_style()),
+    let backdrop = crate::inspect::inspect_occluder(
+        "dialog.modal.backdrop",
+        crate::inspect::InspectLayer::Modal,
+        opaque(
+            container(pin(card).x(pos_x).y(pos_y))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_| tokens.backdrop_style()),
+        ),
     );
     stack![base, backdrop].width(Length::Fill).height(Length::Fill).into()
 }

@@ -291,7 +291,10 @@ pub fn themed_menubar_with_chrome<'a, M: Clone + 'a>(
             .style(menubar_item_style(tokens, is_open))
             .on_press(StudioEvent::ToggleMenu(press_id));
         let item: Element<'a, StudioEvent> = mouse_area(btn).on_enter(StudioEvent::HoverMenu(hover_id)).into();
-        menu_row = menu_row.push(item.map(map_studio));
+        let meta = crate::inspect::InspectMeta::new(format!("menu.{}", top.id), "menu_group")
+            .value_opt(is_open.then(|| "open".to_string()));
+        let tagged = crate::inspect::inspect_target(meta, item);
+        menu_row = menu_row.push(tagged.map(map_studio));
     }
     let menu_scroll = scrollable(container(menu_row).height(Length::Fixed(m.strip_height)).align_y(Alignment::Center))
         .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::new().width(2).margin(0).scroller_width(2)))
@@ -380,25 +383,25 @@ pub fn menubar_dropdown_overlay<'a, Message: 'a>(
                 rows = rows.push(container(divider(tokens)).padding([3, 8]).width(Length::Fill));
                 cur_y += 8.0;
             }
-            MenuNode::Action { label, shortcut, command_id, params, enabled, checked, .. } => {
-                rows = rows.push(menu_action_row(
-                    tokens,
-                    m,
-                    label,
-                    shortcut,
-                    command_id,
-                    params.clone(),
-                    *enabled,
-                    *checked,
-                    true,
-                ));
+            MenuNode::Action { id, label, shortcut, command_id, params, enabled, checked } => {
+                let row_el =
+                    menu_action_row(tokens, m, label, shortcut, command_id, params.clone(), *enabled, *checked, true);
+                let meta = crate::inspect::InspectMeta::new(format!("menu.{open_menu_id}.{id}"), "menu_item")
+                    .layer(crate::inspect::InspectLayer::Menu)
+                    .enabled(*enabled)
+                    .value_opt(checked.map(|c| if c { "checked".to_string() } else { "unchecked".to_string() }));
+                rows = rows.push(crate::inspect::inspect_target(meta, row_el));
                 cur_y += m.row_height + 1.0;
             }
             MenuNode::Submenu { id, label, enabled, children } => {
                 if open_submenu_id == Some(id.as_str()) {
                     active_sub = Some((cur_y - 4.0, children));
                 }
-                rows = rows.push(menu_submenu_row(tokens, m, id, label, *enabled));
+                let sub_row = menu_submenu_row(tokens, m, id, label, *enabled);
+                let meta = crate::inspect::InspectMeta::new(format!("menu.{open_menu_id}.{id}"), "submenu")
+                    .layer(crate::inspect::InspectLayer::Menu)
+                    .enabled(*enabled);
+                rows = rows.push(crate::inspect::inspect_target(meta, sub_row));
                 cur_y += m.row_height + 1.0;
             }
         }
@@ -415,8 +418,12 @@ pub fn menubar_dropdown_overlay<'a, Message: 'a>(
     .width(Length::Fill)
     .max_height((max_menu_h - 8.0).max(48.0));
 
-    let menu_card: Element<'a, StudioEvent> = opaque(
-        container(scrolled_rows).padding([4, 4]).width(Length::Fixed(menu_w)).style(move |_| tokens.popup_style()),
+    let menu_card: Element<'a, StudioEvent> = crate::inspect::inspect_occluder(
+        "menu.dropdown.surface",
+        crate::inspect::InspectLayer::Menu,
+        opaque(
+            container(scrolled_rows).padding([4, 4]).width(Length::Fixed(menu_w)).style(move |_| tokens.popup_style()),
+        ),
     );
     let dismiss_area = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
         .on_press(StudioEvent::CloseMenu)
@@ -595,24 +602,30 @@ pub fn themed_document_tab_bar_with_tooltips<'a>(
 ) -> Element<'a, StudioEvent> {
     let m = StudioChromeMetrics::default();
     let home_fg = if spec.home_active { tokens.accent } else { tokens.text_muted };
-    let home_btn = with_tip_pos_enabled(
-        tokens,
-        button(center(vector_icon_widget(IconId::Home, 14.0, home_fg)))
-            .width(Length::Fixed(36.0))
-            .height(Length::Fixed(m.tab_bar_height))
-            .padding(0)
-            .style(doc_tab_style(tokens, spec.home_active))
-            .on_press(StudioEvent::ShowHome),
-        &spec.home_tooltip,
-        tooltip::Position::Bottom,
-        show_tooltips,
+    let home_btn = crate::inspect::inspect_target(
+        crate::inspect::InspectMeta::new("tab.home", "tab").value_opt(spec.home_active.then(|| "active".to_string())),
+        with_tip_pos_enabled(
+            tokens,
+            button(center(vector_icon_widget(IconId::Home, 14.0, home_fg)))
+                .width(Length::Fixed(36.0))
+                .height(Length::Fixed(m.tab_bar_height))
+                .padding(0)
+                .style(doc_tab_style(tokens, spec.home_active))
+                .on_press(StudioEvent::ShowHome),
+            &spec.home_tooltip,
+            tooltip::Position::Bottom,
+            show_tooltips,
+        ),
     );
 
     let mut tabs_row = row![].spacing(0).align_y(Alignment::Center);
-    for tab in &spec.tabs {
-        tabs_row = tabs_row
-            .push(document_tab_chip(tokens, m, tab, show_tooltips))
-            .push(vertical_divider(tokens, m.tab_bar_height));
+    for (idx, tab) in spec.tabs.iter().enumerate() {
+        let chip = document_tab_chip(tokens, m, tab, show_tooltips);
+        let tagged = crate::inspect::inspect_target(
+            crate::inspect::InspectMeta::new(format!("tab.doc.{idx}"), "tab").value(tab.title.clone()),
+            chip,
+        );
+        tabs_row = tabs_row.push(tagged).push(vertical_divider(tokens, m.tab_bar_height));
     }
 
     let tabs_scroll = scrollable(tabs_row)
@@ -621,17 +634,20 @@ pub fn themed_document_tab_bar_with_tooltips<'a>(
         .width(Length::Fill)
         .height(Length::Fixed(m.tab_bar_height));
 
-    let plus_btn = with_tip_pos_enabled(
-        tokens,
-        button(center(vector_icon_widget(IconId::NewFile, 13.0, tokens.text_muted)))
-            .width(Length::Fixed(28.0))
-            .height(Length::Fixed(m.tab_bar_height))
-            .padding(0)
-            .style(move |_, st| tokens.menu_item_style(st, true))
-            .on_press(StudioEvent::NewDocumentRequest),
-        &spec.new_doc_tooltip,
-        tooltip::Position::Bottom,
-        show_tooltips,
+    let plus_btn = crate::inspect::inspect_target(
+        crate::inspect::InspectMeta::new("tab.new", "button"),
+        with_tip_pos_enabled(
+            tokens,
+            button(center(vector_icon_widget(IconId::NewFile, 13.0, tokens.text_muted)))
+                .width(Length::Fixed(28.0))
+                .height(Length::Fixed(m.tab_bar_height))
+                .padding(0)
+                .style(move |_, st| tokens.menu_item_style(st, true))
+                .on_press(StudioEvent::NewDocumentRequest),
+            &spec.new_doc_tooltip,
+            tooltip::Position::Bottom,
+            show_tooltips,
+        ),
     );
 
     let row_items = row![
@@ -926,8 +942,12 @@ pub fn themed_options_bar_with_tooltips<'a>(
     .align_y(Alignment::Center);
 
     for ctrl in &spec.controls {
-        ctrl_row =
-            ctrl_row.push(option_control_widget_with_tip(tokens, ctrl, tooltip::Position::Bottom, show_tooltips));
+        let el = option_control_widget_with_tip(tokens, ctrl, tooltip::Position::Bottom, show_tooltips);
+        let tagged = match option_control_inspect_meta(ctrl) {
+            Some(meta) => crate::inspect::inspect_target(meta, el),
+            None => el,
+        };
+        ctrl_row = ctrl_row.push(tagged);
     }
 
     let scroll_strip =
@@ -940,37 +960,46 @@ pub fn themed_options_bar_with_tooltips<'a>(
 
     let bar_content: Element<'a, StudioEvent> = if spec.show_commit_cancel {
         let mut session_row = row![vertical_divider(tokens, 16.0)].spacing(5).align_y(Alignment::Center);
-        session_row = session_row.push(session_action_button(
-            tokens,
-            IconId::Check,
-            &spec.commit_label,
-            ButtonVariant::Primary,
-            "painter.session.commit",
-            json!({}),
-            spec.commit_enabled,
-            show_tooltips,
+        session_row = session_row.push(crate::inspect::inspect_target(
+            crate::inspect::InspectMeta::new("toolbar.session.commit", "button").enabled(spec.commit_enabled),
+            session_action_button(
+                tokens,
+                IconId::Check,
+                &spec.commit_label,
+                ButtonVariant::Primary,
+                "painter.session.commit",
+                json!({}),
+                spec.commit_enabled,
+                show_tooltips,
+            ),
         ));
         if let Some(extra) = &spec.secondary_commit {
-            session_row = session_row.push(session_action_button(
-                tokens,
-                extra.icon,
-                &extra.label,
-                ButtonVariant::Secondary,
-                &extra.command_id,
-                extra.params.clone(),
-                extra.enabled,
-                show_tooltips,
+            session_row = session_row.push(crate::inspect::inspect_target(
+                crate::inspect::InspectMeta::new("toolbar.session.secondary", "button").enabled(extra.enabled),
+                session_action_button(
+                    tokens,
+                    extra.icon,
+                    &extra.label,
+                    ButtonVariant::Secondary,
+                    &extra.command_id,
+                    extra.params.clone(),
+                    extra.enabled,
+                    show_tooltips,
+                ),
             ));
         }
-        session_row = session_row.push(session_action_button(
-            tokens,
-            IconId::Cancel,
-            &spec.cancel_label,
-            ButtonVariant::Danger,
-            "painter.session.cancel",
-            json!({}),
-            spec.cancel_enabled,
-            show_tooltips,
+        session_row = session_row.push(crate::inspect::inspect_target(
+            crate::inspect::InspectMeta::new("toolbar.session.cancel", "button").enabled(spec.cancel_enabled),
+            session_action_button(
+                tokens,
+                IconId::Cancel,
+                &spec.cancel_label,
+                ButtonVariant::Danger,
+                "painter.session.cancel",
+                json!({}),
+                spec.cancel_enabled,
+                show_tooltips,
+            ),
         ));
         row![scroll_strip, session_row].spacing(6).align_y(Alignment::Center).width(Length::Fill).into()
     } else {
@@ -1065,6 +1094,66 @@ fn scrubber_release_params() -> Value {
 mod option_group;
 use option_group::group_tip;
 pub use option_group::option_group_content;
+
+fn option_control_inspect_meta(ctrl: &OptionControlSpec) -> Option<crate::inspect::InspectMeta> {
+    use crate::inspect::InspectMeta;
+    match ctrl {
+        OptionControlSpec::Divider | OptionControlSpec::Label { .. } => None,
+        OptionControlSpec::Action { id, active, enabled, .. } => Some(
+            InspectMeta::new(format!("toolbar.{id}"), "button")
+                .enabled(*enabled)
+                .value_opt(active.then(|| "active".to_string())),
+        ),
+        OptionControlSpec::Toggle { id, checked, enabled, .. } => {
+            Some(InspectMeta::new(format!("toolbar.{id}"), "toggle").enabled(*enabled).value(if *checked {
+                "on"
+            } else {
+                "off"
+            }))
+        }
+        OptionControlSpec::Stepper { id, value_text, enabled, .. } => {
+            Some(InspectMeta::new(format!("toolbar.{id}"), "stepper").enabled(*enabled).value(value_text.clone()))
+        }
+        OptionControlSpec::Slider { id, value_text, enabled, .. } => {
+            Some(InspectMeta::new(format!("toolbar.{id}"), "slider").enabled(*enabled).value(value_text.clone()))
+        }
+        OptionControlSpec::Scrubber { id, value_text, enabled, .. } => {
+            Some(InspectMeta::new(format!("toolbar.{id}"), "scrubber").enabled(*enabled).value(value_text.clone()))
+        }
+        OptionControlSpec::Dropdown { id, selected, enabled, .. } => {
+            Some(InspectMeta::new(format!("toolbar.{id}"), "dropdown").enabled(*enabled).value(selected.clone()))
+        }
+        OptionControlSpec::IconAction { id, active, enabled, .. } => Some(
+            InspectMeta::new(format!("toolbar.{id}"), "button")
+                .enabled(*enabled)
+                .value_opt(active.then(|| "active".to_string())),
+        ),
+        OptionControlSpec::ColorSwatch { id, enabled, .. } => {
+            Some(InspectMeta::new(format!("toolbar.{id}"), "swatch").enabled(*enabled))
+        }
+        OptionControlSpec::TextInput { id, value, enabled, .. } => {
+            Some(InspectMeta::new(format!("toolbar.{id}"), "input").enabled(*enabled).value(value.clone()))
+        }
+        OptionControlSpec::OptionGroup { id, open, enabled, .. } => Some(
+            InspectMeta::new(format!("toolbar.{id}"), "popover_trigger")
+                .enabled(*enabled)
+                .value_opt(open.then(|| "open".to_string())),
+        ),
+        OptionControlSpec::PopoverTrigger { id, label, open, enabled, .. } => {
+            let val = if *open { format!("{label}:open") } else { label.clone() };
+            Some(InspectMeta::new(format!("toolbar.{id}"), "popover_trigger").enabled(*enabled).value(val))
+        }
+        OptionControlSpec::GradientSwatchTrigger { id, open, enabled, .. } => Some(
+            InspectMeta::new(format!("toolbar.{id}"), "popover_trigger")
+                .enabled(*enabled)
+                .value_opt(open.then(|| "open".to_string())),
+        ),
+        OptionControlSpec::SegmentedIcons { id, items } => {
+            let active = items.iter().find(|it| it.active).map(|it| it.id.clone());
+            Some(InspectMeta::new(format!("toolbar.{id}"), "segmented").value_opt(active))
+        }
+    }
+}
 
 fn option_control_widget<'a>(tokens: ThemeTokens, ctrl: &'a OptionControlSpec) -> Element<'a, StudioEvent> {
     option_control_widget_with_tip(tokens, ctrl, tooltip::Position::Top, true)
@@ -1735,7 +1824,13 @@ fn tool_slot_button<'a>(
 
     let tipped: Element<'a, StudioEvent> =
         with_tip_pos_enabled(tokens, btn, &tip, tooltip::Position::Right, show_tooltips);
-    if has_flyout { ToolSlotTrigger::new(id, tipped).into() } else { tipped }
+    let inner: Element<'a, StudioEvent> =
+        if has_flyout { ToolSlotTrigger::new(id.clone(), tipped).into() } else { tipped };
+    crate::inspect::inspect_target(
+        crate::inspect::InspectMeta::new(format!("tool.{id}"), "tool_button")
+            .value_opt(slot.active.then(|| "active".to_string())),
+        inner,
+    )
 }
 
 fn build_fg_bg_swatches<'a>(
@@ -1844,7 +1939,12 @@ pub fn themed_right_sidebar_with_panel_thumbs<'a>(
                 .style(move |_| tokens.panel_style()),
             tooltip::Position::Left,
         );
-        strip_col = strip_col.push(tip);
+        let tagged = crate::inspect::inspect_target(
+            crate::inspect::InspectMeta::new(format!("sidebar.flyout.{}", icon_tab.id), "button")
+                .value_opt(is_open.then(|| "open".to_string())),
+            tip,
+        );
+        strip_col = strip_col.push(tagged);
     }
     strip_col = strip_col.push(space::vertical());
     let float_btn = button(center(vector_icon_widget(IconId::Filmstrip, 14.0, tokens.text_muted)))
@@ -1943,7 +2043,12 @@ fn sidebar_group_card<'a>(
                 }
             })
             .on_press(StudioEvent::SelectSidebarTab { group_id: gid, tab_index: idx });
-        tabs_row = tabs_row.push(b);
+        let tagged_tab = crate::inspect::inspect_target(
+            crate::inspect::InspectMeta::new(format!("sidebar.tab.{}", tab.id), "tab")
+                .value_opt(is_active.then(|| "active".to_string())),
+            b,
+        );
+        tabs_row = tabs_row.push(tagged_tab);
     }
     let header = container(tabs_row)
         .width(Length::Fill)

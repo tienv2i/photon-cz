@@ -109,10 +109,14 @@ pub fn layers_panel_body<'a>(
 ) -> Element<'a, StudioEvent> {
     let header = layers_header(tokens, layers);
     let mut rows_col = column![].spacing(2).padding([4, 6]).width(Length::Fill);
-    for layer_row in &layers.rows {
+    for (idx, layer_row) in layers.rows.iter().enumerate() {
         let thumb = thumbs.and_then(|m| m.get(&layer_row.id));
         let mask_thumb = thumbs.and_then(|m| m.get(&mask_thumb_key(layer_row.id)));
-        rows_col = rows_col.push(layer_row_widget(tokens, layers, layer_row, thumb, mask_thumb));
+        let row_el = layer_row_widget(tokens, layers, layer_row, thumb, mask_thumb);
+        rows_col = rows_col.push(crate::inspect::inspect_target(
+            crate::inspect::InspectMeta::new(format!("layer.{idx}.row"), "row").value(layer_row.name.clone()),
+            row_el,
+        ));
     }
     let footer = layers_footer(tokens, layers);
     let has_doc = !layers.rows.is_empty() || layers.active_layer_id.is_some();

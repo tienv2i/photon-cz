@@ -550,16 +550,20 @@ pub fn size_dialog_card<'a>(
         body = body.push(text(err.clone()).size(tokens.raw.font_size_sm).color(tokens.danger));
     }
 
-    let mk_btn = |label: String, variant: ButtonVariant, msg: SizeDialogMsg| {
-        form_action_button(tokens, label, variant, map(msg))
+    let mk_btn = |inspect_id: &str, label: String, variant: ButtonVariant, msg: SizeDialogMsg| {
+        photon_painter_ui_iced_kit::inspect_target(
+            photon_painter_ui_iced_kit::InspectMeta::new(inspect_id, "button")
+                .layer(photon_painter_ui_iced_kit::InspectLayer::Modal),
+            form_action_button(tokens, label, variant, map(msg)),
+        )
     };
 
     let footer = row![
-        mk_btn(tr("ui.button.reset"), ButtonVariant::Secondary, SizeDialogMsg::Reset),
+        mk_btn("dialog.size.reset", tr("ui.button.reset"), ButtonVariant::Secondary, SizeDialogMsg::Reset),
         iced::widget::space::horizontal(),
-        mk_btn(tr("ui.button.ok"), ButtonVariant::Primary, SizeDialogMsg::Ok),
-        mk_btn(tr("ui.button.apply"), ButtonVariant::Secondary, SizeDialogMsg::Apply),
-        mk_btn(tr("ui.button.cancel"), ButtonVariant::Secondary, SizeDialogMsg::Cancel),
+        mk_btn("dialog.size.ok", tr("ui.button.ok"), ButtonVariant::Primary, SizeDialogMsg::Ok),
+        mk_btn("dialog.size.apply", tr("ui.button.apply"), ButtonVariant::Secondary, SizeDialogMsg::Apply),
+        mk_btn("dialog.size.cancel", tr("ui.button.cancel"), ButtonVariant::Secondary, SizeDialogMsg::Cancel),
     ]
     .spacing(8)
     .align_y(Alignment::Center)

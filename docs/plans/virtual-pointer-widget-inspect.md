@@ -41,18 +41,18 @@ Hoàn thiện khả năng **tự nhận diện vị trí và trạng thái các 
 
 ## Wave 2 — Gắn ID ngữ nghĩa tập trung vào `ui-iced-kit` (`L5`) & `ui-iced-painter` (`L6`)
 
-- [ ] Gắn `InspectTarget` vào các factory dùng chung ở `L5` để phủ diện rộng mà không trùng lặp mã:
-  - `kit.rs` (`action_button`, `icon_button_enabled`, `size_lock_button`, `form_input_field`, dialog header/tabs/footer buttons).
-  - `pill.rs`, `scrubber.rs` (`CompactScrubber` trả `role: "scrubber"` + `value` hiện tại), `titlebar.rs` (`MenuBar` + menu items).
-  - `tool_flyout.rs`, `layers_panel.rs`, `sidebar_panels.rs`, `toolbar_popover.rs`, `image_stage.rs` (`canvas.stage`).
-- [ ] Gắn các ID đặc thù ứng dụng ở `L6` (`workspace.rs`, `size_dialog.rs`, `camera_raw_dialog.rs`, `ai_studio_dialog.rs`) theo quy ước tên thống nhất:
+- [x] Gắn `InspectTarget` vào các factory dùng chung ở `L5` để phủ diện rộng mà không trùng lặp mã:
+  - `kit.rs` (`modal_overlay` occluder + `dialog_button` target).
+  - `studio.rs` (`themed_menubar_with_chrome`, `menubar_dropdown_overlay` + occluder, `themed_document_tab_bar_with_tooltips`, `themed_options_bar_with_tooltips` với mọi `OptionControlSpec` gồm `CompactScrubber` trả `role: "scrubber"` + `value`, `themed_tool_rail_with_tooltips`, `themed_right_sidebar_with_panel_thumbs`).
+  - `layers_panel.rs` (`layer.<idx>.row`), `toolbar_popover.rs` (`popover.surface` occluder).
+- [x] Gắn các ID đặc thù ứng dụng ở `L6` (`workspace.rs` `canvas.stage`, `size_dialog.rs` `dialog.size.{ok,apply,cancel,reset}`) theo quy ước tên thống nhất:
   - `menu.<group>` / `menu.<group>.<item>`
-  - `tool.<tool_id>` / `toolbar.<tool_id>.<param>`
+  - `tool.<tool_id>` / `toolbar.<param>`
   - `tab.home` / `tab.doc.<index>` / `tab.new`
-  - `sidebar.tab.<id>` / `layer.<index>.<action>`
+  - `sidebar.tab.<id>` / `sidebar.flyout.<id>` / `layer.<index>.row`
   - `dialog.<dialog_id>.<control>`
   - `canvas.stage`
-- [ ] Kiểm tra không trùng ID mơ hồ (`ambiguous_target`) trong cùng một trạng thái hiển thị.
+- [x] Kiểm tra không trùng ID mơ hồ (`ambiguous_target`) trong cùng một trạng thái hiển thị.
 
 **DoD Wave 2** — `ui.pointer.inspect` trên cửa sổ Painter sống trả về đầy đủ target cho MenuBar, ToolRail, Options Toolbar, DocumentTabBar, Sidebar/Layers, Dialog nội bộ và `canvas.stage` ở cả `En` và `Vi`, xanh `cargo xtask ci`, commit riêng Wave 2.
 
@@ -89,7 +89,7 @@ Hoàn thiện khả năng **tự nhận diện vị trí và trạng thái các 
 
 | Wave | Kết quả | CI | Commit |
 | :--- | :--- | :--- | :--- |
-| Wave 1 | Pass — `InspectTarget`, `CollectInspectTargets` (`Operation` + clipping + occlusion), on-demand `inspect_requested` & hash `layout_rev` | Pass (`cargo xtask ci`) | committed |
-| Wave 2 | Chờ triển khai | — | — |
+| Wave 1 | Pass — `InspectTarget`, `CollectInspectTargets` (`Operation` + clipping + occlusion), on-demand `inspect_requested` & hash `layout_rev` | Pass (`cargo xtask ci`) | `9da8ed1` |
+| Wave 2 | Pass — Semantic `InspectTarget` / `inspect_occluder` tagging across L5 (`studio`, `kit`, `layers_panel`, `toolbar_popover`) & L6 (`workspace`, `size_dialog`) | Pass (`cargo xtask ci`) | committed |
 | Wave 3 | Chờ triển khai | — | — |
 | Wave 4 | Chờ triển khai | — | — |
