@@ -2,7 +2,7 @@
   <img src="assets/icons/photon-painter.png" width="96" alt="Photon Painter icon" />
 </p>
 
-<h1 align="center">Photon Painter (<code>v1.5.0</code>)</h1>
+<h1 align="center">Photon Painter (<code>v1.5.1</code>)</h1>
 
 <p align="center">
   A fast, GPU-accelerated desktop studio for digital painting, vector illustration, and photo editing.
@@ -42,7 +42,7 @@ curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install
 curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash -s -- --uninstall
 ```
 
-You can also choose a specific install method (`auto`, `deb`, `rpm`, `arch`, `flatpak`, `appimage`, or `tarball`), pin a version with `--version v1.5.0`, or preview actions with `--dry-run`.
+You can also choose a specific install method (`auto`, `deb`, `rpm`, `arch`, `flatpak`, `appimage`, or `tarball`), pin a version with `--version v1.5.1`, or preview actions with `--dry-run`.
 
 > **macOS, Windows, or `arm64`:** Prebuilt releases currently target Linux `x86_64`. You can build from source — see the [For Developers](#for-developers) section below.
 
