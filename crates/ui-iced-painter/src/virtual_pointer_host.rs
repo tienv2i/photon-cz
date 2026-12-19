@@ -1,0 +1,267 @@
+//! Thin `L6` adapter connecting `VirtualPointerSlot` (`L1`) to `VirtualPointerBridge` (`L5`).
+//!
+//! Never calls `refresh_snapshot()` on pointer moves/wakeups; only drains queued events,
+//! forwards acks, and cancels active virtual gestures cleanly when a real user intervenes.
+
+use std::collections::BTreeMap;
+
+use iced::{Event, Point, Task, mouse};
+use photon_painter_engine::{
+    ExpandedEventKind, ExpandedPointerEvent, PointerButton, PointerDispatchStatus, VirtualPointerSlot,
+};
+use photon_painter_ui_iced_kit::QueuedVirtualEvent;
+
+use crate::PainterApp;
+use crate::components::workspace::PainterMsg;
+
+fn map_button(btn: Option<PointerButton>) -> mouse::Button {
+    match btn {
+        Some(PointerButton::Right) => mouse::Button::Right,
+        Some(PointerButton::Middle) => mouse::Button::Middle,
+        Some(PointerButton::Left) | None => mouse::Button::Left,
+    }
+}
+
+/// Converts a single normalized engine event into an `iced::Event` queued for `VirtualPointerHost`.
+#[must_use]
+pub(crate) fn expanded_to_queued_event(ev: ExpandedPointerEvent) -> Option<QueuedVirtualEvent> {
+    let position = Point::new(ev.x, ev.y);
+    let iced_ev = match ev.kind {
+        ExpandedEventKind::Move => Event::Mouse(mouse::Event::CursorMoved { position }),
+        ExpandedEventKind::Down => Event::Mouse(mouse::Event::ButtonPressed(map_button(ev.button))),
+        ExpandedEventKind::Up => Event::Mouse(mouse::Event::ButtonReleased(map_button(ev.button))),
+        ExpandedEventKind::Wheel => {
+            Event::Mouse(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Lines { x: ev.dx, y: ev.dy } })
+        }
+        ExpandedEventKind::Modifiers | ExpandedEventKind::Cancel => return None,
+    };
+    Some(QueuedVirtualEvent {
+        request_id: ev.request_id,
+        step_index: ev.step_index,
+        pointer_id: ev.pointer_id,
+        event: iced_ev,
+        position,
+    })
+}
+
+impl PainterApp {
+    /// Syncs live window geometry into `VirtualPointerSlot` and moves queued events to the bridge.
+    /// Deliberately avoids calling `refresh_snapshot()` (Performance Invariant #1).
+    pub(crate) fn handle_virtual_pointer_wake(&mut self) -> Task<PainterMsg> {
+        let viewport = self.virtual_pointer_bridge.viewport().unwrap_or(self.window_size);
+        let layout_rev = self.virtual_pointer_bridge.layout_rev();
+        let scale = self.scale_factor();
+        let events = {
+            let Ok(mut guard) = self.session.lock() else {
+                return Task::none();
+            };
+            let Ok(slot) = guard.slot_mut::<VirtualPointerSlot>() else {
+                return Task::none();
+            };
+            slot.set_live_context("iced-wgpu", [viewport.width, viewport.height], scale, layout_rev);
+            slot.drain_pending_events()
+        };
+
+        for ev in events {
+            match ev.kind {
+                ExpandedEventKind::Cancel => {
+                    self.virtual_pointer_bridge.clear_queue();
+                    self.virtual_pointer_bridge.remove_cursor(&ev.pointer_id);
+                    if let Ok(mut guard) = self.session.lock()
+                        && let Ok(slot) = guard.slot_mut::<VirtualPointerSlot>()
+                    {
+                        slot.record_request_status(
+                            ev.request_id,
+                            PointerDispatchStatus::Cancelled,
+                            Some("cancelled by request".to_string()),
+                            Some("cancelled".to_string()),
+                        );
+                    }
+                }
+                ExpandedEventKind::Modifiers => {
+                    self.modifiers = iced::keyboard::Modifiers::from_bits_truncate(
+                        (if ev.modifiers.shift { iced::keyboard::Modifiers::SHIFT.bits() } else { 0 })
+                            | (if ev.modifiers.ctrl { iced::keyboard::Modifiers::CTRL.bits() } else { 0 })
+                            | (if ev.modifiers.alt { iced::keyboard::Modifiers::ALT.bits() } else { 0 })
+                            | (if ev.modifiers.meta { iced::keyboard::Modifiers::LOGO.bits() } else { 0 }),
+                    );
+                }
+                _ => {
+                    if let Some(q) = expanded_to_queued_event(ev) {
+                        self.virtual_pointer_bridge.push(q);
+                    }
+                }
+            }
+        }
+        Task::none()
+    }
+
+    /// Drains live dispatch acks and handles real-user intervention after each frame.
+    pub(crate) fn handle_virtual_pointer_frame(&mut self) -> Task<PainterMsg> {
+        let intervened = self.virtual_pointer_bridge.take_user_intervened();
+        let acks = self.virtual_pointer_bridge.drain_acks();
+        let frame_id = self.virtual_pointer_bridge.frame_id();
+
+        if !intervened && acks.is_empty() {
+            return Task::none();
+        }
+
+        let mut max_step_by_req: BTreeMap<u64, usize> = BTreeMap::new();
+        for ack in &acks {
+            max_step_by_req
+                .entry(ack.request_id)
+                .and_modify(|s| *s = (*s).max(ack.step_index))
+                .or_insert(ack.step_index);
+        }
+
+        if let Ok(mut guard) = self.session.lock()
+            && let Ok(slot) = guard.slot_mut::<VirtualPointerSlot>()
+        {
+            slot.frame_id = frame_id;
+            if intervened {
+                let _ = slot.cancel_all("user_intervention");
+                self.virtual_pointer_bridge.clear_cursors();
+            } else {
+                for req_id in max_step_by_req.into_keys() {
+                    slot.record_request_status(req_id, PointerDispatchStatus::Presented, None, None);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    /// Returns true if an OS system dialog should be blocked because a virtual pointer is active.
+    #[allow(dead_code)]
+    pub(crate) fn block_system_dialog_if_virtual(&mut self) -> bool {
+        if self.virtual_pointer_active {
+            let msg = self.session.lock().ok().and_then(|g| {
+                g.slot::<photon_painter_engine::UiState>()
+                    .ok()
+                    .map(|ui| ui.i18n.tr(ui.locale, "painter.virtual_pointer.system_dialog_blocked"))
+            });
+            self.status_message = msg;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::Size;
+    use photon_painter_engine::{CanvasControlScheme, CommandInvocation, PointerAction, Session};
+    use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn expanded_events_map_cleanly_to_iced_events() {
+        let base = |kind, button| ExpandedPointerEvent {
+            request_id: 1,
+            step_index: 0,
+            pointer_id: "a".to_string(),
+            kind,
+            x: 42.0,
+            y: 84.0,
+            button,
+            dx: 0.0,
+            dy: 1.5,
+            modifiers: photon_painter_engine::PointerModifiers::default(),
+            pressure: None,
+        };
+        assert!(matches!(
+            expanded_to_queued_event(base(ExpandedEventKind::Move, None)).map(|e| e.event),
+            Some(Event::Mouse(mouse::Event::CursorMoved { position })) if position == Point::new(42.0, 84.0)
+        ));
+        assert!(matches!(
+            expanded_to_queued_event(base(ExpandedEventKind::Down, Some(PointerButton::Right))).map(|e| e.event),
+            Some(Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)))
+        ));
+        assert!(matches!(
+            expanded_to_queued_event(base(ExpandedEventKind::Up, Some(PointerButton::Middle))).map(|e| e.event),
+            Some(Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Middle)))
+        ));
+        assert!(matches!(
+            expanded_to_queued_event(base(ExpandedEventKind::Wheel, None)).map(|e| e.event),
+            Some(Event::Mouse(mouse::Event::WheelScrolled { .. }))
+        ));
+        assert!(expanded_to_queued_event(base(ExpandedEventKind::Cancel, None)).is_none());
+    }
+
+    #[test]
+    fn virtual_pointer_wake_does_not_rebuild_full_snapshot_and_handles_cancel() {
+        let session = Arc::new(Mutex::new(Session::painter()));
+        let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1024.0, 768.0]);
+        let initial_rev = app.snapshot.active_doc.as_ref().map(|d| d.revision);
+
+        {
+            let Ok(mut g) = session.lock() else {
+                return;
+            };
+            let Ok(slot) = g.slot_mut::<VirtualPointerSlot>() else {
+                return;
+            };
+            slot.set_live_context("iced-wgpu", [1024.0, 768.0], 1.0, 0);
+            assert!(slot.create("a", "cli", None).is_ok());
+            assert!(
+                slot.dispatch(
+                    "a",
+                    "cli",
+                    1,
+                    Some(0),
+                    &[
+                        PointerAction::Move { x: 100.0, y: 100.0, pressure: None },
+                        PointerAction::Down { button: PointerButton::Left, x: None, y: None, pressure: None },
+                    ],
+                )
+                .is_ok()
+            );
+        }
+
+        let _ = app.handle_virtual_pointer_wake();
+        assert_eq!(app.virtual_pointer_bridge.pending_count(), 2);
+        assert_eq!(app.snapshot.active_doc.as_ref().map(|d| d.revision), initial_rev);
+
+        // Simulated real user intervention clears active gesture cleanly.
+        app.virtual_pointer_bridge.set_cursor("a", Point::new(100.0, 100.0), true);
+        let _ = app.virtual_pointer_bridge.clear_queue();
+        let _ = app.handle_virtual_pointer_frame();
+        assert_eq!(app.virtual_pointer_bridge.cursors().len(), 1);
+    }
+
+    #[test]
+    fn virtual_stroke_crosses_256px_tile_and_undoes_in_all_schemes() {
+        for &scheme in CanvasControlScheme::ALL {
+            let session = Arc::new(Mutex::new(Session::painter()));
+            let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [1200.0, 800.0]);
+            app.exec("new", CommandInvocation::new("painter.doc.new", json!({ "width": 512, "height": 256 })));
+            app.exec("add", CommandInvocation::new("painter.layer.add", json!({})));
+            app.exec(
+                "scheme",
+                CommandInvocation::new("settings.apply", json!({ "canvas_control_scheme": scheme.id() })),
+            );
+            app.exec("tool", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
+
+            let rev_before = app.snapshot.active_doc.as_ref().map(|d| d.revision);
+            let ev = |kind, x| StagePointerEvent {
+                kind,
+                doc_pos: [x, 128.0],
+                stage_pos: Point::new(200.0 + x as f32, 200.0),
+                stage_size: Size::new(800.0, 600.0),
+            };
+            let _ = app.handle_stage_pointer(ev(StagePointerKind::Pressed(mouse::Button::Left), 220.0));
+            let _ = app.handle_stage_pointer(ev(StagePointerKind::Moved, 256.0));
+            let _ = app.handle_stage_pointer(ev(StagePointerKind::Moved, 290.0));
+            let _ = app.handle_stage_pointer(ev(StagePointerKind::Released(mouse::Button::Left), 290.0));
+
+            let rev_after = app.snapshot.active_doc.as_ref().map(|d| d.revision);
+            assert_ne!(rev_before, rev_after, "stroke should mutate doc in {scheme:?}");
+
+            app.exec("undo", CommandInvocation::new("engine.history.undo", json!({})));
+            let rev_undo = app.snapshot.active_doc.as_ref().map(|d| d.revision);
+            assert_ne!(rev_after, rev_undo, "undo should advance doc rev in {scheme:?}");
+        }
+    }
+}

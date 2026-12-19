@@ -97,6 +97,10 @@ pub use tool_flyout::tool_flyout_overlay;
 pub use toolbar_popover::{
     PopoverTriggerWidget, brush_popover_list_height, toolbar_popover_max_height, toolbar_popover_overlay,
 };
+pub use virtual_pointer::{
+    QueuedVirtualEvent, VirtualCursorVisual, VirtualEventAck, VirtualPointerBridge, VirtualPointerHost,
+    virtual_cursor_color,
+};
 
 /// Embedded Noto Sans Regular font (`NotoSans-Regular.ttf`) — no system `fontdb` scan.
 pub const NOTO_SANS_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");

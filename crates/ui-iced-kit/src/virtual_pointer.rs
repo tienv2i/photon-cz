@@ -17,7 +17,34 @@ use iced::advanced::{Clipboard, Shell};
 use iced::event;
 use iced::mouse;
 use iced::window;
-use iced::{Element, Event, Length, Point, Rectangle, Size, Vector};
+use iced::{Background, Border, Color, Element, Event, Length, Point, Rectangle, Shadow, Size, Vector};
+
+/// Visual state of one active virtual cursor drawn in the non-interactive overlay.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VirtualCursorVisual {
+    pub id: String,
+    pub position: Point,
+    pub pressed: bool,
+    pub color: Color,
+}
+
+/// Picks a deterministic, high-contrast accent color for an agent/pointer ID.
+#[must_use]
+pub fn virtual_cursor_color(pointer_id: &str) -> Color {
+    const PALETTE: [Color; 6] = [
+        Color::from_rgb(0.22, 0.62, 0.98),
+        Color::from_rgb(0.95, 0.45, 0.25),
+        Color::from_rgb(0.25, 0.80, 0.52),
+        Color::from_rgb(0.82, 0.42, 0.96),
+        Color::from_rgb(0.98, 0.76, 0.20),
+        Color::from_rgb(0.96, 0.36, 0.56),
+    ];
+    let mut hash: usize = 0;
+    for b in pointer_id.bytes() {
+        hash = hash.wrapping_mul(31).wrapping_add(usize::from(b));
+    }
+    PALETTE[hash % PALETTE.len()]
+}
 
 /// A single queued virtual input event bound to a logical client coordinate.
 #[derive(Clone, Debug)]
@@ -40,13 +67,50 @@ pub struct VirtualEventAck {
 }
 
 /// Shared non-blocking state between the control transport and the live `VirtualPointerHost`.
-#[derive(Default)]
 struct BridgeInner {
     queue: VecDeque<QueuedVirtualEvent>,
     acks: VecDeque<VirtualEventAck>,
+    cursors: Vec<VirtualCursorVisual>,
+    overlay_visible: bool,
     user_intervened: bool,
     last_viewport: Option<Size>,
     layout_rev: u64,
+    frame_id: u64,
+}
+
+impl Default for BridgeInner {
+    fn default() -> Self {
+        Self {
+            queue: VecDeque::new(),
+            acks: VecDeque::new(),
+            cursors: Vec::new(),
+            overlay_visible: true,
+            user_intervened: false,
+            last_viewport: None,
+            layout_rev: 0,
+            frame_id: 0,
+        }
+    }
+}
+
+/// Coalesces consecutive `CursorMoved` events for the same pointer while preserving
+/// every non-move event boundary (`ButtonPressed`, `ButtonReleased`, `WheelScrolled`, etc.).
+fn coalesce_moves(events: Vec<QueuedVirtualEvent>) -> Vec<QueuedVirtualEvent> {
+    let mut out: Vec<QueuedVirtualEvent> = Vec::with_capacity(events.len());
+    for ev in events {
+        let is_move = matches!(ev.event, Event::Mouse(mouse::Event::CursorMoved { .. }));
+        if is_move
+            && let Some(last) = out.last_mut()
+            && last.pointer_id == ev.pointer_id
+            && last.request_id == ev.request_id
+            && matches!(last.event, Event::Mouse(mouse::Event::CursorMoved { .. }))
+        {
+            *last = ev;
+            continue;
+        }
+        out.push(ev);
+    }
+    out
 }
 
 /// Thread-safe handle connecting RPC/app logic to the live `VirtualPointerHost` widget.
@@ -77,7 +141,66 @@ impl VirtualPointerBridge {
     }
 
     pub fn drain_queue(&self) -> Vec<QueuedVirtualEvent> {
-        self.inner.lock().map(|mut g| g.queue.drain(..).collect()).unwrap_or_default()
+        let raw = self.inner.lock().map(|mut g| g.queue.drain(..).collect()).unwrap_or_default();
+        coalesce_moves(raw)
+    }
+
+    pub fn set_cursor(&self, id: &str, position: Point, pressed: bool) {
+        if let Ok(mut g) = self.inner.lock() {
+            if let Some(existing) = g.cursors.iter_mut().find(|c| c.id == id) {
+                existing.position = position;
+                existing.pressed = pressed;
+            } else {
+                g.cursors.push(VirtualCursorVisual {
+                    id: id.to_string(),
+                    position,
+                    pressed,
+                    color: virtual_cursor_color(id),
+                });
+            }
+        }
+    }
+
+    pub fn remove_cursor(&self, id: &str) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.cursors.retain(|c| c.id != id);
+        }
+    }
+
+    pub fn clear_cursors(&self) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.cursors.clear();
+        }
+    }
+
+    #[must_use]
+    pub fn cursors(&self) -> Vec<VirtualCursorVisual> {
+        self.inner.lock().map(|g| g.cursors.clone()).unwrap_or_default()
+    }
+
+    pub fn set_overlay_visible(&self, visible: bool) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.overlay_visible = visible;
+        }
+    }
+
+    #[must_use]
+    pub fn overlay_visible(&self) -> bool {
+        self.inner.lock().map(|g| g.overlay_visible).unwrap_or(false)
+    }
+
+    pub fn bump_frame_id(&self) -> u64 {
+        if let Ok(mut g) = self.inner.lock() {
+            g.frame_id = g.frame_id.saturating_add(1);
+            g.frame_id
+        } else {
+            0
+        }
+    }
+
+    #[must_use]
+    pub fn frame_id(&self) -> u64 {
+        self.inner.lock().map(|g| g.frame_id).unwrap_or(0)
     }
 
     pub fn clear_queue(&self) -> usize {
@@ -319,10 +442,29 @@ where
         // Drain queued virtual events on RedrawRequested so they run on the live tree without
         // requiring real OS cursor movement.
         if matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
+            let _ = self.bridge.bump_frame_id();
             let pending = self.bridge.drain_queue();
             if !pending.is_empty() {
                 let mut ctx = DispatchCtx { tree, layout, renderer, clipboard, shell, viewport };
                 for item in pending {
+                    match item.event {
+                        Event::Mouse(mouse::Event::ButtonPressed(_)) => {
+                            self.bridge.set_cursor(&item.pointer_id, item.position, true);
+                        }
+                        Event::Mouse(mouse::Event::ButtonReleased(_)) => {
+                            self.bridge.set_cursor(&item.pointer_id, item.position, false);
+                        }
+                        Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                            let pressed = self
+                                .bridge
+                                .cursors()
+                                .iter()
+                                .find(|c| c.id == item.pointer_id)
+                                .is_some_and(|c| c.pressed);
+                            self.bridge.set_cursor(&item.pointer_id, item.position, pressed);
+                        }
+                        _ => {}
+                    }
                     self.dispatch_virtual_event(&mut ctx, item);
                 }
             }
@@ -367,7 +509,75 @@ where
     ) -> Option<overlay::Element<'a, Message, Theme, Renderer>> {
         let child_tree = tree.children.first_mut()?;
         let child_layout = layout.children().next()?;
-        self.content.as_widget_mut().overlay(child_tree, child_layout, renderer, viewport, translation)
+        let inner_overlay =
+            self.content.as_widget_mut().overlay(child_tree, child_layout, renderer, viewport, translation);
+        let cursors = if self.bridge.overlay_visible() { self.bridge.cursors() } else { Vec::new() };
+        if cursors.is_empty() {
+            return inner_overlay;
+        }
+        let cursor_ov = overlay::Element::new(Box::new(VirtualCursorOverlay { cursors, bounds: viewport.size() }));
+        match inner_overlay {
+            Some(inner) => Some(overlay::Group::with_children(vec![inner, cursor_ov]).overlay()),
+            None => Some(cursor_ov),
+        }
+    }
+}
+
+/// Non-interactive overlay drawing active virtual pointer markers on top of all UI layers.
+struct VirtualCursorOverlay {
+    cursors: Vec<VirtualCursorVisual>,
+    bounds: Size,
+}
+
+impl<Message, Theme, Renderer> overlay::Overlay<Message, Theme, Renderer> for VirtualCursorOverlay
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn layout(&mut self, _renderer: &Renderer, _bounds: Size) -> layout::Node {
+        layout::Node::new(self.bounds)
+    }
+
+    fn draw(
+        &self,
+        renderer: &mut Renderer,
+        _theme: &Theme,
+        _style: &renderer::Style,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+    ) {
+        for c in &self.cursors {
+            let size = if c.pressed { 14.0 } else { 12.0 };
+            let ring =
+                Rectangle::new(Point::new(c.position.x - size * 0.5, c.position.y - size * 0.5), Size::new(size, size));
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: ring,
+                    border: Border { color: Color::WHITE, width: 1.5, radius: (size * 0.5).into() },
+                    shadow: Shadow::default(),
+                    snap: false,
+                },
+                Background::Color(Color { a: if c.pressed { 0.92 } else { 0.72 }, ..c.color }),
+            );
+            let dot = Rectangle::new(Point::new(c.position.x - 2.0, c.position.y - 2.0), Size::new(4.0, 4.0));
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: dot,
+                    border: Border { radius: 2.0.into(), ..Border::default() },
+                    shadow: Shadow::default(),
+                    snap: false,
+                },
+                Background::Color(Color::WHITE),
+            );
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _renderer: &Renderer,
+    ) -> mouse::Interaction {
+        mouse::Interaction::None
     }
 }
 
@@ -791,5 +1001,55 @@ mod tests {
         );
         assert!(!bridge.has_pending());
         assert!(bridge.take_user_intervened());
+    }
+
+    #[test]
+    fn phase2_move_coalescing_preserves_endpoints_and_button_boundaries() {
+        let bridge = VirtualPointerBridge::new();
+        let mv = |idx, x| QueuedVirtualEvent {
+            request_id: 7,
+            step_index: idx,
+            pointer_id: "a".to_string(),
+            event: Event::Mouse(mouse::Event::CursorMoved { position: Point::new(x, 10.0) }),
+            position: Point::new(x, 10.0),
+        };
+        bridge.push(mv(0, 1.0));
+        bridge.push(mv(1, 2.0));
+        bridge.push(mv(2, 3.0));
+        bridge.push(QueuedVirtualEvent {
+            request_id: 7,
+            step_index: 3,
+            pointer_id: "a".to_string(),
+            event: Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            position: Point::new(3.0, 10.0),
+        });
+        bridge.push(mv(4, 10.0));
+        bridge.push(mv(5, 20.0));
+        bridge.push(QueuedVirtualEvent {
+            request_id: 7,
+            step_index: 6,
+            pointer_id: "a".to_string(),
+            event: Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            position: Point::new(20.0, 10.0),
+        });
+
+        let drained = bridge.drain_queue();
+        assert_eq!(drained.len(), 4);
+        assert_eq!(drained[0].position, Point::new(3.0, 10.0));
+        assert!(matches!(drained[1].event, Event::Mouse(mouse::Event::ButtonPressed(_))));
+        assert_eq!(drained[2].position, Point::new(20.0, 10.0));
+        assert!(matches!(drained[3].event, Event::Mouse(mouse::Event::ButtonReleased(_))));
+    }
+
+    #[test]
+    fn phase2_overlay_toggle_and_non_interactive_cursor() {
+        let bridge = VirtualPointerBridge::new();
+        bridge.set_cursor("a", Point::new(50.0, 60.0), true);
+        assert!(bridge.overlay_visible());
+        assert_eq!(bridge.cursors().len(), 1);
+        bridge.set_overlay_visible(false);
+        assert!(!bridge.overlay_visible());
+        bridge.remove_cursor("a");
+        assert!(bridge.cursors().is_empty());
     }
 }

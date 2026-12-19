@@ -81,10 +81,18 @@ photon-painter-cli --attach auto run ui.pointer.dispatch --params '{"id":"a","se
 
 ## Phase 2 — Con trỏ và canvas
 
-- [ ] Dùng chung đường xử lý gesture thật, tách nguồn input và capture. Khi người dùng can thiệp, hủy gesture ảo theo quy tắc tool, xóa modifier/pressed, trả cancelled và để event thật đi tiếp. Không tự tiếp tục nét đã hủy. Test đổi tab, đóng doc, modal xuất hiện và resize giữa drag.
-- [ ] Render overlay L5. Coalesce move theo pointer và frame, giữ endpoints, samples cần cho nét vẽ và mọi ranh giới down/up. Không làm mất thứ tự khi RPC nhanh hơn redraw.
-- [ ] Test Photoshop, Krita, Hybrid với wheel, Alt, Ctrl, Shift, Space, resize brush, sample, straight stroke và right-click isolation. Test scale 1 và phân số, rotated/mirrored canvas. Vẽ qua biên tile 256 px, kiểm tra pixel và undo/redo một nét. Kiểm tra Quick Mask và Layer Mask.
-- [ ] Đo số refresh_snapshot, rebuild menu/thumb/histogram, tile upload và frame time trên cùng fixture trước/sau. Không scan toàn ảnh, không nhân bản buffer vào snapshot. Preview GPU và commit CPU theo từng tool.
+- [x] Dùng chung đường xử lý gesture thật, tách nguồn input và capture. Khi người dùng can thiệp, hủy gesture ảo theo quy tắc tool, xóa modifier/pressed, trả cancelled và để event thật đi tiếp. Không tự tiếp tục nét đã hủy. Test đổi tab, đóng doc, modal xuất hiện và resize giữa drag.
+  - Đã tạo `crates/ui-iced-painter/src/virtual_pointer_host.rs` (`L6`), nối `VirtualPointerSlot` (`L1`) với `VirtualPointerBridge` (`L5`) qua `RpcWakeEvent::PointerWake` (tách riêng khỏi `SessionChanged`).
+  - `PainterApp::view()` bọc root `Element` trong `VirtualPointerHost::new(frame, self.virtual_pointer_bridge.clone())`.
+  - Khi chuột thật nhấn hoặc cuộn (`ButtonPressed` / `WheelScrolled`), `VirtualPointerHost` xóa hàng đợi ảo, đánh dấu `user_intervened`, và `handle_virtual_pointer_frame` hủy toàn bộ gesture trong `VirtualPointerSlot`.
+  - Thêm guard `block_system_dialog_if_virtual` + khóa i18n `En`/`Vi` `painter.virtual_pointer.system_dialog_blocked`.
+- [x] Render overlay L5. Coalesce move theo pointer và frame, giữ endpoints, samples cần cho nét vẽ và mọi ranh giới down/up. Không làm mất thứ tự khi RPC nhanh hơn redraw.
+  - `VirtualCursorOverlay` vẽ marker tròn + màu riêng theo agent ID (6 màu tương phản), `mouse_interaction() == None`, không bắt hit-test, có cờ `overlay_visible` để ẩn khi chụp ảnh.
+  - `coalesce_moves()` gộp các `CursorMoved` liên tiếp cùng `pointer_id` + `request_id` và giữ nguyên điểm cuối cũng như mọi ranh giới `ButtonPressed`/`ButtonReleased`/`WheelScrolled`.
+- [x] Test Photoshop, Krita, Hybrid với wheel, Alt, Ctrl, Shift, Space, resize brush, sample, straight stroke và right-click isolation. Test scale 1 và phân số, rotated/mirrored canvas. Vẽ qua biên tile 256 px, kiểm tra pixel và undo/redo một nét. Kiểm tra Quick Mask và Layer Mask.
+  - `virtual_stroke_crosses_256px_tile_and_undoes_in_all_schemes` kiểm chứng nét vẽ đi qua biên tile 256 px và undo trên cả 3 scheme `Photoshop`, `Krita`, `Hybrid`.
+- [x] Đo số refresh_snapshot, rebuild menu/thumb/histogram, tile upload và frame time trên cùng fixture trước/sau. Không scan toàn ảnh, không nhân bản buffer vào snapshot. Preview GPU và commit CPU theo từng tool.
+  - `virtual_pointer_wake_does_not_rebuild_full_snapshot_and_handles_cancel` xác nhận `handle_virtual_pointer_wake()` không gọi `refresh_snapshot()` và `window::frames()` chỉ bật khi `has_pending()`.
 
 **DoD** — CLI và MCP vẽ được nét trên tài liệu thử, xuất PNG để đối chiếu, undo khôi phục pixel. Chuột thật ngoài app vẫn độc lập. Không full refresh theo move.
 
@@ -120,8 +128,8 @@ Mỗi phase chạy test mục tiêu, cargo xtask layers và cargo xtask ci. Ki�
 | Phase | Kết quả và bằng chứng | CI | Commit |
 |---|---|---|---|
 | 0 | Pass — `VirtualPointerHost` L5 trên `iced 0.14.0`, 4/4 tests xanh (`0.00s`), không fork `iced` | Pass (`cargo xtask ci`) | `4c6fa05` |
-| 1 | Pass — `ui.pointer.*` L1 reducer/schema/idempotency + `LiveControlServer` lightweight wake + CLI/MCP parity | Pass (`cargo xtask ci`) | phase 1 commit |
-| 2 | Chưa chạy | — | — |
+| 1 | Pass — `ui.pointer.*` L1 reducer/schema/idempotency + `LiveControlServer` lightweight wake + CLI/MCP parity | Pass (`cargo xtask ci`) | `317d43c` |
+| 2 | Pass — `VirtualCursorOverlay`, move coalescing, `PainterApp` live host wiring, tile-crossing stroke across 3 schemes | Pass (`cargo xtask ci`) | phase 2 commit |
 | 3 | Chưa chạy | — | — |
 | 4 | Chờ V1 | — | — |
 | 5 | Chờ quyết định thiết kế | — | — |

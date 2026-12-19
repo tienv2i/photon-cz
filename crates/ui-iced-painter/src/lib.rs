@@ -26,6 +26,7 @@ pub mod studio_dialog_cache;
 mod studio_handlers;
 mod tone_dialog_handlers;
 mod tone_dialog_state;
+mod virtual_pointer_host;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -45,9 +46,9 @@ use photon_painter_engine::{
 use photon_painter_system_dialog::{SystemClipboard, SystemDialogKind, SystemDialogManager};
 use photon_painter_ui_iced_kit::{
     ADWAITA_SANS_REGULAR, AppIconKind, DebugScreenshotOutcome, NOTO_SANS_REGULAR, NOTO_SERIF_REGULAR,
-    NewDocDraftInputs, ThemeTokens, WindowChromeConfig, app_window_icon, capture_window_screenshot_task,
-    detect_window_chrome_config, effective_ui_scale_multiplier, handle_window_chrome_event, resolve_ui_scale,
-    system_font_scale_subscription, ui_font, wrap_with_window_frame,
+    NewDocDraftInputs, ThemeTokens, VirtualPointerBridge, VirtualPointerHost, WindowChromeConfig, app_window_icon,
+    capture_window_screenshot_task, detect_window_chrome_config, effective_ui_scale_multiplier,
+    handle_window_chrome_event, resolve_ui_scale, system_font_scale_subscription, ui_font, wrap_with_window_frame,
 };
 
 use crate::components::workspace::{CanvasGpuView, PainterMsg, RpcWakeEvent, view as workspace_view};
@@ -296,6 +297,8 @@ struct PainterApp {
     rpc_wake_pending: Arc<AtomicBool>,
     last_synced_session_rev: u64,
     recovery_count: usize,
+    virtual_pointer_bridge: VirtualPointerBridge,
+    virtual_pointer_active: bool,
 }
 
 fn map_crop_cursor(c: photon_painter_ui_kit::CropCursor) -> mouse::Interaction {
@@ -464,6 +467,8 @@ impl PainterApp {
             rpc_wake_pending: Arc::new(AtomicBool::new(false)),
             last_synced_session_rev: 0,
             recovery_count,
+            virtual_pointer_bridge: VirtualPointerBridge::new(),
+            virtual_pointer_active: false,
         };
         (app, Task::none())
     }
@@ -564,6 +569,11 @@ impl PainterApp {
             },
             if self.pending_screenshot_frames > 0 {
                 window::frames().map(|_| PainterMsg::DebugScreenshotFrame)
+            } else {
+                Subscription::none()
+            },
+            if self.virtual_pointer_bridge.has_pending() {
+                window::frames().map(|_| PainterMsg::VirtualPointerFrame)
             } else {
                 Subscription::none()
             },
@@ -877,7 +887,8 @@ impl PainterApp {
         };
         let body =
             widget::container(ui).width(Length::Fill).height(Length::Fill).style(move |_| tokens.shell_style()).into();
-        wrap_with_window_frame(tokens, &self.chrome, false, body, PainterMsg::WindowChrome)
+        let frame = wrap_with_window_frame(tokens, &self.chrome, false, body, PainterMsg::WindowChrome);
+        VirtualPointerHost::new(frame, self.virtual_pointer_bridge.clone()).into()
     }
 
     fn handle_key_pressed(
@@ -1152,15 +1163,21 @@ impl PainterApp {
                             }
                         }
                     });
+                    let tx_open = tx.clone();
                     let open_cb: Arc<dyn Fn(Vec<String>) + Send + Sync> = Arc::new(move |paths| {
-                        let mut sender = tx.clone();
+                        let mut sender = tx_open.clone();
                         let _ = sender.try_send(RpcWakeEvent::OpenFiles(paths));
                     });
-                    self.control_server = LiveControlServer::start_with_open_handler(
+                    let ptr_cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+                        let mut sender = tx.clone();
+                        let _ = sender.try_send(RpcWakeEvent::PointerWake);
+                    });
+                    self.control_server = LiveControlServer::start_with_handlers(
                         self.control_port,
                         Arc::clone(&self.session),
                         wake_cb,
                         Some(open_cb),
+                        Some(ptr_cb),
                     )
                     .ok();
                     if !self.new_window
@@ -1177,6 +1194,8 @@ impl PainterApp {
                 Task::none()
             }
             PainterMsg::EngineWake => self.handle_engine_wake(),
+            PainterMsg::VirtualPointerWake => self.handle_virtual_pointer_wake(),
+            PainterMsg::VirtualPointerFrame => self.handle_virtual_pointer_frame(),
             PainterMsg::DebugScreenshotFrame => self.handle_debug_screenshot_frame(),
             PainterMsg::DebugScreenshotFallback(id) => self.handle_debug_screenshot_fallback(id),
             PainterMsg::DebugScreenshotDone(outcome) => self.finish_debug_screenshot(outcome),
@@ -1621,6 +1640,7 @@ fn rpc_wakeup_stream() -> impl Stream<Item = PainterMsg> {
                 RpcWakeEvent::OpenFiles(paths) => {
                     PainterMsg::ExternalOpenFiles(paths.into_iter().map(PathBuf::from).collect())
                 }
+                RpcWakeEvent::PointerWake => PainterMsg::VirtualPointerWake,
             };
             let _ = output.send(msg).await;
         }

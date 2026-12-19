@@ -25,6 +25,7 @@ use crate::snapshot::{ActiveDocSummary, PainterSnapshot};
 pub enum RpcWakeEvent {
     SessionChanged(u64),
     OpenFiles(Vec<String>),
+    PointerWake,
 }
 
 /// High-level painter workspace messages (`no raw widgets outside ui-iced-kit`).
@@ -104,6 +105,8 @@ pub enum PainterMsg {
     RecorderFolderFinished(u64, Option<std::path::PathBuf>),
     FileLayerOpenFinished(u64, Option<std::path::PathBuf>),
     AiModelImportFinished(&'static str, photon_painter_system_dialog::SystemDialogResult),
+    VirtualPointerWake,
+    VirtualPointerFrame,
 }
 
 /// Map `(lod, tx, ty) -> (content_w, content_h, gpu_handle)` for large tiled canvases.

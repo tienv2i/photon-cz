@@ -1198,6 +1198,11 @@ pub const PAINTER_TRANSLATIONS: &[(&str, &str, &str)] = &[
     ("painter.transform.nearest", "Nearest Neighbor", "Láng giềng gần"),
     ("painter.transform.bilinear", "Bilinear", "Bilinear"),
     ("painter.transform.bicubic", "Bicubic", "Bicubic"),
+    (
+        "painter.virtual_pointer.system_dialog_blocked",
+        "System file dialog blocked for virtual pointer; use CLI path commands instead",
+        "Đã chặn hộp thoại tệp hệ thống cho con trỏ ảo; hãy dùng lệnh CLI theo đường dẫn",
+    ),
     ("painter.transform.reset", "Reset", "Đặt lại"),
     ("painter.transform.live_preview", "Live", "Trực tiếp"),
     (

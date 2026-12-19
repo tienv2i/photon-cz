@@ -41,10 +41,12 @@ pub use photon_painter_engine_painter::{MarqueeStyle, OutlineFillMode, WandToolM
 pub use photon_painter_engine_ui::{
     AppSettings, ButtonVariant, CanvasControlScheme, ControlSpec, ControlStatus, DIALOG_TAB_FIELD_KEY,
     DebugScreenshotReport, DebugScreenshotRequest, DesignTokens, DialogButton, DialogButtonSlot, DialogChoice,
-    DialogFieldKind, DialogFieldSpec, DialogState, DialogTabSpec, I18nCatalog, IconId, Locale, LogicalWindow, Notice,
-    Rgba8, STUDIO_SPLIT_MAX, STUDIO_SPLIT_MIN, SettingsScope, SettingsSlot, ShortcutChord, StartupWindowFit,
-    StudioDialogState, StudioLeftMode, StudioSectionSpec, StudioToolItemSpec, StudioViewMode, UiAppearance,
-    UiFontFamily, UiFontSize, UiIconSize, UiScalePreference, UiState, UiThemeMode, ViewerBackend, attach_storage,
+    DialogFieldKind, DialogFieldSpec, DialogState, DialogTabSpec, ExpandedEventKind, ExpandedPointerEvent, I18nCatalog,
+    IconId, Locale, LogicalWindow, Notice, PointerAction, PointerButton, PointerCapabilities, PointerDispatchResult,
+    PointerDispatchStatus, PointerInspectTarget, PointerModifiers, PointerState, Rgba8, STUDIO_SPLIT_MAX,
+    STUDIO_SPLIT_MIN, SettingsScope, SettingsSlot, ShortcutChord, StartupWindowFit, StudioDialogState, StudioLeftMode,
+    StudioSectionSpec, StudioToolItemSpec, StudioViewMode, UiAppearance, UiFontFamily, UiFontSize, UiIconSize,
+    UiScalePreference, UiState, UiThemeMode, ViewerBackend, VirtualPointerSlot, attach_storage,
     resolve_shortcut_override, set_settings_scope,
 };
 
