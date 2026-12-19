@@ -17,6 +17,7 @@ use serde_json::json;
 
 use crate::snapshot::ActiveDocSummary;
 
+mod crop;
 pub(crate) mod selection;
 
 pub(crate) fn build_options_bar(
@@ -224,23 +225,7 @@ pub(crate) fn build_options_bar(
                 enabled: true,
             },
         ],
-        PainterTool::Crop => vec![OptionControlSpec::Dropdown {
-            id: "crop.ratio".to_string(),
-            options: vec![
-                ("free".to_string(), tr("painter.crop.ratio_free")),
-                ("original".to_string(), tr("painter.crop.ratio_original")),
-                ("1:1".to_string(), "1:1".to_string()),
-                ("4:3".to_string(), "4:3".to_string()),
-                ("16:9".to_string(), "16:9".to_string()),
-                ("3:2".to_string(), "3:2".to_string()),
-            ],
-            selected: ws.crop_ratio.clone(),
-            command_id: "painter.crop.set".to_string(),
-            param_key: "ratio".to_string(),
-            width: 108.0,
-            tooltip: tr("painter.crop.ratio"),
-            enabled: true,
-        }],
+        PainterTool::Crop => crop::build_crop_options(ws, doc, tr),
         PainterTool::Gradient => build_gradient_options(ws, doc.is_some_and(|d| d.editing_mask), tr),
         PainterTool::MarqueeRect => {
             let has_sel = doc.is_some_and(|d| d.has_selection);
@@ -747,14 +732,12 @@ pub(crate) fn build_options_bar(
                 enabled: can_finish_pen,
             }),
         )
+    } else if ws.active_tool == PainterTool::Crop {
+        let has_crop =
+            doc.is_some_and(|d| photon_painter_engine::painter::crop::active_rect_for_doc(ws, d.id).is_some());
+        (true, tr("painter.options.commit"), has_crop, has_crop, None)
     } else {
-        (
-            matches!(ws.active_tool, PainterTool::Crop) || ws.active_pen.is_some() || ws.active_inline_text.is_some(),
-            tr("painter.options.commit"),
-            true,
-            true,
-            None,
-        )
+        (ws.active_pen.is_some() || ws.active_inline_text.is_some(), tr("painter.options.commit"), true, true, None)
     };
     OptionsBarSpec {
         home_tooltip: tr("painter.splash.home"),

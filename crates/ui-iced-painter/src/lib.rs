@@ -280,6 +280,7 @@ struct PainterApp {
     crop_draft: Option<[f64; 4]>,
     crop_drag: Option<(photon_painter_ui_kit::CropHandle, [f64; 2], photon_painter_ui_kit::CropRect)>,
     crop_preserve_pixels: bool,
+    last_crop_click: Option<(Instant, [f64; 2])>,
     option_text_drafts: std::collections::HashMap<String, String>,
     size_dialog: Option<components::size_dialog::SizeDialogState>,
     pointer_bits: Arc<AtomicU64>,
@@ -451,6 +452,7 @@ impl PainterApp {
             crop_draft: None,
             crop_drag: None,
             crop_preserve_pixels: false,
+            last_crop_click: None,
             option_text_drafts: std::collections::HashMap::new(),
             size_dialog: None,
             pointer_bits: Arc::new(AtomicU64::new(UNSET_POINTER_BITS)),
@@ -614,8 +616,21 @@ impl PainterApp {
             && let Some(doc_pos) = self.last_doc_pointer
             && let Some(doc) = self.snapshot.active_doc.as_ref()
         {
-            let rect = photon_painter_ui_kit::CropRect::from_corners([x0, y0], [x1, y1], doc.width, doc.height);
-            let zoom = f64::from(doc.zoom_override.unwrap_or(1.0).max(0.05));
+            let allow_outside = self
+                .session
+                .lock()
+                .ok()
+                .and_then(|g| g.slot::<photon_painter_engine::PainterState>().ok().map(|ws| ws.crop_allow_outside))
+                .unwrap_or(false);
+            let rect = photon_painter_ui_kit::CropRect::from_corners_bounded(
+                [x0, y0],
+                [x1, y1],
+                doc.width,
+                doc.height,
+                allow_outside,
+            );
+            let stage_sz = self.last_stage_size.unwrap_or(self.window_size);
+            let zoom = f64::from(doc.zoom_override.unwrap_or_else(|| self.compute_fit_zoom(stage_sz)).max(0.05));
             let hit = photon_painter_ui_kit::hit_test_crop_handle(doc_pos, rect, (10.0 / zoom).max(2.0));
             Some(map_crop_cursor(photon_painter_ui_kit::cursor_for_crop_handle(hit, f64::from(doc.view_rotation_deg))))
         } else if let Some(gd) = self.dragging_guide {
@@ -678,10 +693,14 @@ impl PainterApp {
                     && !(*t == PainterTool::MarqueeRect && self.snapshot.marquee_mode == MarqueeMode::Ellipse)
             })
             .map(|(_, a, b)| [a[0], a[1], b[0], b[1]]);
-        let crop_box = drag_box
-            .filter(|(t, _, _)| *t == PainterTool::Crop)
-            .map(|(_, a, b)| [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])])
-            .or(self.crop_draft);
+        let crop_box = (self.snapshot.active_tool == PainterTool::Crop)
+            .then(|| {
+                drag_box
+                    .filter(|(t, _, _)| *t == PainterTool::Crop)
+                    .map(|(_, a, b)| [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])])
+                    .or(self.crop_draft)
+            })
+            .flatten();
         let crop_overlay_uv = crop_box.map(|[x0, y0, x1, y1]| {
             [(x0 as f32) / doc_w, (y0 as f32) / doc_h, (x1 as f32) / doc_w, (y1 as f32) / doc_h]
         });
@@ -6102,5 +6121,112 @@ mod tests {
         let _ = app.handle_curves_dialog_event(CurvesDialogEvent::SmoothPencil);
         let _ = app.handle_curves_dialog_event(CurvesDialogEvent::Cancel);
         assert!(app.snapshot.curves_dialog.is_none());
+    }
+
+    #[test]
+    fn crop_toolbar_move_resize_locks_and_outside_mode_work_end_to_end() {
+        use iced::mouse;
+        use photon_painter_ui_iced_kit::{StagePointerEvent, StagePointerKind};
+        let session = Arc::new(Mutex::new(photon_painter_engine::Session::painter()));
+        let (mut app, _) = PainterApp::boot(session, 0, [1440.0, 900.0]);
+        app.exec("d.new", CommandInvocation::new("painter.doc.new", json!({ "width": 400, "height": 300 })));
+        app.exec("t.crop", CommandInvocation::new("painter.tool.select", json!({ "tool": "crop" })));
+
+        // Toolbar exposes full Crop parameter set; Commit/Cancel disabled until a crop frame exists.
+        let ids: Vec<String> = app
+            .snapshot
+            .options_bar
+            .controls
+            .iter()
+            .filter_map(|c| match c {
+                photon_painter_ui_kit::OptionControlSpec::Toggle { id, .. }
+                | photon_painter_ui_kit::OptionControlSpec::Scrubber { id, .. }
+                | photon_painter_ui_kit::OptionControlSpec::Dropdown { id, .. }
+                | photon_painter_ui_kit::OptionControlSpec::TextInput { id, .. }
+                | photon_painter_ui_kit::OptionControlSpec::IconAction { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        for req in [
+            "crop.allow_outside",
+            "crop.x",
+            "crop.y",
+            "crop.width",
+            "crop.width_unit",
+            "crop.lock_width",
+            "crop.height",
+            "crop.height_unit",
+            "crop.lock_height",
+            "crop.ratio",
+            "crop.lock_ratio",
+        ] {
+            assert!(ids.iter().any(|i| i == req), "missing crop toolbar control `{req}` in {ids:?}");
+        }
+        assert!(!app.snapshot.options_bar.commit_enabled);
+
+        let stage_ev = |kind, doc_pos: [f64; 2]| StagePointerEvent {
+            kind,
+            stage_pos: iced::Point::new(doc_pos[0] as f32, doc_pos[1] as f32),
+            stage_size: iced::Size::new(800.0, 600.0),
+            doc_pos,
+        };
+
+        // 1. Single-click creates a full-canvas crop frame.
+        let _ = app.on_stage_press(
+            mouse::Button::Left,
+            stage_ev(StagePointerKind::Pressed(mouse::Button::Left), [120.0, 100.0]),
+        );
+        let _ = app.on_stage_release(mouse::Button::Left);
+        assert_eq!(app.crop_draft, Some([0.0, 0.0, 400.0, 300.0]));
+        assert!(app.snapshot.options_bar.commit_enabled);
+
+        // 2. Resize bottom-right handle from (400, 300) -> (200, 150).
+        let _ = app.on_stage_press(
+            mouse::Button::Left,
+            stage_ev(StagePointerKind::Pressed(mouse::Button::Left), [400.0, 300.0]),
+        );
+        let _ = app.on_stage_move(stage_ev(StagePointerKind::Moved, [200.0, 150.0]));
+        let _ = app.on_stage_release(mouse::Button::Left);
+        assert_eq!(app.crop_draft, Some([0.0, 0.0, 200.0, 150.0]));
+
+        // 3. Move crop frame by dragging interior (100, 75) -> (150, 125).
+        let _ = app.on_stage_press(
+            mouse::Button::Left,
+            stage_ev(StagePointerKind::Pressed(mouse::Button::Left), [100.0, 75.0]),
+        );
+        let _ = app.on_stage_move(stage_ev(StagePointerKind::Moved, [150.0, 125.0]));
+        let _ = app.on_stage_release(mouse::Button::Left);
+        assert_eq!(app.crop_draft, Some([50.0, 50.0, 250.0, 200.0]));
+
+        // 4. Typing a fraction ratio ("16/9") via TextInput locks ratio and updates the frame.
+        let _ = app.handle_studio_event(StudioEvent::OptionTextChanged {
+            id: "crop.ratio".to_string(),
+            value: "16/9".to_string(),
+        });
+        let _ = app.handle_studio_event(StudioEvent::OptionTextSubmit {
+            id: "crop.ratio".to_string(),
+            command_id: "painter.crop.set".to_string(),
+            param_key: "ratio".to_string(),
+        });
+        let [x0, y0, x1, y1] = app.crop_draft.unwrap_or([0.0; 4]);
+        assert!(((x1 - x0) / (y1 - y0) - 16.0 / 9.0).abs() < 1e-2);
+
+        // 5. Allow outside canvas + drag top-left to negative coordinates + commit expands canvas.
+        app.exec(
+            "crop.outside",
+            CommandInvocation::new("painter.crop.set", json!({ "allow_outside": true, "lock_ratio": false })),
+        );
+        app.exec(
+            "crop.rect",
+            CommandInvocation::new("painter.crop.set", json!({ "rect": [-20.0, -10.0, 420.0, 310.0] })),
+        );
+        assert_eq!(app.crop_draft, Some([-20.0, -10.0, 420.0, 310.0]));
+        app.commit_active_crop();
+        let doc_dims = app.snapshot.active_doc.as_ref().map(|d| (d.width, d.height));
+        assert_eq!(doc_dims, Some((440, 320)));
+
+        // 6. Switching to another tool via shortcut/command clears crop_draft cleanly.
+        app.exec("t.brush", CommandInvocation::new("painter.tool.select", json!({ "tool": "brush" })));
+        assert!(app.crop_draft.is_none());
     }
 }

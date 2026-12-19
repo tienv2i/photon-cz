@@ -569,10 +569,18 @@ impl PainterApp {
             || !self.quick_select_draft.points.is_empty()
             || self.crop_draft.is_some()
         {
+            let had_crop = self.crop_draft.take().is_some();
+            self.crop_drag = None;
+            self.last_crop_click = None;
             self.drag_box = None;
             self.lasso_draft.clear();
             self.quick_select_draft.clear();
-            self.crop_draft = None;
+            if had_crop {
+                self.exec(
+                    "key.escape.crop",
+                    CommandInvocation::new("painter.crop.set", serde_json::json!({ "clear": true })),
+                );
+            }
         } else if self.renaming_layer.is_some() {
             self.renaming_layer = None;
             self.refresh_snapshot();

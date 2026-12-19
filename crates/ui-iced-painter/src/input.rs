@@ -735,7 +735,7 @@ impl PainterApp {
                 if self.snapshot.active_tool == PainterTool::Gradient {
                     self.try_begin_active_gradient_redraw();
                 }
-                if self.try_begin_crop_drag(ev.doc_pos) {
+                if self.try_begin_crop_drag(ev) {
                     return Task::none();
                 }
                 if self.snapshot.active_tool == PainterTool::MarqueeRect
@@ -875,35 +875,90 @@ impl PainterApp {
         Task::none()
     }
 
-    fn try_begin_crop_drag(&mut self, doc_pos: [f64; 2]) -> bool {
+    fn crop_constraints_from_session(&self, doc_w: u32, doc_h: u32) -> photon_painter_ui_kit::CropConstraints {
+        self.session
+            .lock()
+            .ok()
+            .and_then(|g| {
+                let ws = g.slot::<PainterState>().ok()?;
+                let ratio = if ws.crop_lock_ratio {
+                    photon_painter_engine::painter::crop::parse_crop_ratio(&ws.crop_ratio, doc_w, doc_h).ok().flatten()
+                } else {
+                    None
+                };
+                Some(photon_painter_ui_kit::CropConstraints {
+                    allow_outside: ws.crop_allow_outside,
+                    lock_width: ws.crop_lock_width,
+                    lock_height: ws.crop_lock_height,
+                    locked_ratio: ratio,
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    fn try_begin_crop_drag(&mut self, ev: StagePointerEvent) -> bool {
         if self.snapshot.active_tool != PainterTool::Crop {
             return false;
         }
+        self.last_stage_size = Some(ev.stage_size);
         let Some([x0, y0, x1, y1]) = self.crop_draft else {
             return false;
         };
         let Some(doc) = self.snapshot.active_doc.as_ref() else {
             return false;
         };
-        let rect = photon_painter_ui_kit::CropRect::from_corners([x0, y0], [x1, y1], doc.width, doc.height);
-        let zoom = f64::from(doc.zoom_override.unwrap_or(1.0).max(0.05));
-        let hit = photon_painter_ui_kit::hit_test_crop_handle(doc_pos, rect, (10.0 / zoom).max(2.0));
+        let c = self.crop_constraints_from_session(doc.width, doc.height);
+        let rect = photon_painter_ui_kit::CropRect::from_corners_bounded(
+            [x0, y0],
+            [x1, y1],
+            doc.width,
+            doc.height,
+            c.allow_outside,
+        );
+        let zoom = f64::from(doc.zoom_override.unwrap_or_else(|| self.compute_fit_zoom(ev.stage_size)).max(0.05));
+        let hit = photon_painter_ui_kit::hit_test_crop_handle(ev.doc_pos, rect, (10.0 / zoom).max(2.0));
         if hit == photon_painter_ui_kit::CropHandle::NewDrag {
+            self.last_crop_click = None;
             return false;
         }
-        self.crop_drag = Some((hit, doc_pos, rect));
+        if hit == photon_painter_ui_kit::CropHandle::Move {
+            let now = Instant::now();
+            if let Some((prev_t, prev_p)) = self.last_crop_click
+                && now.duration_since(prev_t).as_millis() <= 350
+                && (ev.doc_pos[0] - prev_p[0]).hypot(ev.doc_pos[1] - prev_p[1]) <= (8.0 / zoom).max(2.0)
+            {
+                self.last_crop_click = None;
+                self.commit_active_crop();
+                return true;
+            }
+            self.last_crop_click = Some((now, ev.doc_pos));
+        } else {
+            self.last_crop_click = None;
+        }
+        self.crop_drag = Some((hit, ev.doc_pos, rect));
         true
     }
 
     fn finish_crop_drag_box(&mut self, a: [f64; 2], b: [f64; 2], bw: f64, bh: f64) {
         self.crop_drag = None;
-        if bw >= 2.0 && bh >= 2.0 {
-            self.crop_draft = Some([a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]);
-        } else if self.crop_draft.is_none()
-            && let Some(doc) = self.snapshot.active_doc.as_ref()
-        {
+        let Some(doc) = self.snapshot.active_doc.as_ref() else {
+            return;
+        };
+        let c = self.crop_constraints_from_session(doc.width, doc.height);
+        let next = if bw >= 2.0 && bh >= 2.0 {
+            Some(
+                photon_painter_ui_kit::CropRect::from_corners_bounded(a, b, doc.width, doc.height, c.allow_outside)
+                    .as_array(),
+            )
+        } else if self.crop_draft.is_none() {
             // Clicking without dragging in init mode creates a full-canvas crop frame.
-            self.crop_draft = Some([0.0, 0.0, f64::from(doc.width), f64::from(doc.height)]);
+            Some([0.0, 0.0, f64::from(doc.width), f64::from(doc.height)])
+        } else {
+            None
+        };
+        if let Some(rect) = next {
+            self.crop_draft = Some(rect);
+            self.exec("crop.rect", CommandInvocation::new("painter.crop.set", serde_json::json!({ "rect": rect })));
         }
     }
 
@@ -911,19 +966,17 @@ impl PainterApp {
         if let Some((handle, start_doc, start_rect)) = self.crop_drag
             && let Some(doc) = self.snapshot.active_doc.as_ref()
         {
-            let aspect = self.session.lock().ok().and_then(|g| {
-                g.slot::<PainterState>().ok().and_then(|ws| {
-                    photon_painter_ui_kit::CropAspectMode::from_id(&ws.crop_ratio)
-                        .and_then(|m| m.ratio(doc.width, doc.height))
-                })
-            });
-            let next = photon_painter_ui_kit::apply_crop_handle_drag(
+            let mut c = self.crop_constraints_from_session(doc.width, doc.height);
+            if self.modifiers.shift() && c.locked_ratio.is_none() {
+                c.locked_ratio = Some(1.0);
+            }
+            let next = photon_painter_ui_kit::apply_crop_handle_drag_constrained(
                 start_rect,
                 handle,
                 [doc_pos[0] - start_doc[0], doc_pos[1] - start_doc[1]],
                 doc.width,
                 doc.height,
-                aspect,
+                c,
             );
             self.crop_draft = Some(next.as_array());
             return;
@@ -940,7 +993,9 @@ impl PainterApp {
                 end[1] += dy;
             } else {
                 let crop_ratio = if *tool == PainterTool::Crop {
-                    self.session.lock().ok().and_then(|g| g.slot::<PainterState>().ok().map(|ws| ws.crop_ratio.clone()))
+                    self.session.lock().ok().and_then(|g| {
+                        g.slot::<PainterState>().ok().and_then(|ws| ws.crop_lock_ratio.then(|| ws.crop_ratio.clone()))
+                    })
                 } else {
                     None
                 };
@@ -1024,6 +1079,7 @@ impl PainterApp {
     }
 
     fn on_stage_move_inner(&mut self, ev: StagePointerEvent) -> Task<PainterMsg> {
+        self.last_stage_size = Some(ev.stage_size);
         let prev_doc = self.last_doc_pointer.replace(ev.doc_pos);
         if let Some(prev) = self.last_pointer.replace(ev.stage_pos) {
             if let Some(zd) = self.zooming_drag {
@@ -1113,7 +1169,7 @@ impl PainterApp {
             self.handle_move_drag(start, ev.doc_pos);
         } else if let Some(selection_drag) = self.selection_outline_start_doc_pos {
             self.handle_selection_outline_drag(selection_drag, ev.doc_pos);
-        } else if self.drag_box.is_some() {
+        } else if self.crop_drag.is_some() || self.drag_box.is_some() {
             self.step_drag_box_move(ev.doc_pos, prev_doc);
         } else if self.magnetic_lasso.is_active() {
             self.magnetic_move(ev.doc_pos);
@@ -2057,6 +2113,12 @@ impl PainterApp {
             return Task::none();
         }
         if btn == mouse::Button::Left && self.crop_drag.take().is_some() {
+            if let Some(rect) = self.crop_draft {
+                self.exec(
+                    "crop.drag_end",
+                    CommandInvocation::new("painter.crop.set", serde_json::json!({ "rect": rect })),
+                );
+            }
             return Task::none();
         }
         if btn == mouse::Button::Left && self.transform_drag.take().is_some() {
@@ -2107,6 +2169,8 @@ impl PainterApp {
             let bh = (b[1] - a[1]).abs();
             if tool == PainterTool::Gradient {
                 self.finish_gradient_drag_box(a, b, bw, bh);
+            } else if tool == PainterTool::Crop {
+                self.finish_crop_drag_box(a, b, bw, bh);
             } else if matches!(tool, PainterTool::PathSelect | PainterTool::DirectSelect) {
                 self.finish_path_drag_box(tool, a, b, bw >= 2.0 || bh >= 2.0);
             } else if bw >= 2.0 || bh >= 2.0 || (tool == PainterTool::MarqueeRect && bw >= 1.0 && bh >= 1.0) {
@@ -2121,8 +2185,6 @@ impl PainterApp {
                             }),
                         ),
                     );
-                } else if tool == PainterTool::Crop {
-                    self.finish_crop_drag_box(a, b, bw, bh);
                 } else if tool == PainterTool::Shape {
                     let (sa, sb) = constrain_shape_box(
                         a,
@@ -2672,15 +2734,10 @@ pub(crate) fn constrain_crop_end(
     doc_size: Option<(u32, u32)>,
     shift: bool,
 ) -> [f64; 2] {
-    let aspect = match ratio {
-        Some("original") => doc_size.map(|(w, h)| f64::from(w.max(1)) / f64::from(h.max(1))),
-        Some("1:1") => Some(1.0),
-        Some("4:3") => Some(4.0 / 3.0),
-        Some("16:9") => Some(16.0 / 9.0),
-        Some("3:2") => Some(3.0 / 2.0),
-        _ if shift => Some(1.0),
-        _ => None,
-    };
+    let (dw, dh) = doc_size.unwrap_or((1, 1));
+    let aspect = ratio
+        .and_then(|r| photon_painter_engine::painter::crop::parse_crop_ratio(r, dw, dh).ok().flatten())
+        .or_else(|| shift.then_some(1.0));
     let Some(r) = aspect else {
         return pos;
     };

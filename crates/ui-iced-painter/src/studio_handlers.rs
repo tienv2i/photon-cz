@@ -399,12 +399,19 @@ impl PainterApp {
                         );
                         return Task::none();
                     }
-                    self.crop_draft = None;
+                    let had_crop = self.crop_draft.take().is_some();
                     self.crop_drag = None;
+                    self.last_crop_click = None;
                     self.drag_box = None;
                     self.lasso_draft.clear();
                     self.dragging_pen_handle = false;
                     self.pen_options_dirty = false;
+                    if had_crop {
+                        self.exec(
+                            "session.crop_cancel",
+                            CommandInvocation::new("painter.crop.set", serde_json::json!({ "clear": true })),
+                        );
+                    }
                     self.exec(
                         "session.pen_cancel",
                         CommandInvocation::new("painter.pen.cancel", serde_json::json!({})),
@@ -1204,6 +1211,10 @@ impl PainterApp {
         });
         self.crop_draft = sel_rect;
         self.crop_drag = None;
+        self.last_crop_click = None;
+        if let Some(r) = sel_rect {
+            self.exec("crop.enter", CommandInvocation::new("painter.crop.set", serde_json::json!({ "rect": r })));
+        }
     }
 
     /// Commits the active crop frame, auto-fits the canvas to view, and initializes a new
@@ -1213,6 +1224,17 @@ impl PainterApp {
             return;
         };
         self.crop_drag = None;
+        self.last_crop_click = None;
+        let (preserve_pixels, allow_outside) = self
+            .session
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.slot::<photon_painter_engine::PainterState>()
+                    .ok()
+                    .map(|ws| (ws.crop_preserve_pixels, ws.crop_allow_outside))
+            })
+            .unwrap_or((self.crop_preserve_pixels, false));
         self.exec(
             "crop.commit",
             CommandInvocation::new(
@@ -1222,13 +1244,19 @@ impl PainterApp {
                     "y0": y0,
                     "x1": x1,
                     "y1": y1,
-                    "preserve_pixels": self.crop_preserve_pixels,
+                    "preserve_pixels": preserve_pixels,
+                    "allow_outside": allow_outside,
                 }),
             ),
         );
         self.exec("crop.fit", CommandInvocation::new("painter.view.fit", serde_json::json!({})));
         if let Some(doc) = self.snapshot.active_doc.as_ref() {
-            self.crop_draft = Some([0.0, 0.0, f64::from(doc.width), f64::from(doc.height)]);
+            let full = [0.0, 0.0, f64::from(doc.width), f64::from(doc.height)];
+            self.crop_draft = Some(full);
+            self.exec(
+                "crop.reset_rect",
+                CommandInvocation::new("painter.crop.set", serde_json::json!({ "rect": full })),
+            );
         }
     }
 }

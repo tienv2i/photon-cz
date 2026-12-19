@@ -968,6 +968,47 @@ impl PainterApp {
         }
     }
 
+    fn sync_crop_ui_from_session(&mut self, prev_tool: photon_painter_engine::PainterTool) {
+        if self.snapshot.active_tool != photon_painter_engine::PainterTool::Crop {
+            self.crop_draft = None;
+            self.crop_drag = None;
+            self.last_crop_click = None;
+            return;
+        }
+        let Some(doc_id) = self.snapshot.active_doc.as_ref().map(|d| d.id) else {
+            self.crop_draft = None;
+            self.crop_drag = None;
+            return;
+        };
+        let mut engine_rect = self.session.lock().ok().and_then(|g| {
+            let ws = g.slot::<PainterState>().ok()?;
+            photon_painter_engine::painter::crop::active_rect_for_doc(ws, doc_id)
+        });
+        // Entering Crop via shortcut (`C`) while a selection is active seeds the crop frame from selection bounds.
+        if prev_tool != photon_painter_engine::PainterTool::Crop
+            && engine_rect.is_none()
+            && let Ok(mut g) = self.session.lock()
+        {
+            let sel_rect = g
+                .slot::<photon_painter_engine::PainterDocumentSlot>()
+                .ok()
+                .and_then(|slot| slot.active_doc())
+                .and_then(|doc| doc.selection.as_ref()?.bounds())
+                .filter(|b| !b.is_empty())
+                .map(|b| [f64::from(b.x0), f64::from(b.y0), f64::from(b.x1), f64::from(b.y1)]);
+            if let Some(r) = sel_rect
+                && let Ok(ws) = g.slot_mut::<PainterState>()
+            {
+                ws.crop_rect = Some(r);
+                ws.crop_rect_doc_id = Some(doc_id);
+                engine_rect = Some(r);
+            }
+        }
+        if self.crop_drag.is_none() {
+            self.crop_draft = engine_rect;
+        }
+    }
+
     pub(crate) fn refresh_snapshot(&mut self) {
         if let Ok(guard) = self.session.lock() {
             use photon_painter_engine::painter::scratchpad::{HEIGHT, Scratchpad, WIDTH};
@@ -1027,6 +1068,7 @@ impl PainterApp {
         self.sync_ai_studio_ui_from_session();
         self.sync_ai_models_ui_from_session();
         self.sync_size_dialog_from_session();
+        self.sync_crop_ui_from_session(prev_geometry.0);
         if let Some(draft) = self.gradient_editor.as_ref()
             && let Ok(guard) = self.session.lock()
             && let Ok(ws) = guard.slot::<photon_painter_engine::PainterState>()
