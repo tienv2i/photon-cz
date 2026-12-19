@@ -349,3 +349,6 @@ mod brush_workflow_tests;
 
 #[cfg(test)]
 mod undo_after_open_tests;
+
+#[cfg(test)]
+mod undo_lifecycle_tests;

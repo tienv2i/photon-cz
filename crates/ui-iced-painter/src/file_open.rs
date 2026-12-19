@@ -456,4 +456,62 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn gui_ctrl_z_after_async_file_open_preserves_document_for_all_four_edits() -> photon_painter_engine::Result<()> {
+        use iced::keyboard::{Key, Modifiers};
+
+        let dir = std::env::temp_dir().join(format!("photon_painter_gui_ctrl_z_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| EngineError::Failed(e.to_string()))?;
+        let img_path = dir.join("sample.png");
+        let rgba = vec![90u8; 40 * 50 * 4];
+        photon_painter_engine::save_rgba8_png(&img_path, 40, 50, &rgba)?;
+
+        let cases = [
+            (
+                "resize",
+                "painter.doc.resize",
+                json!({ "width": 20, "height": 25, "mode": "exact", "filter": "lanczos3" }),
+            ),
+            ("crop", "painter.doc.crop", json!({ "x0": 4, "y0": 5, "x1": 34, "y1": 45, "preserve_pixels": false })),
+            ("crop-keep", "painter.doc.crop", json!({ "x0": 4, "y0": 5, "x1": 34, "y1": 45, "preserve_pixels": true })),
+            ("rename", "painter.layer.rename", json!({ "name": "Test" })),
+        ];
+
+        for (label, cmd_id, params) in cases {
+            let session = Arc::new(Mutex::new(Session::painter()));
+            let (mut app, _) = PainterApp::boot(Arc::clone(&session), 0, [960.0, 640.0]);
+            let (to_decode, last_existing) = app.partition_open_paths(vec![img_path.clone()]);
+            let batch = decode_paths_parallel(to_decode, last_existing);
+            app.apply_decoded_batch(batch);
+
+            let (doc_id, orig_layer_name) = {
+                let g = session.lock().map_err(|_| EngineError::Failed("lock".into()))?;
+                assert!(!g.can_undo(), "{label}: GUI open must not push undo entry");
+                let slot = g.slot::<PainterDocumentSlot>()?;
+                let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("missing opened doc".into()))?;
+                (doc.id, doc.layers[0].name.clone())
+            };
+
+            app.exec(label, CommandInvocation::new(cmd_id, params));
+            let _ = app.handle_key_shortcut(Key::Character("z".into()), Modifiers::COMMAND);
+
+            {
+                let g = session.lock().map_err(|_| EngineError::Failed("lock".into()))?;
+                let slot = g.slot::<PainterDocumentSlot>()?;
+                assert_eq!(slot.documents.len(), 1, "{label}: Ctrl+Z must keep opened document");
+                assert_eq!(slot.active_id, Some(doc_id), "{label}: Ctrl+Z must keep active_id");
+                let doc = slot.active_doc().ok_or_else(|| EngineError::Failed("missing doc after Ctrl+Z".into()))?;
+                assert_eq!((doc.size.width, doc.size.height), (40, 50), "{label}: Ctrl+Z must restore dimensions");
+                assert_eq!(doc.layers[0].name, orig_layer_name, "{label}: Ctrl+Z must restore layer name");
+                assert!(!g.can_undo(), "{label}: Open must remain outside undo stack");
+                assert!(g.can_redo(), "{label}: Redo must be available after Ctrl+Z");
+            }
+            assert_eq!(app.snapshot.active_doc.as_ref().map(|d| (d.id, d.width, d.height)), Some((doc_id, 40, 50)));
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
 }
