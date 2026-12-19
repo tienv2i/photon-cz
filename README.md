@@ -1,111 +1,128 @@
-# Photon Painter (`v1.5.0`)
+<p align="center">
+  <img src="assets/icons/photon-painter.png" width="96" alt="Photon Painter icon" />
+</p>
 
-Engine-first, command-driven Rust painting and vector studio built on `iced + wgpu` (`0%` `egui`, `unsafe_code = "forbid"`).
+<h1 align="center">Photon Painter (<code>v1.5.0</code>)</h1>
 
-All application state, history, i18n, and 500+ commands live in a headless, layered Rust engine (`L0`–`L3`) shared between the GPU-accelerated desktop app (`photon-painter`) and the headless CLI / MCP server (`photon-painter-cli`). Startup embeds a single **Noto Sans** font (`assets/fonts/NotoSans-Regular.ttf`, `0 ms` OS `fontdb` scan; system fonts load lazily only when using the `Type` tool).
+<p align="center">
+  A fast, GPU-accelerated desktop studio for digital painting, vector illustration, and photo editing.
+</p>
 
-## Quick Install (Linux `x86_64`)
+<p align="center">
+  <a href="#install-linux-x86_64">Install</a> ·
+  <a href="docs/getting-started.md">Getting Started</a> ·
+  <a href="docs/features.md">Features</a> ·
+  <a href="docs/shortcuts.md">Shortcuts</a>
+</p>
 
-Automatically detects your OS/distro (`deb`, `rpm`, `arch`, or user-local `tarball` fallback), verifies `SHA256SUMS.txt`, and installs from GitHub Releases:
+<p align="center">
+  <img src="docs/images/workspace-dark.png" alt="Photon Painter dark mode workspace" width="100%" />
+</p>
+
+## Why Photon Painter?
+
+- **Responsive painting**: Smooth, low-latency brushwork powered by your GPU, designed to handle large canvases and multi-layer artwork comfortably.
+- **Familiar controls**: Switch freely between **Krita** (default), **Photoshop**, and **Hybrid** navigation and shortcut schemes.
+- **All-in-one studio**: Paint raster art, draw crisp editable vectors, retouch photos, adjust colors, and export to web or print formats in a single app.
+- **Private, local AI tools**: Optional background removal and watermark cleanup run locally on your machine using downloadable models.
+- **Bilingual & themeable**: Full **English** and **Tiếng Việt** interface, with **Dark**, **Light**, and **High Contrast** themes.
+
+## Install (Linux `x86_64`)
+
+The installer automatically detects your distro (`deb`, `rpm`, `arch`, or user-local `tarball`), verifies checksums, and installs the latest release:
 
 ```sh
-# Install the latest stable release
+# Install the latest release
 curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash
 
-# Fedora x86_64 · install the 1.4.1 beta RPM
-curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash -s -- --method rpm --version v1.5.0
-
-# Update an existing installation (keeps current install method & checks version first)
+# Update an existing installation (keeps your install method and settings)
 curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash -s -- --update
 
-# Uninstall (auto-detects native package, Flatpak, AppImage, or ~/.local install)
+# Uninstall
 curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash -s -- --uninstall
-
-# Pick a specific method (auto|deb|rpm|arch|flatpak|appimage|tarball) or preview with --dry-run
-curl -fsSL https://raw.githubusercontent.com/tienv2i/photon-painter/main/install.sh | bash -s -- --method tarball --prefix ~/.local
 ```
 
-> **Note**: Prebuilt GitHub releases currently target Linux `x86_64`. On macOS, Windows, or `arm64`, build from source via `cargo xtask install all`.
+You can also choose a specific install method (`auto`, `deb`, `rpm`, `arch`, `flatpak`, `appimage`, or `tarball`), pin a version with `--version v1.5.0`, or preview actions with `--dry-run`.
 
-## Features
+> **macOS, Windows, or `arm64`:** Prebuilt releases currently target Linux `x86_64`. You can build from source — see the [For Developers](#for-developers) section below.
 
-- **Painting & Brushes**: `256×256` CoW tile surface, 28 W3C/Photoshop blend modes, Krita-first `ToolRail` (promoted `Eraser` and `Transform` slots, dedicated tool icons), `E` eraser-mode toggle (erases while preserving active brush tip and dynamics, including vector layers), `Outline Fill`, watercolor presets, and full Brush Settings (`F5` — tip shapes, scatter, jitter, taper, smudge, `Clear`/`Behind` brush modes, custom preset CRUD).
-- **Krita-Style Canvas & Aids**: Pop-up Palette, Symmetry (`Vertical`, `Horizontal`, `DualAxes`, `Radial`), Drawing Assistants (`Ruler`, `Parallel`, `Ellipse`, `VanishingPoint`), Reference Images, Stroke Stabilizer (`None` / `Basic` / `Weighted` with delay circle), Gamut Mask, Wrap-Around mode (`W`), Alpha Inheritance (`α`), Canvas-Only mode, Navigator panel, and Document Snapshots (`painter.snapshot.*`).
-- **Vector & Typography**: Hybrid `Vector Brush` (`LiveBrushStroke`, cubic Bézier fitting), `Width / Taper`, context-aware `Vector Eraser` (Up-to-Intersection trimming), `QuickShape`, parametric Shape flyout with per-corner rounding, Pen / Curvature Pen & boolean path ops (`Path` menu), Live Vector Blend, `Copy SVG` (single vector layers and vector layer containers), and TrueType/OpenType text rasterization.
-- **Retouch, Selections & Adjustments**: `Edit > Content-Aware Fill…`, Spot Healing, Clone Stamp, Blur/Sharpen/Smudge, Dodge/Burn/Sponge, Marquee / Lasso (Freehand, Poly, Magnetic) / Quick Select / Magic Wand / Object Selection / Selection Brush, Refine Edge (matting), Color Range, Quick Mask, Layer Styles, Blend-If, Clipping Masks, Liquify Studio, and Camera Raw Studio.
-- **Filter › AI Tools**: Scoped dialogs for **Gemini Dewatermark** (with Banana 3 multi-candidate detector), **Watermark Remover**, and non-blocking async **Remove Background**, backed by a standalone **AI Models…** manager (`ai-runtime` ONNX loader, resumable SHA-256 downloads).
-- **Formats & High-Speed I/O**: `PNG`, `JPEG`, `WebP`, `GIF`, `BMP`, `TIFF`, `AVIF` (in-process `avif-native`/`dav1d`), `HEIC`/`HEIF`, `ICNS`, `ICO`, plus OpenRaster `.ora`, Photoshop `.psd`, `.pcz` project/autosave, `.svg`, and `.pdf` export (EXIF auto-orientation and IFD1 thumbnail extraction). Streaming `BufReader` decode, `512×512` padded-tile mip pyramids (`> 4096 px`), low-RAM streaming overview (`> 512 MiB`), and LRU GPU thumbnail & inactive-document caches.
-- **Desktop UX & Automation**: Single-instance tab-first file opening (`--new-window`, async bounded-worker multi-file open, auto-scrolling `DocumentTabBar`, `Alt+1..9` tab jump), native Wayland `text-scaling-factor` scaling + GNOME CSD `window_titlebar`, `Dark` / `Light` / `HighContrast` themes, `En` / `Vi` i18n, persistent open history (`~/.config/photon-painter/painter_history.json`), locked modal dialogs with Live Preview, and headless/live automation via `photon-painter-cli`.
+## Highlights
+
+- **Brushes & Painting** — Rich brush presets (including watercolor), customizable tip shapes, scatter, jitter, taper, smudge, and Brush Settings (`F5`). Press **`E`** to turn any brush into an eraser while keeping its shape and feel.
+- **Canvas & Drawing Aids** — Pop-up Palette, Symmetry (`Vertical`, `Horizontal`, `DualAxes`, `Radial`), Drawing Assistants (`Ruler`, `Parallel`, `Ellipse`, `VanishingPoint`), Reference Images, Stroke Stabilizer, Gamut Mask, Wrap-Around mode (`W`) for seamless textures, Alpha Inheritance (`α`), Navigator panel, and Document Snapshots.
+- **Vector & Typography** — Hybrid Vector Brush, editable `Width / Taper`, Vector Eraser (trim up to intersection), QuickShape, rounded parametric shapes, Pen & Curvature Pen, Boolean path operations, Live Vector Blend, Copy SVG, and system font text layers.
+- **Retouching, Selections & Color** — Content-Aware Fill, Spot Healing, Clone Stamp, Blur/Sharpen/Smudge, Dodge/Burn/Sponge, Marquee/Lasso (including Magnetic), Quick Select, Magic Wand, Object Selection, Refine Edge, Color Range, Quick Mask, Layer Styles, Blend-If, Clipping Masks, Liquify Studio, and Camera Raw Studio.
+- **AI Tools (`Filter`)** — **Gemini Dewatermark**, **Watermark Remover**, and **Remove Background**, managed from the standalone **AI Models…** dialog with resumable downloads.
+- **Wide Format Support** — Open and edit `PNG`, `JPEG`, `WebP`, `GIF`, `BMP`, `TIFF`, `AVIF`, `HEIC`/`HEIF`, `ICNS`, `ICO`, OpenRaster (`.ora`), Photoshop (`.psd`), and Photon Painter projects (`.pcz` with autosave). Export to `.svg` and `.pdf` as well.
+
+## Themes & Languages
+
+Switch between **Dark**, **Light**, and **High Contrast** themes and **English** / **Tiếng Việt** at any time in Settings.
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/workspace-light.png" alt="Photon Painter light mode" width="100%" /><br />
+      <sub>Light Theme (English)</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/workspace-vi.png" alt="Photon Painter Vietnamese interface" width="100%" /><br />
+      <sub>Dark Theme (Tiếng Việt)</sub>
+    </td>
+  </tr>
+</table>
 
 ## Canvas Control Schemes
 
-Switch between three built-in input schemes in Settings (`Krita` is default):
+Choose the control scheme that matches your muscle memory in Settings (**Krita** is the default):
 
-| Scheme | Scroll / Zoom | Brush Resize | Color Sample | Eraser / Key Shortcuts |
+| Scheme | Scroll / Zoom | Resize Brush | Sample Color | Quick Keys |
 | :--- | :--- | :--- | :--- | :--- |
-| **Krita** *(default)* | Plain scroll zooms | `Shift+Left-Drag` | `Ctrl+Click` (on Brush/Eraser) | `E` eraser mode, `1/2/4/5/6` zoom/rotate, `M` mirror, `W` wrap-around, `Shift+Space/Middle` rotate |
-| **Photoshop** | Plain scroll pans, `Alt+Scroll` zooms | `Alt+Right-Drag` | `Alt+Click` | `Shift+Click` straight stroke, `Ctrl+Drag` temp-move, `1..0` opacity, `M` marquee |
-| **Hybrid** | Plain scroll zooms | `Shift+Left-Drag` | `Alt+Click` | `Shift+Click` straight stroke, `Ctrl+Drag` temp-move, `1..0` opacity, `M` marquee, `Shift+M` mirror |
+| **Krita** *(default)* | Plain scroll zooms | `Shift+Left-Drag` | `Ctrl+Click` (Brush/Eraser) | `E` eraser mode, `1/2/4/5/6` zoom/rotate, `M` mirror, `W` wrap-around, `Shift+Space` / `Shift+Middle` rotate |
+| **Photoshop** | Plain scroll pans, `Alt+Scroll` zooms | `Alt+Right-Drag` | `Alt+Click` | `Shift+Click` straight line, `Ctrl+Drag` temp-move, `1..0` opacity, `M` marquee |
+| **Hybrid** | Plain scroll zooms | `Shift+Left-Drag` | `Alt+Click` | `Shift+Click` straight line, `Ctrl+Drag` temp-move, `1..0` opacity, `M` marquee, `Shift+M` mirror |
 
-## Apps
-
-- **`photon-painter`** (`apps/photon-painter`): `iced + wgpu` desktop studio (`ui-iced-painter` + `engine-painter` + `ui-iced-kit`).
-- **`photon-painter-cli`** (`apps/photon-painter-cli`): Headless CLI & Rhai MCP Code Mode server, `0%` GUI (`automation` + `mcp` + `engine`).
-
-## Requirements
-
-- Rust **1.95+** (`edition = "2024"`)
-- A GPU backend supported by `wgpu` (Vulkan, Metal, DX12, or GL) for the desktop GUI
-
-## Build, Test, Benchmark & Install
-
-```sh
-# Full verification (fmt, architecture layers + ui-kit rules, clippy -D warnings, all workspace tests)
-cargo xtask ci
-
-# Generate sample images for decode benchmarking (512px..16k landscape/portrait)
-cargo xtask benchmark create-sample-image --sizes 512,4k,16k --formats png,jpg,webp,avif,heic
-
-# Install release binaries, icon & desktop entry
-cargo xtask install all --desktop
-
-# Install debug/dev binaries
-cargo xtask install-dev all --desktop
-
-# Uninstall
-cargo xtask uninstall all
-```
-
-## Run
-
-```sh
-# Launch Photon Painter (reuses running instance & opens files as tabs)
-cargo run --release -p photon-painter -- [FILES...]
-
-# Launch an independent window on a custom live-control port
-cargo run --release -p photon-painter -- --new-window --control-port 7879
-
-# Headless CLI & MCP server
-cargo run --release -p photon-painter-cli -- --version
-cargo run --release -p photon-painter-cli -- commands --query brush --names-only
-cargo run --release -p photon-painter-cli -- run painter.doc.new --params '{"width":1920,"height":1080}'
-cargo run --release -p photon-painter-cli -- convert input.png output.webp --quality 90
-cargo run --release -p photon-painter-cli -- mcp --max-commands 512
-
-# Attach to a running GUI instance (CLI screenshot or MCP Code Mode with `search`, `execute`, `screenshot`)
-cargo run --release -p photon-painter-cli -- --attach 127.0.0.1:7879 screenshot out.png
-cargo run --release -p photon-painter-cli -- --attach auto mcp
-```
+See [docs/shortcuts.md](docs/shortcuts.md) for the full shortcut cheat sheet.
 
 ## Documentation
 
+### User Guides
+- [Getting Started](docs/getting-started.md) — Installing, first launch, opening/saving files, themes, languages, and projects
+- [Features Guide](docs/features.md) — Painting, drawing aids, vectors, retouching, AI tools, and supported formats
+- [Shortcuts & Controls](docs/shortcuts.md) — Mouse gestures and keyboard shortcuts for Krita, Photoshop, and Hybrid modes
+
+### For Developers
+
+<details>
+<summary>Building from source, CLI, and architecture links</summary>
+
+Requirements: **Rust 1.95+** (`edition = "2024"`) and a `wgpu`-compatible GPU backend (Vulkan, Metal, DX12, or GL).
+
+```sh
+# Build and install release binaries, icon, and desktop entry
+cargo xtask install all --desktop
+
+# Launch Photon Painter directly
+cargo run --release -p photon-painter -- [FILES...]
+
+# Headless CLI & MCP server
+cargo run --release -p photon-painter-cli -- --version
+cargo run --release -p photon-painter-cli -- convert input.png output.webp --quality 90
+cargo run --release -p photon-painter-cli -- mcp
+
+# Run full repository verification
+cargo xtask ci
+```
+
+Developer references:
 - Architecture & shared layers: [docs/architecture.md](docs/architecture.md)
-- Active plan (Krita feature parity): [docs/plans/krita-feature-parity.md](docs/plans/krita-feature-parity.md)
-- Archived plans & roadmaps: [docs/plans/archive/](docs/plans/archive/)
-- UI-Kit & visual design contract: [docs/UI_GUIDELINES.md](docs/UI_GUIDELINES.md)
-- Pure UI-Kit crate (`L4`): [crates/ui-kit/README.md](crates/ui-kit/README.md)
+- UI-Kit & visual design guidelines: [docs/UI_GUIDELINES.md](docs/UI_GUIDELINES.md)
+- Pure UI-Kit crate: [crates/ui-kit/README.md](crates/ui-kit/README.md)
 - AI coding rules & workflow: [AGENTS.md](AGENTS.md)
 - Benchmark suite: [benchmark/README.md](benchmark/README.md)
+- Completed plans archive: [docs/plans/archive/](docs/plans/archive/)
+
+</details>
 
 ## License
 
