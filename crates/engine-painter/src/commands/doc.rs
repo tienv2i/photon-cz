@@ -847,13 +847,32 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.doc.resize",
             "Image Size",
-            "Resample active document layers and dimensions",
+            "Resample active document layers, masks, selections, and dimensions using Exact or Pad & Fill mode",
             json!({
                 "type": "object",
                 "properties": {
                     "width": { "type": "integer", "minimum": 1, "maximum": crate::doc::MAX_CANVAS_SIDE },
                     "height": { "type": "integer", "minimum": 1, "maximum": crate::doc::MAX_CANVAS_SIDE },
-                    "dpi": { "type": "integer", "minimum": 1, "maximum": 2400 }
+                    "dpi": { "type": "integer", "minimum": 1, "maximum": 2400 },
+                    "mode": { "type": "string", "enum": ["exact", "pad_fill"] },
+                    "filter": {
+                        "type": "string",
+                        "enum": [
+                            "nearest",
+                            "bilinear",
+                            "bicubic",
+                            "bicubic_smoother",
+                            "bicubic_sharper",
+                            "bicubic_automatic",
+                            "gaussian",
+                            "lanczos"
+                        ]
+                    },
+                    "bg_choice": {
+                        "type": "string",
+                        "enum": ["keep_current", "transparent", "white", "black", "custom"]
+                    },
+                    "bg_color": { "type": "string", "description": "Hex RGB color (#RRGGBB) when bg_choice is custom" }
                 }
             }),
             has_active_doc,

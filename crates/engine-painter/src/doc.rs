@@ -1078,24 +1078,80 @@ impl PainterDocument {
 
     /// Resamples the entire document (raster layers & metadata) to `(new_w, new_h, new_dpi)`.
     pub fn resize_image(&mut self, new_w: u32, new_h: u32, new_dpi: u16) {
+        self.resize_image_with_options(
+            new_w,
+            new_h,
+            new_dpi,
+            crate::resample::ResampleFilter::Lanczos,
+            crate::resample::ImageResizeMode::Exact,
+            None,
+        );
+    }
+
+    /// Resamples the entire document using `filter` and `mode` (`Exact` or `PadFill`), optionally
+    /// updating `background_rgba` for padded margins, while preserving/resampling selections,
+    /// masks, guides, and alpha channels.
+    pub fn resize_image_with_options(
+        &mut self,
+        new_w: u32,
+        new_h: u32,
+        new_dpi: u16,
+        filter: crate::resample::ResampleFilter,
+        mode: crate::resample::ImageResizeMode,
+        bg_rgba: Option<[u8; 4]>,
+    ) {
         let clamped_w = new_w.clamp(1, MAX_CANVAS_SIDE);
         let clamped_h = new_h.clamp(1, MAX_CANVAS_SIDE);
         let old_size = self.size;
-        let new_size = PixelSize { width: clamped_w, height: clamped_h };
-        let clamped_dpi = new_dpi.clamp(1, 2400);
-        if old_size != new_size {
-            let sx_f = new_size.width as f32 / old_size.width.max(1) as f32;
-            let sy_f = new_size.height as f32 / old_size.height.max(1) as f32;
-            resize_layers_rec(&mut self.layers, old_size, new_size, clamped_dpi);
-            for ch in &mut self.alpha_channels {
-                ch.surface = ch.surface.resized_bilinear(old_size, new_size);
+        let clamped_dpi = new_dpi.clamp(1, crate::dimensions::MAX_DPI);
+        let preview = crate::resample::preview_image_size(old_size, clamped_w, clamped_h, mode);
+        let new_size = preview.new_size;
+        let fit_size =
+            PixelSize { width: preview.content_rect.width().max(1), height: preview.content_rect.height().max(1) };
+        if old_size != new_size || old_size != fit_size {
+            if old_size != fit_size {
+                let sx_f = fit_size.width as f32 / old_size.width.max(1) as f32;
+                let sy_f = fit_size.height as f32 / old_size.height.max(1) as f32;
+                resize_layers_rec(&mut self.layers, old_size, fit_size, clamped_dpi, filter);
+                for ch in &mut self.alpha_channels {
+                    ch.surface = crate::resample::resample_mask(&ch.surface, old_size, fit_size, filter);
+                }
+                for g in &mut self.guides {
+                    g.pos_px *= if g.horizontal { sy_f } else { sx_f };
+                }
+                self.selection = self.selection.take().and_then(|sel| {
+                    let out = crate::resample::resample_selection(&sel, old_size, fit_size, filter);
+                    (!out.is_empty()).then_some(out)
+                });
+                self.last_selection = self.last_selection.take().and_then(|sel| {
+                    let out = crate::resample::resample_selection(&sel, old_size, fit_size, filter);
+                    (!out.is_empty()).then_some(out)
+                });
             }
-            for g in &mut self.guides {
-                g.pos_px *= if g.horizontal { sy_f } else { sx_f };
+            if fit_size != new_size {
+                let dx = preview.content_rect.x0;
+                let dy = preview.content_rect.y0;
+                let new_bounds = PixelRect::from_size(new_size);
+                translate_layers_rec(&mut self.layers, dx, dy, Some(new_bounds), clamped_dpi);
+                for ch in &mut self.alpha_channels {
+                    ch.surface = ch.surface.translated_clipped(dx, dy, Some(new_bounds));
+                }
+                for g in &mut self.guides {
+                    g.pos_px += if g.horizontal { dy as f32 } else { dx as f32 };
+                }
+                self.selection = self.selection.take().and_then(|sel| {
+                    let shifted = sel.translated(dx, dy, new_size);
+                    (!shifted.is_empty()).then_some(shifted)
+                });
+                self.last_selection = self.last_selection.take().and_then(|sel| {
+                    let shifted = sel.translated(dx, dy, new_size);
+                    (!shifted.is_empty()).then_some(shifted)
+                });
             }
-            self.selection = None;
-            self.last_selection = None;
             self.pan = [0.0, 0.0];
+        }
+        if let Some(bg) = bg_rgba {
+            self.background_rgba = bg;
         }
         self.size = new_size;
         self.dpi = clamped_dpi;
@@ -1270,18 +1326,26 @@ pub fn parse_hex_rgb(raw: &str) -> Option<[u8; 3]> {
     Some([r, g, b])
 }
 
-fn resize_layers_rec(layers: &mut [LayerNode], old_size: PixelSize, new_size: PixelSize, dpi: u16) {
+fn resize_layers_rec(
+    layers: &mut [LayerNode],
+    old_size: PixelSize,
+    new_size: PixelSize,
+    dpi: u16,
+    filter: crate::resample::ResampleFilter,
+) {
     let sx = f64::from(new_size.width) / f64::from(old_size.width.max(1));
     let sy = f64::from(new_size.height) / f64::from(old_size.height.max(1));
     let s_avg = (sx * sy).abs().sqrt();
     let clip = PixelRect::from_size(new_size);
     for l in layers {
         if let Some(mask) = l.mask.as_mut() {
-            *mask = mask.resized_bilinear(old_size, new_size);
+            *mask = crate::resample::resample_mask(mask, old_size, new_size, filter);
         }
         match &mut l.kind {
-            LayerKind::Raster(surf) => *surf = surf.resized_bilinear(old_size, new_size),
-            LayerKind::File(f) => f.surface = f.surface.resized_bilinear(old_size, new_size),
+            LayerKind::Raster(surf) => *surf = crate::resample::resample_surface(surf, old_size, new_size, filter),
+            LayerKind::File(f) => {
+                f.surface = crate::resample::resample_surface(&f.surface, old_size, new_size, filter);
+            }
             LayerKind::Vector(vec_data) => {
                 for sub in &mut vec_data.path.subpaths {
                     for k in &mut sub.knots {
@@ -1310,9 +1374,9 @@ fn resize_layers_rec(layers: &mut [LayerNode], old_size: PixelSize, new_size: Pi
                 text_data.size_pt = (text_data.size_pt as f64 * sy.max(0.01)).clamp(4.0, 600.0) as f32;
                 text_data.rebuild_cache(clip, dpi, true);
             }
-            LayerKind::Group { children, .. } => resize_layers_rec(children, old_size, new_size, dpi),
+            LayerKind::Group { children, .. } => resize_layers_rec(children, old_size, new_size, dpi, filter),
             LayerKind::Blend(blend) => {
-                resize_layers_rec(&mut blend.keys, old_size, new_size, dpi);
+                resize_layers_rec(&mut blend.keys, old_size, new_size, dpi, filter);
                 if let Some(spine) = &mut blend.spec.spine {
                     for sub in &mut spine.subpaths {
                         for k in &mut sub.knots {

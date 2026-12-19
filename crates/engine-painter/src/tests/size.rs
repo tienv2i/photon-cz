@@ -199,3 +199,87 @@ fn canvas_size_rejects_invalid_bg_choice_and_color() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn image_size_supports_all_filters_and_preserves_transparent_edges() -> Result<()> {
+    use crate::resample::{ResampleFilter, resample_surface};
+    use crate::{PixelSize, TiledSurface};
+
+    let old = PixelSize { width: 4, height: 4 };
+    let new = PixelSize { width: 8, height: 8 };
+    let mut src = TiledSurface::empty();
+    // Place pure red opaque pixels on left half, transparent on right half.
+    for y in 0..4 {
+        for x in 0..2 {
+            src.write_pixel(x, y, [255, 0, 0, 255]);
+        }
+    }
+    for filter in ResampleFilter::ALL {
+        let out = resample_surface(&src, old, new, filter);
+        for y in 0..8 {
+            for x in 0..8 {
+                let px = out.read_pixel(x, y);
+                if px[3] > 0 {
+                    // Premultiplied resampling must keep pure red hue with no dark fringe.
+                    assert!(px[0] >= 250 && px[1] == 0 && px[2] == 0, "{filter:?} at ({x},{y}) = {px:?}");
+                }
+            }
+        }
+    }
+    assert_eq!(ResampleFilter::BicubicAutomatic.resolve(old, new), ResampleFilter::BicubicSmoother);
+    assert_eq!(ResampleFilter::BicubicAutomatic.resolve(new, old), ResampleFilter::BicubicSharper);
+    assert_eq!(ResampleFilter::BicubicAutomatic.resolve(old, old), ResampleFilter::Bicubic);
+    Ok(())
+}
+
+#[test]
+fn image_size_pad_fill_resamples_selection_and_rejects_invalid_options() -> Result<()> {
+    let mut session = sample()?;
+    session.execute(CommandInvocation::new("painter.select.rect", json!({"x":0,"y":0,"width":6,"height":10})))?;
+    let expected =
+        crate::preview_image_size(crate::PixelSize { width: 12, height: 10 }, 24, 30, crate::ImageResizeMode::PadFill);
+    assert_eq!(
+        (
+            expected.content_rect.x0,
+            expected.content_rect.y0,
+            expected.content_rect.width(),
+            expected.content_rect.height()
+        ),
+        (0, 5, 24, 20)
+    );
+
+    let res = session.execute(CommandInvocation::new(
+        "painter.doc.resize",
+        json!({"width":24,"height":30,"mode":"pad_fill","filter":"lanczos","bg_choice":"custom","bg_color":"#224466"}),
+    ))?;
+    assert_eq!(res.data["mode"], "pad_fill");
+    assert_eq!(res.data["filter"], "lanczos");
+    assert_eq!(res.data["content_rect"]["y"], 5);
+    assert_eq!(res.data["bg_rgba"], json!([0x22, 0x44, 0x66, 0xFF]));
+
+    {
+        let doc =
+            session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(|| EngineError::Failed("no doc".into()))?;
+        let sel = doc.selection.as_ref().ok_or_else(|| EngineError::Failed("selection lost on resize".into()))?;
+        // Left half of the padded content area (y=5..25) should remain selected, padding (y=0..4) unselected.
+        assert_eq!(sel.byte_at(2, 10), 255);
+        assert_eq!(sel.byte_at(2, 1), 0);
+        assert_eq!(sel.byte_at(20, 10), 0);
+    }
+
+    // Invalid mode / filter must fail atomically.
+    let before = pixels(&session)?;
+    for args in [json!({"mode":"skew"}), json!({"filter":"sinc99"})] {
+        let err = session.execute(CommandInvocation::new("painter.doc.resize", args));
+        assert!(matches!(err, Err(EngineError::InvalidParams { .. })));
+        assert_eq!(pixels(&session)?, before);
+    }
+
+    // Undo restores original 12×10 document and selection.
+    session.undo()?;
+    let doc =
+        session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(|| EngineError::Failed("no doc".into()))?;
+    assert_eq!(doc.size, crate::PixelSize { width: 12, height: 10 });
+    assert_eq!(doc.selection.as_ref().and_then(|s| s.bounds()).map(|b| (b.x0, b.y0, b.x1, b.y1)), Some((0, 0, 6, 10)));
+    Ok(())
+}

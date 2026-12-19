@@ -94,6 +94,7 @@ pub mod quick_mask;
 pub mod raster_geometry;
 pub mod reference;
 pub mod remove_background;
+pub mod resample;
 pub mod scratchpad;
 pub mod tone;
 pub use remove_background::poll_remove_bg_preview;
@@ -235,6 +236,10 @@ pub use new_doc::{
 };
 pub use paint::{BrushBlendMode, BrushParams, BrushSpec, BrushTipShape, DEFAULT_BRUSH_SEED, StrokePoint};
 pub use quick_mask::ActiveMaskStroke;
+pub use resample::{
+    ImageResizeMode, ImageSizePreview, ResampleFilter, preview_image_size, resample_mask, resample_selection,
+    resample_surface,
+};
 pub use retouch::{
     ActiveRetouchSession, BlurBrushMode, HealMode, RetouchState, RetouchStrokeConfig, RetouchToolKind, ToneMode,
     ToneRange,
