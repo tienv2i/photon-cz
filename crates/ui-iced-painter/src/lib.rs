@@ -1123,6 +1123,7 @@ impl PainterApp {
             PainterMsg::WindowCloseRequested(win_id) => self.request_app_close(win_id),
             PainterMsg::StageResized(size) => {
                 self.window_size = size;
+                self.sync_virtual_pointer_live_context();
                 Task::none()
             }
             PainterMsg::WindowRescaled(id) => window::size(id).map(PainterMsg::StageResized),

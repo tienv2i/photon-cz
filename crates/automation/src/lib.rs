@@ -279,10 +279,20 @@ fn is_pointer_command_line(trimmed: &str) -> bool {
     let Ok(req) = serde_json::from_str::<RpcRequest>(trimmed) else {
         return false;
     };
-    if req.method != "command.run" {
-        return false;
+    if req.method == "command.run" {
+        return req.params.get("command").and_then(Value::as_str).is_some_and(|c| c.starts_with("ui.pointer."));
     }
-    req.params.get("command").and_then(Value::as_str).is_some_and(|c| c.starts_with("ui.pointer."))
+    if req.method == "command.batch" {
+        return req.params.get("commands").and_then(Value::as_array).is_some_and(|arr| {
+            arr.iter().any(|item| {
+                item.get("id")
+                    .or_else(|| item.get("command"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| c.starts_with("ui.pointer."))
+            })
+        });
+    }
+    false
 }
 
 fn handle_tcp_client(

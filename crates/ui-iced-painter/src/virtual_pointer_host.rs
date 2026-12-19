@@ -33,7 +33,16 @@ pub(crate) fn expanded_to_queued_event(ev: ExpandedPointerEvent) -> Option<Queue
         ExpandedEventKind::Wheel => {
             Event::Mouse(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Lines { x: ev.dx, y: ev.dy } })
         }
-        ExpandedEventKind::Modifiers | ExpandedEventKind::Cancel => return None,
+        ExpandedEventKind::Modifiers => {
+            let mods = iced::keyboard::Modifiers::from_bits_truncate(
+                (if ev.modifiers.shift { iced::keyboard::Modifiers::SHIFT.bits() } else { 0 })
+                    | (if ev.modifiers.ctrl { iced::keyboard::Modifiers::CTRL.bits() } else { 0 })
+                    | (if ev.modifiers.alt { iced::keyboard::Modifiers::ALT.bits() } else { 0 })
+                    | (if ev.modifiers.meta { iced::keyboard::Modifiers::LOGO.bits() } else { 0 }),
+            );
+            Event::Keyboard(iced::keyboard::Event::ModifiersChanged(mods))
+        }
+        ExpandedEventKind::Cancel => return None,
     };
     Some(QueuedVirtualEvent {
         request_id: ev.request_id,
@@ -95,6 +104,7 @@ impl PainterApp {
                 ExpandedEventKind::Cancel => {
                     self.virtual_pointer_bridge.clear_queue();
                     self.virtual_pointer_bridge.remove_cursor(&ev.pointer_id);
+                    self.cancel_active_pointer_gestures();
                     if let Ok(mut guard) = self.session.lock()
                         && let Ok(slot) = guard.slot_mut::<VirtualPointerSlot>()
                     {
@@ -106,14 +116,6 @@ impl PainterApp {
                         );
                     }
                 }
-                ExpandedEventKind::Modifiers => {
-                    self.modifiers = iced::keyboard::Modifiers::from_bits_truncate(
-                        (if ev.modifiers.shift { iced::keyboard::Modifiers::SHIFT.bits() } else { 0 })
-                            | (if ev.modifiers.ctrl { iced::keyboard::Modifiers::CTRL.bits() } else { 0 })
-                            | (if ev.modifiers.alt { iced::keyboard::Modifiers::ALT.bits() } else { 0 })
-                            | (if ev.modifiers.meta { iced::keyboard::Modifiers::LOGO.bits() } else { 0 }),
-                    );
-                }
                 _ => {
                     if let Some(q) = expanded_to_queued_event(ev) {
                         self.virtual_pointer_bridge.push(q);
@@ -121,7 +123,30 @@ impl PainterApp {
                 }
             }
         }
+        self.virtual_pointer_active = self.virtual_pointer_bridge.has_active_or_pending();
         Task::none()
+    }
+
+    fn cancel_active_pointer_gestures(&mut self) {
+        if self.painting {
+            self.painting = false;
+            self.exec(
+                "vp.cancel.stroke",
+                photon_painter_engine::CommandInvocation::new("painter.stroke.end", serde_json::json!({})),
+            );
+        }
+        if self.retouching {
+            self.retouching = false;
+            self.exec(
+                "vp.cancel.retouch",
+                photon_painter_engine::CommandInvocation::new("painter.retouch.end", serde_json::json!({})),
+            );
+        }
+        self.crop_drag = None;
+        self.drag_box = None;
+        self.panning = false;
+        self.rotating_view = false;
+        self.zooming_drag = None;
     }
 
     /// Drains live dispatch acks and handles real-user intervention after each frame.
@@ -155,13 +180,16 @@ impl PainterApp {
                 }
             }
         }
+        if intervened {
+            self.cancel_active_pointer_gestures();
+        }
+        self.virtual_pointer_active = self.virtual_pointer_bridge.has_active_or_pending();
         Task::none()
     }
 
     /// Returns true if an OS system dialog should be blocked because a virtual pointer is active.
-    #[allow(dead_code)]
     pub(crate) fn block_system_dialog_if_virtual(&mut self) -> bool {
-        if self.virtual_pointer_active {
+        if self.virtual_pointer_active || self.virtual_pointer_bridge.has_active_or_pending() {
             let msg = self.session.lock().ok().and_then(|g| {
                 g.slot::<photon_painter_engine::UiState>()
                     .ok()

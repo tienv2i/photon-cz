@@ -105,6 +105,7 @@ struct BridgeInner {
     queue: VecDeque<QueuedVirtualEvent>,
     acks: VecDeque<VirtualEventAck>,
     cursors: Vec<VirtualCursorVisual>,
+    pressed_by_ptr: std::collections::BTreeMap<String, bool>,
     inspect_targets: Vec<PointerInspectTarget>,
     overlay_visible: bool,
     user_intervened: bool,
@@ -119,6 +120,7 @@ impl Default for BridgeInner {
             queue: VecDeque::new(),
             acks: VecDeque::new(),
             cursors: Vec::new(),
+            pressed_by_ptr: std::collections::BTreeMap::new(),
             inspect_targets: Vec::new(),
             overlay_visible: true,
             user_intervened: false,
@@ -131,10 +133,12 @@ impl Default for BridgeInner {
 
 /// Coalesces consecutive unpressed hover `CursorMoved` events for the same pointer while
 /// preserving every non-move boundary AND every intermediate waypoint while a button is pressed
-/// (so curved/polygonal brushstrokes are never flattened into straight lines).
-fn coalesce_moves(events: Vec<QueuedVirtualEvent>) -> Vec<QueuedVirtualEvent> {
+/// (including across frame boundaries via persistent `pressed_by_ptr`).
+fn coalesce_moves(
+    events: Vec<QueuedVirtualEvent>,
+    pressed_by_ptr: &mut std::collections::BTreeMap<String, bool>,
+) -> Vec<QueuedVirtualEvent> {
     let mut out: Vec<QueuedVirtualEvent> = Vec::with_capacity(events.len());
-    let mut pressed_by_ptr: std::collections::BTreeMap<String, bool> = std::collections::BTreeMap::new();
     for ev in events {
         match ev.event {
             Event::Mouse(mouse::Event::ButtonPressed(_)) => {
@@ -194,13 +198,25 @@ impl VirtualPointerBridge {
         self.inner.lock().map(|g| !g.queue.is_empty() || !g.acks.is_empty() || g.user_intervened).unwrap_or(false)
     }
 
+    /// Returns `true` when there are queued events, active cursors, or held virtual buttons.
+    #[must_use]
+    pub fn has_active_or_pending(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|g| !g.queue.is_empty() || !g.cursors.is_empty() || g.pressed_by_ptr.values().any(|&p| p))
+            .unwrap_or(false)
+    }
+
     pub fn pending_count(&self) -> usize {
         self.inner.lock().map(|g| g.queue.len()).unwrap_or(0)
     }
 
     pub fn drain_queue(&self) -> Vec<QueuedVirtualEvent> {
-        let raw = self.inner.lock().map(|mut g| g.queue.drain(..).collect()).unwrap_or_default();
-        coalesce_moves(raw)
+        let Ok(mut g) = self.inner.lock() else {
+            return Vec::new();
+        };
+        let raw: Vec<QueuedVirtualEvent> = g.queue.drain(..).collect();
+        coalesce_moves(raw, &mut g.pressed_by_ptr)
     }
 
     pub fn set_cursor(&self, id: &str, position: Point, pressed: bool) {
@@ -222,12 +238,14 @@ impl VirtualPointerBridge {
     pub fn remove_cursor(&self, id: &str) {
         if let Ok(mut g) = self.inner.lock() {
             g.cursors.retain(|c| c.id != id);
+            g.pressed_by_ptr.remove(id);
         }
     }
 
     pub fn clear_cursors(&self) {
         if let Ok(mut g) = self.inner.lock() {
             g.cursors.clear();
+            g.pressed_by_ptr.clear();
         }
     }
 
@@ -498,10 +516,10 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        // Real user press or wheel cancels any queued virtual interaction and proceeds untouched.
+        // Real user press or wheel cancels any queued or held virtual interaction and proceeds untouched.
         let is_real_intervention =
             matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. }));
-        if is_real_intervention && self.bridge.has_pending() {
+        if is_real_intervention && self.bridge.has_active_or_pending() {
             let _ = self.bridge.clear_queue();
             if let Ok(mut g) = self.bridge.inner.lock() {
                 g.user_intervened = true;

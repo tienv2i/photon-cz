@@ -342,6 +342,9 @@ impl PainterApp {
             return Task::none();
         }
         if let AiModelsAction::Import(model_id) = action {
+            if self.block_system_dialog_if_virtual() {
+                return Task::none();
+            }
             let Some(req_id) = self.system_dialogs.begin(SystemDialogKind::OpenFile) else {
                 return Task::none();
             };

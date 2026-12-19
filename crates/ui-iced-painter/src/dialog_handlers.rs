@@ -822,6 +822,9 @@ impl PainterApp {
         title: String,
     ) -> Task<PainterMsg> {
         use photon_painter_system_dialog::{FileFilterSpec, run_open_file_async};
+        if self.block_system_dialog_if_virtual() {
+            return Task::none();
+        }
         let Some(id) = self.system_dialogs.begin(SystemDialogKind::OpenFile) else { return Task::none() };
         let spec = SystemDialogSpec {
             title: Some(title),
@@ -840,6 +843,9 @@ impl PainterApp {
     pub(crate) fn open_swatches_gpl_dialog(&mut self, import: bool, title: String) -> Task<PainterMsg> {
         use photon_painter_system_dialog::{FileFilterSpec, run_open_file_async};
         let kind = if import { SystemDialogKind::OpenFile } else { SystemDialogKind::SaveFile };
+        if self.block_system_dialog_if_virtual() {
+            return Task::none();
+        }
         let Some(id) = self.system_dialogs.begin(kind) else { return Task::none() };
         let mut spec = SystemDialogSpec {
             title: Some(title),
@@ -894,6 +900,9 @@ impl PainterApp {
 
     pub(crate) fn open_recorder_folder_dialog(&mut self) -> Task<PainterMsg> {
         use photon_painter_system_dialog::run_pick_folder_async;
+        if self.block_system_dialog_if_virtual() {
+            return Task::none();
+        }
         let Some(id) = self.system_dialogs.begin(SystemDialogKind::PickFolder) else { return Task::none() };
         Task::perform(async move { run_pick_folder_async(id, SystemDialogSpec::default()).await.path }, move |path| {
             PainterMsg::RecorderFolderFinished(id, path)
@@ -918,6 +927,9 @@ impl PainterApp {
 
     pub(crate) fn open_file_layer_dialog(&mut self) -> Task<PainterMsg> {
         use photon_painter_system_dialog::{FileFilterSpec, run_open_file_async};
+        if self.block_system_dialog_if_virtual() {
+            return Task::none();
+        }
         let Some(id) = self.system_dialogs.begin(SystemDialogKind::OpenFile) else { return Task::none() };
         let spec = SystemDialogSpec {
             filters: vec![FileFilterSpec {
@@ -1208,6 +1220,9 @@ impl PainterApp {
         self.layer_context_menu = None;
         self.open_tool_flyout_id = None;
         self.open_tool_flyout_anchor = None;
+        if self.block_system_dialog_if_virtual() {
+            return Task::none();
+        }
         let Some(id) = self.system_dialogs.begin(kind) else {
             self.refresh_snapshot();
             return Task::none();

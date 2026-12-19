@@ -282,7 +282,7 @@ impl VirtualPointerSlot {
             supports_multi_cursor_display: self.live_attached,
             supports_concurrent_write: false,
             supports_system_dialog_guard: self.live_attached,
-            supports_widget_inspect: self.live_attached,
+            supports_widget_inspect: self.live_attached && !self.inspect_targets.is_empty(),
             live_required: !self.live_attached,
         }
     }
@@ -380,12 +380,42 @@ impl VirtualPointerSlot {
             return Err(vp_err("ui.pointer", format!("owner_mismatch: pointer `{id}` is owned by `{}`", state.owner)));
         }
         let cancelled_req = state.active_request_id.take();
-        state.pressed.clear();
+        let held_buttons: Vec<PointerButton> = std::mem::take(&mut state.pressed);
+        let (x, y, mods) = (state.x, state.y, state.modifiers);
         state.modifiers = PointerModifiers::default();
         state.pressure = None;
         state.capture = false;
         let snapshot = state.clone();
         self.pending_events.retain(|e| e.pointer_id != id);
+        let req_id = cancelled_req.unwrap_or(0);
+        for (i, btn) in held_buttons.into_iter().enumerate() {
+            self.pending_events.push_back(ExpandedPointerEvent {
+                request_id: req_id,
+                step_index: i,
+                pointer_id: id.to_string(),
+                kind: ExpandedEventKind::Up,
+                x,
+                y,
+                button: Some(btn),
+                dx: 0.0,
+                dy: 0.0,
+                modifiers: mods,
+                pressure: None,
+            });
+        }
+        self.pending_events.push_back(ExpandedPointerEvent {
+            request_id: req_id,
+            step_index: 0,
+            pointer_id: id.to_string(),
+            kind: ExpandedEventKind::Cancel,
+            x,
+            y,
+            button: None,
+            dx: 0.0,
+            dy: 0.0,
+            modifiers: PointerModifiers::default(),
+            pressure: None,
+        });
         if self.active_write_lease.as_deref() == Some(id) {
             self.active_write_lease = None;
         }
@@ -536,6 +566,9 @@ impl VirtualPointerSlot {
         };
 
         self.last_results.insert(request_id, result.clone());
+        while self.last_results.len() > MAX_IDEMPOTENCY_CACHE {
+            let _ = self.last_results.pop_first();
+        }
         self.cache_idempotency(key, CachedDispatch { payload_hash, result: result.clone() });
         Ok(result)
     }
@@ -739,6 +772,12 @@ fn validate_and_expand(
                     sim.x = *px;
                     sim.y = *py;
                 }
+                if sim.pressed.contains(&PointerButton::Left) {
+                    return Err(vp_err(
+                        "ui.pointer",
+                        format!("duplicate_down at index {idx}: button Left already pressed"),
+                    ));
+                }
                 push_click_events(&mut out, request_id, idx, &sim, PointerButton::Left, 2);
             }
             PointerAction::RightClick { x, y } => {
@@ -746,6 +785,12 @@ fn validate_and_expand(
                     validate_coord(*px, *py, idx, viewport, true)?;
                     sim.x = *px;
                     sim.y = *py;
+                }
+                if sim.pressed.contains(&PointerButton::Right) {
+                    return Err(vp_err(
+                        "ui.pointer",
+                        format!("duplicate_down at index {idx}: button Right already pressed"),
+                    ));
                 }
                 push_click_events(&mut out, request_id, idx, &sim, PointerButton::Right, 1);
             }
@@ -899,7 +944,16 @@ fn pointer_specs() -> Vec<CommandSpec> {
                                 "dx": { "type": "number" },
                                 "dy": { "type": "number" },
                                 "count": { "type": "integer", "minimum": 1, "maximum": 3 },
-                                "pressure": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+                                "pressure": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                                "modifiers": {
+                                    "type": "object",
+                                    "properties": {
+                                        "shift": { "type": "boolean" },
+                                        "ctrl": { "type": "boolean" },
+                                        "alt": { "type": "boolean" },
+                                        "meta": { "type": "boolean" }
+                                    }
+                                }
                             }
                         }
                     }
