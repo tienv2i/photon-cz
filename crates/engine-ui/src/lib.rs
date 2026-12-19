@@ -11,6 +11,7 @@ pub mod settings;
 pub mod shortcuts;
 pub mod studio_dialog;
 pub mod tokens;
+pub mod virtual_pointer;
 
 use std::collections::BTreeMap;
 
@@ -33,6 +34,12 @@ pub use studio_dialog::{
     StudioViewMode,
 };
 pub use tokens::{DesignTokens, Rgba8};
+pub use virtual_pointer::{
+    DEFAULT_OWNER, DEFAULT_TIMEOUT_MS, DEFAULT_WINDOW_ID, ExpandedEventKind, ExpandedPointerEvent,
+    MAX_ACTIONS_PER_REQUEST, MAX_QUEUE_DEPTH, MAX_VIRTUAL_POINTERS, PointerAction, PointerButton, PointerCapabilities,
+    PointerDispatchResult, PointerDispatchStatus, PointerInspectTarget, PointerModifiers, PointerState,
+    VirtualPointerSlot, pointer_table,
+};
 
 /// Theme mode shared across all synchronized GUI windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -883,11 +890,13 @@ impl UiState {
     }
 }
 
-/// Registers the `UiState` + `SettingsSlot` slots and all `ui.*` / `settings.*` commands into `install`.
+/// Registers the `UiState`, `SettingsSlot`, `VirtualPointerSlot` slots and all `ui.*` / `settings.*` commands into `install`.
 pub fn register(install: &mut Install) {
     install.add_slot::<UiState>();
     install.add_slot::<SettingsSlot>();
+    install.add_slot::<VirtualPointerSlot>();
     install.add_table(ui_table());
+    install.add_table(pointer_table());
     install.add_table(settings::settings_table());
 }
 

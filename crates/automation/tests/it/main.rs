@@ -67,3 +67,56 @@ fn live_tcp_server_notifies_attached_ui_on_cli_command() -> Result<(), Box<dyn s
     assert_eq!(snap["theme"], json!("light"));
     Ok(())
 }
+
+#[test]
+fn virtual_pointer_rpc_uses_lightweight_wake_not_full_notify() -> Result<(), Box<dyn std::error::Error>> {
+    let runner = HeadlessRunner::new();
+    let full_notifies = Arc::new(AtomicU64::new(0));
+    let ptr_wakes = Arc::new(AtomicU64::new(0));
+    let fn_clone = Arc::clone(&full_notifies);
+    let pw_clone = Arc::clone(&ptr_wakes);
+
+    let server = LiveControlServer::start_with_handlers(
+        0,
+        runner.shared(),
+        Arc::new(move |_| {
+            fn_clone.fetch_add(1, Ordering::Relaxed);
+        }),
+        None,
+        Some(Arc::new(move || {
+            pw_clone.fetch_add(1, Ordering::Relaxed);
+        })),
+    )?;
+
+    let client = RpcClient::new(server.addr().to_string());
+    let caps = client.call("command.run", json!({ "command": "ui.pointer.capabilities", "params": {} }))?;
+    assert_eq!(caps["data"]["live_required"], json!(true));
+
+    let created = client
+        .call("command.run", json!({ "command": "ui.pointer.create", "params": { "id": "a", "owner": "t1" } }))?;
+    assert_eq!(created["data"]["id"], json!("a"));
+
+    let dispatched = client.call(
+        "command.run",
+        json!({
+            "command": "ui.pointer.dispatch",
+            "params": {
+                "id": "a",
+                "owner": "t1",
+                "seq": 1,
+                "actions": [{ "kind": "move", "x": 12.0, "y": 34.0 }]
+            }
+        }),
+    )?;
+    assert_eq!(dispatched["data"]["status"], json!("queued"));
+    assert_eq!(dispatched["data"]["live_required"], json!(true));
+
+    // Virtual pointer commands MUST wake the lightweight pointer handler, never full refresh_snapshot.
+    assert!(ptr_wakes.load(Ordering::Relaxed) >= 2);
+    assert_eq!(full_notifies.load(Ordering::Relaxed), 0);
+
+    let removed = client
+        .call("command.run", json!({ "command": "ui.pointer.remove", "params": { "id": "a", "owner": "t1" } }))?;
+    assert_eq!(removed["data"]["removed"], json!(true));
+    Ok(())
+}

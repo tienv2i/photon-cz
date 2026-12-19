@@ -126,6 +126,53 @@ mod tests {
     }
 
     #[test]
+    fn mcp_discovers_and_drives_virtual_pointer_lifecycle() -> Result<(), String> {
+        let server = McpServer::new(Arc::new(LocalSessionBackend::painter()));
+        let search_req = json!({
+            "jsonrpc": "2.0",
+            "id": 20,
+            "method": "tools/call",
+            "params": { "name": "search", "arguments": { "query": "ui.pointer.", "limit": 20 } }
+        });
+        let search_line = server.handle_line(&search_req.to_string()).ok_or_else(|| "missing search".to_string())?;
+        let (search_payload, is_err) = parse_tool_payload(&search_line)?;
+        assert!(!is_err);
+        assert_eq!(search_payload["matched"], 7);
+
+        let script = r#"
+            let caps = cmd("ui.pointer.capabilities", #{});
+            let p = cmd("ui.pointer.create", #{ id: "agent_a", owner: "mcp" });
+            let d = cmd("ui.pointer.dispatch", #{
+                id: "agent_a",
+                owner: "mcp",
+                seq: 1,
+                actions: [
+                    #{ kind: "move", x: 100.0, y: 120.0 },
+                    #{ kind: "click", button: "left" }
+                ]
+            });
+            let c = cmd("ui.pointer.cancel", #{ id: "agent_a", owner: "mcp" });
+            let rm = cmd("ui.pointer.remove", #{ id: "agent_a", owner: "mcp" });
+            #{ live_required: caps.live_required, created: p.id, status: d.status, cancelled_pressed: c.pressed.len(), removed: rm.removed }
+        "#;
+        let exec_req = json!({
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "tools/call",
+            "params": { "name": "execute", "arguments": { "code": script } }
+        });
+        let exec_line = server.handle_line(&exec_req.to_string()).ok_or_else(|| "missing execute".to_string())?;
+        let (payload, is_err) = parse_tool_payload(&exec_line)?;
+        assert!(!is_err, "unexpected error: {payload}");
+        assert_eq!(payload["result"]["live_required"], true);
+        assert_eq!(payload["result"]["created"], "agent_a");
+        assert_eq!(payload["result"]["status"], "queued");
+        assert_eq!(payload["result"]["cancelled_pressed"], 0);
+        assert_eq!(payload["result"]["removed"], true);
+        Ok(())
+    }
+
+    #[test]
     fn mcp_search_supports_multi_term_prefix_enabled_only_and_ranking() -> Result<(), String> {
         let server = McpServer::new(Arc::new(LocalSessionBackend::painter()));
         let req = json!({

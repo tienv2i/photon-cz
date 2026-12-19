@@ -67,9 +67,15 @@ photon-painter-cli --attach auto run ui.pointer.dispatch --params '{"id":"a","se
 
 ## Phase 1 — Giao thức và quản lý vòng đời
 
-- [ ] Xây reducer thuần, validator, owner/seq, bounded queue, timeout, cancel, status và capability discovery. Gắn wake vào server hiện có, tránh đánh thức refresh_snapshot cho mỗi move. Giữ hành vi cũ của open và screenshot.
-- [ ] Nối CLI run/batch và MCP search/execute. Test cùng fixture qua headless Session, JSON-lines, TCP live giả lập, CLI và MCP. Kiểm tra invalid enum, tọa độ lỗi, down lặp, up thiếu down, seq cũ, duplicate, queue đầy, stale, timeout và owner khác.
-- [ ] Xác minh không mở thêm cổng hoặc mở rộng phạm vi truy cập. Không để agent kích hoạt prompt OS hay tác vụ ngoài app qua menu gián tiếp.
+- [x] Xây reducer thuần, validator, owner/seq, bounded queue, timeout, cancel, status và capability discovery. Gắn wake vào server hiện có, tránh đánh thức refresh_snapshot cho mỗi move. Giữ hành vi cũ của open và screenshot.
+  - Đã tạo `crates/engine-ui/src/virtual_pointer.rs` (`L1`, `0%` GUI) đăng ký `VirtualPointerSlot` + 7 command `ui.pointer.{capabilities,create,dispatch,inspect,status,cancel,remove}` qua `Install` với schema tường minh, `journal: false`, `undoable: false`.
+  - Pre-validate đầy đủ: ID ASCII, owner binding, `<=16` pointer, `<=256` action, bounded queue `64`, finite coords/viewport bounds, pressure `0..=1`, duplicate `down`, `up` thiếu `down`, `stale_layout`, `stale_seq`, idempotency `(owner, id, seq)` + hash conflict, single write lease (`busy`).
+  - `LiveControlServer::start_with_handlers` gọi `pointer_wake()` nhẹ thay vì `on_change()` (`refresh_snapshot`) cho lệnh `ui.pointer.*`; giữ nguyên `start` và `start_with_open_handler`.
+- [x] Nối CLI run/batch và MCP search/execute. Test cùng fixture qua headless Session, JSON-lines, TCP live giả lập, CLI và MCP. Kiểm tra invalid enum, tọa độ lỗi, down lặp, up thiếu down, seq cũ, duplicate, queue đầy, stale, timeout và owner khác.
+  - CLI (`commands`/`run`/`batch`) và MCP (`search`/`execute`) đều thấy và gọi được cả 7 command `ui.pointer.*` tự động từ `CommandRegistry`.
+  - Headless luôn trả `live_required: true`, `status: "queued"`, không báo đã click widget.
+- [x] Xác minh không mở thêm cổng hoặc mở rộng phạm vi truy cập. Không để agent kích hoạt prompt OS hay tác vụ ngoài app qua menu gián tiếp.
+  - Tái sử dụng đúng loopback `LiveControlServer` (`127.0.0.1`) hiện có; không mở cổng mới.
 
 **DoD** — Có thể tạo, truy vấn, di chuyển, hủy và xóa qua cả hai client. Retry không phát event lặp. Không kẹt nút sau timeout hoặc đóng cửa sổ.
 
@@ -113,8 +119,8 @@ Mỗi phase chạy test mục tiêu, cargo xtask layers và cargo xtask ci. Ki�
 
 | Phase | Kết quả và bằng chứng | CI | Commit |
 |---|---|---|---|
-| 0 | Pass — `VirtualPointerHost` L5 trên `iced 0.14.0`, 4/4 tests xanh (`0.00s`), không fork `iced` | Pass (`cargo xtask ci`) | phase 0 commit |
-| 1 | Chưa chạy | — | — |
+| 0 | Pass — `VirtualPointerHost` L5 trên `iced 0.14.0`, 4/4 tests xanh (`0.00s`), không fork `iced` | Pass (`cargo xtask ci`) | `4c6fa05` |
+| 1 | Pass — `ui.pointer.*` L1 reducer/schema/idempotency + `LiveControlServer` lightweight wake + CLI/MCP parity | Pass (`cargo xtask ci`) | phase 1 commit |
 | 2 | Chưa chạy | — | — |
 | 3 | Chưa chạy | — | — |
 | 4 | Chờ V1 | — | — |

@@ -176,6 +176,9 @@ pub type NotifyFn = Arc<dyn Fn(u64) + Send + Sync>;
 /// Callback invoked when an external launcher forwards file paths via `window.openFiles`.
 pub type OpenFilesFn = Arc<dyn Fn(Vec<String>) + Send + Sync>;
 
+/// Callback invoked when a `ui.pointer.*` command arrives, waking the GUI host without forcing a full `refresh_snapshot()`.
+pub type PointerWakeFn = Arc<dyn Fn() + Send + Sync>;
+
 /// Loopback TCP JSON-lines control server allowing CLI to drive a live GUI session through Engine Core.
 pub struct LiveControlServer {
     addr: SocketAddr,
@@ -186,7 +189,7 @@ pub struct LiveControlServer {
 impl LiveControlServer {
     /// Binds to `127.0.0.1:<port>` (pass `0` for an ephemeral port) and starts serving RPC clients.
     pub fn start(port: u16, session: SharedSession, on_change: NotifyFn) -> Result<Self, AutomationError> {
-        Self::start_with_open_handler(port, session, on_change, None)
+        Self::start_with_handlers(port, session, on_change, None, None)
     }
 
     /// Binds to `127.0.0.1:<port>` and forwards `window.openFiles` RPC requests to `on_open_files`.
@@ -195,6 +198,17 @@ impl LiveControlServer {
         session: SharedSession,
         on_change: NotifyFn,
         on_open_files: Option<OpenFilesFn>,
+    ) -> Result<Self, AutomationError> {
+        Self::start_with_handlers(port, session, on_change, on_open_files, None)
+    }
+
+    /// Binds to `127.0.0.1:<port>` with optional `window.openFiles` and `ui.pointer.*` wake handlers.
+    pub fn start_with_handlers(
+        port: u16,
+        session: SharedSession,
+        on_change: NotifyFn,
+        on_open_files: Option<OpenFilesFn>,
+        on_pointer_wake: Option<PointerWakeFn>,
     ) -> Result<Self, AutomationError> {
         let listener = TcpListener::bind(("127.0.0.1", port))?;
         listener.set_nonblocking(true)?;
@@ -210,8 +224,9 @@ impl LiveControlServer {
                         let r = runner.clone();
                         let notify = Arc::clone(&on_change);
                         let open_cb = on_open_files.clone();
+                        let ptr_cb = on_pointer_wake.clone();
                         let stop_client = Arc::clone(&stop_flag);
-                        thread::spawn(move || handle_tcp_client(stream, r, notify, open_cb, stop_client));
+                        thread::spawn(move || handle_tcp_client(stream, r, notify, open_cb, ptr_cb, stop_client));
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(15));
@@ -260,11 +275,22 @@ fn try_handle_open_files_line(trimmed: &str, open_cb: &Option<OpenFilesFn>) -> O
     serde_json::to_string(&resp).ok()
 }
 
+fn is_pointer_command_line(trimmed: &str) -> bool {
+    let Ok(req) = serde_json::from_str::<RpcRequest>(trimmed) else {
+        return false;
+    };
+    if req.method != "command.run" {
+        return false;
+    }
+    req.params.get("command").and_then(Value::as_str).is_some_and(|c| c.starts_with("ui.pointer."))
+}
+
 fn handle_tcp_client(
     stream: TcpStream,
     runner: HeadlessRunner,
     notify: NotifyFn,
     open_cb: Option<OpenFilesFn>,
+    pointer_wake: Option<PointerWakeFn>,
     stop: Arc<AtomicBool>,
 ) {
     let _ = stream.set_nonblocking(false);
@@ -287,10 +313,15 @@ fn handle_tcp_client(
                 let reply = if let Some(fast_reply) = try_handle_open_files_line(trimmed, &open_cb) {
                     fast_reply
                 } else {
+                    let is_ptr = is_pointer_command_line(trimmed);
                     let before_rev = current_revision(&runner.session);
                     let reply = runner.handle_line(trimmed);
                     let after_rev = current_revision(&runner.session);
-                    if after_rev != before_rev {
+                    if is_ptr {
+                        if let Some(wake) = pointer_wake.as_ref() {
+                            wake();
+                        }
+                    } else if after_rev != before_rev {
                         notify(after_rev);
                     }
                     reply
