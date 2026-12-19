@@ -1050,27 +1050,41 @@ impl PainterDocument {
 
     /// Crops canvas to `crop_rect` (clipped to `1..=w x 1..=h`), translating & clipping raster layers.
     pub fn crop_to(&mut self, crop_rect: PixelRect) -> bool {
+        self.crop_to_with_options(crop_rect, false)
+    }
+
+    /// Crops canvas to `crop_rect`. When `preserve_pixels` is `true`, out-of-bounds layer, mask,
+    /// and alpha-channel tiles are retained (non-destructive crop) and can be recovered by expanding
+    /// the canvas later.
+    pub fn crop_to_with_options(&mut self, crop_rect: PixelRect, preserve_pixels: bool) -> bool {
         let clipped = crop_rect.intersect(&PixelRect::from_size(self.size));
         if clipped.is_empty() {
             return false;
         }
         let new_size = PixelSize { width: clipped.width(), height: clipped.height() };
         let new_bounds = PixelRect::from_size(new_size);
+        let clip = (!preserve_pixels).then_some(new_bounds);
         let dx = -clipped.x0;
         let dy = -clipped.y0;
         let dpi = self.dpi;
-        translate_layers_rec(&mut self.layers, dx, dy, Some(new_bounds), dpi);
+        translate_layers_rec(&mut self.layers, dx, dy, clip, dpi);
         for ch in &mut self.alpha_channels {
-            ch.surface = ch.surface.translated_clipped(dx, dy, Some(new_bounds));
+            ch.surface = ch.surface.translated_clipped(dx, dy, clip);
         }
         self.guides.retain_mut(|g| {
             g.pos_px += if g.horizontal { dy as f32 } else { dx as f32 };
             let limit = if g.horizontal { new_size.height as f32 } else { new_size.width as f32 };
             g.pos_px >= 0.0 && g.pos_px <= limit
         });
+        self.selection = self.selection.take().and_then(|sel| {
+            let shifted = sel.translated(dx, dy, new_size);
+            (!shifted.is_empty()).then_some(shifted)
+        });
+        self.last_selection = self.last_selection.take().and_then(|sel| {
+            let shifted = sel.translated(dx, dy, new_size);
+            (!shifted.is_empty()).then_some(shifted)
+        });
         self.size = new_size;
-        self.selection = None;
-        self.last_selection = None;
         self.pan = [0.0, 0.0];
         self.touch();
         true
@@ -1172,10 +1186,12 @@ impl PainterDocument {
         let new_size = PixelSize { width: clamped_w, height: clamped_h };
         let new_bounds = PixelRect::from_size(new_size);
         let (dx, dy) = canvas_offset(anchor, self.size, new_size);
+        // Expanding the canvas keeps preserved out-of-bounds pixels intact so non-destructive crops recover cleanly.
+        let clip = (new_size.width < self.size.width || new_size.height < self.size.height).then_some(new_bounds);
         let dpi = self.dpi;
-        translate_layers_rec(&mut self.layers, dx, dy, Some(new_bounds), dpi);
+        translate_layers_rec(&mut self.layers, dx, dy, clip, dpi);
         for ch in &mut self.alpha_channels {
-            ch.surface = ch.surface.translated_clipped(dx, dy, Some(new_bounds));
+            ch.surface = ch.surface.translated_clipped(dx, dy, clip);
         }
         self.guides.retain_mut(|g| {
             g.pos_px += if g.horizontal { dy as f32 } else { dx as f32 };

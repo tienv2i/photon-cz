@@ -297,3 +297,61 @@ fn crop_options_accept_original_and_3x2_and_reject_invalid() -> Result<()> {
     assert!(matches!(err, Err(EngineError::InvalidParams { .. })));
     Ok(())
 }
+
+#[test]
+fn crop_preserve_pixels_recovers_on_canvas_expand_and_supports_undo() -> Result<()> {
+    let mut session = sample()?;
+    let orig = pixels(&session)?;
+    session.execute(CommandInvocation::new("painter.select.rect", json!({"x":3,"y":2,"width":6,"height":5})))?;
+
+    // Non-destructive crop to (3,2)-(9,7) => 6×5
+    let out = session.execute(CommandInvocation::new(
+        "painter.doc.crop",
+        json!({"x0":3,"y0":2,"x1":9,"y1":7,"preserve_pixels":true}),
+    ))?;
+    assert_eq!(out.data["width"], 6);
+    assert_eq!(out.data["height"], 5);
+    assert_eq!(out.data["preserve_pixels"], true);
+    {
+        let doc =
+            session.slot::<PainterDocumentSlot>()?.active_doc().ok_or_else(|| EngineError::Failed("no doc".into()))?;
+        assert_eq!(
+            doc.selection.as_ref().and_then(|s| s.bounds()).map(|b| (b.x0, b.y0, b.x1, b.y1)),
+            Some((0, 0, 6, 5))
+        );
+    }
+
+    // Expanding back to 12×10 with matching offset (bottom_right to shift +3,+2? do two steps or center)
+    // Shift left-top back by expanding to 12×10 from bottom_right gives dx=+6,dy=+5; let's use exact check via pixel at (0,0) -> (3,2):
+    session
+        .execute(CommandInvocation::new("painter.doc.canvasSize", json!({"width":12,"height":10,"anchor":"center"})))?;
+    let expanded = pixels(&session)?;
+    // Because original layer was solid black (alpha=255) and preserve_pixels=true retained out-of-bounds tiles,
+    // expanding back to 12×10 around center reveals the preserved black pixels in margins (e.g. (0,2) and (11,2)).
+    assert_eq!(expanded[(2 * 12) * 4 + 3], 255);
+    assert_eq!(expanded[(2 * 12 + 11) * 4 + 3], 255);
+
+    // Undo crop + canvasSize restores original 12×10 document identically.
+    session.undo()?;
+    session.undo()?;
+    assert_eq!(pixels(&session)?, orig);
+
+    // Destructive crop discards out-of-bounds pixels; expanding back leaves margins transparent.
+    session.execute(CommandInvocation::new(
+        "painter.doc.crop",
+        json!({"x0":3,"y0":2,"x1":9,"y1":7,"preserve_pixels":false}),
+    ))?;
+    session
+        .execute(CommandInvocation::new("painter.doc.canvasSize", json!({"width":12,"height":10,"anchor":"center"})))?;
+    let destructive = pixels(&session)?;
+    assert_eq!(destructive[3], 0);
+    assert_eq!(destructive[(2 * 12) * 4 + 3], 0);
+
+    // Invalid preserve_pixels type is rejected.
+    let err = session.execute(CommandInvocation::new(
+        "painter.doc.crop",
+        json!({"x0":0,"y0":0,"x1":4,"y1":4,"preserve_pixels":"yes"}),
+    ));
+    assert!(matches!(err, Err(EngineError::InvalidParams { .. })));
+    Ok(())
+}

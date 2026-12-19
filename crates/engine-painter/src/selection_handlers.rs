@@ -182,6 +182,10 @@ pub fn handle_select_delete(session: &mut Session, _args: &Value) -> Result<Valu
 
 pub fn handle_doc_crop(session: &mut Session, args: &Value) -> Result<Value> {
     let explicit = if args.get("x0").is_some() { Some(parse_rect_arg(args, "painter.doc.crop")?) } else { None };
+    let preserve_pixels = match args.get("preserve_pixels") {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(|| invalid("painter.doc.crop", "preserve_pixels must be a boolean"))?,
+    };
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
     let rect = match explicit {
@@ -192,8 +196,8 @@ pub fn handle_doc_crop(session: &mut Session, args: &Value) -> Result<Value> {
             .and_then(|s| s.bounds())
             .ok_or_else(|| invalid("painter.doc.crop", "missing crop rectangle or active selection"))?,
     };
-    if !doc.crop_to(rect) {
+    if !doc.crop_to_with_options(rect, preserve_pixels) {
         return Err(invalid("painter.doc.crop", "crop rectangle does not intersect canvas bounds"));
     }
-    Ok(json!({ "width": doc.size.width, "height": doc.size.height }))
+    Ok(json!({ "width": doc.size.width, "height": doc.size.height, "preserve_pixels": preserve_pixels }))
 }
