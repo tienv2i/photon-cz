@@ -20,6 +20,7 @@ pub mod gradient_popover;
 pub mod gradient_swatch;
 pub mod image_stage;
 pub mod inline_text;
+pub mod inspect;
 pub mod kit;
 pub mod layers_panel;
 pub(crate) mod menu_pin;
@@ -71,6 +72,10 @@ pub use image_stage::{
     StageTransformQuad, StageWarpGrid, TileQuad,
 };
 pub use inline_text::inline_text_editor_card;
+pub use inspect::{
+    CollectInspectTargets, InspectLayer, InspectMeta, InspectTarget, compute_inspect_layout_hash, inspect_occluder,
+    inspect_target,
+};
 pub use kit::recovery_banner;
 pub use layers_panel::{LayerThumbMap, mask_thumb_key};
 pub use new_document::{NewDocDraftInputs, new_document_dialog_card, new_document_dialog_overlay};

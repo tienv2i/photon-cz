@@ -20,6 +20,8 @@ use iced::window;
 use iced::{Background, Border, Color, Element, Event, Length, Point, Rectangle, Shadow, Size, Vector};
 use photon_painter_engine_ui::PointerInspectTarget;
 
+use crate::inspect::{CollectInspectTargets, InspectLayer, compute_inspect_layout_hash};
+
 /// Resolves a stable widget `id` from an inspection snapshot into a safe hit-test center point.
 /// Rejects stale layouts, ambiguous duplicate IDs, hidden, disabled, and empty bounds instead of guessing.
 pub fn resolve_inspect_target_point(
@@ -107,6 +109,9 @@ struct BridgeInner {
     cursors: Vec<VirtualCursorVisual>,
     pressed_by_ptr: std::collections::BTreeMap<String, bool>,
     inspect_targets: Vec<PointerInspectTarget>,
+    inspect_requested: bool,
+    last_inspect_hash: Option<u64>,
+    inspect_collection_count: u64,
     overlay_visible: bool,
     user_intervened: bool,
     last_viewport: Option<Size>,
@@ -122,6 +127,9 @@ impl Default for BridgeInner {
             cursors: Vec::new(),
             pressed_by_ptr: std::collections::BTreeMap::new(),
             inspect_targets: Vec::new(),
+            inspect_requested: false,
+            last_inspect_hash: None,
+            inspect_collection_count: 0,
             overlay_visible: true,
             user_intervened: false,
             last_viewport: None,
@@ -192,10 +200,60 @@ impl VirtualPointerBridge {
     }
 
     /// Returns `true` whenever a redraw frame is needed to dispatch queued events,
-    /// drain completion acks, or propagate a real-user cancellation back to the engine.
+    /// drain completion acks, run an on-demand widget inspection, or propagate a real-user
+    /// cancellation back to the engine.
     #[must_use]
     pub fn needs_frame(&self) -> bool {
-        self.inner.lock().map(|g| !g.queue.is_empty() || !g.acks.is_empty() || g.user_intervened).unwrap_or(false)
+        self.inner
+            .lock()
+            .map(|g| !g.queue.is_empty() || !g.acks.is_empty() || g.user_intervened || g.inspect_requested)
+            .unwrap_or(false)
+    }
+
+    /// Requests a single on-demand `CollectInspectTargets` traversal on the next `RedrawRequested`.
+    pub fn request_inspect(&self) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.inspect_requested = true;
+        }
+    }
+
+    /// Atomically consumes the pending on-demand inspection flag.
+    #[must_use]
+    pub fn take_inspect_requested(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|mut g| {
+                let v = g.inspect_requested;
+                g.inspect_requested = false;
+                v
+            })
+            .unwrap_or(false)
+    }
+
+    /// Updates inspected targets from a live `Operation` pass, advancing `layout_rev` whenever
+    /// the layout fingerprint `(id, rounded_bounds, layer, visible, enabled)` changes.
+    pub fn update_inspect_targets(&self, mut targets: Vec<PointerInspectTarget>, content_hash: u64) -> u64 {
+        if let Ok(mut g) = self.inner.lock() {
+            if g.last_inspect_hash != Some(content_hash) || g.layout_rev == 0 {
+                g.layout_rev = g.layout_rev.saturating_add(1);
+                g.last_inspect_hash = Some(content_hash);
+            }
+            let rev = g.layout_rev;
+            for t in &mut targets {
+                t.layout_rev = rev;
+            }
+            g.inspect_targets = targets;
+            g.inspect_collection_count = g.inspect_collection_count.saturating_add(1);
+            rev
+        } else {
+            0
+        }
+    }
+
+    /// Number of on-demand inspection passes executed by [`VirtualPointerHost`].
+    #[must_use]
+    pub fn inspect_collection_count(&self) -> u64 {
+        self.inner.lock().map(|g| g.inspect_collection_count).unwrap_or(0)
     }
 
     /// Returns `true` when there are queued events or held virtual buttons (excluding idle visible cursors).
@@ -572,6 +630,26 @@ where
                     }
                     self.dispatch_virtual_event(&mut ctx, item);
                 }
+            }
+
+            if self.bridge.take_inspect_requested()
+                && let (Some(child_tree), Some(child_layout)) = (tree.children.first_mut(), layout.children().next())
+            {
+                let mut collector = CollectInspectTargets::new(*viewport);
+                self.content.as_widget_mut().operate(child_tree, child_layout, renderer, &mut collector);
+                if let Some(mut ov) = self
+                    .content
+                    .as_widget_mut()
+                    .overlay(child_tree, child_layout, renderer, viewport, Vector::ZERO)
+                    .map(overlay::Nested::new)
+                {
+                    let ov_layout = ov.layout(renderer, layout.bounds().size());
+                    collector.set_min_layer(InspectLayer::Popover);
+                    ov.operate(Layout::new(&ov_layout), renderer, &mut collector);
+                }
+                let raw_targets = collector.finish_targets(self.bridge.layout_rev());
+                let content_hash = compute_inspect_layout_hash(&raw_targets);
+                let _ = self.bridge.update_inspect_targets(raw_targets, content_hash);
             }
         }
 
@@ -1188,5 +1266,99 @@ mod tests {
         assert_eq!(resolve_inspect_target_point(&targets, "disabled", 5), Err("target_disabled"));
         assert_eq!(resolve_inspect_target_point(&targets, "clipped", 5), Err("target_hidden"));
         assert_eq!(resolve_inspect_target_point(&targets, "missing", 5), Err("target_not_found"));
+    }
+
+    #[test]
+    fn wave1_inspect_collects_bounds_clips_scrollable_occludes_modal_and_skips_when_not_requested() {
+        use crate::inspect::{InspectLayer, InspectMeta, inspect_occluder, inspect_target};
+
+        let bridge = VirtualPointerBridge::new();
+        let bounds = Size::new(320.0, 200.0);
+
+        let build_scene = |show_modal: bool| -> VirtualPointerHost<'_, Msg, Theme, ()> {
+            let top_btn = inspect_target(
+                InspectMeta::new("tool.brush", "button").value("active"),
+                iced::widget::button(iced::widget::Space::new().width(60.0).height(24.0)).on_press(Msg::BaseClicked),
+            );
+            let scroll_items = iced::widget::column![
+                inspect_target(
+                    InspectMeta::new("layer.0.row", "row"),
+                    iced::widget::Space::new().width(120.0).height(30.0),
+                ),
+                iced::widget::Space::new().width(120.0).height(160.0),
+                inspect_target(
+                    InspectMeta::new("layer.offscreen.row", "row"),
+                    iced::widget::Space::new().width(120.0).height(30.0),
+                ),
+            ];
+            let scroll = iced::widget::scrollable(scroll_items).width(Length::Fixed(140.0)).height(Length::Fixed(60.0));
+            let base = iced::widget::column![top_btn, scroll].spacing(8.0);
+
+            let root: Element<'_, Msg, Theme, ()> = if show_modal {
+                let backdrop = inspect_occluder(
+                    "dialog.size.backdrop",
+                    InspectLayer::Modal,
+                    iced::widget::Space::new().width(Length::Fill).height(Length::Fill),
+                );
+                let ok_btn = inspect_target(
+                    InspectMeta::new("dialog.size.ok", "button").layer(InspectLayer::Modal),
+                    iced::widget::button(iced::widget::Space::new().width(64.0).height(28.0))
+                        .on_press(Msg::OverlayClicked),
+                );
+                iced::widget::stack![base, backdrop, ok_btn].into()
+            } else {
+                base.into()
+            };
+            VirtualPointerHost::new(root, bridge.clone())
+        };
+
+        let mut tree: Option<Tree> = None;
+        let redraw = Event::Window(window::Event::RedrawRequested(iced::time::Instant::now()));
+        // Prime initial tree (first run_live_update initializes Tree).
+        let _ = run_live_update(build_scene(false), &mut tree, bounds, redraw.clone(), mouse::Cursor::Unavailable);
+
+        // 1. Without inspect_requested, Operation MUST NOT run (zero hot-path cost).
+        let _ = run_live_update(build_scene(false), &mut tree, bounds, redraw.clone(), mouse::Cursor::Unavailable);
+        assert_eq!(bridge.inspect_collection_count(), 0);
+        assert!(bridge.inspect_targets().is_empty());
+
+        // 2. Request inspect once -> collects base + scrollable clipping accurately.
+        bridge.request_inspect();
+        assert!(bridge.needs_frame());
+        let _ = run_live_update(build_scene(false), &mut tree, bounds, redraw.clone(), mouse::Cursor::Unavailable);
+        assert_eq!(bridge.inspect_collection_count(), 1);
+        let rev1 = bridge.layout_rev();
+        assert!(rev1 >= 1);
+
+        let targets = bridge.inspect_targets();
+        let brush = targets.iter().find(|t| t.id == "tool.brush");
+        assert!(brush.is_some_and(|t| t.visible && t.enabled && t.bounds[2] >= 60.0 && t.bounds[3] >= 24.0));
+        assert_eq!(brush.and_then(|t| t.value.as_deref()), Some("active"));
+
+        let row0 = targets.iter().find(|t| t.id == "layer.0.row");
+        assert!(row0.is_some_and(|t| t.visible));
+
+        let offscreen = targets.iter().find(|t| t.id == "layer.offscreen.row");
+        assert!(offscreen.is_some_and(|t| !t.visible), "off-screen scrollable item must be marked visible: false");
+
+        // 3. Subsequent frame without request_inspect must not re-run Operation.
+        let _ = run_live_update(build_scene(false), &mut tree, bounds, redraw.clone(), mouse::Cursor::Unavailable);
+        assert_eq!(bridge.inspect_collection_count(), 1);
+
+        // 4. Same layout inspected again keeps layout_rev unchanged.
+        bridge.request_inspect();
+        let _ = run_live_update(build_scene(false), &mut tree, bounds, redraw.clone(), mouse::Cursor::Unavailable);
+        assert_eq!(bridge.layout_rev(), rev1);
+
+        // 5. Showing a modal occluder marks base targets visible: false and advances layout_rev.
+        bridge.request_inspect();
+        let _ = run_live_update(build_scene(true), &mut tree, bounds, redraw, mouse::Cursor::Unavailable);
+        let rev2 = bridge.layout_rev();
+        assert!(rev2 > rev1, "layout_rev must advance when modal visibility changes");
+        let modal_targets = bridge.inspect_targets();
+        assert!(modal_targets.iter().find(|t| t.id == "tool.brush").is_some_and(|t| !t.visible));
+        assert!(
+            modal_targets.iter().find(|t| t.id == "dialog.size.ok").is_some_and(|t| t.visible && t.layer == "modal")
+        );
     }
 }
