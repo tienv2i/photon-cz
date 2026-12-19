@@ -289,10 +289,25 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.crop.set",
             "Set Crop Options",
-            "Configure Crop aspect ratio preset",
+            "Configure Crop bounds (x, y, width, height), units (px/percent), locks (width, height, ratio), fraction/decimal aspect ratio, and allow_outside mode",
             json!({
                 "type": "object",
-                "properties": { "ratio": { "type": "string", "enum": ["free", "original", "1:1", "4:3", "16:9", "3:2"] } }
+                "properties": {
+                    "ratio": { "type": "string" },
+                    "allow_outside": { "type": "boolean" },
+                    "preserve_pixels": { "type": "boolean" },
+                    "width_unit": { "type": "string", "enum": ["px", "percent"] },
+                    "height_unit": { "type": "string", "enum": ["px", "percent"] },
+                    "lock_width": { "type": "boolean" },
+                    "lock_height": { "type": "boolean" },
+                    "lock_ratio": { "type": "boolean" },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "width": { "type": "number", "minimum": 0.01 },
+                    "height": { "type": "number", "minimum": 0.01 },
+                    "rect": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+                    "clear": { "type": "boolean" }
+                }
             }),
             always_enabled,
             paint_handlers::handle_crop_options_set,

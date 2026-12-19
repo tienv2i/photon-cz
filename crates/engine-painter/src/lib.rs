@@ -31,6 +31,7 @@ pub mod color_picker;
 pub mod colorize_mask;
 mod commands;
 pub mod compose;
+pub mod crop;
 pub mod curve_math;
 pub mod dimensions;
 pub mod dirty_tiles;

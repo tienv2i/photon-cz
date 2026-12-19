@@ -927,7 +927,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         cmd_schema(
             "painter.doc.crop",
             "Crop Canvas",
-            "Crop canvas and all raster layers to rectangle (or active selection when omitted). Set preserve_pixels=true for non-destructive crop.",
+            "Crop canvas and all raster layers to rectangle (or active selection when omitted). Set preserve_pixels=true for non-destructive crop and allow_outside=true to expand canvas beyond original bounds.",
             json!({
                 "type": "object",
                 "properties": {
@@ -935,7 +935,12 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     "y0": { "type": "integer" },
                     "x1": { "type": "integer" },
                     "y1": { "type": "integer" },
-                    "preserve_pixels": { "type": "boolean" }
+                    "x": { "type": "integer" },
+                    "y": { "type": "integer" },
+                    "width": { "type": "integer", "minimum": 1 },
+                    "height": { "type": "integer", "minimum": 1 },
+                    "preserve_pixels": { "type": "boolean" },
+                    "allow_outside": { "type": "boolean" }
                 }
             }),
             has_active_doc,

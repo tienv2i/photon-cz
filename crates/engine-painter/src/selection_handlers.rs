@@ -181,10 +181,18 @@ pub fn handle_select_delete(session: &mut Session, _args: &Value) -> Result<Valu
 }
 
 pub fn handle_doc_crop(session: &mut Session, args: &Value) -> Result<Value> {
-    let explicit = if args.get("x0").is_some() { Some(parse_rect_arg(args, "painter.doc.crop")?) } else { None };
+    let explicit = if args.get("x0").is_some() || args.get("x").is_some() {
+        Some(parse_rect_arg(args, "painter.doc.crop")?)
+    } else {
+        None
+    };
     let preserve_pixels = match args.get("preserve_pixels") {
         None => false,
         Some(v) => v.as_bool().ok_or_else(|| invalid("painter.doc.crop", "preserve_pixels must be a boolean"))?,
+    };
+    let allow_outside = match args.get("allow_outside") {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(|| invalid("painter.doc.crop", "allow_outside must be a boolean"))?,
     };
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     let doc = slot.active_doc_mut().ok_or_else(|| EngineError::Failed("no active document".to_string()))?;
@@ -196,8 +204,13 @@ pub fn handle_doc_crop(session: &mut Session, args: &Value) -> Result<Value> {
             .and_then(|s| s.bounds())
             .ok_or_else(|| invalid("painter.doc.crop", "missing crop rectangle or active selection"))?,
     };
-    if !doc.crop_to_with_options(rect, preserve_pixels) {
-        return Err(invalid("painter.doc.crop", "crop rectangle does not intersect canvas bounds"));
+    if !doc.crop_to_extended(rect, preserve_pixels, allow_outside) {
+        return Err(invalid("painter.doc.crop", "crop rectangle is empty or does not intersect canvas bounds"));
     }
-    Ok(json!({ "width": doc.size.width, "height": doc.size.height, "preserve_pixels": preserve_pixels }))
+    Ok(json!({
+        "width": doc.size.width,
+        "height": doc.size.height,
+        "preserve_pixels": preserve_pixels,
+        "allow_outside": allow_outside,
+    }))
 }

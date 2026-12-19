@@ -1057,15 +1057,26 @@ impl PainterDocument {
     /// and alpha-channel tiles are retained (non-destructive crop) and can be recovered by expanding
     /// the canvas later.
     pub fn crop_to_with_options(&mut self, crop_rect: PixelRect, preserve_pixels: bool) -> bool {
-        let clipped = crop_rect.intersect(&PixelRect::from_size(self.size));
-        if clipped.is_empty() {
+        self.crop_to_extended(crop_rect, preserve_pixels, false)
+    }
+
+    /// Crops (or expands, when `allow_outside` is `true`) the canvas to `crop_rect`.
+    /// When `allow_outside` is `true`, negative coordinates or extents beyond the current canvas
+    /// expand the canvas with transparent margin while translating all layers, masks, alpha
+    /// channels, guides, and selections by `(-crop_rect.x0, -crop_rect.y0)`.
+    pub fn crop_to_extended(&mut self, crop_rect: PixelRect, preserve_pixels: bool, allow_outside: bool) -> bool {
+        let target = if allow_outside { crop_rect } else { crop_rect.intersect(&PixelRect::from_size(self.size)) };
+        if target.is_empty() {
             return false;
         }
-        let new_size = PixelSize { width: clipped.width(), height: clipped.height() };
+        let new_size = PixelSize {
+            width: target.width().clamp(1, MAX_CANVAS_SIDE),
+            height: target.height().clamp(1, MAX_CANVAS_SIDE),
+        };
         let new_bounds = PixelRect::from_size(new_size);
         let clip = (!preserve_pixels).then_some(new_bounds);
-        let dx = -clipped.x0;
-        let dy = -clipped.y0;
+        let dx = -target.x0;
+        let dy = -target.y0;
         let dpi = self.dpi;
         translate_layers_rec(&mut self.layers, dx, dy, clip, dpi);
         for ch in &mut self.alpha_channels {

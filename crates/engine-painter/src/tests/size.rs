@@ -285,16 +285,72 @@ fn image_size_pad_fill_resamples_selection_and_rejects_invalid_options() -> Resu
 }
 
 #[test]
-fn crop_options_accept_original_and_3x2_and_reject_invalid() -> Result<()> {
+fn crop_options_accept_fractions_decimals_units_locks_and_reject_invalid() -> Result<()> {
     let mut session = sample()?;
-    for valid in ["free", "original", "1:1", "4:3", "3:2", "16:9"] {
+    for valid in ["free", "original", "1:1", "4:3", "3:2", "16:9", "16/9", "7:11", "1.5", "2.39:1"] {
         let out = session.execute(CommandInvocation::new("painter.crop.set", json!({"ratio": valid})))?;
         assert_eq!(out.data["ratio"], valid);
     }
-    let err = session.execute(CommandInvocation::new("painter.crop.set", json!({"ratio": "7:11"})));
-    assert!(matches!(err, Err(EngineError::InvalidParams { .. })));
+    for bad in ["0:1", "16/0", "-4:3", "abc", "1:2:3"] {
+        let err = session.execute(CommandInvocation::new("painter.crop.set", json!({"ratio": bad})));
+        assert!(matches!(err, Err(EngineError::InvalidParams { .. })), "expected error for {bad}");
+    }
     let err = session.execute(CommandInvocation::new("painter.crop.set", json!({"ratio": 16})));
     assert!(matches!(err, Err(EngineError::InvalidParams { .. })));
+
+    // Units, locks, and X/Y/W/H updates (unlock ratio first for independent W/H)
+    let out = session.execute(CommandInvocation::new(
+        "painter.crop.set",
+        json!({
+            "lock_ratio": false,
+            "allow_outside": true,
+            "width_unit": "percent",
+            "x": -2,
+            "y": -3,
+            "width": 50.0,
+            "height": 8.0
+        }),
+    ))?;
+    assert_eq!(out.data["allow_outside"], true);
+    assert_eq!(out.data["width_unit"], "percent");
+    // sample doc is 12x10 -> 50% width = 6px, rect = [-2, -3, 4, 5]
+    assert_eq!(out.data["rect"], json!([-2.0, -3.0, 4.0, 5.0]));
+
+    // Locked ratio scales width automatically when height changes
+    let locked = session.execute(CommandInvocation::new(
+        "painter.crop.set",
+        json!({"ratio": "2:1", "lock_ratio": true, "height": 4.0}),
+    ))?;
+    assert_eq!(locked.data["lock_ratio"], true);
+    let r = locked.data["rect"].as_array().ok_or_else(|| EngineError::Failed("missing rect".into()))?;
+    assert!((r[2].as_f64().unwrap_or(0.0) - r[0].as_f64().unwrap_or(0.0) - 8.0).abs() < 1e-6);
+    assert!((r[3].as_f64().unwrap_or(0.0) - r[1].as_f64().unwrap_or(0.0) - 4.0).abs() < 1e-6);
+
+    // Disabling allow_outside clamps rect back into canvas bounds
+    let clamped = session.execute(CommandInvocation::new("painter.crop.set", json!({"allow_outside": false})))?;
+    assert_eq!(clamped.data["rect"], json!([0.0, 0.0, 8.0, 4.0]));
+    Ok(())
+}
+
+#[test]
+fn crop_allow_outside_expands_canvas_and_shifts_pixels_with_undo() -> Result<()> {
+    let mut session = sample()?;
+    let orig = pixels(&session)?;
+    let out = session.execute(CommandInvocation::new(
+        "painter.doc.crop",
+        json!({"x0": -2, "y0": -3, "x1": 14, "y1": 13, "allow_outside": true}),
+    ))?;
+    assert_eq!(out.data["width"], 16);
+    assert_eq!(out.data["height"], 16);
+    assert_eq!(out.data["allow_outside"], true);
+    let expanded = pixels(&session)?;
+    // Top-left margin pixel (0,0) is transparent; old (0,0) moved to (2,3)
+    assert_eq!(expanded[0..4], [0, 0, 0, 0]);
+    let shifted_idx = ((3 * 16) + 2) * 4;
+    assert_eq!(expanded[shifted_idx..shifted_idx + 4], orig[0..4]);
+
+    session.undo()?;
+    assert_eq!(pixels(&session)?, orig);
     Ok(())
 }
 

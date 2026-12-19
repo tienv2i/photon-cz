@@ -626,25 +626,7 @@ pub fn handle_eyedrop_options_set(session: &mut Session, args: &Value) -> Result
 }
 
 pub fn handle_crop_options_set(session: &mut Session, args: &Value) -> Result<Value> {
-    if let Some(val) = args.get("ratio") {
-        let ratio = val.as_str().ok_or_else(|| EngineError::InvalidParams {
-            command: "painter.crop.set".to_string(),
-            message: "ratio must be a string".to_string(),
-        })?;
-        match ratio {
-            "free" | "original" | "1:1" | "4:3" | "16:9" | "3:2" => {
-                session.slot_mut::<PainterState>()?.crop_ratio = ratio.to_string();
-            }
-            _ => {
-                return Err(EngineError::InvalidParams {
-                    command: "painter.crop.set".to_string(),
-                    message: format!("invalid crop ratio '{ratio}'"),
-                });
-            }
-        }
-    }
-    let ratio = session.slot::<PainterState>()?.crop_ratio.clone();
-    Ok(json!({ "ratio": ratio }))
+    crate::crop::handle_crop_options_set(session, args)
 }
 
 pub fn handle_tool_eyedrop(session: &mut Session, args: &Value) -> Result<Value> {

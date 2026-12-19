@@ -1573,6 +1573,24 @@ pub struct PainterState {
     pub color_mix_mode: crate::color_mix::ColorMixMode,
     #[serde(default = "default_crop_ratio")]
     pub crop_ratio: String,
+    #[serde(default)]
+    pub crop_allow_outside: bool,
+    #[serde(default)]
+    pub crop_width_unit: crate::crop::CropUnit,
+    #[serde(default)]
+    pub crop_height_unit: crate::crop::CropUnit,
+    #[serde(default)]
+    pub crop_lock_width: bool,
+    #[serde(default)]
+    pub crop_lock_height: bool,
+    #[serde(default)]
+    pub crop_lock_ratio: bool,
+    #[serde(default)]
+    pub crop_preserve_pixels: bool,
+    #[serde(skip)]
+    pub crop_rect: Option<[f64; 4]>,
+    #[serde(skip)]
+    pub crop_rect_doc_id: Option<u64>,
     #[serde(default = "default_true")]
     pub quick_select_contiguous: bool,
     #[serde(default = "default_true")]
@@ -1965,6 +1983,15 @@ impl Default for PainterState {
             eyedrop_blend: 100.0,
             color_mix_mode: crate::color_mix::ColorMixMode::Rgb,
             crop_ratio: default_crop_ratio(),
+            crop_allow_outside: false,
+            crop_width_unit: crate::crop::CropUnit::Px,
+            crop_height_unit: crate::crop::CropUnit::Px,
+            crop_lock_width: false,
+            crop_lock_height: false,
+            crop_lock_ratio: false,
+            crop_preserve_pixels: false,
+            crop_rect: None,
+            crop_rect_doc_id: None,
             quick_select_contiguous: true,
             selection_anti_alias: true,
             quick_select_sample_all: false,
