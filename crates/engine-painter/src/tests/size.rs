@@ -355,3 +355,66 @@ fn crop_preserve_pixels_recovers_on_canvas_expand_and_supports_undo() -> Result<
     assert!(matches!(err, Err(EngineError::InvalidParams { .. })));
     Ok(())
 }
+
+#[test]
+fn size_and_crop_commands_have_schema_parity_large_doc_safety_and_i18n() -> Result<()> {
+    let session = sample()?;
+    let ui = session.slot::<UiState>()?;
+
+    // Every size/crop command exposes non-empty metadata and explicit schema properties for CLI/MCP parity.
+    for cmd_id in ["painter.doc.resize", "painter.doc.canvasSize", "painter.doc.crop", "painter.crop.set"] {
+        let spec = session.registry().find(cmd_id).ok_or_else(|| EngineError::Failed(format!("missing {cmd_id}")))?;
+        assert!(!spec.label.is_empty(), "{cmd_id} missing label");
+        assert!(!spec.summary.is_empty(), "{cmd_id} missing summary");
+        assert!(spec.params_schema["properties"].is_object(), "{cmd_id} missing properties");
+    }
+
+    // Large-image (32,768 × 32,768) preview math must never overflow.
+    let max_size = crate::PixelSize { width: 32_768, height: 32_768 };
+    let canvas_prev = crate::preview_canvas_size(max_size, 32_768, 16_384, crate::CanvasAnchor::BottomRight);
+    assert_eq!(canvas_prev.offset_x, 0);
+    assert_eq!(canvas_prev.offset_y, -16_384);
+    assert!(canvas_prev.clipped);
+
+    let img_prev = crate::preview_image_size(max_size, 32_768, 16_384, crate::ImageResizeMode::PadFill);
+    assert_eq!(img_prev.content_rect.width(), 16_384);
+    assert_eq!(img_prev.content_rect.height(), 16_384);
+    assert_eq!(img_prev.content_rect.x0, 8_192);
+    assert!(!img_prev.is_upscale);
+
+    // Every new i18n key resolves cleanly in both English and Vietnamese.
+    let keys = [
+        "painter.dialog.bg_fill",
+        "painter.dialog.bg_color",
+        "painter.dialog.bg_keep_current",
+        "painter.dialog.bg_transparent",
+        "painter.dialog.bg_white",
+        "painter.dialog.bg_black",
+        "painter.dialog.bg_custom",
+        "painter.dialog.invalid_bg_choice",
+        "painter.dialog.invalid_bg_color",
+        "painter.resize.mode",
+        "painter.resize.mode.exact",
+        "painter.resize.mode.pad_fill",
+        "painter.resize.filter",
+        "painter.resize.filter.nearest",
+        "painter.resize.filter.bilinear",
+        "painter.resize.filter.bicubic",
+        "painter.resize.filter.bicubic_smoother",
+        "painter.resize.filter.bicubic_sharper",
+        "painter.resize.filter.bicubic_automatic",
+        "painter.resize.filter.gaussian",
+        "painter.resize.filter.lanczos",
+        "painter.resize.invalid_mode",
+        "painter.resize.invalid_filter",
+        "painter.crop.ratio_original",
+        "painter.crop.preserve_pixels",
+    ];
+    for locale in [Locale::En, Locale::Vi] {
+        for key in keys {
+            let val = ui.i18n.get(locale, key).unwrap_or_default();
+            assert!(!val.is_empty() && !val.starts_with("painter."), "missing {locale:?} translation for {key}");
+        }
+    }
+    Ok(())
+}

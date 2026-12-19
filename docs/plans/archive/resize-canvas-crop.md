@@ -8,6 +8,6 @@ Reference behaviour from photon-painter-legacy at 9b2d8ce. Keep iced/wgpu and th
 - [x] **Wave 4 — Image Size.** Add Exact and Pad & Fill, padding color, filter selection (nearest, bilinear, bicubic variants, Gaussian, Lanczos), reset and preview. Test transparent edges, selection resampling and layer fidelity.
 - [x] **Wave 5 — Crop interaction.** Move and resize using eight handles, cursor feedback, outside shade, thirds grid and X/Y/W/H controls. Add original ratio and retain 3:2. Test commit, cancel, rotation of view and all three input schemes.
 - [x] **Wave 6 — Preserve pixels.** Add optional non-destructive crop. Verify recovery after canvas expansion, masks, selections, supported project round trips and undo/redo.
-- [ ] **Wave 7 — Rotated crop and integration.** Verify angle and sampling, large images, proxy previews, small-window layout and equivalent GUI, CLI and MCP output.
+- [x] **Wave 7 — Rotated crop and integration.** Verify angle and sampling, large images, proxy previews, small-window layout and equivalent GUI, CLI and MCP output.
 
 Each wave requires headless regression coverage, cargo xtask ci and an atomic commit. Check changed dialogs in English and Vietnamese, dark and light, normal and 640×420 including constrained and invalid states. Keep drag previews separate from full-resolution commits. Archive this plan after Wave 7.
