@@ -296,6 +296,7 @@ impl PainterApp {
                             report.document.id = slot.next_doc_id;
                             report.document.file_path = Some(norm_str);
                             let id = slot.push_document_batch_entry(report.document);
+                            slot.mark_opened_outside_history(id);
                             touched_recent = true;
                             opened += 1;
                             last_target_id = Some(id);
@@ -311,6 +312,9 @@ impl PainterApp {
                 }
             }
             let next_active = guard.slot::<PainterDocumentSlot>().ok().and_then(|s| s.active_id);
+            if opened > 0 || (!background && next_active != prev_active) {
+                guard.mark_history_baseline_dirty();
+            }
             if !background
                 && next_active != prev_active
                 && let Ok(ws) = guard.slot_mut::<PainterState>()

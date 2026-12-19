@@ -86,6 +86,7 @@ pub fn handle_doc_open(session: &mut Session, args: &Value) -> Result<Value> {
         slot.record_recent(&resolved_path);
         if focus && prev_active != Some(doc_id) {
             clear_tab_transient_state(session);
+            session.mark_history_baseline_dirty();
         }
         return Ok(json!({
             "doc_id": doc_id,
@@ -108,8 +109,11 @@ pub fn handle_doc_open(session: &mut Session, args: &Value) -> Result<Value> {
 
     let doc_id = {
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
-        slot.push_document_with_focus(report.document, focus)
+        let id = slot.push_document_with_focus(report.document, focus);
+        slot.mark_opened_outside_history(id);
+        id
     };
+    session.mark_history_baseline_dirty();
     if focus {
         clear_tab_transient_state(session);
     }
@@ -324,16 +328,34 @@ fn maybe_close_or_prompt(
             "active_id": active_id,
         }));
     }
-    let res = {
+    let (res, closed_ids) = {
         let slot = session.slot_mut::<PainterDocumentSlot>()?;
         slot.pending_unsaved = None;
+        let before_ids: Vec<u64> = slot.documents.iter().map(|d| d.id).collect();
         let closed = slot.close_by_scope(&scope);
-        json!({
-            "closed": if bool_closed_result { json!(closed > 0) } else { json!(closed) },
-            "splash_open": slot.splash_open,
-            "active_id": slot.active_id,
-        })
+        let closed_ids: Vec<u64> =
+            before_ids.into_iter().filter(|id| !slot.documents.iter().any(|d| d.id == *id)).collect();
+        if !closed_ids.is_empty() {
+            if bool_closed_result {
+                for id in &closed_ids {
+                    slot.opened_outside_history.remove(id);
+                }
+            } else {
+                slot.mark_closed_outside_history(&closed_ids);
+            }
+        }
+        (
+            json!({
+                "closed": if bool_closed_result { json!(closed > 0) } else { json!(closed) },
+                "splash_open": slot.splash_open,
+                "active_id": slot.active_id,
+            }),
+            closed_ids,
+        )
     };
+    if !bool_closed_result && !closed_ids.is_empty() {
+        session.mark_history_baseline_dirty();
+    }
     if clear_paths {
         clear_path_selection_state(session);
     }
@@ -356,9 +378,21 @@ pub fn handle_doc_close_right(session: &mut Session, args: &Value) -> Result<Val
 }
 
 pub fn handle_doc_close_saved(session: &mut Session, _args: &Value) -> Result<Value> {
-    let slot = session.slot_mut::<PainterDocumentSlot>()?;
-    let closed = slot.close_saved();
-    Ok(json!({ "closed": closed, "splash_open": slot.splash_open, "active_id": slot.active_id }))
+    let (closed, splash_open, active_id) = {
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let before_ids: Vec<u64> = slot.documents.iter().map(|d| d.id).collect();
+        let closed = slot.close_saved();
+        let closed_ids: Vec<u64> =
+            before_ids.into_iter().filter(|id| !slot.documents.iter().any(|d| d.id == *id)).collect();
+        if !closed_ids.is_empty() {
+            slot.mark_closed_outside_history(&closed_ids);
+        }
+        (closed, slot.splash_open, slot.active_id)
+    };
+    if closed > 0 {
+        session.mark_history_baseline_dirty();
+    }
+    Ok(json!({ "closed": closed, "splash_open": splash_open, "active_id": active_id }))
 }
 
 pub fn handle_doc_close_all(session: &mut Session, args: &Value) -> Result<Value> {
@@ -372,10 +406,11 @@ fn process_unsaved_save_item(slot: &mut PainterDocumentSlot, doc_id: u64) -> Res
         return Ok(None);
     };
     if !is_dirty {
-        if slot.close_by_id(Some(doc_id))
-            && let Some(p) = slot.pending_unsaved.as_mut()
-        {
-            p.closed_count += 1;
+        if slot.close_by_id(Some(doc_id)) {
+            slot.mark_closed_outside_history(&[doc_id]);
+            if let Some(p) = slot.pending_unsaved.as_mut() {
+                p.closed_count += 1;
+            }
         }
         return Ok(None);
     }
@@ -388,10 +423,11 @@ fn process_unsaved_save_item(slot: &mut PainterDocumentSlot, doc_id: u64) -> Res
         let report = save_document_to_path(doc, Path::new(&path_str), 92)?;
         doc.dirty = false;
         slot.record_recent(Path::new(&report.path));
-        if slot.close_by_id(Some(doc_id))
-            && let Some(p) = slot.pending_unsaved.as_mut()
-        {
-            p.closed_count += 1;
+        if slot.close_by_id(Some(doc_id)) {
+            slot.mark_closed_outside_history(&[doc_id]);
+            if let Some(p) = slot.pending_unsaved.as_mut() {
+                p.closed_count += 1;
+            }
         }
         return Ok(None);
     }
@@ -427,11 +463,20 @@ fn resolve_unsaved_save_queue(session: &mut Session) -> Result<Value> {
             .pending_unsaved
             .take()
             .ok_or_else(|| EngineError::Failed("pending unsaved state missing".to_string()))?;
+        let before_ids: Vec<u64> = slot.documents.iter().map(|d| d.id).collect();
         let extra = slot.close_by_scope(&pending.scope);
+        let closed_ids: Vec<u64> =
+            before_ids.into_iter().filter(|id| !slot.documents.iter().any(|d| d.id == *id)).collect();
+        if !closed_ids.is_empty() {
+            slot.mark_closed_outside_history(&closed_ids);
+        }
         let mut completed = pending;
         completed.closed_count += extra;
         (completed, slot.splash_open, slot.active_id)
     };
+    if pending.closed_count > 0 {
+        session.mark_history_baseline_dirty();
+    }
     if matches!(pending.scope, CloseScope::Single(_) | CloseScope::All) {
         clear_path_selection_state(session);
     }
@@ -458,9 +503,18 @@ pub fn handle_doc_unsaved_resolve(session: &mut Session, args: &Value) -> Result
                     .take()
                     .ok_or_else(|| EngineError::Failed("no pending unsaved-changes close operation".to_string()))?;
                 let clear = matches!(pending.scope, CloseScope::Single(_) | CloseScope::All);
+                let before_ids: Vec<u64> = slot.documents.iter().map(|d| d.id).collect();
                 let closed = slot.close_by_scope(&pending.scope);
+                let closed_ids: Vec<u64> =
+                    before_ids.into_iter().filter(|id| !slot.documents.iter().any(|d| d.id == *id)).collect();
+                if !closed_ids.is_empty() {
+                    slot.mark_closed_outside_history(&closed_ids);
+                }
                 (closed, slot.splash_open, slot.active_id, clear)
             };
+            if closed > 0 {
+                session.mark_history_baseline_dirty();
+            }
             if should_clear {
                 clear_path_selection_state(session);
             }
@@ -505,6 +559,7 @@ pub fn handle_doc_select(session: &mut Session, args: &Value) -> Result<Value> {
     };
     if changed {
         clear_tab_transient_state(session);
+        session.mark_history_baseline_dirty();
     } else {
         clear_path_selection_state(session);
     }
@@ -514,6 +569,7 @@ pub fn handle_doc_select(session: &mut Session, args: &Value) -> Result<Value> {
 pub fn handle_doc_open_splash(session: &mut Session, _args: &Value) -> Result<Value> {
     let slot = session.slot_mut::<PainterDocumentSlot>()?;
     slot.open_splash();
+    session.mark_history_baseline_dirty();
     Ok(json!({ "splash_open": true }))
 }
 

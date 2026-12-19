@@ -68,6 +68,7 @@ pub struct Session {
     undo: VecDeque<HistoryState>,
     redo: Vec<HistoryState>,
     current_history: HistoryState,
+    history_baseline_dirty: bool,
     max_history: usize,
     next_history_id: u64,
     journal: Vec<JournalEntry>,
@@ -100,6 +101,7 @@ impl Session {
             undo: VecDeque::new(),
             redo: Vec::new(),
             current_history: HistoryState { id: 1, label: "Initial".to_string(), snapshots: initial_snaps },
+            history_baseline_dirty: false,
             max_history: DEFAULT_MAX_HISTORY,
             next_history_id: 2,
             journal: Vec::new(),
@@ -129,6 +131,16 @@ impl Session {
     pub fn bump_revision(&mut self) -> u64 {
         self.revision = self.revision.saturating_add(1);
         self.revision
+    }
+
+    /// Marks the current history state's snapshot as out of sync with live slots after a
+    /// non-undoable lifecycle mutation (such as opening, recovering, selecting, or closing a
+    /// document outside the undo stack).
+    ///
+    /// The baseline snapshot is refreshed lazily right before the next undoable command or
+    /// undo/redo transition, avoiding extra snapshot copies on high-frequency commands.
+    pub fn mark_history_baseline_dirty(&mut self) {
+        self.history_baseline_dirty = true;
     }
 
     pub fn set_stderr_logging(&mut self, enabled: bool) {
@@ -202,6 +214,7 @@ impl Session {
         self.undo.clear();
         self.redo.clear();
         self.current_history.snapshots = capture_snapshots(&mut self.slots, &self.slot_meta);
+        self.history_baseline_dirty = false;
         self.revision = self.revision.saturating_add(1);
         self.events.push(EngineEvent::HistoryChanged {
             label: self.current_history.label.clone(),
@@ -261,9 +274,18 @@ impl Session {
             let before = self.before_commands[index];
             before(self, &spec)?;
         }
+        let before_snaps = if spec.undoable && self.history_baseline_dirty {
+            Some(capture_snapshots(&mut self.slots, &self.slot_meta))
+        } else {
+            None
+        };
         let data = (spec.run)(self, &cmd.params)?;
 
         if spec.undoable {
+            if let Some(snaps) = before_snaps {
+                self.current_history.snapshots = snaps;
+                self.history_baseline_dirty = false;
+            }
             self.record_history(spec.label);
         } else if spec.journal {
             self.revision = self.revision.saturating_add(1);
@@ -339,6 +361,10 @@ impl Session {
 
     pub fn undo(&mut self) -> Result<()> {
         let prev = self.undo.pop_back().ok_or(EngineError::HistoryEmpty("undo"))?;
+        if self.history_baseline_dirty {
+            self.current_history.snapshots = capture_snapshots(&mut self.slots, &self.slot_meta);
+            self.history_baseline_dirty = false;
+        }
         let cur = std::mem::replace(&mut self.current_history, prev);
         self.redo.push(cur);
         restore_snapshots(&mut self.slots, &self.slot_meta, &self.current_history.snapshots);
@@ -354,6 +380,10 @@ impl Session {
 
     pub fn redo(&mut self) -> Result<()> {
         let next = self.redo.pop().ok_or(EngineError::HistoryEmpty("redo"))?;
+        if self.history_baseline_dirty {
+            self.current_history.snapshots = capture_snapshots(&mut self.slots, &self.slot_meta);
+            self.history_baseline_dirty = false;
+        }
         let cur = std::mem::replace(&mut self.current_history, next);
         self.undo.push_back(cur);
         restore_snapshots(&mut self.slots, &self.slot_meta, &self.current_history.snapshots);

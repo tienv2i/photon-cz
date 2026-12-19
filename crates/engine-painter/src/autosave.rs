@@ -146,9 +146,14 @@ pub fn handle_doc_recover(session: &mut Session, args: &Value) -> Result<Value> 
         report.document.file_path = None;
         let title_base = report.document.title.trim_end_matches(".pcz");
         report.document.title = format!("{title_base} (Recovered)");
-        session.slot_mut::<PainterDocumentSlot>()?.push_document(report.document);
+        let slot = session.slot_mut::<PainterDocumentSlot>()?;
+        let pushed_id = slot.push_document(report.document);
+        slot.mark_opened_outside_history(pushed_id);
         let _ = fs::remove_file(&path);
         recovered_ids.push(doc_id);
+    }
+    if !recovered_ids.is_empty() {
+        session.mark_history_baseline_dirty();
     }
 
     Ok(json!({ "recovered_ids": recovered_ids, "count": recovered_ids.len() }))

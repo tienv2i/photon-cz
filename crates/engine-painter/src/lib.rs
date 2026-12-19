@@ -346,3 +346,6 @@ mod wave1_tests;
 
 #[cfg(test)]
 mod brush_workflow_tests;
+
+#[cfg(test)]
+mod undo_after_open_tests;

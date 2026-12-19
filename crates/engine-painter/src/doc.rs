@@ -1776,6 +1776,10 @@ pub struct PainterDocumentSlot {
     pub history_storage_path: Option<PathBuf>,
     #[serde(skip)]
     pub pending_unsaved: Option<PendingUnsavedClose>,
+    #[serde(skip)]
+    pub(crate) opened_outside_history: BTreeSet<u64>,
+    #[serde(skip)]
+    pub(crate) closed_outside_history: BTreeSet<u64>,
 }
 
 const fn default_next_preset_id() -> u64 {
@@ -1802,11 +1806,29 @@ impl Default for PainterDocumentSlot {
             next_user_preset_id: 1,
             history_storage_path: None,
             pending_unsaved: None,
+            opened_outside_history: BTreeSet::new(),
+            closed_outside_history: BTreeSet::new(),
         }
     }
 }
 
 impl PainterDocumentSlot {
+    /// Records that `doc_id` was added outside undo history (e.g. `painter.doc.open` or crash
+    /// recovery) so Undo/Redo of earlier snapshots on other tabs never drops it.
+    pub fn mark_opened_outside_history(&mut self, doc_id: u64) {
+        self.closed_outside_history.remove(&doc_id);
+        self.opened_outside_history.insert(doc_id);
+    }
+
+    /// Records that `doc_ids` were closed outside undo history (e.g. `closeOthers`/`closeAll`/
+    /// `closeSaved`/`unsavedResolve`) so Undo/Redo never resurrects them.
+    pub fn mark_closed_outside_history(&mut self, doc_ids: &[u64]) {
+        for &id in doc_ids {
+            self.opened_outside_history.remove(&id);
+            self.closed_outside_history.insert(id);
+        }
+    }
+
     pub(crate) fn restore_history(live: &mut Self, snapshot: &Self) {
         let mut restored = snapshot.clone();
         // Preserve non-historical app/UI shell state from live so Undo/Redo never
@@ -1822,8 +1844,14 @@ impl PainterDocumentSlot {
         restored.recent_presets.clone_from(&live.recent_presets);
         restored.user_presets.clone_from(&live.user_presets);
         restored.next_user_preset_id = live.next_user_preset_id;
+        restored.next_doc_id = live.next_doc_id.max(restored.next_doc_id);
         restored.history_storage_path.clone_from(&live.history_storage_path);
         restored.pending_unsaved.clone_from(&live.pending_unsaved);
+        restored.opened_outside_history.clone_from(&live.opened_outside_history);
+        restored.closed_outside_history.clone_from(&live.closed_outside_history);
+
+        // Never resurrect documents closed outside undo history.
+        restored.documents.retain(|doc| !live.closed_outside_history.contains(&doc.id));
 
         for doc in &mut restored.documents {
             if let Some(current) = live.documents.iter().find(|current| current.id == doc.id) {
@@ -1844,6 +1872,30 @@ impl PainterDocumentSlot {
                 }
             }
         }
+
+        // Preserve documents opened outside undo history that did not exist when `snapshot` was taken.
+        for live_doc in &live.documents {
+            if live.opened_outside_history.contains(&live_doc.id)
+                && !restored.documents.iter().any(|d| d.id == live_doc.id)
+            {
+                restored.documents.push(live_doc.clone());
+            }
+        }
+
+        // Reconcile active_id and splash_open against the surviving document set.
+        if restored.documents.is_empty() {
+            restored.active_id = None;
+            restored.splash_open = true;
+        } else if restored.active_id.is_none_or(|id| !restored.documents.iter().any(|d| d.id == id)) {
+            restored.active_id = live
+                .active_id
+                .filter(|id| restored.documents.iter().any(|d| d.id == *id))
+                .or_else(|| restored.documents.last().map(|d| d.id));
+            if restored.active_id.is_some() && !live.splash_open {
+                restored.splash_open = false;
+            }
+        }
+
         *live = restored;
     }
 }
